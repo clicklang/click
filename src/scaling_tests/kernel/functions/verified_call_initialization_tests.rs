@@ -491,6 +491,14 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
                 .clone()
                 .with_claims_every_arm_makes(&[&state, &dropped]);
             assert!(!held_range_is_written(&joined, &first, &assumptions));
+            // An interface join keeps the clause and drops the claim alone.
+            for (other, claimed) in [(&kept, true), (&dropped, false)] {
+                let common = state.resources().clone();
+                let common = common.without_claims_only_of(state.resources(), other.resources());
+                let joined = state.clone().with_resource_context(common);
+                assert_eq!(held_range_is_written(&joined, &first, &assumptions), claimed);
+                assert!(held_range_is_written(&joined, &claimed_piece(1), &assumptions));
+            }
         });
         samples.push(work);
     }
@@ -498,6 +506,189 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
         samples.iter().all(|&work| work <= samples[0] * 2 + 64),
         "{samples:?}"
     );
+}
+
+/// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`
+/// unwritten ranges of unknown length under other pointers, each held with
+/// `beside` more clauses of its own pointer.
+fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let range = |base: &Address, start: u32, end: &KernelTerm| {
+        let start = KernelTerm::int32_literal(start);
+        MemoryRange::new_with_element_width(base.clone(), &start, end, 1)
+    };
+    let lent = range(&parameter_address(990_000), 0, &length);
+    let first = range(
+        &parameter_address(990_001),
+        0,
+        &KernelTerm::int32_literal(4),
+    );
+    let mut memory = SymbolicMemory::new();
+    let mut starts = Vec::new();
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(lent.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(first.clone()));
+    for index in 0..objects {
+        let object = parameter_address(1_000_000 + u64::from(index));
+        starts.push(object.clone());
+        memory = memory
+            .with_uninitialized_object(object.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
+        for cell in 0..beside {
+            let end = KernelTerm::int32_literal(1_001 + 2 * cell);
+            let cell = range(&object, 1_000 + 2 * cell, &end);
+            held = held.unchecked_with_fact(ResourceFact::own_memory(cell));
+        }
+    }
+    let held = held.recording_unwritten_holdings(starts);
+    let assumptions = PureFactContext::new();
+    // A pointer with many clauses is left undecided, at no greater cost.
+    let undecided = beside >= 4;
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(first.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, first.base(), 4, authority, &assumptions)
+    });
+    assert_eq!(meets, undecided, "read, {objects} objects, {beside} beside");
+    let (meets, call) = crate::instrumentation::measure_deterministic_work(|| {
+        super::super::unwritten_overlap::input_may_meet_unwritten_object(
+            &memory,
+            &lent,
+            &held,
+            &assumptions,
+        )
+    });
+    assert_eq!(meets, undecided, "call, {objects} objects, {beside} beside");
+    [read, call]
+}
+
+#[test]
+fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
+    let objects = [16, 32, 64, 128].map(|objects| unknown_length_work(objects, 0));
+    for sizes in objects.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            assert!(after <= 2 * before + 64, "{objects:?}");
+        }
+    }
+    let crowded = [8, 16, 32, 64].map(|beside| unknown_length_work(1, beside));
+    assert!(
+        crowded.iter().all(|work| *work == crowded[0]),
+        "{crowded:?}"
+    );
+}
+
+/// Work of one read beside a buffer whose unwritten rest, from the fourth byte
+/// on, is held by one owner with its start, and of asking whether a range is
+/// all of that rest, among `unrelated` facts and objects of each kind.
+fn stated_length_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = |index: u64| crate::kernel::test_terms::int32_var(Variable(index));
+    let range = |base: &Address, end: &KernelTerm| {
+        MemoryRange::new_with_element_width(base.clone(), &KernelTerm::int32_literal(0), end, 1)
+    };
+    let (length, four) = (variable(980_000), KernelTerm::int32_literal(4));
+    let buffer = range(&parameter_address(990_000), &length);
+    let cell = range(&parameter_address(990_001), &four);
+    let unknown = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    let mut memory =
+        SymbolicMemory::new().with_uninitialized_object(buffer.base().offset_by_bytes(4), unknown);
+    let mut starts = vec![buffer.base().offset_by_bytes(4)];
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(buffer.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(cell.clone()));
+    let at_most = |left: &KernelTerm, right: &KernelTerm| {
+        crate::kernel::test_terms::root_condition::signed_less_equal(left.clone(), right.clone())
+    };
+    let mut assumptions = PureFactContext::new().assume_condition(at_most(&four, &length), true);
+    for index in 0..u64::from(unrelated) {
+        let other = range(
+            &parameter_address(1_000_000 + index),
+            &variable(2_000_000 + index),
+        );
+        memory = memory.with_uninitialized_object(other.base().clone(), unknown);
+        starts.push(other.base().clone());
+        assumptions =
+            assumptions.assume_condition(at_most(&four, &variable(2_000_000 + index)), true);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(other));
+    }
+    let held = held.recording_unwritten_holdings(starts);
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(cell.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, cell.base(), 4, authority, &assumptions)
+    });
+    assert!(!meets, "{unrelated} unrelated");
+
+    let start = buffer.base().offset_by_bytes(4);
+    let four = KernelTerm::int32_literal(4);
+    let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
+    let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
+        held.is_unwritten_clause(&start, &rest)
+            && held.unwritten_clause_supplies(&start, &buffer, &assumptions)
+            && !held.is_unwritten_clause(&start, &cell)
+            && !held.unwritten_clause_supplies(&start, &cell, &assumptions)
+    });
+    assert!(holds, "{unrelated} unrelated");
+    [read, returned]
+}
+
+#[test]
+fn a_length_only_the_facts_bound_is_checked_by_direct_lookups() {
+    let samples = [16, 32, 64, 128].map(stated_length_work);
+    for sizes in samples.windows(2) {
+        // A read asks about each unwritten object once.
+        assert!(sizes[1][0] <= 2 * sizes[0][0] + 64, "{samples:?}");
+        assert!(sizes[1][1] <= sizes[0][1] + 16, "{samples:?}");
+    }
+}
+
+/// Work of recording what is held as a call leaves a range unwritten, and of
+/// joining that with an arm that made no such call, among `unrelated` clauses
+/// and as many ranges recorded before.
+fn recorded_holdings_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let zero = KernelTerm::int32_literal(0);
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let mut held = ResourceContext::new();
+    let mut starts = Vec::new();
+    for index in 0..u64::from(unrelated) {
+        let base = parameter_address(1_000_000 + index);
+        let range = MemoryRange::new_with_element_width(base.clone(), &zero, &length, 1);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range));
+        starts.push(base);
+    }
+    let before = held.recording_unwritten_holdings(starts);
+    // The flat list that some callers ask for is not copied with a record.
+    assert_eq!(before.facts().len(), unrelated as usize);
+    let object = parameter_address(990_000);
+    let (returned, call) = crate::instrumentation::measure_deterministic_work(|| {
+        let after = before
+            .clone()
+            .recording_unwritten_holdings(vec![object.clone()]);
+        let mut returned = before.clone();
+        returned.retake_unwritten_holdings(&before, &after);
+        returned
+    });
+    assert!(returned.shares_storage_with(&before));
+    assert!(returned.held_when_unwritten().contains_key(&object));
+    let (joined, join) = crate::instrumentation::measure_deterministic_work(|| {
+        let mut joined = before.clone();
+        joined.join_unwritten_holdings(&returned);
+        joined
+    });
+    assert!(joined.shares_storage_with(&before));
+    assert!(joined.held_when_unwritten().contains_key(&object));
+    [call, join]
+}
+
+#[test]
+fn recording_what_is_held_beside_an_unwritten_range_copies_no_facts() {
+    let samples = [16, 64, 256, 1_024].map(recorded_holdings_work);
+    for sizes in samples.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            // One path of a balanced map, which grows by a level or two.
+            assert!(after <= before + 64, "{samples:?}");
+        }
+    }
 }
 
 /// One equality puts an object inside the element. Every read beside many
@@ -578,4 +769,364 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
         );
         assert_eq!(second, small[2], "{records}");
     }
+}
+
+/// An unfold records what each folded child claims. The whole proof over C
+/// source runs nightly, as
+/// `unfolding_children_with_unwritten_parts_scales_near_linearly`.
+#[test]
+fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
+    let definitions = [CompositeResourceDefinition::new(
+        "raw",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![uninitialized_cell_spec()],
+        vec![],
+    )];
+    let assumptions = PureFactContext::new();
+    let work = |children: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let addresses = (0..children).map(|index| parameter_address(1_000_000 + index));
+        let children: Vec<_> = addresses
+            .clone()
+            .map(|address| {
+                ResourceFact::own(Resource::Composite {
+                    name: "raw".into(),
+                    arguments: vec![crate::kernel::test_terms::int32_pointer(address).into()]
+                        .into(),
+                })
+            })
+            .collect();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(children.iter().cloned()),
+        );
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_folded_body_initialization(
+                state,
+                children.iter(),
+                &definitions,
+                &assumptions,
+            )
+        });
+        for address in addresses {
+            assert!(opened.memory().may_read_uninitialized_object(&address, 4));
+        }
+        work
+    };
+    let samples = [8, 32, 128].map(work);
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}
+
+/// Marking the static objects a call took follows the ranges it took, not the
+/// other objects or equalities of the program.
+#[test]
+fn marking_taken_statics_ignores_other_objects_and_equalities() {
+    let block = |name: String| Address::new(name.as_str().into(), AddressOffset::constant(0));
+    let work = |others: u32, taken: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        for index in 0..others + taken {
+            memory = memory.with_block(format!("global:object-{index}"), 4);
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &parameter_address(1_000_000 + u64::from(index)),
+                    &parameter_address(1_100_000 + u64::from(index)),
+                ),
+                true,
+            );
+        }
+        let ranges: Vec<_> = (0..taken)
+            .map(|index| {
+                MemoryRange::new_with_element_width(
+                    block(format!("global:object-{index}")),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    4,
+                )
+            })
+            .collect();
+        let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut memory = memory;
+            for object in taken_static_objects(&ranges, &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
+        });
+        for index in 0..others + taken {
+            let object = block(format!("global:object-{index}"));
+            assert_eq!(
+                memory.requires_explicit_read_authority(&object),
+                index < taken
+            );
+        }
+        work
+    };
+    let one = work(0, 1);
+    for others in [16, 128, 1024] {
+        assert_eq!(work(others, 1), one, "{others}");
+    }
+    for taken in [16, 128] {
+        assert!(work(0, taken) <= one * taken as usize, "{taken}");
+    }
+}
+
+/// Following compared addresses from a taken pointer to a static object visits
+/// that pointer's own comparisons only, and so does following stated equal
+/// pointers, each of which is one more name to start from.
+#[test]
+fn marking_statics_at_compared_addresses_follows_their_own_chain() {
+    let object = |index: u32| {
+        let name = format!("global:object-{index}");
+        Address::new(name.as_str().into(), AddressOffset::constant(0))
+    };
+    let work = |equal_pointers: bool, others: u32, chain: u32| {
+        let compared = |left: Address, right: Address| {
+            if equal_pointers {
+                StoredConditionTerm::address_equal(&left, &right)
+            } else {
+                crate::kernel::eval::program_pointer_comparison_condition(left, right)
+            }
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        let parameter = |index: u32| parameter_address(1_200_000 + u64::from(index));
+        for index in 0..=others {
+            memory = memory.with_block(format!("global:object-{index}"), 4);
+        }
+        for index in 1..=others {
+            let condition = compared(parameter(10_000 + index), object(index));
+            assumptions = assumptions.assume_condition_field(condition, true);
+        }
+        for index in 0..chain {
+            let next = if index + 1 == chain {
+                object(0)
+            } else {
+                parameter(index + 1)
+            };
+            let condition = compared(parameter(index), next);
+            assumptions = assumptions.assume_condition_field(condition, true);
+        }
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let range = MemoryRange::new_with_element_width(parameter(0), &first, &end, 4);
+        let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut memory = memory;
+            for object in taken_static_objects(&[range], &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
+        });
+        for index in 0..=others {
+            assert_eq!(
+                memory.requires_explicit_read_authority(&object(index)),
+                index == 0
+            );
+        }
+        work
+    };
+    for equal_pointers in [false, true] {
+        let one = work(equal_pointers, 0, 1);
+        for others in [16, 128, 1024] {
+            assert_eq!(work(equal_pointers, others, 1), one, "{others}");
+        }
+        for chain in [16, 128] {
+            let work = work(equal_pointers, 0, chain);
+            assert!(work <= one * chain as usize, "{chain}: {work}, one: {one}");
+        }
+    }
+}
+
+/// A read finds the local storage a fact about a neighbouring address puts it
+/// in. It visits the equalities on its own pointer's line, and no others.
+#[test]
+fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
+    // A call's result; a parameter never points at a local.
+    let pointer = Address::symbolic(Variable(990_000));
+    let work = |nearby: u32, elsewhere: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let buffer = AddressBase::from("local:buffer");
+        let at = |offset| Address::new(buffer.clone(), AddressOffset::constant(offset));
+        let state =
+            ExecutionState::new().with_memory(SymbolicMemory::new().with_block("local:buffer", 4));
+        let equal = |assumptions: PureFactContext, left: &Address, right: &Address| {
+            assumptions
+                .assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+        };
+        let mut assumptions = equal(PureFactContext::new(), &pointer.offset_by_bytes(2), &at(2));
+        for index in 0..nearby {
+            let other = parameter_address(1_000_000 + u64::from(index));
+            assumptions = equal(assumptions, &pointer.offset_by_bytes(8 + index), &other);
+        }
+        for index in 0..elsewhere {
+            let left = parameter_address(1_100_000 + u64::from(index));
+            let right = parameter_address(1_200_000 + u64::from(index));
+            assumptions = equal(assumptions, &left.offset_by_bytes(2), &right);
+        }
+        let (unwritten, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::read_meets_unwritten_storage_through_an_alias(
+                state.memory(),
+                state.memory(),
+                &state.memory_point(),
+                &pointer.offset_by_bytes(3),
+                ProgramType::UInt8,
+                &assumptions,
+            )
+        });
+        assert!(unwritten, "{nearby} {elsewhere}");
+        work
+    };
+    let small = work(0, 0);
+    // The read asks for its pointer's class. The class roots found while the
+    // pointer's own fact was stated are looked up again once any other
+    // equality joins two classes: one step for each of two roots, however
+    // many equalities follow.
+    let beside_one = work(0, 1);
+    assert!(beside_one <= small + 2, "{small} {beside_one}");
+    for others in [2, 4, 16, 128, 1024] {
+        assert_eq!(work(0, others), beside_one, "{others}");
+    }
+    let step = work(16, 0) - small;
+    for doublings in [1, 3, 5] {
+        let nearby = work(16 << doublings, 0) - small;
+        assert!(nearby <= (step << doublings) + 16, "{nearby} {step}");
+    }
+}
+
+fn dropped_bytes(size: u32) -> crate::kernel::primitives::DroppedBytes {
+    crate::kernel::primitives::DroppedBytes { size, range: None }
+}
+
+/// Returning a borrowed range asks only about what calls dropped since entry,
+/// not about the unwritten objects beside it.
+#[test]
+fn returning_a_borrowed_range_visits_only_what_was_dropped() {
+    let work = |unwritten: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |start: u64, index: u32| parameter_address(start + u64::from(index));
+        let owned = |at: Address| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            MemoryRange::new_with_element_width(at, &first, &end, 4)
+        };
+        let range = owned(parameter_address(990_000));
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(range.start_pointer(), 4);
+        let mut owners =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
+        for index in 0..unwritten {
+            memory = memory.with_uninitialized_object(at(1_000_000, index), 4);
+        }
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        for index in 0..dropped {
+            let object = at(1_100_000, index);
+            memory = memory.with_dropped_object(object.clone(), 4, dropped_bytes(4));
+            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
+        }
+        let state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(owners);
+        let assumptions = PureFactContext::new();
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &range, None, &[], &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let dropped = [32, 64, 128].map(|dropped| work(8, dropped));
+    assert!(dropped[1] > dropped[0], "{dropped:?}");
+    assert!(
+        dropped[2] - dropped[1] <= (dropped[1] - dropped[0]) * 3,
+        "{dropped:?}"
+    );
+}
+
+/// A lost prefix of unknown length is told from the rest it meets by their own
+/// bounds, whatever other equalities the facts hold.
+#[test]
+fn a_lost_prefix_is_told_from_the_rest_whatever_else_is_known() {
+    let work = |unrelated: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_address(990_000);
+        let split = crate::kernel::test_terms::uint64_var(Variable(980_000));
+        let bound = crate::kernel::test_terms::uint64_literal;
+        let prefix = MemoryRange::new_wide(pointer.clone(), &bound(0), &split, 1);
+        let rest = MemoryRange::new_wide(pointer.clone(), &split, &bound(4), 1);
+        let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+        let mut assumptions = PureFactContext::new();
+        for index in 0..unrelated {
+            let at = |start: u64| parameter_address(start + u64::from(index));
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(&at(1_000_000), &at(2_000_000)),
+                true,
+            );
+        }
+        let memory = SymbolicMemory::new().with_uninitialized_object(rest.start_pointer(), 4);
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        let mut memory = memory;
+        // The same prefix is dropped once, however often a call takes it.
+        for _ in 0..dropped {
+            let bytes = crate::kernel::primitives::DroppedBytes {
+                size: unbounded,
+                range: Some(prefix.clone()),
+            };
+            memory = memory.with_dropped_object(pointer.clone(), unbounded, bytes);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &[], &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let known = [8, 32, 128, 512].map(|unrelated| work(unrelated, 1));
+    assert!(known.iter().all(|&work| work <= known[0] * 2), "{known:?}");
+    let again = [1, 8, 64].map(|dropped| work(8, dropped));
+    assert!(again.iter().all(|&work| work == again[0]), "{again:?}");
+}
+
+/// Asking whether a lost object was written again steps once over each value
+/// stored in it, whatever else is unwritten beside it.
+#[test]
+fn a_rewritten_loss_is_asked_about_once_per_value() {
+    let work = |unwritten: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = parameter_address(990_000);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..unwritten {
+            memory = memory
+                .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4);
+        }
+        let head = ExecutionState::new().with_memory(memory.clone());
+        memory = memory.with_dropped_object(object.clone(), values * 4, dropped_bytes(values * 4));
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(object.offset_by_bytes(index * 4), value);
+        }
+        let end = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+            dropped_memory_is_written_again(&head, &end, &assumptions)
+                && without_drops_written_again(&head, &end, &assumptions).is_some()
+        });
+        assert!(written);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
 }

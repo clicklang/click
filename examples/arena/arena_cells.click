@@ -2361,6 +2361,7 @@ void arena_free(struct region* region) {
 
     ensures region->arena == old(region->arena);
     ensures region->arena->data == old(region->arena->data);
+    ensures region->arena->occupied == old(region->arena->occupied);
     ensures region->start == old(r.start);
     ensures region->end == old(r.end);
     ensures after.live == old(st.live) - 1;
@@ -3176,6 +3177,7 @@ void arena_write(struct region* region, int32 index, int32 value) {
     requires defined(r.start + index) and r.start + index < r.end;
     requires r.end <= st.capacity;
 
+    ensures r.data == old(r.data);
     ensures r.data == region->arena->data;
     ensures r.start == old(r.start);
     ensures r.end == old(r.end);
@@ -3184,6 +3186,7 @@ void arena_write(struct region* region, int32 index, int32 value) {
     ensures st.live == old(st.live);
     ensures region->arena == old(region->arena);
     ensures region->arena->capacity == old(region->arena->capacity);
+    ensures region->arena->occupied == old(region->arena->occupied);
     ensures region->arena->data == old(region->arena->data);
     ensures region->arena->data[region->start + index] == value;
     ensures region->arena->data[r.start + index] == value;
@@ -3248,6 +3251,7 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions)));
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(*region)));
     step();
+    have defined((let data: int32* = at(statement(2).entry, region->arena->data); data[at(statement(2).entry, region->start + index)])) by { close(); }
     have separate(statement(2).footprint, memory(region->arena)) by { close(); }
     have region->arena == at(statement(2).entry, region->arena) by {
         close();
@@ -3279,6 +3283,11 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have separate(statement(2).footprint, memory(*region)) by { close(); }
     have region->start == at(statement(2).entry, region->start) by { close(); }
     have region->end == at(statement(2).entry, region->end) by { close(); }
+    have defined(region->arena->data[region->start + index]) by {
+        rewrite(region->arena->data, at(statement(2).entry, region->arena->data));
+        rewrite(region->start, at(statement(2).entry, region->start));
+        close();
+    }
     have region->arena->capacity == old(region->arena->capacity);
     have separate(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])) by {
         rewrite(region->arena->occupied, old(region->arena->occupied));
@@ -3383,6 +3392,7 @@ int32 arena_read(struct region* region, int32 index) {
     requires r.end <= st.capacity;
     requires defined(region->arena->data[region->start + index]);
 
+    ensures r.data == old(r.data);
     ensures r.data == region->arena->data;
     ensures r.start == old(r.start);
     ensures r.end == old(r.end);
@@ -3391,6 +3401,7 @@ int32 arena_read(struct region* region, int32 index) {
     ensures st.live == old(st.live);
     ensures region->arena == old(region->arena);
     ensures region->arena->capacity == old(region->arena->capacity);
+    ensures region->arena->occupied == old(region->arena->occupied);
     ensures region->arena->data == old(region->arena->data);
     ensures result == region->arena->data[region->start + index];
     ensures result == old(region->arena->data[region->start + index]);
@@ -3737,11 +3748,6 @@ int32 arena_pipeline(
         requires (retained_first_start as int32) < (retained_first_end as int32) by close();
     };
     let { outcome: o2 } = step(arena_alloc, { st: s0 });
-    have contains(at(statement(9).entry, s0) * memory(*second), statement(9).call(0).footprint) by { close(); }
-    have contains(memory(*first), memory(first->arena)) by { close(); }
-    have separate(statement(9).call(0).footprint, memory(first->arena)) by {
-        apply(separation::separate_restrict(at(statement(9).entry, s0) * memory(*second), memory(*first), statement(9).call(0).footprint, memory(first->arena)));
-    }
     have first->arena == at(statement(9).entry, first->arena) by {
         close();
     }
@@ -5824,10 +5830,6 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
     }
     let { outcome: outcome } = step(arena_alloc, { st: after });
     step();
-    have contains(at(statement(2).entry, after) * memory(*reused), statement(2).call(arena_alloc, 0).footprint) by close();
-    have contains(memory(*middle), memory(middle->arena)) by close();
-    apply(separation::separate_restrict(at(statement(2).entry, after) * memory(*reused), memory(*middle),
-        statement(2).call(arena_alloc, 0).footprint, memory(middle->arena)));
     have at(statement(2).call(arena_alloc, 0).exit, middle->arena) == at(statement(2).call(arena_alloc, 0).entry, middle->arena) by {
         close();
     }

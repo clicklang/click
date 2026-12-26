@@ -1775,6 +1775,7 @@ fn join_loop_exits(
     if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
         let (admitted, written_exports) = scope(
             &exit_state,
+            &head.top,
             &head.iterations,
             &source_exits,
             &facts,
@@ -1926,6 +1927,18 @@ fn abstract_loop_exit_states(
             Ok(state) => rebound.push(state),
             Err(failure) => {
                 return Err(format!("at loop exit {}, {failure}", index + 1));
+            }
+        }
+    }
+    if rebound.len() > 1 {
+        for (index, state) in rebound.iter_mut().enumerate() {
+            let assumptions = contexts.get(index).unwrap_or(assumptions);
+            if let Some(kept) = crate::kernel::functions::without_drops_written_again(
+                &head.body,
+                state,
+                assumptions,
+            ) {
+                *state = kept;
             }
         }
     }
@@ -2243,10 +2256,6 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
-}
-
-fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
-    block.is_havoc_block() || block.is_call_havoc_block() || block.starts_with("call-write-set:")
 }
 
 #[cfg(test)]
@@ -2950,6 +2959,8 @@ fn abstract_loop_exit_initialization(
 ///   (in `heap.initialized`, or in a dropped automatic cell that exit still
 ///   caches).
 ///
+/// - **Memory a call handed back unwritten: the union.**
+///
 /// Applied only when an exit differs from the successor in one of these, so
 /// a loop whose exits agree keeps its memory's identity and every read
 /// equality through it. Returns whether it applied.
@@ -2967,6 +2978,13 @@ fn join_loop_exit_storage_bookkeeping(
     let initialized_differ = exits
         .iter()
         .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
+    let dropped = crate::kernel::primitives::join_dropped_objects(
+        &successor.memory().heap.dropped_objects,
+        exits
+            .iter()
+            .map(|state| &state.memory().heap.dropped_objects),
+    );
+    let dropped_differ = dropped != successor.memory().heap.dropped_objects;
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -2987,7 +3005,7 @@ fn join_loop_exit_storage_bookkeeping(
     for state in exits {
         for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
-            if is_loop_exit_state_marker(change.key()) {
+            if change.key().is_memory_history_marker() {
                 marker_delta.insert(change.key().clone());
             }
         }
@@ -2995,6 +3013,7 @@ fn join_loop_exit_storage_bookkeeping(
     let markers_differ = !marker_delta.is_empty();
     if !forgotten_differ
         && !initialized_differ
+        && !dropped_differ
         && !counters_differ
         && !frames_differ
         && !markers_differ
@@ -3003,8 +3022,9 @@ fn join_loop_exit_storage_bookkeeping(
     }
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
-    if forgotten_differ || markers_differ || initialized_differ {
+    if forgotten_differ || markers_differ || initialized_differ || dropped_differ {
         let mut memory = successor.memory().clone();
+        std::sync::Arc::make_mut(&mut memory.heap).dropped_objects = dropped;
         if forgotten_differ || markers_differ {
             for key in marker_delta {
                 std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
@@ -3028,8 +3048,13 @@ fn join_loop_exit_storage_bookkeeping(
                 .iter()
                 .flat_map(|state| state.memory().forgotten.retired_heap_blocks.iter().cloned())
                 .collect::<crate::kernel::HashedOrdSet<_>>();
+            let taken_statics = exits
+                .iter()
+                .flat_map(|state| state.memory().forgotten.taken_static_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
             let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
             forgotten.retired_heap_blocks = retired_heap;
+            forgotten.taken_static_blocks = taken_statics;
             forgotten.ended_local_blocks = ended;
             forgotten.ended_addressable_local_blocks = ended_addressable;
             let marker = variables.next_in(budget).map_err(exhausted_identities)?;
@@ -3256,13 +3281,14 @@ fn abstract_loop_exit_memory(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        let bytes = held.iter().map(|value| value.byte_width()).max();
         if no_binders
-            || !assumptions.ranges_proven_disjoint_from_access(
-                declared_memory,
-                &pointer,
-                crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0)),
-            )
+            || !held.iter().all(|value| {
+                assumptions.ranges_proven_disjoint_from_access(
+                    declared_memory,
+                    &pointer,
+                    crate::kernel::assumptions::access_extent_of_value(value),
+                )
+            })
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
@@ -3479,14 +3505,15 @@ fn loop_exit_residual_difference(
         witness.next_local_lifetime = seated.next_local_lifetime;
         let diagnostic_base = witness.memory().clone();
         witness.memory_mut().forgotten = seated.memory().forgotten.clone();
-        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
-            seated.memory().heap.initialized.clone();
+        let heap = std::sync::Arc::make_mut(&mut witness.memory_mut().heap);
+        heap.initialized = seated.memory().heap.initialized.clone();
+        heap.dropped_objects = seated.memory().heap.dropped_objects.clone();
         let changes = witness
             .memory()
             .blocks
             .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
-            .filter(is_loop_exit_state_marker)
+            .filter(|block| block.is_memory_history_marker())
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
@@ -5506,6 +5533,10 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let mut state = state.clone();
+    // The frame's clauses still claim what the body found written.
+    if loses_written_claim_of(body, &state, assumptions) {
+        state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
+    }
     state.leave_loop_held_since();
     if state.resources() == body {
         return state.with_resource_context(frame.clone());
@@ -5787,9 +5818,9 @@ pub(super) fn prepare_loop_top_state(
     // iterated fact counts every element it could ever hold), so a cell the
     // function owns can sit inside it without being writable; the partition
     // at entry is what keeps it apart.
-    let kept_by_function = |pointer: &Address, bytes: u32| {
+    let kept_by_function = |pointer: &Address, extent: crate::kernel::AccessExtent| {
         withheld.as_ref().is_some_and(|withheld| {
-            assumptions.access_held_by_owned_member(withheld, pointer, bytes)
+            assumptions.access_held_by_owned_member(withheld, pointer, extent)
         })
     };
     // A run is reinstalled whole where a summary's mutable ranges are proven
@@ -5879,11 +5910,10 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let bytes =
-            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width());
+        let extent = value.cell_extent();
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
-        }) || kept_by_function(pointer, bytes);
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
+        }) || kept_by_function(pointer, extent);
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
                 .insert_retained(pointer.clone(), value.clone());
@@ -5893,9 +5923,12 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let bytes = crate::kernel::reasoning::nonzero_cell_access_width(program_type.byte_width());
+        let extent = crate::kernel::assumptions::access_extent_of_type(
+            *program_type,
+            program_type.byte_width(),
+        );
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
         });
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
@@ -7342,12 +7375,19 @@ fn loop_body_loses_written_claim(
     end: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> bool {
-    if head.memory().holds_copied_unwritten() {
-        // No clause of the head is evidence.
-        return false;
-    }
-    head.resources()
-        .claims_missing_from(end.resources())
+    // Where the head's clauses are no evidence, nothing can be lost.
+    !head.memory().holds_copied_unwritten()
+        && loses_written_claim_of(head.resources(), end, assumptions)
+}
+
+/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// claims are. Visits the clauses that differ.
+fn loses_written_claim_of(
+    held: &ResourceContext,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    held.claims_missing_from(end.resources())
         .filter_map(ResourceFact::memory_own_range)
         .any(|range| {
             let shown = |written: MemoryRange| {
@@ -7370,6 +7410,7 @@ fn loop_body_loses_written_claim(
 /// `produces`, is owned at the head and outside that set.
 pub(super) fn unabstracted_loop_write(
     head: &LoopHead,
+    function: &FunctionContractInterface,
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
@@ -7410,6 +7451,18 @@ pub(super) fn unabstracted_loop_write(
     if loop_body_loses_written_claim(&head.body, state, assumptions) {
         return Some(
             "the loop body leaves memory uninitialized that a clause held as initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    if function.borrows_memory_its_caller_may_have_written()
+        && !crate::kernel::functions::dropped_memory_is_written_again(
+            &head.body,
+            state,
+            assumptions,
+        )
+    {
+        return Some(
+            "a call in the loop body returned bytes unwritten that the function's caller may have written; write them again before the pass ends, or produce them as initialized memory"
                 .to_owned(),
         );
     }
@@ -7549,20 +7602,24 @@ pub(super) fn collect_loop_effect_check_obligations(
         .filter(|pointer| {
             // Only a cell every recorded write range misses can still hold
             // its value; the memory walk below decides whether it does.
-            let bytes = [after_state, before_state]
+            let mut extents = [after_state, before_state]
                 .iter()
                 .filter_map(|state| state.memory().known_value(pointer))
-                .map(|value| value.byte_width())
-                .max();
-            let bytes = crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0));
+                .map(|value| crate::kernel::assumptions::access_extent_of_value(&value))
+                .collect::<BTreeSet<_>>();
+            if extents.is_empty() {
+                extents.insert(crate::kernel::reasoning::nonzero_cell_access_width(0).into());
+            }
             let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
                 !writes.ranges.is_empty()
                     && writes.ranges.iter().all(|(range, _)| {
-                        effective_assumptions.ranges_proven_disjoint_from_access(
-                            std::slice::from_ref(range),
-                            pointer,
-                            bytes,
-                        )
+                        extents.iter().all(|extent| {
+                            effective_assumptions.ranges_proven_disjoint_from_access(
+                                std::slice::from_ref(range),
+                                pointer,
+                                *extent,
+                            )
+                        })
                     })
             });
             // The cell is read at the kind it holds; a cell neither state

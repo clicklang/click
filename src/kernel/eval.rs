@@ -15,10 +15,10 @@ mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    end_scope_automatic_lifetimes, missing_aggregate_copy_read_resource,
-    rebase_resolved_allocation, refresh_locals_a_pointer_may_reach,
-    refresh_scalar_local_after_memory_store, refresh_scalar_local_from_memory,
-    retire_automatic_storage_owner, return_authority_refusal,
+    aggregate_copy_bounds_duty, end_scope_automatic_lifetimes,
+    missing_aggregate_copy_read_resource, rebase_resolved_allocation,
+    refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
+    refresh_scalar_local_from_memory, retire_automatic_storage_owner, return_authority_refusal,
     uint64_allocation_size_bytes_are_exact, without_read_step_results,
 };
 pub use undefined_site::{
@@ -157,7 +157,6 @@ pub use memory_loads::is_verified_load_variable_defining_fact;
 pub(crate) use memory_loads::latest_pointer_read_observation;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use memory_loads::load_registry_entry_count;
-pub use memory_loads::load_term_access_width_at;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory_loads::load_variable_fact_census;
 #[cfg(test)]
@@ -189,6 +188,7 @@ pub use memory_loads::registered_load_kind_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub use memory_loads::registered_load_read_for_variable;
+pub(in crate::kernel) use memory_loads::retained_cell_holds_its_own_read;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory_loads::with_load_variable_registry_capacity;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
@@ -224,6 +224,7 @@ pub(crate) use memory_loads::{is_selected_scalar_read, registered_scalar_read_te
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,
 };
+pub use memory_loads::{load_term_access_extent_at, load_term_access_width_at};
 pub(crate) use memory_loads::{
     loaded_pointer_read_heap_identities, loaded_pointer_read_predates_block,
     record_pointer_load_source, typed_pointer_read_variable,

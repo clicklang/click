@@ -1720,6 +1720,7 @@ impl PreparedReturnComposition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ReturnedBorrowSource {
     Input(usize),
+    Projection(usize),
     Forwarded(ResourceOccurrenceId),
 }
 

@@ -286,6 +286,37 @@ impl Drop for Project {
     }
 }
 
+/// `sizeof` of a struct of 2 GiB or more is its size. An `int32` literal read
+/// it as negative.
+#[test]
+fn a_struct_of_two_gibibytes_has_its_own_size() {
+    let project = Project::new(
+        "#[repr(C)] pub struct B { pub x: i32, pub y: [u8; 1100000000], pub z: [u8; 1100000000], pub w: i32 }
+pub fn f(b: &B) -> i32 { 1 }",
+    );
+    let unit = serde_json::json!({"units": {"borrow": {
+        "language": "rust",
+        "sources": {"borrow.rs": {}},
+        "crate": {"name": "borrow", "edition": "2024", "features": [],
+            "roots": ["borrow::f"], "files": ["borrow.rs"]},
+    }}});
+    fs::write(project.project_file(), unit.to_string()).unwrap();
+    project.refresh().unwrap();
+    let import = project.prepared().unwrap();
+    let path = project.root.join("borrow.click");
+    let verify = |claim: &str| {
+        let sidecar = format!("verifying \"borrow.rs\";\ntheorem size() {{ ensures {claim}; }}\n");
+        fs::write(&path, &sidecar).unwrap();
+        let sidecar = click::cli::read_click_project(&path, &sidecar).unwrap();
+        click::surface::verify_program_prepared_project(&sidecar, &import)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    verify("sizeof(borrow::B) == 2200000008u64").unwrap();
+    let error = verify("sizeof(borrow::B) < 0").unwrap_err();
+    assert!(error.contains("`2200000008u64 < 0`"), "{error}");
+}
+
 /// Two crates of one project can each have a `Packet`, or a `count`. What is
 /// proved for one is used in the other only when the captures agree.
 #[test]
@@ -4350,6 +4381,19 @@ fn rust_result_refuses_error_conversion_and_unsupported_payloads() {
     }
 }
 
+// A generic function lends an `Option<T>` local whose size it does not know. The
+// callee's `owns *o` hands the whole value back written, so the next callee may
+// read it.
+#[test]
+fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
+    let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
+    let p = Project::from_fixture("design/charon-trial/generic-option-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
 const OPTION_REF_SIDECAR: &str = include_str!("../design/charon-trial/option-refs/refs.click");
 
 // A reference to an `Option` reads, writes and matches one `Option` value. A
@@ -4611,6 +4655,16 @@ fn charon_vectors_transfer_each_element_once() {
     ProgramVerificationSession::new_program_prepared(OWNED_VECTORS, &prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
+    // With both calls under state selectors neither side supplies an
+    // explicit enum type. Infer the element from the vector at that point.
+    let selected = OWNED_VECTORS.replace(
+        "    have 0u64 < vec::len(*from);",
+        "    have old(from[0u64]) == at(function.entry, from[0u64]);\n    have 0u64 < vec::len(*from);",
+    );
+    assert_ne!(selected, OWNED_VECTORS);
+    verify_rust_proof_after(&selected, &prepared, "fn owned_vectors::move_one<")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
     for (function, clauses) in [
         // Holding only the slot cannot authorize a push or pop.
         ("append", "owns *v;"),
@@ -4703,6 +4757,477 @@ fn charon_vectors_transfer_each_element_once() {
         );
         assert!(report.contains(reason), "{function}: {report}");
     }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const RETURNED_ELEMENTS: &str =
+    include_str!("../design/charon-trial/returned-elements/slots.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and compiler diagnostics for returned references"]
+fn charon_returned_vector_loans_require_a_single_live_origin() {
+    const ORIGIN: &str = "a returned reference must forward a single loan";
+    for (source, diagnostic) in [
+        // Valid Rust with no single supported loan and argument map.
+        (
+            "pub fn choose(v: &Vec<u32>, i: usize, j: usize, flag: bool) -> &u32 {
+                 if flag { &v[i] } else { &v[j] }
+             }",
+            ORIGIN,
+        ),
+        (
+            "pub fn next(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i + 1] }",
+            ORIGIN,
+        ),
+        ("pub fn identity(v: &u32) -> &u32 { v }", ORIGIN),
+        // Rustc checks lifetime and aliasing before import.
+        (
+            "pub fn bad<'a>(v: Vec<u32>, i: usize) -> &'a u32 { &v[i] }",
+            "cannot return value referencing function parameter",
+        ),
+        (
+            "fn slot(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) {
+                 let first = slot(v, i);
+                 let second = slot(v, i);
+                 *first = *second;
+             }",
+            "cannot borrow `*v` as mutable more than once",
+        ),
+        (
+            "fn slot(v: &Vec<u32>, i: usize) -> &u32 { &v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) -> u32 {
+                 let r = slot(v, i);
+                 v.push(3);
+                 *r
+             }",
+            "cannot borrow `*v` as mutable because it is also borrowed as immutable",
+        ),
+    ] {
+        let error = Project::new(source).refresh().unwrap_err();
+        assert!(error.contains(diagnostic), "{source}: {error}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loans and negative contracts"]
+fn charon_returned_vector_loans_keep_their_origin_and_authority() {
+    use click::surface::ClickErrorKind::{Proof, Syntax};
+    let p = Project::from_fixture("design/charon-trial/returned-elements");
+    fs::write(p.root.join("borrow.click"), RETURNED_ELEMENTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(RETURNED_ELEMENTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    const BOUND: &str = "requires i < v.len();";
+    for (function, before, after, kind, reason) in [
+        // Bounds are obligations at each boundary, including a literal in a wrapper.
+        ("element", BOUND, "", Proof, "Vec::index<"),
+        ("element_mut", BOUND, "", Proof, "Vec::index_mut<"),
+        ("forward", BOUND, "", Proof, "returned_elements::element<"),
+        ("take", BOUND, "", Proof, "returned_elements::element_mut<"),
+        ("occupied", BOUND, "", Proof, "returned_elements::element<"),
+        (
+            "first_mut",
+            "requires 0u64 < v.len();",
+            "",
+            Proof,
+            "returned_elements::at_mut",
+        ),
+        (
+            "element",
+            "ensures *result == v[i];",
+            "ensures *result != v[i];",
+            Proof,
+            "ensures *result !=",
+        ),
+        (
+            "element_mut",
+            "ensures *result == old(v[i]);",
+            "ensures *result != old(v[i]);",
+            Proof,
+            "ensures *result != old(",
+        ),
+        // A header alone cannot grant access to its buffer.
+        (
+            "element",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        (
+            "slot_mut",
+            "requires n < items.len();",
+            "owns *items; requires n < items.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "take",
+            BOUND,
+            "owns *v; requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        // A shared view grants neither a write nor a fresh owner.
+        (
+            "take",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns v[",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); produces Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        // Taking a slot replaces its old value and transfers the option once.
+        (
+            "take",
+            "ensures v[i] == Option<Box<T>>::None;",
+            "ensures v[i] == old(v[i]);",
+            Proof,
+            "ensures click::rust::vec::get(*v, i) ==",
+        ),
+        (
+            "take",
+            BOUND,
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            Proof,
+            "must return `Option<Box<T>>(result)`",
+        ),
+        // The loan follows its actual input and the saved index.
+        (
+            "second",
+            "ensures *result == b[i];",
+            "requires i < _a.len(); ensures *result == _a[i];",
+            Proof,
+            "click::rust::vec::get(*_a, i)",
+        ),
+        (
+            "snapshot",
+            "ensures v[old(i)] == x;",
+            "ensures v[j] == x;",
+            Proof,
+            "click::rust::vec::get(*v, j) == x",
+        ),
+        (
+            "read",
+            "result == old(*b)",
+            "result == other",
+            Proof,
+            "if result == other",
+        ),
+        (
+            "touch",
+            "ensures **result == 7u32;",
+            "ensures **result == 3u32;",
+            Proof,
+            "ensures **result == 3u32",
+        ),
+        // A write before return invalidates the previous payload.
+        (
+            "changed",
+            "have **ptr == 7u32;",
+            "unfold(Box<u32>(*ptr));\n    have *p == 3u32;\n    fold(Box<u32>(*ptr));",
+            Proof,
+            "could not establish `*p == 3u32`",
+        ),
+        // The implicit contract does not make these keywords available to a body.
+        (
+            "element",
+            BOUND,
+            "views *v; views Vec<T>(*v) as backing; projects element_view<Vec<T>, T>(result, old(*v)) from backing; requires i < v.len();",
+            Syntax,
+            "projects requires an assumed function interface",
+        ),
+        (
+            "element_mut",
+            BOUND,
+            "moves_out T(*result); requires i < v.len();",
+            Syntax,
+            "moves_in and moves_out require an assumed function interface",
+        ),
+    ] {
+        let head = format!("fn returned_elements::{function}");
+        let mut invalid = RETURNED_ELEMENTS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let body = invalid[start..].split("\nfn ").next().unwrap();
+        let at = start + body.find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid returned loan must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(error.kind(), kind, "{function}: {report}");
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loan certificates"]
+fn charon_returned_vector_loan_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "returned-elements",
+        RETURNED_ELEMENTS,
+        &[
+            "element",
+            "element_mut",
+            "take",
+            "occupied",
+            "slot",
+            "slot_mut",
+            "forward",
+            "forward_mut",
+            "take_if_full",
+            "read",
+            "update",
+            "snapshot",
+            "dual",
+            "bypass",
+            "edit_cell",
+            "read_cell",
+            "flag",
+            "extract",
+            "touch",
+            "changed",
+            "first",
+            "at_mut",
+            "first_mut",
+            "replace_first",
+            "inspect",
+            "inspect_then_write",
+            "second",
+            "second_read",
+            "choose_mut",
+            "update_right",
+            "set",
+            "set_again",
+            "take_next",
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const BORROWED_VECTORS: &str = include_str!("../design/charon-trial/borrowed-vectors/slots.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust element loans and negative contracts"]
+fn charon_vector_loans_require_authority_and_restore_one_slot() {
+    let p = Project::from_fixture("design/charon-trial/borrowed-vectors");
+    fs::write(p.root.join("borrow.click"), BORROWED_VECTORS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(BORROWED_VECTORS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    const BOUND: &str = "requires i < v.len();";
+    for (function, before, after, reason) in [
+        ("read", BOUND, "", "Vec::index"),
+        ("write", BOUND, "", "Vec::index_mut"),
+        (
+            "read_cell",
+            "requires j < vec::len(v[i]);",
+            "",
+            "Vec::index",
+        ),
+        (
+            "edit_cell",
+            "requires j < vec::len(v[i]);",
+            "",
+            "Vec::index_mut",
+        ),
+        // A later mutation must not change the value read on the shared loan.
+        (
+            "replace_word",
+            "ensures result == old(vec::get(v[i], j));",
+            "ensures result == x;",
+            "ensures result ==",
+        ),
+        (
+            "replace_copy",
+            "ensures result == old(v[i]);",
+            "ensures result == b;",
+            "ensures result ==",
+        ),
+        // A reference to the vector header carries no permission to index its buffer.
+        (
+            "occupied",
+            BOUND,
+            "views *v; requires i < v.len();",
+            "views Vec<",
+        ),
+        ("take", BOUND, "owns *v; requires i < v.len();", "owns Vec<"),
+        // A shared loan cannot manufacture an owner or replace the mutable one.
+        (
+            "occupied",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); produces Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            "owns Vec<",
+        ),
+        (
+            "take",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            "write ownership required",
+        ),
+        // When i == j, taking the first slot also changes the second.
+        (
+            "pair",
+            "ensures v.len() == old(v.len());",
+            "ensures v[j] == old(v[j]);",
+            "ensures click::rust::vec::get(*v, j) ==",
+        ),
+        // Extraction transfers the previous contents exactly once.
+        (
+            "take",
+            BOUND,
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            "must return `Option<Box<T>>(result)`",
+        ),
+        (
+            "take",
+            "ensures v[i] == Option<Box<T>>::None;",
+            "ensures v[i] == old(v[i]);",
+            "ensures click::rust::vec::get(*v, i) ==",
+        ),
+        (
+            "read",
+            "ensures result == v[i];",
+            "ensures result != v[i];",
+            "ensures result !=",
+        ),
+        // A shared read returns the box payload in the Some arm. The write
+        // changes that payload even though the slot still holds the same box.
+        (
+            "inline_read",
+            "result == old(*b)",
+            "result == other",
+            "if result == other",
+        ),
+        ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        (
+            "read_right",
+            "result == old(p.right)",
+            "result == old(p.left)",
+            "old(p.left)",
+        ),
+        ("write_right", "p.right == x", "p.left == x", "p.left"),
+        (
+            "write_right",
+            "p.left == old(p.left)",
+            "p.right == old(p.right)",
+            "old(p.right)",
+        ),
+        // The nested box moved to the callee. Preserving the vector
+        // header cannot give the caller back a second owner of x.
+        (
+            "update_boxed",
+            "consumes Box<u32>(x);",
+            "owns Box<u32>(x);",
+            "owns Box<u32>(x)",
+        ),
+        // The input has either moved into the box or been dropped.
+        (
+            "update",
+            BOUND,
+            "owns T(x); requires i < v.len();",
+            "owns T(x)",
+        ),
+        (
+            "exchange",
+            BOUND,
+            "views Option<Box<T>>(x); requires i < v.len();",
+            "owns Option<Box<T>>(x)",
+        ),
+        (
+            "held",
+            "ensures *_p == old(*_p);",
+            "ensures *o == old(*o);",
+            "ensures *o == old(*o)",
+        ),
+    ] {
+        let head = format!("fn borrowed_vectors::{function}");
+        let mut invalid = BORROWED_VECTORS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let at = start + invalid[start..].find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector loan must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector loan certificates"]
+fn charon_vector_loan_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "borrowed-vectors",
+        BORROWED_VECTORS,
+        &[
+            "read",
+            "write",
+            "copy",
+            "replace",
+            "occupied",
+            "take",
+            "extract",
+            "flag",
+            "dual",
+            "bypass",
+            "snapshot",
+            "reborrow",
+            "through_helper",
+            "shared_then_mut",
+            "exchange",
+            "held",
+            "write_box",
+            "overwrite",
+            "retain",
+            "get_box",
+            "through_box",
+            "pick",
+            "borrow_any",
+            "replace_with",
+            "replace_slot",
+            "store_any",
+            "inline_read",
+            "update",
+            "update_boxed",
+            "assign",
+            "read_cell",
+            "edit_cell",
+            "pair",
+            "set_flag",
+            "replace_word",
+            "replace_copy",
+            "replace_marker",
+            "read_right",
+            "write_right",
+        ],
+    );
 }
 
 const VEC_VALUE_SIDECAR: &str = include_str!("../design/charon-trial/vec-values/vecs.click");
@@ -7094,23 +7619,29 @@ fn replay_rust_functions(
         let declaration = format!("fn {module}::{function}");
         let start = source.find(&declaration).unwrap();
         let end = start + source[start..].find("\n}").unwrap() + 2;
-        let by = format!("{} ‸by {{", &source[start..end]);
+        let contract = &source[start..end];
         let location = if source[end..].starts_with(" by {") {
-            by.clone()
+            format!("{contract} ‸by {{")
         } else {
-            // An implicit group is anchored at the closing brace. Its
-            // individual clauses need not cover the declaration's name.
-            format!("{}‸}}", &source[start..end - 1])
+            // The clause selects either its own proof or the implicit
+            // group that proves it. An empty body-safety contract has
+            // no clause, so select its group at the closing brace.
+            let at = contract.find("ensures ").unwrap_or(contract.len() - 1);
+            format!("{}‸{}", &contract[..at], &contract[at..])
         };
         let claim = claims::claim_prepared(source, &prepared, &location);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
             source, &prepared, &claim,
         )
         .unwrap_or_else(|error| panic!("{function}: {}", error.report()));
-        // Expansion gives an implicit proof its own location at `by`.
-        let claim = claims::claim_prepared(&expanded, &prepared, &by);
-        click::surface::without_proof_search_for_claim(&claim, || {
-            let at = click::surface::tactic_source_position(&expanded, &inputs, &claim, 0)
+        // A single postcondition gains a proof on the clause itself,
+        // whereas a grouped proof moves from the closing brace to by.
+        let rewritten =
+            click::surface::claim_in_rewritten_source(None, source, &expanded, &inputs, &claim)
+                .unwrap_or_else(|error| panic!("{function}: {}", error.report()));
+        let claim = rewritten.as_str();
+        click::surface::without_proof_search_for_claim(claim, || {
+            let at = click::surface::tactic_source_position(&expanded, &inputs, claim, 0)
                 .map_err(|error| error.report())?;
             click::surface::verify_sources_at(&expanded, &inputs, at.line, at.column)
                 .map_err(|error| error.report())
@@ -7146,7 +7677,7 @@ fn verify_and_replay_rust_contract_at(
         click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(
-        !["Box_A", "Option_A", "Result_A", "__rust_q_"]
+        !["Box_A", "Option_A", "Result_A", "__rust_q_", "__rust_copy_"]
             .iter()
             .any(|name| expanded.contains(name)),
         "expanded proof exposed importer names: {expanded}"
@@ -7165,13 +7696,76 @@ fn verify_and_replay_rust_contract_at(
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: scoped type parameters and checked expansion"]
+fn charon_copy_bound_is_local_to_the_binder() {
+    let p = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        OWNED_GENERICS_SIDECAR,
+        &prepared,
+        "fn owned_generics::through_box<T: Copy>(x: T) -> Box<T> {\n    produces Box<T>(result);\n    ‸ensures *result == x;",
+    );
+    // The renamed controls have identical ownership and use the same
+    // Rust declarations and sidecar, with only the type names changed.
+    for (bounded, owning, value) in [
+        ("C", "T", "x"),
+        ("T", "U", "x"),
+        ("T", "T", "x"),
+        ("T", "T", "T"),
+        ("T", "__rust_copy_1_T", "x"),
+    ] {
+        let copy = format!(
+            "pub fn duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ *out = {value}; {value} }}"
+        );
+        let discard = format!("pub fn discard<{owning}>(x: {owning}) {{ let _ = x; }}");
+        let project = Project::isolated(&format!("{copy}\n{discard}"));
+        fs::write(
+            project.project_file(),
+            r#"{"units":{"borrow":{"language":"rust","sources":{"borrow.rs":{}},
+                "crate":{"name":"borrow","edition":"2021","features":[],
+                "roots":["borrow::duplicate","borrow::discard"],"files":["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        let source = format!(
+            "verifying \"borrow.rs\";\nfn borrow::duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ owns *out; ensures result == {value}; ensures *out == {value}; }}\nfn borrow::discard<{owning}>(x: {owning}) {{}}"
+        );
+        fs::write(project.root.join("borrow.click"), &source).unwrap();
+        project.refresh().unwrap();
+        ProgramVerificationSession::new_program_prepared(&source, project.prepared().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        if owning == "__rust_copy_1_T" {
+            let invalid = source.replace(
+                "(x: __rust_copy_1_T) {}",
+                "(x: __rust_copy_1_T) { owns __rust_copy_1_T(x); }",
+            );
+            fs::write(project.root.join("borrow.click"), invalid).unwrap();
+            let result = project.cli(&["verify"]);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && error.contains("owns __rust_copy_1_T(x)"),
+                "{error}"
+            );
+        }
+    }
+    let error = Project::new(
+        "pub fn duplicate<T: Copy>(x: T) -> T { x }
+        pub fn discard<T>(x: T) { drop(x); drop(x); }",
+    )
+    .refresh()
+    .unwrap_err();
+    assert!(error.contains("use of moved value"), "{error}");
+}
+
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
 // Dropping a value of `T`, or the value in a box, is the abstract drop
 // `mem::drop<T>`, which consumes `T(x)`: a box of a box frees both.
-// A contract that also keeps `T(x)` for the caller is refused, and so is a
-// sidecar that bounds `T` by `Copy` in one function and not another.
+// A contract that also keeps `T(x)` for the caller is refused even beside
+// `duplicate<T: Copy>`, which can store x and return x.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust owned generics fixture"]
@@ -7217,11 +7811,18 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
     );
-    let (verified, output) = verify(&format!(
-        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"
+    let (before, bounded) =
+        OWNED_GENERICS_SIDECAR.split_at(OWNED_GENERICS_SIDECAR.find("// Copying a T").unwrap());
+    let (header, owning) = before.split_at(before.find("// A value of").unwrap());
+    let reversed = format!("{header}{bounded}\n{owning}");
+    let (verified, output) = verify(&reversed);
+    assert!(verified, "{output}");
+    let (verified, output) = verify(&reversed.replace(
+        "fn owned_generics::discard<T>(x: T) {",
+        "fn owned_generics::discard<T>(x: T) { owns T(x);",
     ));
     assert!(
-        !verified && output.contains("is `Copy` in one function and not in another"),
+        !verified && output.contains("owned_generics::discard"),
         "{output}"
     );
     // `==` on two boxes compares the values in them: `wrap`'s
@@ -10298,6 +10899,8 @@ mod refusals;
 mod scalar_slices;
 #[path = "rust_import/signed_arithmetic.rs"]
 mod signed_arithmetic;
+#[path = "rust_import/struct_vectors.rs"]
+mod struct_vectors;
 #[path = "rust_import/trait_methods.rs"]
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
@@ -10309,6 +10912,8 @@ mod user_iterators;
 #[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/value_sizes.rs"]
 mod value_sizes;
+#[path = "rust_import/vector_fields.rs"]
+mod vector_fields;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

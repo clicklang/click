@@ -1488,6 +1488,15 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok((opened, opening))
     }
 
+    pub fn apply_preserve_call_read(&self) -> Option<Self> {
+        let (goal, facts) = self.focused_proposition()?;
+        super::preservation::separate_call_read(
+            goal.proposition(),
+            facts.implicit_transport_assumptions(),
+        )
+        .then(|| self.closed_focused())
+    }
+
     pub fn apply_preserve(
         &self,
         separation: &Proposition,

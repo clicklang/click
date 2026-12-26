@@ -1878,7 +1878,9 @@ impl RecordLayout {
                             InterfaceType::Int32 | InterfaceType::UInt32 | InterfaceType::UInt8
                         ),
                         _
-                    ) | InterfaceType::UInt8
+                    ) | InterfaceType::Int8
+                        | InterfaceType::UInt8
+                        | InterfaceType::Int16
                         | InterfaceType::UInt16
                         | InterfaceType::Int32
                         | InterfaceType::UInt32
@@ -2637,6 +2639,27 @@ pub enum RustIteratorKind {
     /// whose `next` the loop calls. A proof reads its fields as the
     /// program's local `iter` holds them, `iter.n`.
     User,
+}
+
+#[test]
+fn explicit_narrow_fields_keep_their_signed_type_and_layout() {
+    let fields = vec![
+        ("left".into(), InterfaceType::Int8, 0, 1),
+        ("right".into(), InterfaceType::Int16, 2, 2),
+    ];
+    let layout = RecordLayout::from_explicit_fields(fields.clone(), 4, 2).unwrap();
+    for (name, ty, offset, width) in &fields {
+        let field = layout.field(name).unwrap();
+        assert_eq!(field.interface_type(), *ty);
+        assert_eq!(field.offset_bytes(), *offset);
+        assert_eq!(field.byte_width(), *width);
+    }
+    for (index, offset, width) in [(0, 0, 2), (1, 1, 2), (1, 2, 1)] {
+        let mut invalid = fields.clone();
+        invalid[index].2 = offset;
+        invalid[index].3 = width;
+        assert!(RecordLayout::from_explicit_fields(invalid, 4, 2).is_err());
+    }
 }
 
 #[cfg(test)]

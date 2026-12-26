@@ -156,6 +156,15 @@ index. A known cell can still rule out an incompatible typed load. See
 [Reinterpretation stays refused](#reinterpretation-stays-refused) and
 `design/effective-types.md` for the limits of that check.
 
+Where the transfer finds no cell, as when the caller only views the source or a
+wrapper made the copy, a proof can apply `bytes::decode_signed`,
+`bytes::decode_unsigned` or `bytes::decode_pointer`
+([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md)).
+Each states that a typed read is a function of the snapshot, so equal snapshots
+give equal values. The struct case also needs `bytes::representation_slice` and
+`bytes::representation_shift`
+([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md)).
+
 The copy effect supplies typed observations beyond numeric `bytes::equal`.
 A comparison alone cannot transfer pointer bounds (see
 [C model differences](../concepts/c-model-differences.md)).

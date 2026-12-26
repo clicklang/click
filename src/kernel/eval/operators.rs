@@ -4864,6 +4864,15 @@ fn address_base_bounds(
         return wide_block_bounds_of_32_bit_offset(&pointer.offset, &allocation_size);
     }
     let block_size = allocation_size.int32_byte_operand()?;
+    if block_size
+        .word32_constant()
+        .is_some_and(|bytes| i32::try_from(bytes).is_err())
+    {
+        // The 32-bit comparisons below would read 2 GiB or more as negative.
+        let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+        let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+        return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+    }
     if byte_width == 1
         && let Some(guards) = strided_block_bounds(&pointer.offset, block_size)
     {
@@ -4875,11 +4884,29 @@ fn address_base_bounds(
     } else {
         shared_element_index_from_offset(&pointer.offset, byte_width)
     };
-    let Some(offset) = offset else {
-        return Some(Vec::new());
-    };
-    let Some(size) = element_count_from_byte_operand(block_size, byte_width) else {
-        return Some(Vec::new());
+    let (Some(offset), Some(size)) = (
+        offset,
+        element_count_from_byte_operand(block_size, byte_width),
+    ) else {
+        // The offset or the size is not spelled in elements. A struct array is
+        // bounded by its count, and a constant offset in bytes. A symbolic
+        // index in another block is not bounded here.
+        if let Some(guards) = strided_block_bounds(&pointer.offset, block_size) {
+            return Some(guards);
+        }
+        return Some(match pointer.offset.as_const().map(u32::try_from) {
+            Some(Ok(offset)) if i32::try_from(offset).is_ok() => vec![PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Shared(&int32_literal(offset)),
+                    block_size,
+                ),
+                value: true,
+            }],
+            // No `int32` size reaches an offset that no `int32` holds.
+            Some(_) => vec![never_formed()],
+            None => Vec::new(),
+        });
     };
 
     Some(vec![
@@ -7526,24 +7553,47 @@ fn subobject_bounds_guards(
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
         })?;
-    Some(vec![
-        PointerFormationGuard {
-            condition: crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Shared(&int32_literal(0)),
-                offset.operand_view(),
-            ),
-            value: true,
-        },
-        PointerFormationGuard {
-            condition: crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                crate::kernel::assumptions::index_binary(
-                    MachineBinaryOp::Add,
+    let start = PointerFormationGuard {
+        condition: crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(&int32_literal(0)),
+            offset.operand_view(),
+        ),
+        value: true,
+    };
+    // Sizes are unsigned: a member may have up to 4 GiB. From 2 GiB on, the
+    // 32-bit sum and comparison below would read them as negative, so the
+    // greatest offset is computed exactly instead.
+    let width = MachineOperandView::Shared(bounds.width()).word32_constant();
+    if width.is_some_and(|width| i32::try_from(width).is_err()) || i32::try_from(bytes).is_err() {
+        let Some(last) = width?.checked_sub(bytes) else {
+            return Some(vec![never_formed()]);
+        };
+        let last = int32_literal(last.min(i32::MAX as u32));
+        return Some(vec![
+            start,
+            PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
                     offset.operand_view(),
-                    MachineOperandView::Shared(&int32_literal(bytes)),
-                )
-                .operand_view(),
+                    MachineOperandView::Shared(&last),
+                ),
+                value: true,
+            },
+        ]);
+    }
+    let end = assumptions
+        .exact_int32_end(offset.operand_view(), bytes)
+        .or_else(|| {
+            assumptions_with_path_context(assumptions, facts, obligations)
+                .exact_int32_end(offset.operand_view(), bytes)
+        })?;
+    Some(vec![
+        start,
+        PointerFormationGuard {
+            condition: crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessEqual,
+                end.operand_view(),
                 MachineOperandView::Shared(bounds.width()),
             ),
             value: true,
@@ -7731,6 +7781,17 @@ fn subobject_formation_guards(
     assumptions: &PureFactContext,
     resources: &ResourceContext,
 ) -> Result<Vec<PointerFormationGuard>, ()> {
+    if assumptions.claims_member_coverage() {
+        // A definedness claim states the position, whether or not this state
+        // decides it. One it cannot state is refused by the root that forms
+        // it, `pointer_position_claims` or `subobject_paths`.
+        return Ok(match assumptions.pointer_domain(value) {
+            crate::kernel::assumptions::PointerDomain::Selected(bounds) => {
+                subobject_position_guards(result, 0, &bounds).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        });
+    }
     let domain = assumptions.pointer_domain(value);
     let path_context = (domain == crate::kernel::assumptions::PointerDomain::Unknown)
         .then(|| assumptions_with_path_context(assumptions, facts, obligations));
@@ -7776,10 +7837,164 @@ fn subobject_formation_guards(
     }
 }
 
+/// The conditions that hold exactly when the `bytes` bytes at `pointer` lie in
+/// `bounds`; no bytes may lie one past their end. An address is an exact integer sum, so the bounds'
+/// start cancels summand by summand, and one remaining index `x` of stride
+/// `k` is bounded itself: `0 <= k * x + c <= width` for constants is a range
+/// of `x`. No fact is read and no 32-bit byte distance is formed, so the
+/// conditions are neither stronger nor weaker than the position they state.
+/// `None` when a summand has no integer value to compare.
+fn subobject_position_guards(
+    pointer: &Address,
+    bytes: u32,
+    bounds: &SubobjectBounds,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::reasoning::offset_atoms_and_constant;
+    if pointer.base != bounds.start().base {
+        return None;
+    }
+    let (mut atoms, shift) = offset_atoms_and_constant(&pointer.offset);
+    let (start_atoms, start_shift) = offset_atoms_and_constant(&bounds.start().offset);
+    for start in &start_atoms {
+        atoms.remove(atoms.binary_search(start).ok()?);
+    }
+    let shift = shift.checked_sub(start_shift)?;
+    let width = MachineOperandView::Shared(bounds.width());
+    if let Some(width) = width.word32_constant() {
+        // A width is unsigned: a member may have up to 4 GiB.
+        let width = i64::from(width) - i64::from(bytes);
+        match atoms.as_slice() {
+            [] => {
+                return Some(if (0..=width).contains(&shift) {
+                    Vec::new()
+                } else {
+                    vec![never_formed()]
+                });
+            }
+            [atom] => {
+                if let Some(guards) = scaled_index_position_guards(atom, shift, width) {
+                    return Some(guards);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut guards = Vec::new();
+    let mut end = |shift: i64| {
+        let offset = atoms
+            .iter()
+            .cloned()
+            .fold(AddressOffset::constant(shift), AddressOffset::raw_add);
+        exact_pointer_offset_i64_with_guards(&offset, &mut guards)
+    };
+    let first = end(shift)?;
+    let last = end(shift.checked_add(i64::from(bytes))?)?;
+    let width = width
+        .retain(MachineIntegerType::UInt32)
+        .checking_cast_operand(MachineIntegerType::Int64);
+    let zero = int64_literal(0);
+    guards.extend(
+        [
+            (
+                CompareRelation::GreaterEqual,
+                &first,
+                MachineOperandView::Shared(&zero),
+            ),
+            (CompareRelation::LessEqual, &last, width.operand_view()),
+        ]
+        .map(|(relation, end, bound)| PointerFormationGuard {
+            condition: formation_comparison(
+                MachineIntegerType::Int64,
+                relation,
+                end.operand_view(),
+                bound,
+            ),
+            value: true,
+        }),
+    );
+    Some(guards)
+}
+
+/// A position no value reaches.
+fn never_formed() -> PointerFormationGuard {
+    PointerFormationGuard {
+        condition: StoredConditionTerm::constant(false),
+        value: true,
+    }
+}
+
+/// `0 <= atom + shift <= width` for a scaled index `atom`, as the range of
+/// the index in its own type.
+fn scaled_index_position_guards(
+    atom: &AddressOffset,
+    shift: i64,
+    width: i64,
+) -> Option<Vec<PointerFormationGuard>> {
+    let (index, format, stride) = match atom.view() {
+        OffsetView::Int32Scaled { index, byte_width } => {
+            (index, MachineIntegerType::Int32, byte_width)
+        }
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned,
+        } => (
+            index,
+            if unsigned {
+                MachineIntegerType::UInt64
+            } else {
+                MachineIntegerType::Int64
+            },
+            byte_width,
+        ),
+        _ => return None,
+    };
+    let (least, greatest) = match format {
+        MachineIntegerType::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        MachineIntegerType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        _ => (0, i128::from(u64::MAX)),
+    };
+    let [stride, shift, width] = [stride, shift, width].map(i128::from);
+    let floor = |value: i128| value.div_euclid(stride.abs());
+    let ceiling = |value: i128| -(-value).div_euclid(stride.abs());
+    let (lower, upper) = match stride.signum() {
+        0 => return None,
+        1 => (ceiling(-shift), floor(width - shift)),
+        _ => (ceiling(shift - width), floor(shift)),
+    };
+    if lower > upper || lower > greatest || upper < least {
+        return Some(vec![never_formed()]);
+    }
+    let bound = |relation, value: i128| {
+        // The value fits the index's type, so its word is that value.
+        let bits = match format {
+            MachineIntegerType::Int32 => u128::from(value as i32 as u32),
+            _ => u128::from(value as u64),
+        };
+        PointerFormationGuard {
+            condition: formation_comparison(
+                format,
+                relation,
+                index.operand_view(),
+                MachineOperandView::Shared(&KernelTerm::machine_word(format, bits)),
+            ),
+            value: true,
+        }
+    };
+    Some(
+        (lower > least)
+            .then(|| bound(CompareRelation::GreaterEqual, lower))
+            .into_iter()
+            .chain((upper < greatest).then(|| bound(CompareRelation::LessEqual, upper)))
+            .collect(),
+    )
+}
+
 /// What `defined(p + i)` claims of the sum's position: it lies in `p`'s own
 /// object, one past its end included. Known bounds state it as conditions,
 /// opaque bounds as the claim every state owes in the same words. `None` for
-/// a position known bounds cannot be related to.
+/// a position known bounds cannot state, which the caller must refuse: read
+/// as false, entry would assume a contradiction.
 pub(in crate::kernel) fn pointer_position_claims(
     state: &ExecutionState,
     pointer: &Pointer,
@@ -7795,9 +8010,7 @@ pub(in crate::kernel) fn pointer_position_claims(
         PointerDomain::Unknown => {
             return Some(pointer.opaque_position_fact(result).into_iter().collect());
         }
-        PointerDomain::Selected(bounds) => {
-            subobject_bounds_guards(result, &bounds, 0, &ExecutionFacts::new(), &[], assumptions)?
-        }
+        PointerDomain::Selected(bounds) => subobject_position_guards(result, 0, &bounds)?,
         PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
     };
     Some(
@@ -7896,7 +8109,31 @@ pub(in crate::kernel) fn subobject_paths(
             }
         }
     }
-    if let Some(refusal) = subobject_access_refusal(
+    if assumptions.claims_member_coverage()
+        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
+            context.pointer_domain(&pointer)
+    {
+        // Known bounds are claimed as opaque ones are: stated, not decided.
+        if !symbolic_field_within_bounds(
+            pointer.address(),
+            bounds.start(),
+            bounds.width_operand(),
+            width.into(),
+        ) {
+            let Some(guards) = subobject_position_guards(pointer.address(), width, &bounds) else {
+                return vec![ExpressionPath {
+                    outcome: ExpressionOutcome::RuntimeError(
+                        RuntimeError::ElementAddressDefinedness,
+                    ),
+                    facts,
+                    obligations,
+                }];
+            };
+            obligations.extend(guards.into_iter().map(|guard| {
+                ProofObligation::new(Proposition::condition_is(guard.condition, guard.value))
+            }));
+        }
+    } else if let Some(refusal) = subobject_access_refusal(
         pointer.address(),
         &pointer,
         width,

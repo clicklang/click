@@ -1,6 +1,58 @@
 // Full-call controls for local-storage classification and escrow restoration.
 use super::*;
 
+/// Identical view facts on a different borrow or backing cannot stand in
+/// for the selected input. Look up only the occurrence that was bound.
+#[test]
+fn forwarded_projection_selects_the_entry_binding_beside_unrelated_views() {
+    use super::super::mixed_return_resources::tests::returned_hold_fixture_with_ledger;
+    let _session = crate::kernel::VerificationSession::enter();
+    let facts = PureFactContext::new();
+    let (_, holds, _, _) = returned_hold_fixture_with_ledger(1);
+    let (_, other, _, _) = returned_hold_fixture_with_ledger(1);
+    let head = &holds[0].binding;
+    let input = &head.viewed;
+    assert_eq!(other[0].binding.viewed, *input);
+    let mut baseline = None;
+    for count in [8, 64, 512] {
+        let frame = ResourceContext::new().unchecked_with_facts(
+            (0..count).map(|i| ResourceFact::view_token("decoy".into(), vec![int32(i)])),
+        );
+        let (frame, inserted) = frame.unchecked_with_facts_and_occurrences([input.clone()]);
+        assert!(!forwards_input_borrow(&frame, input, head, &facts));
+        let parent = BorrowBinding {
+            hold: None,
+            ..head.clone()
+        };
+        let frame = frame.with_borrow_dependency(inserted[0].1, parent);
+        let (matches, work) = crate::instrumentation::measure_deterministic_work(|| {
+            forwards_input_borrow(&frame, input, head, &facts)
+        });
+        assert!(matches && work > 0);
+        assert_eq!(work, *baseline.get_or_insert(work));
+        let different_borrow = BorrowBinding {
+            borrow: other[0].binding.borrow,
+            ..head.clone()
+        };
+        let different_backing = BorrowBinding {
+            support: other[0].binding.support,
+            ..head.clone()
+        };
+        assert!(!forwards_input_borrow(
+            &frame,
+            input,
+            &different_borrow,
+            &facts
+        ));
+        assert!(!forwards_input_borrow(
+            &frame,
+            input,
+            &different_backing,
+            &facts
+        ));
+    }
+}
+
 /// Reuse the selected call reservation beside a growing folded caller frame.
 /// A view of cell(p) borrows wide(p), even when unrelated folds were
 /// inserted first. Supplier selection must not open their bodies.

@@ -2304,6 +2304,48 @@ impl EqualityGraph {
         query(&state.terms, ids)
     }
 
+    /// Files `pointer` as an endpoint of a stated pointer equality, so
+    /// `stated_pointers` finds it from any equal pointer. The pointer it was
+    /// computed from is filed in its own class: `p + i == q + i` also makes
+    /// `p` and `q` equal, and names neither.
+    pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
+        let root = pointer.object_base();
+        let computed = (root != *pointer).then_some(&root);
+        for pointer in std::iter::once(pointer).chain(computed) {
+            if let Some(class) = self.address_class(pointer) {
+                let mut state = self.state.lock().expect("equality graph");
+                state.terms.record_stated_pointer(class, pointer.clone());
+            }
+        }
+    }
+
+    /// Files the starts of the padded objects a memory holds with them, by
+    /// what changed since the last memory asked about.
+    pub(in crate::kernel) fn file_padded_starts(&self, objects: &PaddedObjectMap) {
+        let entering = {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.padded_starts_to_file(objects)
+        };
+        for start in &entering {
+            self.record_stated_pointer(start);
+        }
+    }
+
+    pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.has_stated_endpoints()
+    }
+
+    /// The endpoints of stated pointer equalities in an address class.
+    pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let stated = state.terms.stated_endpoints_of_class(class).pointers;
+        let pointers = stated.iter().cloned();
+        pointers
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect()
+    }
+
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
     pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
@@ -2326,7 +2368,7 @@ impl EqualityGraph {
         term: MachineOperandView<'_>,
     ) -> Vec<MachineAtom> {
         let endpoints = self.with_wide_classes([term], |terms, [id]| {
-            terms.wide_equation_endpoints_of_class(id)
+            terms.stated_endpoints_of_class(id).words
         });
         let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
         endpoints.sort_by(|a, b| {
