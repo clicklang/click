@@ -7795,6 +7795,9 @@ pub(super) enum CallInitialization {
         destination: Address,
         bytes: u32,
     },
+    /// A copy whose source bytes are all written fills what an earlier call lost
+    /// at this address of borrowed memory.
+    Rewritten(Address),
     Forget(Vec<(Address, u32)>),
     /// A copy initializes this span but for the bytes of its source's padding
     /// nothing wrote, given as offsets and lengths.

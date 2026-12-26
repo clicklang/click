@@ -509,20 +509,130 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                         close();
                     } } }
                     have forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) and
-            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) } by { intro() { intro() {
-                        if j < w {
-                            instantiate(at(loop(1).head, forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) and
-            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) }), j);
-                            instantiate(forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }, j);
-                            have program::output[j] == at(loop(1).head, program::output[j]) by { close(); }
-                            close();
-                        } else {
-                            have j == w by { close(); }
-                            have recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) by { rewrite(j, w); close(); }
-                            have program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) by { rewrite(j, w); close(); }
+            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) } by { intro() {
+    intro() {
+        if j < w {
+            instantiate(at(loop(1).head, forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) == true and program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) }), j);
+            instantiate(forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }, j);
+            have program::output[j] == at(loop(1).head, program::output[j]) by {
+                close();
+            }
+            rewrite(output[j], at(region(40).entry, output[j]));
+            have recognized_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) == true and at(region(40).entry, output[j]) == decoded_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) by {
+                apply(to_integer(j) < to_integer((((address(old(at(loop(1).head, output_pointer))) - address(output)) as int64) as uint64)) implies recognized_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) == true and at(region(40).entry, output[j]) == decoded_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))));
+                close();
+            }
+            close();
+        } else {
+            have j == w by {
+                have to_integer(j) <= to_integer(w) by {
+                    have to_integer(((w + 1u64) as uint64)) <= (to_integer(w) + 1) by {
+                        apply(integer::le_of_eq(to_integer(((w + 1u64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) == to_integer(((w + 1u64) as uint64)) by {
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) <= to_integer(((w + 1u64) as uint64)) by {
+                        apply(integer::le_of_eq(to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), to_integer(((w + 1u64) as uint64))));
+                        close();
+                    }
+                    have (to_integer(j) + 1) <= to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) by {
+                        apply(integer::add_one_le_of_lt(to_integer(j), to_integer((((address(output_pointer) - address(output)) as int64) as uint64))));
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) <= (to_integer(w) + 1) by {
+                        apply(integer::le_trans(to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), to_integer(((w + 1u64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have (to_integer(j) + 1) <= (to_integer(w) + 1) by {
+                        apply(integer::le_trans((to_integer(j) + 1), to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have (to_integer(j) + 1 - (to_integer(w) + 1)) == (to_integer(j) - to_integer(w)) by {
+                        have (to_integer(j) + 1 - (to_integer(w) + 1)) == (-(to_integer(w) + 1) + to_integer(j) + 1) by {
                             close();
                         }
-                    } } }
+                        have (-(to_integer(w) + 1) + to_integer(j) + 1) == (to_integer(j) - to_integer(w)) by {
+                            close();
+                        }
+                        close();
+                    }
+                    apply(integer::le_rearrange((to_integer(j) + 1), (to_integer(w) + 1), to_integer(j), to_integer(w)));
+                    close();
+                }
+                have to_integer(w) <= to_integer(j) by {
+                    close();
+                }
+                have to_integer(j) == to_integer(w) by {
+                    have (to_integer(j) + -to_integer(w)) <= 0 by {
+                        have to_integer(j) <= to_integer(w) by {
+                            close();
+                        }
+                        have (to_integer(j) + -to_integer(w)) == (to_integer(j) - to_integer(w)) by {
+                            close();
+                        }
+                        apply(integer::le_difference(to_integer(j), to_integer(w), (to_integer(j) + -to_integer(w))));
+                        close();
+                    }
+                    have (-to_integer(j) + to_integer(w)) <= 0 by {
+                        have to_integer(w) <= to_integer(j) by {
+                            close();
+                        }
+                        have (-to_integer(j) + to_integer(w)) == (to_integer(w) - to_integer(j)) by {
+                            close();
+                        }
+                        apply(integer::le_difference(to_integer(w), to_integer(j), (-to_integer(j) + to_integer(w))));
+                        close();
+                    }
+                    have (to_integer(j) + -to_integer(w)) == 0 by {
+                        have (to_integer(j) + -to_integer(w)) <= (to_integer(j) + -to_integer(w)) by {
+                            close();
+                        }
+                        have (-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))) <= (0 + (to_integer(j) + -to_integer(w))) by {
+                            apply(integer::add_le((-to_integer(j) + to_integer(w)), 0, (to_integer(j) + -to_integer(w)), (to_integer(j) + -to_integer(w))));
+                            close();
+                        }
+                        have 0 <= (to_integer(j) + -to_integer(w)) by {
+                            have 0 == (-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))) by {
+                                close();
+                            }
+                            have (to_integer(j) + -to_integer(w)) == (0 + (to_integer(j) + -to_integer(w))) by {
+                                close();
+                            }
+                            apply(integer::le_substitute((-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))), (0 + (to_integer(j) + -to_integer(w))), 0, (to_integer(j) + -to_integer(w))));
+                            close();
+                        }
+                        apply(integer::le_antisymmetric((to_integer(j) + -to_integer(w)), 0));
+                        close();
+                    }
+                    have (to_integer(j) + -to_integer(w) + to_integer(w)) == (0 + to_integer(w)) by {
+                        apply(integer::equal_add((to_integer(j) + -to_integer(w)), 0, to_integer(w), to_integer(w)));
+                        close();
+                    }
+                    have to_integer(j) == (to_integer(j) + -to_integer(w) + to_integer(w)) by {
+                        close();
+                    }
+                    have to_integer(w) == (0 + to_integer(w)) by {
+                        close();
+                    }
+                    apply(integer::equal_substitute((to_integer(j) + -to_integer(w) + to_integer(w)), (0 + to_integer(w)), to_integer(j), to_integer(w)));
+                    close();
+                }
+                close();
+            }
+            have recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) == true by {
+                rewrite(j, w);
+                close();
+            }
+            have program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) by {
+                rewrite(j, w);
+                close();
+            }
+            close();
+        }
+    }
+} }
                 }
                 false => {
                     finish();
@@ -796,20 +906,130 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                         close();
                     } } }
                     have forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) and
-            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) } by { intro() { intro() {
-                        if j < w {
-                            instantiate(at(loop(1).head, forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) and
-            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) }), j);
-                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }), j);
-                            have program::output[j] == at(loop(1).head, program::output[j]) by { close(); }
-                            close();
-                        } else {
-                            have j == w by { close(); }
-                            have recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) by { rewrite(j, w); close(); }
-                            have program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) by { rewrite(j, w); close(); }
+            program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[cursor(positions, to_integer(j)) + 1u64])) } by { intro() {
+    intro() {
+        if j < w {
+            instantiate(at(loop(1).head, forall (j: uint64) { j < ((program::output_pointer - program::output) as uint64) implies recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) == true and program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) }), j);
+            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }), j);
+            have program::output[j] == at(loop(1).head, program::output[j]) by {
+                close();
+            }
+            rewrite(output[j], at(region(43).entry, output[j]));
+            have recognized_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) == true and at(region(43).entry, output[j]) == decoded_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) by {
+                apply(to_integer(j) < to_integer((((address(old(at(loop(1).head, output_pointer))) - address(output)) as int64) as uint64)) implies recognized_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))) == true and at(region(43).entry, output[j]) == decoded_token(old(load<uint8>((input_buffer->content + cursor(positions, to_integer((j as uint64)))) as (uint8 *))), old(load<uint8>((input_buffer->content + (cursor(positions, to_integer((j as uint64))) + 1u64)) as (uint8 *)))));
+                close();
+            }
+            close();
+        } else {
+            have j == w by {
+                have to_integer(j) <= to_integer(w) by {
+                    have to_integer(((w + 1u64) as uint64)) <= (to_integer(w) + 1) by {
+                        apply(integer::le_of_eq(to_integer(((w + 1u64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) == to_integer(((w + 1u64) as uint64)) by {
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) <= to_integer(((w + 1u64) as uint64)) by {
+                        apply(integer::le_of_eq(to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), to_integer(((w + 1u64) as uint64))));
+                        close();
+                    }
+                    have (to_integer(j) + 1) <= to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) by {
+                        apply(integer::add_one_le_of_lt(to_integer(j), to_integer((((address(output_pointer) - address(output)) as int64) as uint64))));
+                        close();
+                    }
+                    have to_integer((((address(output_pointer) - address(output)) as int64) as uint64)) <= (to_integer(w) + 1) by {
+                        apply(integer::le_trans(to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), to_integer(((w + 1u64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have (to_integer(j) + 1) <= (to_integer(w) + 1) by {
+                        apply(integer::le_trans((to_integer(j) + 1), to_integer((((address(output_pointer) - address(output)) as int64) as uint64)), (to_integer(w) + 1)));
+                        close();
+                    }
+                    have (to_integer(j) + 1 - (to_integer(w) + 1)) == (to_integer(j) - to_integer(w)) by {
+                        have (to_integer(j) + 1 - (to_integer(w) + 1)) == (-(to_integer(w) + 1) + to_integer(j) + 1) by {
                             close();
                         }
-                    } } }
+                        have (-(to_integer(w) + 1) + to_integer(j) + 1) == (to_integer(j) - to_integer(w)) by {
+                            close();
+                        }
+                        close();
+                    }
+                    apply(integer::le_rearrange((to_integer(j) + 1), (to_integer(w) + 1), to_integer(j), to_integer(w)));
+                    close();
+                }
+                have to_integer(w) <= to_integer(j) by {
+                    close();
+                }
+                have to_integer(j) == to_integer(w) by {
+                    have (to_integer(j) + -to_integer(w)) <= 0 by {
+                        have to_integer(j) <= to_integer(w) by {
+                            close();
+                        }
+                        have (to_integer(j) + -to_integer(w)) == (to_integer(j) - to_integer(w)) by {
+                            close();
+                        }
+                        apply(integer::le_difference(to_integer(j), to_integer(w), (to_integer(j) + -to_integer(w))));
+                        close();
+                    }
+                    have (-to_integer(j) + to_integer(w)) <= 0 by {
+                        have to_integer(w) <= to_integer(j) by {
+                            close();
+                        }
+                        have (-to_integer(j) + to_integer(w)) == (to_integer(w) - to_integer(j)) by {
+                            close();
+                        }
+                        apply(integer::le_difference(to_integer(w), to_integer(j), (-to_integer(j) + to_integer(w))));
+                        close();
+                    }
+                    have (to_integer(j) + -to_integer(w)) == 0 by {
+                        have (to_integer(j) + -to_integer(w)) <= (to_integer(j) + -to_integer(w)) by {
+                            close();
+                        }
+                        have (-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))) <= (0 + (to_integer(j) + -to_integer(w))) by {
+                            apply(integer::add_le((-to_integer(j) + to_integer(w)), 0, (to_integer(j) + -to_integer(w)), (to_integer(j) + -to_integer(w))));
+                            close();
+                        }
+                        have 0 <= (to_integer(j) + -to_integer(w)) by {
+                            have 0 == (-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))) by {
+                                close();
+                            }
+                            have (to_integer(j) + -to_integer(w)) == (0 + (to_integer(j) + -to_integer(w))) by {
+                                close();
+                            }
+                            apply(integer::le_substitute((-to_integer(j) + to_integer(w) + (to_integer(j) + -to_integer(w))), (0 + (to_integer(j) + -to_integer(w))), 0, (to_integer(j) + -to_integer(w))));
+                            close();
+                        }
+                        apply(integer::le_antisymmetric((to_integer(j) + -to_integer(w)), 0));
+                        close();
+                    }
+                    have (to_integer(j) + -to_integer(w) + to_integer(w)) == (0 + to_integer(w)) by {
+                        apply(integer::equal_add((to_integer(j) + -to_integer(w)), 0, to_integer(w), to_integer(w)));
+                        close();
+                    }
+                    have to_integer(j) == (to_integer(j) + -to_integer(w) + to_integer(w)) by {
+                        close();
+                    }
+                    have to_integer(w) == (0 + to_integer(w)) by {
+                        close();
+                    }
+                    apply(integer::equal_substitute((to_integer(j) + -to_integer(w) + to_integer(w)), (0 + to_integer(w)), to_integer(j), to_integer(w)));
+                    close();
+                }
+                close();
+            }
+            have recognized_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) == true by {
+                rewrite(j, w);
+                close();
+            }
+            have program::output[j] == decoded_token(old(input_buffer->content[cursor(positions, to_integer(j))]), old(input_buffer->content[(cursor(positions, to_integer(j)) + 1u64)])) by {
+                rewrite(j, w);
+                close();
+            }
+            close();
+        }
+    }
+} }
                 }
             }
         }

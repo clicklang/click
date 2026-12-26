@@ -281,11 +281,14 @@ pub(in crate::surface) fn validate_module_definitions(
             &click_function_types,
             &predicate_definition_map,
             &click_function_definition_map,
-            SpecDefinitions::of_file(
-                &predicate_environment,
-                &click_function_environment,
-                &file.record_sizes,
-            ),
+            SpecDefinitions {
+                type_bounds: file.bounds.resource_scope(definition.name()),
+                ..SpecDefinitions::of_file(
+                    &predicate_environment,
+                    &click_function_environment,
+                    &file.record_sizes,
+                )
+            },
         )?;
     }
     // A containment cycle cannot cross an acyclic file import.

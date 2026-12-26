@@ -1031,11 +1031,9 @@ Option<Box<Node<T>>> }`, has drop glue generic over its parameters, verified
 once against `impl<T> Destruct for generic_stack::Node<T> { fn
 drop_glue(&mut self) { ... } by { ... } }`; a drop at an instance,
 `Box<Node<u32>>`'s, calls the glue's instance, `Node<u32>`'s, whose contract
-is the block's written out at `u32`. Generic code is instantiated only at the
-scalar types, whose values have no drop, so the drop of a value of an
-abstract `T` does nothing. A resource over a generic struct is a generic
-resource, `resource nodes<T: Copy>(p: *mut generic_stack::Node<T>) { field
-values: List<T>; ... }`.
+is the block's written out at `u32`. The stack moves its elements. Its
+`impl<T>` supplies no copy guarantee, so its resource declares
+`nodes<T>` with an unbounded element type.
 [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.click)
 verifies a generic stack, imported unchanged: `Stack<T>`'s `new`, `push`, `pop` and `size` are verified
 once for every `T`, `push` and `pop` making the list `Cons(value, old list)`
@@ -1057,8 +1055,12 @@ result == x; }`, with the proof omitted, proves through `write<u32>` and
 `read<u32>`, holding the produced instance under `after` at the exit
 ([language reference](language/index.md)). A `step` names a generic callee
 with its arguments, `let { after: c } = step(generic_resources::write<u32>(cell,
-x), { before: b });`. A generic resource's parameters are abstract types
-bound by `Copy` or `Clone` only, and it takes no callable parameters
+x), { before: b });`. A generic resource takes no callable parameters.
+Its [resource bounds](language/grammar.md#resource-bounds) are checked
+at each use. A Rust `Copy` parameter satisfies both `Copy` and
+`TrivialDrop` within its own scope. A `Clone` annotation alone supplies
+neither. The cleanup bound does not require an implementation of Rust's
+`Drop` trait
 ([`design/charon-trial/generic-resources`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-resources/cells.click)).
 A use's type arguments are scalars or crate types named by path, so
 `owned_box<boxed::Cell>(b)` is written out at `boxed::Cell`'s layout. A
