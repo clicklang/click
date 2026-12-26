@@ -11,18 +11,24 @@
 //! have theirs: `cells::Cell<i32>` is laid out as its fields are. An abstract
 //! argument stays abstract in its instance, which binds it.
 //!
+//! Standalone Click and C can also specialize named callback contracts.
+//! Only concrete scalar applications generate signatures. Calls through
+//! the resulting pointer still need the ordinary contract evidence.
+//!
 //! Every other token is kept, with its position.
 
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
 
-/// A top-level generic `resource` block.
+/// A generic resource or named callback contract.
 struct Block {
     family: String,
     /// The index of its first token, `abstract` when it is abstract.
     start: usize,
-    /// The index of its `resource` keyword.
-    keyword: usize,
+    /// The index of the declared family name.
+    name_at: usize,
+    /// End of the C parameter list, for a callback contract.
+    signature_end: Option<usize>,
     /// The index after its body.
     end: usize,
     /// End of the type parameter list.
@@ -47,6 +53,14 @@ enum Requirement {
 }
 
 impl Block {
+    fn kind(&self) -> &'static str {
+        if self.signature_end.is_some() {
+            "callback contract"
+        } else {
+            "resource"
+        }
+    }
+
     fn record_uses(
         &self,
         position: &SourcePosition,
@@ -71,6 +85,7 @@ impl Block {
             generics::normalize_argument(&mut ty);
             requirements.uses.push(bounds::ResourceUse {
                 family: self.family.clone(),
+                kind: self.kind(),
                 site: bounds::InstanceSite(Some(position.clone())),
                 parameter: parameter.clone(),
                 argument: ty,
@@ -100,7 +115,8 @@ impl Block {
                 return Err(error_at(
                     position,
                     format!(
-                        "resource `{name}` requires `{argument}: {required:?}` for parameter `{parameter}`"
+                        "{} `{name}` requires `{argument}: {required:?}` for parameter `{parameter}`",
+                        self.kind()
                     ),
                 ));
             }
@@ -257,13 +273,18 @@ impl Parser {
             let Some(block) = blocks.get(name) else {
                 continue;
             };
-            if at == block.keyword + 1 {
+            if at == block.name_at {
                 continue;
             }
             // The same name can denote a datatype in a field or a
-            // constructor. Only a call selects the resource family.
+            // constructor. A call selects the family, as does a named
+            // callback transition written by hand or by expansion.
+            let step = block.signature_end.is_some()
+                && at >= 2
+                && self.tokens[at - 1] == Token::LParen
+                && matches!(&self.tokens[at-2], Token::Ident(word) if word == "step");
             self.position = at;
-            if self.call_open().is_none() {
+            if !step && self.call_open().is_none() {
                 continue;
             }
             let name = name.clone();
@@ -274,8 +295,17 @@ impl Parser {
                 .filter(|block| at < block.end);
             self.position = index;
             let arguments = self.parse_type_arguments(false)?;
-            if self.peek() != Some(&Token::LParen) {
+            if !step && self.peek() != Some(&Token::LParen) {
                 return Err(self.error("expected a resource application after type arguments"));
+            }
+            if block.signature_end.is_some()
+                && arguments
+                    .iter()
+                    .any(|ty| !matches!(ty, ClickType::Program(t) if t.is_c_arithmetic()))
+            {
+                return Err(self.error(format!(
+                    "callback contract `{name}` needs concrete scalar arguments"
+                )));
             }
             for argument in &arguments {
                 let mut pending = vec![argument];
@@ -372,11 +402,15 @@ pub(super) fn expand_generic_resources(
     let mut depth = 0i32;
     for index in 0..source.len() {
         if depth == 0
-            && is_ident(source.get(index), "resource")
+            && (is_ident(source.get(index), "resource")
+                || (click.is_some() && is_ident(source.get(index), "contract")))
             && let Some((name, mut block)) = block_at(&source, index, concrete, rust)?
             && {
                 // An abstract resource's instances are abstract too.
-                if index > 0 && is_ident(source.get(index - 1), "abstract") {
+                if block.signature_end.is_none()
+                    && index > 0
+                    && is_ident(source.get(index - 1), "abstract")
+                {
                     block.start = index - 1;
                 }
                 block.click_syntax = click.is_some();
@@ -385,7 +419,7 @@ pub(super) fn expand_generic_resources(
         {
             return Err(error_at(
                 &source[index].1,
-                format!("duplicate generic resource `{name}`"),
+                format!("duplicate generic {} `{name}`", blocks[&name].kind()),
             ));
         }
         match source[index].0 {
@@ -421,6 +455,11 @@ pub(super) fn expand_generic_resources(
                 requirements
                     .scopes
                     .insert(name.clone(), block.traits.clone());
+            }
+            // A C ABI needs concrete types. Check each selected signature
+            // and body as an ordinary named contract, never an abstract ABI.
+            if block.signature_end.is_some() {
+                return (name.clone(), BTreeSet::new());
             }
             let mut own = block.names.clone();
             if let (Some(parser), Some(occupied)) = (&click, &occupied) {
@@ -473,8 +512,8 @@ pub(super) fn expand_generic_resources(
             return Err(error_at(
                 &source[index].1,
                 format!(
-                    "the generic resource `{name}` takes {} type arguments",
-                    arity
+                    "the generic {} `{name}` takes {arity} type arguments",
+                    blocks.get(&name).map_or("resource", Block::kind)
                 ),
             ));
         }
@@ -593,6 +632,12 @@ pub(super) fn expand_generic_resources(
         }
         crate::instrumentation::record_deterministic_work(1);
         if let Some(&(name, block)) = starts.get(&index) {
+            if block.signature_end.is_some() && instances[name].is_empty() {
+                return Err(error_at(
+                    &source[index].1,
+                    format!("callback contract `{name}` needs a concrete application"),
+                ));
+            }
             for arguments in &instances[name] {
                 // Forward under the actual binder spelling, including
                 // fresh names and reordered or repeated parameters.
@@ -660,10 +705,15 @@ fn block_at(
     concrete: fn(&str) -> bool,
     rust: bool,
 ) -> Result<Option<(String, Block)>, ClickError> {
-    let Some((Token::Ident(name), _)) = source.get(start + 1) else {
+    let callback = is_ident(source.get(start), "contract");
+    if callback && !matches!(source.get(start + 1), Some((Token::Ident(_), _))) {
+        return Ok(None);
+    }
+    let name_at = start + 1 + usize::from(callback);
+    let Some((Token::Ident(name), _)) = source.get(name_at) else {
         return Ok(None);
     };
-    let open = start + 2;
+    let open = name_at + 1;
     if source.get(open).map(|(token, _)| token) != Some(&Token::LessThan) {
         return Ok(None);
     }
@@ -744,7 +794,9 @@ fn block_at(
     let parameters_end = matching(source, close + 1).ok_or_else(unterminated)?;
     let end = match source.get(parameters_end + 1).map(|(token, _)| token) {
         Some(Token::LBrace) => matching(source, parameters_end + 1).ok_or_else(unterminated)? + 1,
-        Some(Token::Semicolon) if start > 0 && is_ident(source.get(start - 1), "abstract") => {
+        Some(Token::Semicolon)
+            if !callback && start > 0 && is_ident(source.get(start - 1), "abstract") =>
+        {
             parameters_end + 2
         }
         _ => return Err(error_at(position, "expected a generic resource's body")),
@@ -754,7 +806,8 @@ fn block_at(
         Block {
             family: name.clone(),
             start,
-            keyword: start,
+            name_at,
+            signature_end: callback.then_some(parameters_end),
             end,
             close,
             names,
@@ -819,7 +872,7 @@ fn use_at(
         return None;
     };
     if let Some(block) = blocks.get(name) {
-        if index == block.keyword + 1 {
+        if index == block.name_at {
             return None;
         }
     } else if !object_instances.contains_key(name) {
@@ -932,7 +985,12 @@ fn instance(
             .map_or(word, |argument| argument)
             .clone()
     };
-    let mut tokens = source[block.start..=block.keyword].to_vec();
+    let mut tokens = source[block.start..block.name_at].to_vec();
+    if block.signature_end.is_some()
+        && let Token::Ident(result) = &mut tokens[1].0
+    {
+        *result = substituted(result);
+    }
     tokens.push((
         Token::Ident(name_instance(name, arguments)),
         position.clone(),
@@ -988,7 +1046,10 @@ fn instance(
         match &source[index] {
             (Token::Ident(word), position)
                 if replacements.contains_key(word)
-                    && (!block.click_syntax || click_type_position(source, index)) =>
+                    && (!block.click_syntax
+                        || click_type_position(source, index)
+                        || (block.signature_end.is_some_and(|end| index < end)
+                            && matches!(source[index - 1].0, Token::LParen | Token::Comma))) =>
             {
                 tokens.extend(
                     replacements[word]
