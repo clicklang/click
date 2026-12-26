@@ -22,9 +22,12 @@ Names on memory parse only in a function's own `owns`, `consumes` and `produces`
 
 Five new mdtests: four refused programs and one correct one. No existing test changed.
 
-On eb3275631c: Clippy; the fast suite, 11,275 of 11,275; the Rust import tests with
-Charon; 60 examples. linux-rbtree and the nightly suite were not run.
-Rebased on 0d0c68bf37 (#8054): it compiles and the new tests behave the same; the full rerun is in progress.
+On 31f1eb2458: the fast suite, 11,282 of 11,282; the Rust import tests with Charon, 103 of
+103; 60 examples. linux-rbtree and the nightly suite were not run.
+
+`cargo clippy --all-targets -- -D warnings` fails on master itself (`collapsible_if` in
+`verification.rs`, unused code in the equality graph and memory index). With those two lints
+allowed it is clean with this change.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

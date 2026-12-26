@@ -1,4 +1,4 @@
-From 9d5ca08201c47fe1d39eb7d716a648ec10d77494 Mon Sep 17 00:00:00 2001
+From 8d8f36e20860ed75f7bd7406adfcfc7da1ceea14 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 19:34:55 +0000
 Subject: [PATCH] Check named memory clauses as the memory they name
