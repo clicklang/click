@@ -4,7 +4,7 @@ A call given `o + 5` returns its byte named from `o + 5`. Click joined it with t
 
 Pieces are now joined over the base Click already used, or over the other one when that join would start at a negative index. The owner covers the same bytes as before.
 
-In 1,600 random programs with split owners, 20 more verify and 2 no longer do.
+In 2,865 random programs with split owners that are correct, 94 more verify and 3 no longer do: they mix 32-bit and 64-bit ranges, or shifted pointers, over one owner.
 
 Not fixed here: the same views after a call that only read part of the range, and a `uint64` range taken from a shifted pointer.
 
