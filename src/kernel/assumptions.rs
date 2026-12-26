@@ -11250,6 +11250,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11271,6 +11272,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11475,6 +11477,11 @@ impl ProofObligation {
         self
     }
 
+    /// The state the refused call had reached when this obligation arose.
+    pub fn refused_call_state(&self) -> Option<&ExecutionState> {
+        self.refused_call_state.as_deref()
+    }
+
     pub(super) fn shared_introductions(
         &self,
     ) -> Option<&std::sync::Arc<crate::kernel::LoweringIntroductions>> {
@@ -11536,6 +11543,7 @@ impl ProofObligation {
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,
             call_requirement_site: None,
+            refused_call_state: None,
             // The chain describes the head nodes of the proposition it was
             // recorded for. A rewrite adds or removes head nodes, so the
             // record is dropped rather than left describing another shape.
