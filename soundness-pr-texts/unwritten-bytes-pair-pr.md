@@ -134,6 +134,7 @@ Size against master: +1,092/−162 lines of source, the rest tests (74 new mdtes
 On 29cdcb2a5, which includes master 395ee5a2f and so #8001's joins at a symbolic offset:
 - the full gate, Rust imports included: 11,194 unit tests and 5 of 5 fixture suites
 - Clippy
+- `audit.sh raise-lower`: the same 17 failures as master. `audit.sh fact-stability`: none
 - 988 generated programs: no false one accepted
 - 1,554 more false programs, 772 of them joining, splitting or returning ranges that meet at a symbolic end: none accepted, where master accepts 5. Of 1,798 correct ones 810 verify, against 754 on master, and 2 that master verifies are refused
 - 100 programs that join or split ranges at a symbolic offset: none of 60 false ones accepted, and 20 correct ones verify that did not before
@@ -143,7 +144,6 @@ On cf74babc7, the same code before that merge:
 
 On 767dd1743, the same code but for the lookup #8002 repaired:
 - 7,114 false programs from one generator, 1,434 of them aimed at the function where the two parts meet, and about 4,900 from another: none accepted
-- `audit.sh fact-stability`: 0 of 26,437 checks fail
 
 Not run: the nightly suite.
 
