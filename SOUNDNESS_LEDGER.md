@@ -2980,3 +2980,4 @@ generated in resource bodies. Speed not measured.
 - 02:33 (real, 12-26): #8003 MERGED 02:33:07Z, master a48a601faa. Lane 4 confirms rows 308/331/342/345/347/352/353 before marking. 335 next (lane 3 merges master). #7992 B a8d337b8e1 (18 of 272 lost vs A 154), own item later.
 - 02:36 (real, 12-26): #7994 new head a640e4199d (7e436fe65f + docs sentence) pushed; gate 11,182 ok; lanes 26 and 1 rerun, then ask user.
 - 02:44 (real, 12-26): 313 series on d2345f4857 gate 11,198 ok (1cc27081c7); lanes 1, 19 started; gate without last commit to come. 322 head 3364e2b6ef lane 20 clean. Lane 20 attacks #8000/#8004/#8005 on master.
+- 02:46 (real, 12-26): 335 = #8007 (8dfc3c10f2), approved, auto-merge set. memcpy cure regains 2, separate. 328 next (lane 7 re-merge).
