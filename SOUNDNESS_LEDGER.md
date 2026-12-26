@@ -2993,3 +2993,4 @@ generated in resource bodies. Speed not measured.
 - 03:24 (real, 12-26): 328 = PR #8009 (dca9b214e1), auto-merge.
 - 03:32 (real, 12-26): lane 13 head f96efae240 (46/95): +3,216/-233, 37 mdtests edited, memset contract change; merging master, decision text next. Lane 20 attacks its memset/memcpy. 373 cJSON clean.
 - 03:33 (real, 12-26): 370 ready 75d92777fc (+47/-26, no loss) -> lanes 26, 1; lands after #7994 (standing approval if clean). 372 lane 29 next.
+- 03:39 (real, 12-26): lane 27: 350 local, gate rerunning, loses 7/11 struct-hack programs (needs user's yes; also user's yes to push claude/soundness-27-row-350). 350's patch also closes 364/365 wrong-value forms. 326/332 narrower rule ~240 lines on top, 0==1 refused, unsigned long kept, 3 small losses; approved to finish, not to land. #8009 in queue.
