@@ -33176,3 +33176,79 @@ fn an_indexed_read_through_a_variables_address_expands_with_its_subscript() {
         }
     }
 }
+
+/// Expansions around calls to `memcpy`, `memset` and `memmove` parse and
+/// replay: `n - 1` takes the type of the parameter it is passed for, a range
+/// can start at an offset from a call's result, and a struct pointer can be
+/// cast from a displaced byte view.
+#[test]
+fn expansions_around_byte_copies_replay() {
+    for (c, contract, expected) in [
+        (
+            "void f(unsigned char *a, unsigned char *b, unsigned long n) { memcpy(b, a, n - 1); }",
+            "void f(uint8* a, uint8* b, uint64 n) { requires 2u64 < n; requires n < 1000u64; \
+             views a[0..n]; owns b[0..n]; ensures true; } by { step(); }",
+            "requires ((n - 1) as uint64) == 0u64 implies b != 0",
+        ),
+        (
+            "void f(unsigned char *p, unsigned long n) { memset(p, 0, n); }",
+            "void f(uint8* p, uint64 n) { requires 0u64 < n; requires n < 1000u64; \
+             owns p[0u64..n + 1u64]; ensures p[n] == old(p[n]); } by { step(); }",
+            "memory(((region(0).result + n) as (uint8 *))[0])",
+        ),
+        (
+            "struct pair { char tag; int value; }; \
+             int f(void) { struct pair a[2]; a[1].tag = 1; a[1].value = 7; \
+             memmove(a, a + 1, sizeof(struct pair)); return a[0].value; }",
+            "int32 f() { ensures result == 7; } by { step_until(statement(3).entry); \
+             step(memmove, { before: 0u64, after: 8u64 }); }",
+            "as (struct pair *)) as (const uint8 *))",
+        ),
+    ] {
+        let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
+        let c = format!("#include <string.h>\n{c}");
+        let sources = [("copy.c", c.as_str())];
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+        assert!(expanded.contains(expected), "{expanded}");
+        verify_c_sources(&expanded, &sources).unwrap();
+    }
+}
+
+/// A byte argument names a typed pointer at an offset, or a whole array or
+/// struct local, through its byte view, so the facts of a copy lower back.
+#[test]
+fn byte_copies_from_typed_places_round_trip() {
+    for (c, contract) in [
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 0u64, after: 4u64 }); }",
+        ),
+        (
+            "int f(void) { int a[2]; a[0] = 1; a[1] = 2; \
+             memmove(a, a + 1, sizeof(int)); return a[0]; }",
+            "int32 f() { ensures result == 2; } by { step_until(statement(3).entry); \
+             step(memmove, { before: 0u64, after: 4u64 }); }",
+        ),
+        (
+            "struct two { int left; int right; }; int f(void) { struct two x; struct two y; \
+             y.left = 1; y.right = 2; memcpy(&x, &y, sizeof(x)); return x.right; }",
+            "int32 f() { ensures result == 2; }",
+        ),
+    ] {
+        let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
+        let c = format!("#include <string.h>\n{c}");
+        let records = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_c_sources(&source, &[("copy.c", &c)]).unwrap();
+        });
+        let copies = records
+            .iter()
+            .filter(|record| record.contains("bytes::equal(") || record.contains("representation("))
+            .collect::<Vec<_>>();
+        assert!(!copies.is_empty(), "{c}: {records:#?}");
+        assert!(
+            copies.iter().all(|record| record.starts_with("same\t")),
+            "{c}: {copies:#?}"
+        );
+    }
+}

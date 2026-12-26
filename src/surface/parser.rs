@@ -16820,9 +16820,16 @@ impl Parser {
         }
         // An explicit conversion through void or a character pointer retains
         // its target layout on the expression. It does not assign a layout to
-        // the source parameter.
+        // the source parameter. Neither does a displacement of such a pointer,
+        // as in `((a as (uint8 *)) + 8) as (struct s *)`.
+        let mut converted = operand;
+        while let ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) =
+            converted
+        {
+            converted = pointer;
+        }
         if matches!(
-            operand,
+            converted,
             ProgramExpression::Cast {
                 target_type: ProgramType::Pointer(interned!(ProgramType::Void))
                     | ProgramType::Pointer(interned!(ProgramType::UInt8))
@@ -17101,6 +17108,12 @@ impl Parser {
                 ..
             } if value_type.is_thin_pointer() => Self::is_recorded_pointer_source(pointer),
             SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
+            // The displacement is read where the whole term is, so one that
+            // names another point is not covered by the pointer's own scope.
+            SyntaxTerm::Add(pointer, offset) | SyntaxTerm::Subtract(pointer, offset) => {
+                Self::is_recorded_pointer_source(pointer)
+                    && !crate::surface::validation::contains_at_expression(offset)
+            }
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op
