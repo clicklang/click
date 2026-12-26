@@ -1768,7 +1768,8 @@ fn join_loop_exits(
             .collect(),
         mode,
     )?;
-    if !differing_cells.is_empty() {
+    let cells_differ = !differing_cells.is_empty();
+    if cells_differ {
         exit_state = with_differing_exit_cells_written(
             exit_state,
             &head.top,
@@ -1786,6 +1787,7 @@ fn join_loop_exits(
             &source_exits,
             &facts,
             check_interface,
+            cells_differ,
         );
         facts = facts
             .into_iter()

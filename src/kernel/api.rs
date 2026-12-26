@@ -6085,6 +6085,7 @@ pub type LoopExitFactScope<'a> = dyn Fn(
         &[(ExecutionState, ExecutionFacts)],
         &ExecutionFacts,
         bool,
+        bool,
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
 

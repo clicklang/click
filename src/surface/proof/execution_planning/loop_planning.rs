@@ -615,6 +615,7 @@ pub(super) fn scoped_loop_exit_facts(
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
     check_interface: bool,
+    cells_differ: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit;
 
@@ -641,10 +642,12 @@ pub(super) fn scoped_loop_exit_facts(
             .structural_clauses()
             .for_loop(loop_index)
             .map_or_else(Vec::new, |clause| {
+                // An exit can disagree with the loop head about an invariant
+                // that was not restated only through a cell it wrote.
                 let invariants = clause
                     .items()
                     .iter()
-                    .filter(|_| exits.len() > 1)
+                    .filter(|_| cells_differ)
                     .map(|item| (item.proposition(), true));
                 loop_exit_claims(clause)
                     .into_iter()
@@ -726,6 +729,10 @@ pub(super) fn scoped_loop_exit_facts(
             let Ok(joined) = lower(&outer, claim) else {
                 continue;
             };
+            // What the join already kept needs no exit's own scope.
+            if invariant && outer.facts().has_stated_conjunct(&joined) {
+                continue;
+            }
             let holds_at = |index: usize| {
                 let exit = exit_scope(index);
                 lower(exit, claim).is_ok_and(|lowered| {

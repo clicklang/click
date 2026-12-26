@@ -698,7 +698,8 @@ fn advance_execution_proof_statement(
                                 iterations: &crate::kernel::IntegerTerm,
                                 exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
                                 facts: &crate::kernel::ExecutionFacts,
-                                check_interface| {
+                                check_interface,
+                                cells_differ| {
             scoped_loop_exit_facts(
                 loop_index.expect("selected loop"),
                 state,
@@ -709,6 +710,7 @@ fn advance_execution_proof_statement(
                 &context,
                 environment,
                 check_interface,
+                cells_differ,
             )
         };
         let exit_fact_scope = loop_index
