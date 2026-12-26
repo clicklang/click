@@ -28,3 +28,18 @@ int pthread_mutex_destroy(pthread_mutex_t *mutex) {
     produces state: optional(type_of(lifetime.payload));
     ensures result == 0;
 }
+
+// Only the zero-status branch owns the deferred invocation. Joining
+// consumes the right and installs that invocation's checked outputs.
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
+    requires attr == 0;
+    if result == 0 {
+        produces child: completion(*thread, start_routine(arg));
+    }
+}
+
+int pthread_join(pthread_t thread, void **retval) {
+    requires retval == 0;
+    consumes child: completion(thread);
+    ensures result == 0;
+}

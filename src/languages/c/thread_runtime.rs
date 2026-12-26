@@ -104,16 +104,13 @@ pub struct ModeledPthreadBinding {
     pub atomic_header_digest: [u8; 32],
     pub specification_digest: [u8; 32],
     pub interface_digest: [u8; 32],
-    pub requires_null_attributes: bool,
-    pub requires_direct_worker: bool,
-    pub requires_null_join_result: bool,
 }
 
 impl ModeledPthreadBinding {
     pub fn builtin() -> Self {
         Self {
             target: super::target::CTarget::X86_64LinuxUserspace,
-            specification_version: 12,
+            specification_version: 13,
             header_digest: Sha256::digest(include_str!("modeled_pthread.h").as_bytes()).into(),
             atomic_header_digest: Sha256::digest(include_str!("modeled_stdatomic.h").as_bytes())
                 .into(),
@@ -122,9 +119,6 @@ impl ModeledPthreadBinding {
             )
             .into(),
             interface_digest: Sha256::digest(INTERFACE.as_bytes()).into(),
-            requires_null_attributes: true,
-            requires_direct_worker: true,
-            requires_null_join_result: true,
         }
     }
 
@@ -164,11 +158,6 @@ impl ModeledPthreadBinding {
         }
         add(&MUTEX_STORAGE_BYTES.to_be_bytes());
         add(&MUTEX_STORAGE_ALIGNMENT.to_be_bytes());
-        add(&[
-            self.requires_null_attributes as u8,
-            self.requires_direct_worker as u8,
-            self.requires_null_join_result as u8,
-        ]);
         format!("modeled-pthread:{:x}", hasher.finalize())
     }
 }
@@ -209,7 +198,7 @@ impl CThreadRuntime {
         match self {
             Self::None => None,
             Self::ModeledPthread => Some(
-                "modeled-pthread v12: pthread create/join, shared mutex calls, and one-shot atomic publication obey the trusted Click specification including library/c/pthread.interface.click; proofs assume a C library that implements it",
+                "modeled-pthread v13: pthread create/join, shared mutex calls, and one-shot atomic publication obey the trusted Click specification including library/c/pthread.interface.click; proofs assume a C library that implements it",
             ),
         }
     }
