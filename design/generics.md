@@ -193,7 +193,13 @@ Keep Rust's supported `Copy` rule local to its binder. An empty resource
 alone grants no permission to run a source-language copy. A `Clone` bound
 permits a call with its own effects and result resource. It cannot justify
 duplicating the input resource. Start with statically selected operations.
-Dynamic dispatch and associated types need their own selection rules.
+The [exchange example](../examples/trait-dispatch/README.md) separates
+the logical instance from runtime selection. A C callback carries a
+specialization of a named contract. A C++ virtual call or a Rust trait
+object uses the receiver interface. Each contract connects the old state,
+the result and the new state to the same pure operation. A caller with
+an abstract receiver can rely only on its interface. Associated types
+still need their own selection rules.
 
 ## Implementation order
 

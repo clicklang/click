@@ -213,3 +213,12 @@ fn Box::drop<T>(b: Box<T>) {
     consumes allocation(b, sizeof(T));
     consumes uninitialized(*b);
 }
+
+// Exchange the two initialized places without copying or dropping either
+// value. Ownership of each payload follows its value to the other place.
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
+}

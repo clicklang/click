@@ -2872,7 +2872,7 @@ impl Parser {
     /// file carries. A declaration that does not parse is skipped without a
     /// diagnostic of its own: the item loop reaches it and reports the error
     /// in the order the file is written.
-    /// Returns whether any resource declares type parameters.
+    /// Returns whether a resource or callback contract declares type parameters.
     fn index_algebraic_variant_fields(&mut self) -> bool {
         let mut generic_resources = false;
         let resume = self.position;
@@ -2881,13 +2881,16 @@ impl Parser {
         // so the rewrite is not idempotent: a second parse would spend that
         // `>` on the inner list and fail on the outer one. Put every `>>` back
         // before the item loop reads the same tokens.
-        let shift_rights = self
-            .tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| **token == Token::ShiftRight)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let mut shift_rights = Vec::new();
+        for (index, token) in self.tokens.iter().enumerate() {
+            if *token == Token::ShiftRight {
+                shift_rights.push(index);
+            } else if matches!(token, Token::Ident(k) if k == "contract")
+                && self.tokens.get(index + 3) == Some(&Token::LessThan)
+            {
+                generic_resources = true;
+            }
+        }
         crate::instrumentation::record_deterministic_work(self.tokens.len());
         let declarations = names::top_level_declarations(&self.tokens);
         self.symbols.declare_file(&declarations);
