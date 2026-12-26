@@ -1,0 +1,18 @@
+import click::separation;
+verifying "g6--fixed__open_then_call__line__one_FALSE.c";
+resource R(p: struct vec*) { owns *p; owns p->data[0..4]; }
+void swp(struct vec* n, struct vec* m) { owns R(n); owns R(m); } by { unfold(R(n)); unfold(R(m)); step(); step(); step(); step(); fold(R(m)); fold(R(n)); step_until(function.exit); close(); }
+void f(struct vec* n, struct vec* m, int32* q, int32* z) {
+owns R(n);
+owns R(m);
+owns *q;
+requires separate(R(n), memory(*z));
+ensures separate(R(n), memory(*z));
+} by {
+unfold(R(n));
+step();
+fold(R(n));
+step();
+step_until(function.exit);
+close();
+}

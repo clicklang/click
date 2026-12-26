@@ -1,0 +1,56 @@
+import click::separation;
+verifying "g6--fixed__other_then_swap__nest__one_FALSE.c";
+resource R(p: struct vec*) { owns *p; owns p->data[0..4]; }
+void f(struct vec* n, struct vec* m, int32* q, int32* z) {
+owns R(n);
+owns R(m);
+owns *q;
+requires separate(R(n), memory(*z));
+ensures separate(R(n), memory(*z));
+} by {
+step_until(loop(0).entry);
+loop {
+invariant 0 <= k;
+invariant k <= 3;
+invariant separate(R(n), memory(*z));
+decreases 3 - k;
+owns R(n);
+owns R(m);
+owns *q;
+maintain by {
+step();
+step();
+loop {
+invariant 0 <= i;
+invariant i <= 2;
+invariant 0 <= k;
+invariant k < 3;
+invariant separate(R(n), memory(*z));
+decreases 2 - i;
+owns R(n);
+owns R(m);
+owns *q;
+maintain by {
+unfold(R(m));
+step();
+fold(R(m));
+unfold(R(n));
+unfold(R(m));
+step();
+step();
+step();
+step();
+fold(R(n));
+fold(R(m));
+step();
+close();
+}
+}
+step();
+step();
+close();
+}
+}
+step_until(function.exit);
+close();
+}

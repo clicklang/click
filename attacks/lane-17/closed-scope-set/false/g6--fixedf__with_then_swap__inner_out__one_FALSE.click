@@ -1,0 +1,58 @@
+import click::separation;
+verifying "g6--fixedf__with_then_swap__inner_out__one_FALSE.c";
+resource R(p: struct vec*) { field cap: int32; owns *p; owns p->data[0..4]; fact p->cap == cap; }
+void f(struct vec* n, struct vec* m, int32* q, int32* z) {
+owns l: R(n);
+owns l2: R(m);
+owns *q;
+requires separate(l, memory(*z));
+ensures separate(l, memory(*z));
+} by {
+step_until(loop(0).entry);
+loop {
+invariant 0 <= i;
+invariant i <= 3;
+invariant separate(l, memory(*z));
+decreases 3 - i;
+owns l: R(n);
+owns l2: R(m);
+owns *q;
+maintain by {
+step();
+step();
+loop {
+invariant 0 <= j;
+invariant j <= 2;
+invariant 0 <= i;
+invariant i < 3;
+invariant separate(l, memory(*z));
+decreases 2 - j;
+owns l: R(n);
+owns l2: R(m);
+owns *q;
+maintain by {
+unfold(l);
+step();
+fold(l);
+step();
+close();
+}
+}
+with (l) {
+step();
+}
+with (l) {
+with (l2) {
+step();
+step();
+step();
+step();
+}
+}
+step();
+close();
+}
+}
+step_until(function.exit);
+close();
+}

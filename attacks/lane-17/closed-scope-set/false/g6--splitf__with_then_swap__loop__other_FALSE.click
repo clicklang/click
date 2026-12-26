@@ -1,0 +1,38 @@
+import click::separation;
+verifying "g6--splitf__with_then_swap__loop__other_FALSE.c";
+resource R(p: struct vec*) { field cap: int32; owns p->data; owns p->len; owns p->cap; owns p->data[0..4]; fact p->cap == cap; }
+void f(struct vec* n, struct vec* m, int32* q, int32* z) {
+owns l: R(n);
+owns l2: R(m);
+owns *q;
+requires separate(l2, memory(*z));
+ensures separate(l2, memory(*z));
+} by {
+step_until(loop(0).entry);
+loop {
+invariant 0 <= i;
+invariant i <= 3;
+invariant separate(l2, memory(*z));
+decreases 3 - i;
+owns l: R(n);
+owns l2: R(m);
+owns *q;
+maintain by {
+with (l) {
+step();
+}
+with (l) {
+with (l2) {
+step();
+step();
+step();
+step();
+}
+}
+step();
+close();
+}
+}
+step_until(function.exit);
+close();
+}

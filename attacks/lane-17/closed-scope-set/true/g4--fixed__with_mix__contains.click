@@ -1,0 +1,17 @@
+import click::separation;
+verifying "g4--fixed__with_mix__contains.c";
+resource fixed(p: struct vec*) { owns *p; owns p->data[0..4]; }
+void f(struct vec* n, int32* q, int32* z, int32 k) {
+owns fixed(n);
+owns *q;
+
+requires contains(fixed(n), memory(*z));
+ensures contains(fixed(n), memory(*z));
+} by {
+with (fixed(n)) {
+step();
+step();
+}
+step_until(function.exit);
+close();
+}

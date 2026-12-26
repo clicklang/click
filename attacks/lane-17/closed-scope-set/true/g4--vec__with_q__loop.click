@@ -1,0 +1,27 @@
+import click::separation;
+verifying "g4--vec__with_q__loop.c";
+resource vec(p: struct vec*) { owns *p; owns p->data[0..p->cap]; fact 0 <= p->len; fact 1 <= p->cap; fact p->cap <= 1000; }
+void f(struct vec* n, int32* q, int32* z, int32 k) {
+owns vec(n);
+owns *q;
+
+requires separate(vec(n), memory(*z));
+ensures separate(vec(n), memory(*z));
+} by {
+step_until(loop(0).entry);
+loop {
+invariant 0 <= i;
+invariant i <= 3;
+invariant separate(vec(n), memory(*z));
+decreases 3 - i;
+owns *q;
+owns vec(n);
+maintain by { with (vec(n)) {
+step();
+}
+step();
+close(); }
+}
+step_until(function.exit);
+close();
+}
