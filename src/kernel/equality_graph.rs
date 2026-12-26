@@ -1228,6 +1228,34 @@ impl EqualityGraph {
         Some(state.terms.class_root(id))
     }
 
+    /// The class of a resource argument that is no pointer, registered as
+    /// [`Self::address_class`] registers an address: index registration, not a
+    /// premise.
+    pub(in crate::kernel) fn value_class(
+        &self,
+        argument: crate::kernel::ResourceFieldRoot<'_>,
+    ) -> u64 {
+        use crate::kernel::{ResourceFieldRoot as Root, ResourceFieldValue as V};
+        let mut state = self.state.lock().expect("equality graph");
+        let read = match argument {
+            Root::Input(V::Program(ProgramValue::Parameter(term))) => {
+                Some(AlgebraicOperand::Written(term))
+            }
+            Root::Input(V::Algebraic(term)) => Some(AlgebraicOperand::Written(term)),
+            Root::Algebraic(root) => Some(AlgebraicOperand::Root(root)),
+            _ => None,
+        };
+        let retained = match argument {
+            Root::Program(value) => value.value().algebraic(),
+            _ => None,
+        };
+        let read = read.or(retained.as_ref().map(AlgebraicOperand::Root));
+        self.register_expression_operands(&mut state, [], read, []);
+        let id = state.terms.intern_value_argument(argument);
+        state.close(Vec::new());
+        state.terms.class_root(id)
+    }
+
     /// Address lookup for one retained order-bound operand. Candidate discovery
     /// does not manufacture a native pointer or any ownership evidence.
     pub(in crate::kernel) fn indexed_address_class(

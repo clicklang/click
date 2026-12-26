@@ -322,6 +322,34 @@ impl TermClasses {
     // This interner runs under the graph mutex. Select memory versions
     // before locking, since a cell-version walk can re-enter the graph.
     // Raw reads here retain their own state.
+    /// The node of a resource argument that is no pointer. A native value and
+    /// a retained root of one value intern alike, as constructor fields do.
+    pub(in crate::kernel::equality_graph) fn intern_value_argument(
+        &mut self,
+        argument: crate::kernel::ResourceFieldRoot<'_>,
+    ) -> u64 {
+        use crate::kernel::{ExecutionValue, ResourceFieldRoot as Root, ResourceFieldValue as V};
+        fn native(value: &ProgramValue) -> Work<'_> {
+            match value {
+                ProgramValue::Parameter(term) => Work::Algebraic(term),
+                value => Work::Value(value),
+            }
+        }
+        let id = match argument {
+            Root::Input(V::Program(value)) => self.intern_expression(native(value)),
+            Root::Input(V::Algebraic(term)) => self.intern_expression(Work::Algebraic(term)),
+            Root::Input(V::Integer(term)) => self.intern_integer(term),
+            Root::Program(value) => self.intern_expression(match value.value() {
+                ExecutionValue::Native(value) => native(value),
+                ExecutionValue::Shared(root) => Work::RootArgument(root, RootArgumentMode::Field),
+            }),
+            Root::Integer(root) => self.intern_expression(integer_work(root)),
+            Root::Algebraic(root) => self.intern_expression(Work::AlgebraicRoot(root)),
+        };
+        self.register_pending_loads();
+        id
+    }
+
     pub(super) fn intern_algebraic_operand(&mut self, operand: AlgebraicOperand<'_>) -> u64 {
         self.intern_expression(match operand {
             AlgebraicOperand::Written(term) => Work::Algebraic(term),

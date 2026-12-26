@@ -1620,6 +1620,12 @@ impl MemoryFactCandidates {
 #[derive(Clone, Copy)]
 enum MemoryQuery<'a> {
     Address(&'a Address),
+    /// A value, and the id its registration gives, which the caller asks the
+    /// class of afterwards.
+    Value(
+        crate::kernel::ResourceFieldRoot<'a>,
+        &'a std::cell::Cell<Option<u64>>,
+    ),
     Footprint(&'a MemoryRange),
 }
 
@@ -1641,6 +1647,9 @@ impl MemoryQuery<'_> {
                     graph.address_class(&pointer.with_offset(offset));
                 }
                 graph.address_class(&pointer.with_offset(AddressOffset::constant(0)));
+            }
+            Self::Value(argument, registered) => {
+                registered.set(Some(graph.value_class(argument)));
             }
             Self::Footprint(range) => {
                 let start = range.start_pointer();
@@ -2332,6 +2341,15 @@ impl ResourceContext {
         )
     }
 
+    /// Whether this composition's occurrences have been registered.
+    fn memory_equalities_published(&self) -> bool {
+        self.memory_equalities
+            .lock()
+            .expect("memory equality index")
+            .published
+            .is_some()
+    }
+
     fn pair_memory_equalities_in_graph(
         &self,
         source: EqualityGraph,
@@ -2562,6 +2580,11 @@ impl ResourceContext {
                 Some(MemoryQuery::Footprint(range)) => {
                     complete_addresses = false;
                     graph.pointer_merges_for_block(&range.base().base)
+                }
+                // A value names no memory.
+                Some(MemoryQuery::Value(..)) => {
+                    complete_addresses = false;
+                    Vec::new()
                 }
                 None => graph.pointer_merges(),
             };

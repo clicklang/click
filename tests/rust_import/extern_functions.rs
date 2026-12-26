@@ -79,3 +79,38 @@ fn charon_extern_function_tools_recheck_expanded_certificates() {
     );
     assert_cli(&p, &["verify"]);
 }
+
+/// A caller holding two abstract resources of one kind hands over the one
+/// whose name equals the argument, and no other.
+#[test]
+fn an_abstract_resource_is_found_by_an_equal_argument() {
+    let p = Project::new(
+        "unsafe extern \"C\" { safe fn use_slot(slot: i32); }
+pub fn pick(_u: i32, _v: i32, w: i32) { use_slot(w); }",
+    );
+    let unit = serde_json::json!({"units": {"borrow": {
+        "language": "rust",
+        "sources": {"borrow.rs": {}},
+        "crate": {"name": "borrow", "edition": "2024", "features": [],
+            "roots": ["borrow::pick"], "files": ["borrow.rs"]},
+    }}});
+    fs::write(p.project_file(), unit.to_string()).unwrap();
+    p.refresh().unwrap();
+    let sidecar = "verifying \"borrow.rs\";
+abstract resource slot(n: int32);
+extern fn borrow::use_slot(slot: i32) { owns slot(slot); }
+fn borrow::pick(_u: i32, _v: i32, w: i32) { owns slot(_u); owns slot(_v); requires w == _u; }
+";
+    let verify = |sidecar: &str| {
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    verify(sidecar).unwrap();
+    let error = verify(&sidecar.replace("w == _u", "w != _u")).unwrap_err();
+    assert!(
+        error.contains("missing resource fact `owns slot(w)`"),
+        "{error}"
+    );
+}

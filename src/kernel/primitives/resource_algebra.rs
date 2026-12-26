@@ -4223,7 +4223,11 @@ impl ResourceContext {
             return self.direct_match_candidates(fact).collect();
         };
         let shape = (fact.family(), name.clone(), arguments.len());
-        if let Some(found) = self.class_shape_candidates(fact, assumptions) {
+        // The classes file a fact by its first argument, so they answer here
+        // only where that is the pointer.
+        if arguments.pointer(0).is_some()
+            && let Some(found) = self.class_shape_candidates(fact, assumptions)
+        {
             let mut entries = found
                 .iter()
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
@@ -4683,7 +4687,18 @@ impl ResourceContext {
         } else if let Some(entries) = self.storage.index.by_resource.get(required.resource()) {
             singleton(entries)?
         } else if let Some(entries) = self.class_shape_candidates(required, assumptions) {
-            singleton(&entries)?
+            // A value names one resource among several of its shape. Where its
+            // class holds none, the only one of the shape may still match by
+            // arithmetic, which the entailment below decides.
+            singleton(&entries).or_else(|| {
+                let names_value = matches!(required.resource(),
+                    Resource::Token { arguments, .. } | Resource::Composite { arguments, .. }
+                        if arguments.pointer(0).is_none());
+                (names_value && entries.is_empty())
+                    .then(|| self.direct_match_candidate_positions(required))
+                    .flatten()
+                    .and_then(singleton)
+            })?
         } else {
             singleton(self.direct_match_candidate_positions(required)?)?
         };
