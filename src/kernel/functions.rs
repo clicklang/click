@@ -1301,6 +1301,23 @@ fn recover_candidate_stable_view_resources(
     ))
 }
 
+/// An opaque representation cannot be reconstructed from its token.
+/// A projected head can leave the body only with an existing hold on
+/// the same borrow and backing occurrence as the input selected at entry.
+fn forwards_input_borrow(
+    entry: &ResourceContext,
+    input: &ResourceFact,
+    binding: &BorrowBinding,
+    assumptions: &PureFactContext,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    binding.viewed == *input
+        && entry
+            .indexed_view_witness(input, assumptions)
+            .and_then(|id| entry.borrow_dependency(id))
+            .is_some_and(|p| p.borrow == binding.borrow && p.support == binding.support)
+}
+
 /// Check the coverage of the named input at a function's own return. The
 /// output expression has already been lowered and the input index is fixed by
 /// the contract. The check never consults other candidate view resources.
@@ -1321,13 +1338,15 @@ pub fn check_produced_view_source(
     let FunctionContractClaimTarget::EnsureResource(output_index) = claim.target() else {
         return Ok(());
     };
-    let Some(ResourceViewSource::Covered(input) | ResourceViewSource::Projection(input)) = function
+    let Some(source) = function
         .resource_ensures()
         .get(*output_index)
         .and_then(|resource| resource.view_source)
     else {
         return Ok(());
     };
+    let input = source.input();
+    let forwarded = matches!(source, ResourceViewSource::ForwardedProjection(_));
     let _checking =
         crate::instrumentation::CheckingWorkScope::new("check produced view coverage", 1);
     let source = &function.resource_requires()[input];
@@ -1372,6 +1391,16 @@ pub fn check_produced_view_source(
                         ReturnedBorrowReason::MissingHold(input.clone()),
                     )
                 })?;
+            if forwarded {
+                if !forwards_input_borrow(entry.resources(), &input, binding, assumptions) {
+                    return Err(produced_view_coverage_error(
+                        resource,
+                        &input,
+                        &binding.viewed,
+                    ));
+                }
+                continue;
+            }
             &binding.viewed
         };
         let covered = explicit_view_coverage(&input, viewed, assumptions)
@@ -1530,7 +1559,7 @@ impl CheckedResourceFact {
             && self
                 .section_index
                 .and_then(|index| interface.resource_requires().get(index))
-                .is_some_and(|clause| clause.intact_transfer)
+                .is_some_and(|clause| clause.intact_transfer.is_some())
     }
 
     /// Associate a checked memory clause with its source without allowing
@@ -5752,6 +5781,10 @@ fn execute_verified_function_applications_with_suspension(
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
+        // What the caller holds beside the unwritten ranges the call returned.
+        return_state
+            .resources
+            .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -9903,7 +9936,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
             );
         if !(clause.role() == ResourceTransferRole::Produce || returned)
             // The contract promises that the call left these contents alone.
-            || clause.intact_transfer
+            || clause.intact_transfer.is_some()
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
@@ -11077,6 +11110,15 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     }))
 }
 
+/// Why a function's loop frames could not be read off its entry clauses.
+#[derive(Debug)]
+pub struct LoopFrameRefusal {
+    pub message: String,
+    /// The contract states a clause that cannot be evaluated at entry, so
+    /// the refusal is the contract's and not an internal failure.
+    pub contract: bool,
+}
+
 /// Establish the inherited loop frame from the one checked entry transition.
 /// The source segments remain attached for diagnostics, but loop execution
 /// consumes these fixed ranges thereafter. In particular, a pointer field
@@ -11086,7 +11128,7 @@ pub fn establish_resource_derived_loop_frames(
     entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<ProgramFunction, String>> {
+) -> ExecutionResult<Result<ProgramFunction, LoopFrameRefusal>> {
     if !function.resource_derived_mutable_frame() {
         return Ok(Ok(function));
     }
@@ -11102,23 +11144,49 @@ pub fn establish_resource_derived_loop_frames(
     )? {
         Ok(assumptions) => assumptions,
         Err(error) => {
-            return Ok(Err(format!(
-                "could not evaluate resource quantities: {error}"
-            )));
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource quantities: {error}"),
+                contract: false,
+            }));
         }
     };
     for proposition in quantity_assumptions {
         transition_assumptions = transition_assumptions.assume_proposition(proposition);
     }
+    // Evaluated here rather than by the projection, which reports only a
+    // message: a clause the contract itself cannot state is the contract's
+    // error.
+    let transition = match evaluate_function_resource_context_with_metadata(
+        entry,
+        function.contract_interface().resource_requires(),
+        function
+            .contract_interface()
+            .composite_resource_definitions(),
+        &transition_assumptions,
+        budget,
+    )? {
+        Ok((_, checked)) => checked,
+        Err(error) => {
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource transition: {error}"),
+                contract: error.is_contract_entry_resource_error(),
+            }));
+        }
+    };
     let projection = match project_contract_memory_effects(
         entry,
         function.contract_interface(),
-        None,
+        Some(&transition),
         &transition_assumptions,
         budget,
     )? {
         Ok(projection) => projection,
-        Err(message) => return Ok(Err(message)),
+        Err(message) => {
+            return Ok(Err(LoopFrameRefusal {
+                message,
+                contract: false,
+            }));
+        }
     };
     fn rewrite(statement: &mut ProgramStatement, ranges: &[MemoryRange]) {
         match statement {
@@ -15323,6 +15391,7 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
+    let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
     // clause of the same call establishes past its end.
     for resource in [true, false].into_iter().flat_map(|unwritten| {
@@ -15379,10 +15448,12 @@ fn initialize_produced_memory(
         // Mark the same checked bytes at their unique concrete storage
         // anchor, so a descriptor-held alias initializes the original object.
         // This is one indexed address-class lookup, never an alias search.
-        let start = assumptions
-            .equality_graph
-            .storage_address(&range.start_pointer());
+        let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
+        let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
+            let effect = byte_span
+                .is_none()
+                .then(|| intern_derivation_base(&mut memory));
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
@@ -15402,16 +15473,56 @@ fn initialize_produced_memory(
                         .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
                     for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
                         memory = memory.without_written_record(&spelling, span);
+                        // The record of a value of unknown size covers only its
+                        // first bytes, so the others it lost are named.
+                        if memory.is_in_whole_value_block(&spelling) {
+                            memory = memory.with_uninitialized_object(spelling, span);
+                        }
                     }
                 }
             }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
-            memory = memory.with_uninitialized_object(start, span);
+            // Bytes of the clause that left the object unwritten change nothing
+            // of what its record says.
+            if byte_span.is_none()
+                && !post_state
+                    .resources()
+                    .unwritten_clause_supplies(&start, range, assumptions)
+            {
+                unwritten_starts.push(start.clone());
+            }
+            let dropped = DroppedBytes {
+                size: byte_span
+                    .or_else(|| {
+                        let (first, end) = unwritten_overlap::byte_bounds(range, assumptions)?;
+                        u32::try_from(end.checked_sub(first)?).ok()
+                    })
+                    .unwrap_or(span),
+                range: byte_span.is_none().then(|| range.clone()),
+            };
+            memory = memory.with_dropped_object(start, span, dropped);
+            // The call's effect wrote these bytes; leaving them unwritten
+            // changes the value of no others.
+            if let Some(base) = effect
+                && !memory.same_storage_roots(base.memory())
+            {
+                record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+            }
             continue;
         }
         let Some(byte_span) = byte_span else {
+            // All that a clause left unwritten was written, whatever its length.
+            let spelled = unwritten_overlap::base_spellings(&start, assumptions);
+            for object in spelled.into_iter().chain([storage_address(range.base())]) {
+                if segment.value_runs().is_none()
+                    && !unwritten_starts.contains(&object)
+                    && post_state.resources().is_unwritten_clause(&object, range)
+                {
+                    memory = memory.without_uninitialized_object(&object);
+                }
+            }
             if let Some(padding) = segment.padding() {
                 memory = memory.with_object_padding(&start, None, padding);
             }
@@ -15461,6 +15572,7 @@ fn initialize_produced_memory(
     // effects; the call's exit takes both, and the produced words' equations
     // are made there.
     post_state.stage_memory(memory);
+    post_state.record_unwritten_holdings(unwritten_starts);
     Ok(Ok((
         symbolic_initialized_bytes,
         word_outputs,
@@ -16280,7 +16392,8 @@ fn evaluate_contract_return_resources(
                 .view_source
                 .map(|source| match source {
                     ResourceViewSource::Covered(index) => ReturnedBorrowSource::Input(index),
-                    ResourceViewSource::Projection(index) => {
+                    ResourceViewSource::Projection(index)
+                    | ResourceViewSource::ForwardedProjection(index) => {
                         ReturnedBorrowSource::Projection(index)
                     }
                 })
@@ -24991,6 +25104,8 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(None) => {}
     }
 
+    // What the body left unwritten is judged by what it held then.
+    let return_resources = return_resources.keeping_unwritten_holdings_of(&state.resources);
     let mut return_state =
         caller_state
             .clone()
@@ -26283,7 +26398,12 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
 pub(in crate::kernel) use call_initialization::opened_padding;
-pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
+pub use call_initialization::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
+pub(super) use call_initialization::{
+    dropped_memory_is_written_again, without_drops_written_again,
+};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,

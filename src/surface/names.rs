@@ -158,6 +158,41 @@ pub(super) fn library_declarations() -> &'static BTreeMap<&'static str, Vec<TopL
     })
 }
 
+/// Arity of an implicitly available datatype, before loading the checked
+/// library (which itself uses this parser).
+pub(super) fn implicit_datatype_arity(name: &str) -> Option<usize> {
+    static ARITIES: std::sync::OnceLock<BTreeMap<String, usize>> = std::sync::OnceLock::new();
+    ARITIES
+        .get_or_init(|| {
+            let mut arities = BTreeMap::new();
+            for (identity, tokens) in library_tokens() {
+                if !crate::surface::validation::implicit_library_modules().any(|id| id == *identity)
+                {
+                    continue;
+                }
+                for decl in &library_declarations()[identity] {
+                    if decl.kind != DeclarationKind::Enum {
+                        continue;
+                    }
+                    let parameters = &tokens[decl.at + 1..];
+                    let arity = if parameters.first() == Some(&Token::LessThan) {
+                        parameters
+                            .iter()
+                            .take_while(|t| **t != Token::GreaterThan)
+                            .filter(|t| matches!(t, Token::Ident(_)))
+                            .count()
+                    } else {
+                        0
+                    };
+                    arities.insert(decl.name.clone(), arity);
+                }
+            }
+            arities
+        })
+        .get(name)
+        .copied()
+}
+
 /// Parameter and result positions by the name a reference resolves to.
 /// Read from the library's tokens once per process.
 pub(super) fn library_signature_positions()

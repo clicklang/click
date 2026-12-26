@@ -3741,6 +3741,9 @@ impl PureFactContext {
             };
         }
         for (key, alias) in [(left, right), (right, left)] {
+            if source.is_some() {
+                self.equality_graph.record_stated_pointer(key);
+            }
             let aliases = self
                 .equality_graph
                 .admitted
@@ -4621,6 +4624,30 @@ impl PureFactContext {
         pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
+    /// The pointers that stated equalities name in `pointer`'s class, or none
+    /// when `classes` already holds the class.
+    pub(in crate::kernel) fn stated_pointers_in_new_class(
+        &self,
+        pointer: &Address,
+        classes: &mut BTreeSet<u64>,
+    ) -> Vec<Address> {
+        if !self.equality_graph.has_stated_pointers() {
+            return Vec::new();
+        }
+        match self.equality_graph.address_class(pointer) {
+            Some(class) if classes.insert(class) => self.equality_graph.stated_pointers(class),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Files the padded objects `state` holds under their names in this
+    /// context, as a lookup of one does. What a lookup files in a clone is lost
+    /// with it, so a context kept from step to step asks for it itself.
+    pub fn file_padded_objects(&self, state: &ExecutionState) {
+        self.equality_graph
+            .file_padded_starts(&state.memory().heap.padded_objects);
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
@@ -6181,15 +6208,13 @@ impl PureFactContext {
 
     /// The blocks at which a separation's side can be spelled and still hold
     /// `pointer`, up to memory resolution: its related roots, and its affine
-    /// class when wide sides exist.
+    /// class, which `a + i == q + i` joins with no root in common.
     pub(in crate::kernel) fn separation_side_blocks(
         &self,
         pointer: &Address,
     ) -> BTreeSet<AddressBase> {
         let mut blocks = crate::kernel::primitives::related_pointer_root_blocks(pointer, self);
-        if !self.wide_separation_facts_by_block.is_empty() {
-            blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
-        }
+        blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
         blocks
     }
 

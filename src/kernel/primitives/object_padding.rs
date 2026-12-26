@@ -542,6 +542,21 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> 
 }
 
 impl ExecutionState {
+    /// This entry with the padding of the objects each clause names unwritten,
+    /// under every name `assumptions` gives them.
+    pub fn with_clause_padding(
+        self,
+        clauses: &[(MemoryRange, ObjectPadding)],
+        assumptions: &PureFactContext,
+    ) -> Self {
+        if clauses.is_empty() {
+            return self;
+        }
+        self.opening_object_padding(clauses.iter().flat_map(|(range, padding)| {
+            crate::kernel::functions::opened_padding(range, padding, assumptions)
+        }))
+    }
+
     /// Opens clauses over padded objects a rewrite exposes here. No program
     /// memory changes, so the state stays at its point.
     pub(in crate::kernel) fn opening_object_padding(
@@ -862,7 +877,15 @@ impl SymbolicMemory {
         if self.heap.padded_objects.is_empty() {
             return;
         }
-        for name in crate::kernel::functions::padded_object_spellings(pointer, assumptions) {
+        // With no pointer stated, a local's fixed bytes have their own name
+        // alone. A write missed here only leaves its byte refused.
+        if pointer.base.is_local_block()
+            && pointer.offset.as_const().is_some()
+            && !assumptions.equality_graph.has_stated_pointers()
+        {
+            return self.write_padding(pointer, width);
+        }
+        for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
             self.write_padding(&name, width);
         }
     }

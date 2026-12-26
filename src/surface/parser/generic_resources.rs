@@ -1,6 +1,5 @@
-//! A Rust sidecar's generic resources, written out at each type argument
-//! list the sidecar names them at, by rewriting the sidecar's tokens as its
-//! generic functions are.
+//! Generic resources in standalone Click and C, Rust and C++ sidecars. Each
+//! frontend resolves its own arguments. All share the instance worklist.
 //!
 //! A generic resource, `resource cell<T: Copy>(c: *mut cells::Cell<T>) {
 //! ... }`, describes memory for every type `T`. Each use names its type
@@ -29,6 +28,9 @@ struct Block {
     parameters: (usize, usize),
     /// Its type parameters' names.
     names: Vec<String>,
+    /// Click and C use Click's type syntax. Imported Rust and C++
+    /// instances follow their source language's spelling rules.
+    click_syntax: bool,
 }
 
 /// The generated definition and its uses share the resource's source name.
@@ -123,6 +125,144 @@ pub(super) fn expand_generic_resources(
     concrete: fn(&str) -> bool,
     object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
+    expand(tokens, positions, written, concrete, object_instances, None)
+}
+
+type Uses = BTreeMap<usize, (String, Vec<String>, usize)>;
+
+fn click_builtin(name: &str) -> bool {
+    is_c_type_keyword(name) || matches!(name, "Integer" | "Resource" | "Prop")
+}
+
+impl Parser {
+    pub(super) fn expand_click_resources(&mut self) -> Result<(), ClickError> {
+        let (tokens, positions, _) = expand(
+            self.tokens.clone(),
+            self.positions.clone(),
+            BTreeSet::new(),
+            click_builtin,
+            &BTreeMap::new(),
+            Some(self),
+        )?;
+        self.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
+        self.tokens = tokens;
+        self.positions = positions;
+        self.position = 0;
+        Ok(())
+    }
+
+    fn resource_datatype_arity(&self, name: &str) -> Option<usize> {
+        self.variant_parameters
+            .get(name)
+            .map(|params| params.len())
+            .or_else(|| {
+                self.algebraic_variant_fields
+                    .range((name.to_owned(), String::new())..)
+                    .next()
+                    .filter(|((found, _), _)| found == name)
+                    .map(|_| 0)
+            })
+            .or_else(|| names::implicit_datatype_arity(name))
+            .or_else(|| crate::surface::tuples::arity(name))
+    }
+
+    /// Resolve applications with the ordinary Click type parser, so aliases
+    /// share one identity and nested arguments retain their datatype.
+    fn click_resource_uses(
+        &mut self,
+        blocks: &BTreeMap<String, Block>,
+        starts: &BTreeMap<usize, (&String, &Block)>,
+    ) -> Result<Uses, ClickError> {
+        let parameters = blocks
+            .values()
+            .map(|b| (b.start, b.names.iter().collect::<BTreeSet<_>>()))
+            .collect::<BTreeMap<_, _>>();
+        let mut uses = Uses::new();
+        let mut index = 0;
+        while index + 1 < self.tokens.len() {
+            crate::instrumentation::record_deterministic_work(1);
+            let at = index;
+            index += 1;
+            if self.tokens[index] != Token::LessThan {
+                continue;
+            }
+            let Token::Ident(name) = &self.tokens[at] else {
+                continue;
+            };
+            let Some(block) = blocks.get(name) else {
+                continue;
+            };
+            if at == block.keyword + 1 {
+                continue;
+            }
+            // The same name can denote a datatype in a field or a
+            // constructor. Only a call selects the resource family.
+            self.position = at;
+            if self.call_open().is_none() {
+                continue;
+            }
+            let name = name.clone();
+            let owner = starts
+                .range(..=at)
+                .next_back()
+                .map(|(_, (_, block))| *block)
+                .filter(|block| at < block.end);
+            self.position = index;
+            let arguments = self.parse_type_arguments(false)?;
+            if self.peek() != Some(&Token::LParen) {
+                return Err(self.error("expected a resource application after type arguments"));
+            }
+            for argument in &arguments {
+                let mut pending = vec![argument];
+                while let Some(ty) = pending.pop() {
+                    if let ClickType::Algebraic(app) = ty {
+                        let arity =
+                            if owner.is_some_and(|b| parameters[&b.start].contains(&app.name)) {
+                                0
+                            } else {
+                                self.resource_datatype_arity(&app.name).ok_or_else(|| {
+                                    self.error(format!(
+                                        "unknown type `{}` in resource `{name}`",
+                                        app.name
+                                    ))
+                                })?
+                            };
+                        if arity != app.arguments.len() {
+                            return Err(self.error(format!(
+                                "type `{}` expects {arity} arguments in resource `{name}`",
+                                app.name
+                            )));
+                        }
+                        pending.extend(&app.arguments);
+                    }
+                }
+            }
+            index = self.position;
+            uses.insert(
+                at,
+                (
+                    name,
+                    arguments
+                        .iter()
+                        .map(crate::surface::validation::describe_click_type)
+                        .collect(),
+                    index,
+                ),
+            );
+        }
+        Ok(uses)
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn expand(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+    written: BTreeSet<usize>,
+    concrete: fn(&str) -> bool,
+    object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
+    click: Option<&mut Parser>,
+) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut blocks = BTreeMap::<String, Block>::new();
     let mut depth = 0i32;
@@ -135,6 +275,7 @@ pub(super) fn expand_generic_resources(
                 if index > 0 && is_ident(source.get(index - 1), "abstract") {
                     block.start = index - 1;
                 }
+                block.click_syntax = click.is_some();
                 blocks.insert(name.clone(), block).is_some()
             }
         {
@@ -155,10 +296,42 @@ pub(super) fn expand_generic_resources(
     }
     // Each generic resource is written at its own parameters, which checks
     // its body once for every type, and at each list a use names.
+    // A datatype in scope can have the spelling of a resource's binder.
+    // Give just those abstract slots fresh names so a concrete application
+    // can never select the abstract instance.
+    let occupied = click.as_ref().map(|_| {
+        source
+            .iter()
+            .filter_map(|(token, _)| match token {
+                Token::Ident(word) => Some(word.as_str()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+    });
+    let mut fresh = 0;
+    let mut free = BTreeSet::new();
     let mut instances = blocks
         .iter()
         .map(|(name, block)| {
-            let mut arguments = BTreeSet::from([block.names.clone()]);
+            let mut own = block.names.clone();
+            if let (Some(parser), Some(occupied)) = (&click, &occupied) {
+                for arg in &mut own {
+                    if parser.resource_datatype_arity(arg).is_some() {
+                        loop {
+                            fresh += 1;
+                            let candidate = format!("__click_type_{fresh}");
+                            if parser.resource_datatype_arity(&candidate).is_none()
+                                && !occupied.contains(candidate.as_str())
+                            {
+                                *arg = candidate;
+                                break;
+                            }
+                        }
+                    }
+                    free.insert(arg.clone());
+                }
+            }
+            let mut arguments = BTreeSet::from([own]);
             arguments.extend(object_instances.get(name).into_iter().flatten().cloned());
             (name.clone(), arguments)
         })
@@ -167,16 +340,41 @@ pub(super) fn expand_generic_resources(
         .iter()
         .map(|(name, block)| (block.start, (name, block)))
         .collect::<BTreeMap<_, _>>();
-    let mut uses = BTreeMap::<usize, (String, Vec<String>, usize)>::new();
+    let mut typed = if let Some(parser) = click {
+        for block in blocks.values() {
+            let (open, close) = block.parameters;
+            let names = block.names.iter().collect::<BTreeSet<_>>();
+            if names.len() != block.names.len()
+                || close - open != 2 * names.len()
+                || source[open + 1..close]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, (t, _))| i % 2 == 1 && *t != Token::Comma)
+            {
+                return Err(error_at(
+                    &source[open].1,
+                    "expected distinct unbounded Click resource type parameters",
+                ));
+            }
+        }
+        Some(parser.click_resource_uses(&blocks, &starts)?)
+    } else {
+        None
+    };
+    let mut uses = Uses::new();
     for index in 0..source.len() {
         crate::instrumentation::record_deterministic_work(1);
-        let Some((name, arguments, after)) = use_at(
-            &source,
-            index,
-            &blocks,
-            object_instances,
-            concrete("crate::Type"),
-        ) else {
+        let application = match &mut typed {
+            Some(uses) => uses.remove(&index),
+            None => use_at(
+                &source,
+                index,
+                &blocks,
+                object_instances,
+                concrete("crate::Type"),
+            ),
+        };
+        let Some((name, arguments, after)) = application else {
             continue;
         };
         let arity = blocks
@@ -240,7 +438,11 @@ pub(super) fn expand_generic_resources(
     let mut output = Vec::with_capacity(source.len());
     let mut moved = BTreeSet::new();
     let name_instance = |name: &str, arguments: &[String]| {
-        instance_name(name, arguments, object_instances.contains_key(name))
+        if typed.is_some() {
+            format!("{name}<{}>", arguments.join(", "))
+        } else {
+            instance_name(name, arguments, object_instances.contains_key(name))
+        }
     };
     let mut index = 0;
     while index < source.len() {
@@ -256,7 +458,13 @@ pub(super) fn expand_generic_resources(
                     name,
                     arguments,
                     &uses,
-                    concrete,
+                    &|word| {
+                        if typed.is_some() {
+                            !free.contains(word)
+                        } else {
+                            concrete(word)
+                        }
+                    },
                     &name_instance,
                 )?);
             }
@@ -324,6 +532,7 @@ fn block_at(
             end,
             parameters: (open, close),
             names,
+            click_syntax: false,
         },
     )))
 }
@@ -454,6 +663,23 @@ fn use_at(
     Some((name.clone(), arguments, close + 1))
 }
 
+/// A value name in a resource is independent of its type binder.
+/// Substitute annotations and explicit type arguments, preserving fields,
+/// term variables and constructor patterns.
+fn click_type_position(source: &[Spanned], at: usize) -> bool {
+    match source[at - 1].0 {
+        Token::Colon | Token::Arrow => true,
+        Token::LessThan | Token::Comma => matches!(
+            source.get(at + 1).map(|s| &s.0),
+            Some(Token::Comma | Token::GreaterThan | Token::ShiftRight | Token::Star)
+        ),
+        Token::LParen if at >= 2 => {
+            is_ident(source.get(at - 2), "sizeof") || is_ident(source.get(at - 2), "alignof")
+        }
+        _ => is_ident(source.get(at - 1), "as"),
+    }
+}
+
 /// The generic resource `block`, `name`, written out at `arguments`: its
 /// parameters and body with each type parameter read as its argument, and
 /// its abstract arguments bound. The instance name occupies a single token.
@@ -463,7 +689,7 @@ fn instance(
     name: &str,
     arguments: &[String],
     uses: &BTreeMap<usize, (String, Vec<String>, usize)>,
-    concrete: fn(&str) -> bool,
+    concrete: &impl Fn(&str) -> bool,
     name_instance: &impl Fn(&str, &[String]) -> String,
 ) -> Result<Vec<Spanned>, ClickError> {
     let position = source[block.start].1.clone();
@@ -532,7 +758,10 @@ fn instance(
             continue;
         }
         match &source[index] {
-            (Token::Ident(word), position) if replacements.contains_key(word) => {
+            (Token::Ident(word), position)
+                if replacements.contains_key(word)
+                    && (!block.click_syntax || click_type_position(source, index)) =>
+            {
                 tokens.extend(
                     replacements[word]
                         .iter()
@@ -549,7 +778,7 @@ fn instance(
 
 #[cfg(test)]
 mod scaling_tests {
-    include!("../../scaling_tests/surface/parser/rust_generic_resources/tests.rs");
+    include!("../../scaling_tests/surface/parser/generic_resources/tests.rs");
 }
 
 #[cfg(test)]
@@ -637,5 +866,82 @@ mod tests {
             instance_name(trait_family, &["T".into()], true),
             format!("{trait_family}_A1_T")
         );
+    }
+
+    #[test]
+    fn click_resource_parameters_do_not_capture_values_or_datatypes() {
+        let source = "spec enum T { One, Two }
+            resource cell<T>(T: T*) { owns *T; }
+            resource Option<A>() { field model: Option<A>; }
+            contract void Use(int32* p) { owns cell<int32>(p); owns x: Option<T>(); }";
+        let file = parse(source).unwrap();
+        let slot = file
+            .resource_definitions()
+            .iter()
+            .find(|d| d.name() == "Option<T>")
+            .unwrap();
+        let ClickType::Algebraic(model) = slot.fields()[0].click_type() else {
+            panic!()
+        };
+        assert!(matches!(&model.arguments[..], [ClickType::Algebraic(ty)] if ty.name == "T"));
+    }
+
+    #[test]
+    fn click_resource_arguments_are_checked_even_for_a_phantom_type() {
+        for (source, reason) in [
+            ("abstract resource cap<T, T>();", "distinct"),
+            ("abstract resource cap<T: Copy>();", "unbounded"),
+            (
+                "abstract resource cap<T>(); contract void C() { owns cap<T>(); }",
+                "unknown type `T`",
+            ),
+            (
+                "abstract resource cap<T>(); contract void C() { owns cap<Integer, Integer>(); }",
+                "takes 1 type",
+            ),
+            (
+                "abstract resource cap<T>(); contract void C() { owns cap<Option<Integer, Integer>>(); }",
+                "expects 1",
+            ),
+            (
+                "resource cap<T>(p: T*) { owns *p; } contract void C(uint32* q) { owns cap<int32>(q); }",
+                "expects int32*",
+            ),
+        ] {
+            let error = parse(source).expect_err(source);
+            assert!(error.message().contains(reason), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn click_option_payload_is_typed_and_transferred_once() {
+        let example = include_str!("../../../mdtests/generic_option_resource.click");
+        for (original, mutation, expected) in [
+            (
+                "requires s.model == Option<Option<Integer>>::Some(Option<Integer>::None);",
+                "requires s.model == Option<Option<Integer>>::None;",
+                "payload<Option<Integer>>()",
+            ),
+            (
+                "consumes s: slot<Option<Integer>>();",
+                "consumes s: slot<Option<Integer>>(); produces payload<Option<Integer>>();",
+                "payload<Option<Integer>>()",
+            ),
+            (
+                "consumes payload<Option<Integer>>();",
+                "consumes payload<Integer>();",
+                "payload<Integer>()",
+            ),
+        ] {
+            let source = example.replace(original, mutation);
+            assert_ne!(source, example);
+            let error =
+                crate::surface::verify_c_sources(&source, &[]).expect_err("invalid transfer");
+            let report = error.report();
+            assert!(
+                report.contains("missing resource") && report.contains(expected),
+                "{report}"
+            );
+        }
     }
 }

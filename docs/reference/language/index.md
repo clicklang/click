@@ -2418,6 +2418,11 @@ The clauses apply to unconditional, unit, owned resources. They cannot
 be used in a body proof, even when selecting a previously assumed
 interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
 apply the promises to the element. The vector slot remains writable.
+For a [Rust getter](../rust.md#returning-a-borrowed-element) that only
+forwards an intact output, Click carries the library's preservation of
+that owner through the call. A store or another call in the getter
+requires proving the returned value and its resources without that
+preservation. The getter cannot declare its own `moves_out` promise.
 In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
 two external functions transfer a generic cell through an opaque handle.
 
@@ -2568,8 +2573,18 @@ way the bytes are lost, they are lost under every pointer equal to theirs
 about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
 is `a[3]`
 (`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
-A function that lends out memory it holds as `owns` and gets it back unwritten must store
-to it before returning.
+A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning. So must one that holds it as `owns uninitialized`, since
+its own caller may have written there
+(`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
+no call took away may stay unwritten
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
+pass that loses such bytes stores to them before it ends
+(`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
+function `produces` them written
+(`mdtests/a_loop_may_lose_bytes_a_later_write_produces.md`). A function that
+also borrows a raw view may leave them lost.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
@@ -2662,6 +2677,24 @@ holder of the instance cannot write it, and cannot own it separately, so
 fields that describe it stay true
 (`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
 clause, `views`, `fact`, another resource, or a guard, is refused.
+
+An abstract resource without such a clause names no memory and holds no other
+resource, so it is separate from every range. `contains(box(c), memory(p[0..1]))`
+is refused wherever it is written
+(`mdtests/an_abstract_resource_does_not_contain_memory.md`), and so is one whose
+container is a declared resource that owns only abstract ones
+(`mdtests/a_resource_of_abstract_resources_does_not_contain_memory.md`). A
+clause may not rely on such a separation failing either. `separate` of abstract
+resources means held side by side, so two of the same one, `box(c)` and
+`box(c)`, are separate when both are held. A `separate` with a side that names no
+memory is refused under `not`, in an `implies` premise and in a condition
+(`mdtests/a_contract_cannot_deny_an_abstract_resource_s_separation.md`,
+`mdtests/two_of_an_abstract_resource_are_separate.md`). A
+library handle that keeps a caller's memory owns it by the clause above
+(`mdtests/an_abstract_resource_keeps_the_memory_it_owns.md`). A declared
+resource holds what its body says and nothing else: a trusted contract that puts
+other memory in one is false, and Click does not refuse it when the body names
+some memory.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared
@@ -3508,7 +3541,11 @@ place and arguments are built from parameters and constants. A place reached
 through memory the function may change, such as `consumes p->data[0..1];`
 with `produces p->data[0..1];` or `consumes list(node->next);` with
 `produces list(node->next);`, is read at entry by `consumes` and at exit by
-`produces`, can name a different object, and stays a pair. Keep the separate
+`produces`, can name a different object, and stays a pair. So does
+`consumes uninitialized(X);` with `produces uninitialized(X);`: unlike
+`owns uninitialized(X);`, it lets the function return bytes unwritten that its
+caller had written
+(`mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md`). Keep the separate
 verbs for one-way transfers and resource transformations.
 
 A return-side clause is the caller's view, so its arguments are read that way.
@@ -4587,7 +4624,10 @@ Range proposition helpers:
 
 `.all` lowers to a guarded bounded universal proposition. `.any` lowers to a
 bounded existential proposition when its bounds are symbolic; concrete `.any`
-ranges still unroll to a finite disjunction. While lowering the range body, the
+ranges still unroll to a finite disjunction. The endpoints
+are machine integers, and the item has the type C compares the two at:
+`(0..n)` ranges over `int64` where `n` is one
+(`mdtests/a_range_item_has_its_endpoints_type.md`). While lowering the range body, the
 elaborator assumes the item is inside the range, so bodies such as `p[k] == x`
 can use `viewable(p[lo..hi])` for memory safety.
 
@@ -4992,7 +5032,7 @@ comparison or a connective of comparisons: `function positive(x: int32) ->
 bool { x > 0 }`. A call of it written alone is a claim, `ensures
 positive(3);`. See [Booleans](#booleans).
 
-A range's endpoints are both `int32`, both `uint64`, or both `Integer`, and
+A fold's endpoints are both `int32`, both `uint64`, or both `Integer`, and
 its item has that type. A `uint64` range is what a function over a `size_t`
 or `usize` index uses, `(0..end).fold(...)` with `end: uint64`; a nonnegative
 literal at the other end is that number

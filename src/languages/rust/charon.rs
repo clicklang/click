@@ -632,6 +632,28 @@ fn core_declaration<'a>(
     }
 }
 
+/// An expiry takes the evaluated arguments, the loaned pointer, and,
+/// for a mutable receiver, the value saved before the original call.
+pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out::Function {
+    let inputs = function.parameters.iter().map(|p| {
+        (
+            p.name.source_name().expect("library parameter"),
+            p.value_type.clone(),
+        )
+    });
+    core_declaration(
+        expiry,
+        Type::Unit,
+        inputs
+            .chain([("slot", function.return_type.clone())])
+            .chain(
+                super::standard_library::expiry_snapshot(function).map(|ty| ("before", ty.clone())),
+            ),
+        format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
+        function.span.clone(),
+    )
+}
+
 impl Adapter<'_> {
     fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
         let previous = self.callable_parameters.replace(types);
@@ -1201,18 +1223,13 @@ impl Adapter<'_> {
                 if matches!(pointee.kind(), a::TyKind::TypeVar(_)) =>
             {
                 match self.ty(pointee)? {
-                    // `&T` of an abstract type parameter, or of the scalar a
-                    // generic callee's instance takes for it: a reference to
-                    // one value.
-                    value
-                        if value.is_scalar()
-                            || matches!(value, Type::Parameter { .. } | Type::Record { .. }) =>
-                    {
-                        Type::Reference {
-                            mutable: false,
-                            pointee: Box::new(value),
-                        }
-                    }
+                    // An instance still borrows the value, including when
+                    // its type owns resources. Only callable parameters
+                    // are already represented by their callable value.
+                    value if value.resource_type_name().is_some() => Type::Reference {
+                        mutable: false,
+                        pointee: Box::new(value),
+                    },
                     callable => callable,
                 }
             }
@@ -3680,7 +3697,7 @@ pub(super) fn decode_with_interfaces(
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
     }
-    let krate = data.translated;
+    let mut krate = data.translated;
     let opts = &krate.options;
     let mut expected = charon_lib::options::CliOpts {
         ullbc: true,
@@ -3777,6 +3794,7 @@ pub(super) fn decode_with_interfaces(
             return Err("Rust single-file import requires exactly one locked source file".into());
         }
     }
+    closures::scope_parameters(&mut krate);
     let mut adapter = Adapter {
         cargo: &cargo,
         crate_mode: crate_config.is_some(),
@@ -4876,24 +4894,7 @@ pub(super) fn decode_with_interfaces(
             if used_names.contains(&expiry) || used_names.contains(&generic) {
                 return Err(unsupported("colliding proof function names"));
             }
-            let inputs = function.parameters.iter().map(|p| {
-                (
-                    p.name.source_name().expect("library parameter"),
-                    p.value_type.clone(),
-                )
-            });
-            functions.push(core_declaration(
-                &expiry,
-                Type::Unit,
-                inputs
-                    .chain([("slot", function.return_type.clone())])
-                    .chain(
-                        super::standard_library::expiry_snapshot(&function)
-                            .map(|ty| ("before", ty.clone())),
-                    ),
-                format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
-                function.span.clone(),
-            ));
+            functions.push(expiry_declaration(&function, &expiry));
         }
         functions.push(function);
     }
