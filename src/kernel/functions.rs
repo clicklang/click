@@ -12338,7 +12338,7 @@ fn apply_verified_heap_allocation_delta(
             continue;
         }
         memory = memory
-            .with_heap_allocation_claim(base.clone(), bytes)
+            .with_returned_heap_allocation_claim(base.clone(), bytes)
             .ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                     "returned allocation conflicts with an existing or deallocated identity"

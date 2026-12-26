@@ -159,11 +159,34 @@ A use of `r` reached only through a longer chain, or through an equality such as
 `r - 1 == p` or `p == r - 1`, is not refused.
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
-meaning. That includes a pointer returned by a call whose contract does not say
-which block it points into. It also includes a pointer read from memory after
-the free, such as `b->p` under `requires b->p == p`: the read is a new value
-that nothing ties to the value before the free. That is a known unsound gap,
-since a compiler may assume such a pointer differs from a later allocation.
+meaning, with one exception below. That includes a pointer returned by a call
+whose contract does not say which block it points into, and a pointer read from
+memory after the free, such as `b->p` under `requires b->p == p`.
+
+The exception is `==` or `!=` with an allocation the function made or a call
+returned to it. An older pointer can equal it only if it was kept from a freed
+block, perhaps by a caller, and a compiler may assume the two differ. The
+comparison is refused with `comparison of a new allocation with a pointer that
+is not shown to point to a live object`, whether or not the function frees
+anything
+(`mdtests/a_new_block_is_not_compared_with_a_pointer_kept_from_a_free.md`,
+`mdtests/a_new_block_is_not_compared_with_a_field_that_may_be_stale.md`). It is
+allowed when the facts decide it, and when the older pointer is:
+
+- to an object the function owns or views
+  (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
+- known to be null
+  (`mdtests/a_new_block_is_compared_with_a_known_null_pointer.md`);
+- null or held, after a split on the two and an `unfold`
+  (`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`).
+
+Otherwise compare before the free
+(`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
+
+Two known unsound gaps remain. A function that compares two pointers it is
+given may be passed a new allocation and a stale pointer, or read the stale one
+from memory. And `(uintptr_t)q == (uintptr_t)n` is not checked: C compares two
+integers there, but GCC may still take the pointers to differ.
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.

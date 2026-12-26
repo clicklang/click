@@ -6420,6 +6420,17 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from an allocation this function made or a
+    /// call returned to it, still live or not yet tested for null. No pointer
+    /// that existed before it can be to the same object. Three keyed lookups.
+    pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
+        let start = pointer.object_base();
+        self.heap.pending_allocations.contains_key(&start)
+            || (matches!(start.base, AddressBase::Heap(_))
+                || self.heap.returned_allocations.contains(&start))
+                && self.heap.live_allocations.contains_key(&start)
+    }
+
     /// Whether no allocation has been freed in this state, or may have been
     /// by a `realloc` whose outcome is undecided.
     pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
@@ -6529,9 +6540,27 @@ impl SymbolicMemory {
     /// existing bytes are uninitialized; access remains governed by the
     /// accompanying memory resources.
     pub(in crate::kernel) fn with_heap_allocation_claim(
+        self,
+        base: Address,
+        bytes: AllocationSize,
+    ) -> Option<Self> {
+        self.with_heap_allocation_claim_from(base, bytes, false)
+    }
+
+    /// [`Self::with_heap_allocation_claim`] for an allocation a call returned.
+    pub(in crate::kernel) fn with_returned_heap_allocation_claim(
+        self,
+        base: Address,
+        bytes: AllocationSize,
+    ) -> Option<Self> {
+        self.with_heap_allocation_claim_from(base, bytes, true)
+    }
+
+    fn with_heap_allocation_claim_from(
         mut self,
         base: Address,
         bytes: AllocationSize,
+        returned: bool,
     ) -> Option<Self> {
         if self.heap.deallocated_allocations.contains_key(&base) {
             return None;
@@ -6546,9 +6575,11 @@ impl SymbolicMemory {
             Some(_) => Some(self),
             None => {
                 let prior = Some(intern_derivation_base(&mut self));
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .live_allocations
-                    .insert(base, bytes);
+                let heap = std::sync::Arc::make_mut(&mut self.heap);
+                if returned {
+                    heap.returned_allocations.insert(base.clone());
+                }
+                heap.live_allocations.insert(base, bytes);
                 if let Some(prior) = prior {
                     record_memory_derivation(
                         &mut self,
@@ -7339,6 +7370,12 @@ impl SymbolicMemory {
         {
             return Err("interface arms disagree on pending heap reallocations".to_string());
         }
+        let returned_allocations = union_of_arm_sets(
+            &first.heap.returned_allocations,
+            others
+                .iter()
+                .map(|memory| &memory.heap.returned_allocations),
+        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -7591,6 +7628,7 @@ impl SymbolicMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks,
+            returned_allocations,
             effective_types,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());

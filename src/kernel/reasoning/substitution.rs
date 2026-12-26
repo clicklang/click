@@ -7649,6 +7649,12 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|base| substitution.pointer(base))
                 .collect(),
+            returned_allocations: memory
+                .heap
+                .returned_allocations
+                .iter()
+                .map(|base| substitution.pointer(base))
+                .collect(),
             reallocating_blocks: memory
                 .heap
                 .reallocating_blocks
@@ -8094,6 +8100,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
             zeroed_pending_allocations: memory
                 .heap
                 .zeroed_pending_allocations
+                .iter()
+                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            returned_allocations: memory
+                .heap
+                .returned_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
                 .collect(),

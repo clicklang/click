@@ -6900,13 +6900,23 @@ pub(super) fn apply_program_equality(
                 vec![program_type_mismatch_expression_path(facts, obligations)]
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
+                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PossiblyStaleComparison,
+                        ),
+                        facts,
+                        obligations,
+                    }];
+                }
                 let mut facts = facts;
                 // The adjacency guard below does not examine a block that may
                 // be empty, so such a pair needs a byte at each pointer.
                 let may_be_empty = [&left, &right]
                     .iter()
                     .any(|pointer| pointer.base.is_possibly_empty_heap());
-                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions)
+                    || live_object_differs_from_null(state, &left, &right, assumptions);
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -7481,6 +7491,62 @@ fn live_objects_differ(
             object_is_live(state, pointer, assumptions)
                 && (!at_bytes || holds_byte_at(state, pointer, assumptions))
         })
+}
+
+/// Whether one pointer is known null and the other addresses a byte of a live
+/// object, which no null pointer does. A pointer computed from an integer may
+/// lie outside the object it came from, so its object alone does not decide.
+fn live_object_differs_from_null(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(null, live)| {
+            is_known_null(null, assumptions)
+                && object_is_live(state, live, assumptions)
+                && holds_byte_at(state, live, assumptions)
+        })
+}
+
+fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
+    assumptions.decide_boolean_operand(
+        StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
+    ) == Some(true)
+}
+
+/// Whether a program compares a new allocation with a pointer nothing shows
+/// to be to a live object, and the facts do not decide the answer. The two are
+/// equal only if the pointer was kept from a block since freed, whose value is
+/// indeterminate (C11 6.2.4p2): GCC takes them to differ whatever the
+/// addresses are. The freed block may have ended in a caller or a callee, so
+/// this does not ask whether anything was freed here. Facts only allow the
+/// comparison; they do not choose its term.
+fn compares_with_possibly_stale_pointer(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let memory = state.memory();
+    let unshown = match (
+        memory.is_new_heap_object(left),
+        memory.is_new_heap_object(right),
+    ) {
+        (true, false) => right,
+        (false, true) => left,
+        // Two new allocations are both known, and two others may be anything.
+        _ => return false,
+    };
+    !object_is_live(state, unshown, assumptions)
+        && !is_known_null(unshown, assumptions)
+        && assumptions
+            .decide_boolean_operand(
+                program_pointer_comparison_condition(left.clone(), right.clone()).producer_view(),
+            )
+            .is_none()
 }
 
 /// Whether the live object of `pointer` has a byte there: a readable one, one
