@@ -3281,3 +3281,4 @@ generated in resource bodies. Speed not measured.
 - 19:41 (real, 12-26): 397 also at ENTRY (owns a: uninitialized(*p) readable at once); fix 6d2ddc471c local on eb3275631c +47/-21 src, 5 mdtests, no test edited; gate running; aaa175a865 (#8051) introduced it.
 - 19:43 (real, 12-26): 326/332 version to test ec644722d (on 072c195e39): gate 11,270+5, expansion 357, Clippy, tables same. Not pushed, waits for user's yes. Attack hint: memcpy/memmove defined(p+i) with p a member.
 - 19:44 (real, 12-26): 391 pushed 9d92e0902a (claude/soundness-23-freed-interior, on eb3275631c, ~110 src), gate/Clippy/audits running; end-of-block rule may refuse a live x the contract doesn't show; standing approval if clean + cJSON + lane 20/26 look.
+- 19:45 (real, 12-26): lane 26's full f/go exploit stays OUT of the repo (its push was refused by the permission check); lane 3 uses minimal refusals only. Lane 26: 622d4d554c, then c70a1eee00 (nothing false so far).
