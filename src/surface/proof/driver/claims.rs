@@ -4054,25 +4054,16 @@ fn fold_produced_resources<'a>(
             // Claims of equal units need as many units, held in any grouping.
             let claims = claimed.entry(held.clone()).or_insert(0);
             *claims += 1;
-            let units = held
-                .owned_quantity_stored()
-                .and_then(|units| units.as_const());
             let resources = state.resources();
-            let holds =
-                match units.and_then(|units| u32::try_from(units).ok()?.checked_mul(*claims)) {
-                    Some(units) => {
-                        let all = crate::kernel::ResourceFact::own_quantity(
-                            held.resource().clone(),
-                            crate::kernel::StoredMachineTerm::from(units),
-                        );
-                        let assumptions = current.facts().assumptions();
-                        resources
-                            .clone()
-                            .without_fact_incrementally(&all, assumptions)
-                            .is_some()
-                    }
-                    None => resources.contains_exact_representation(&held),
-                };
+            let holds = match held
+                .owned_quantity()
+                .map(|units| units.checked_mul(*claims))
+            {
+                Some(Some(units)) => resources
+                    .owned_units_of(held.resource())
+                    .is_some_and(|held| held >= units),
+                _ => resources.contains_exact_representation(&held),
+            };
             if holds {
                 continue;
             }
