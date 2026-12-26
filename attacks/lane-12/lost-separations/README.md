@@ -49,3 +49,6 @@ row 313 series (tree 96386c8fb9) newly refuses, each with a repair:
   earlier point. Repair `N_np`: claim the present pair first.
 - `later_pl`: a buffer write, the present pair, then an unrelated equality.
   Repair `later_before_pl`: claim the pair before the write.
+
+`RESULTS.md` has the counts for the final row 313 series and every lost claim with
+its repair; `repaired-random/` holds the repaired `gen9.py` programs.
