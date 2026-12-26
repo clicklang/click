@@ -3394,3 +3394,4 @@ generated in resource bodies. Speed not measured.
 - 23:23 (real, 12-26): six rows 73217c01 cJSON 33/33. 383 fdd31047 verdict ~23:38.
 - 23:26 (real, 12-26): 391 78c19a59d0 gate PASS, audits same, cost +0.5% max; new head (slot fix) coming: 0 false of 120 var-distance, 4/51 true lost (x+n==b+2*n); 17 newly refused (block end). Then page.
 - 23:29 (real, 12-26): lane 19: baseline on 3d72187aa0 best yet (rbtree -6.7%, C++ -13.3%, examples -12.6% vs before #8046); 372 CLEAN: 0 of 290 items +1%; worst made-up shape +77% (told user). Lane 19 -> 360, 383.
+- 23:33 (real, 12-26): 399 READY fc85278213 (46 src lines, gate+Clippy+audits OK), asked USER as 3rd item (with rbtree 330f2fbff9, 372 fdc0d9e652); lane 20 attacking; cJSON not run. Lane 29 -> 377 on 372.
