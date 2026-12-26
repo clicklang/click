@@ -492,6 +492,7 @@ local libc++ copy, which is not included.
 | 386 | 12 | inside `with(R)` the open head stays listed beside its exposed body, so `have separate(cell(p), memory(*p))` closes and survives; complete proof, returns 1 where 0 is proved | proves_exact_partition_separation, proves_held_resources_separate | yes | OPEN: lane 12 fixing on plain master |
 | 387 | 26 | stack twin of 383: a pointer to a callee's dead local left in a caller's cell, compared with a fresh local (`q == &n`), is taken as different; with a comparison inside a callee, proves 7 where gcc -O1..-O3 gives 1 | stale pointer not known dead | yes | OPEN: lane 3 checks whether 383's rule covers it |
 | 388 | 20, 29 | (split from 377) a loop pass leaves a freed pointer in a field, element, global or heap cell; later comparisons of it are trusted | loop head/exit unknown cells carry no freed mark | yes | OPEN: plan 150-250 lines (lane 29), after 383-if, 372, 377 |
+| 389 | 12 | an old `separate(R, x)` fact outlives a store inside `with(R)` that grows R (vec(n,d) d[0..*n]) | facts naming a resource are kept over a write to memory its footprint reads | accepted (u11) | lane 12 lifts lane 17's held_since part |
 
 ## Large findings
 
@@ -3162,3 +3163,4 @@ generated in resource bodies. Speed not measured.
 - 15:27 (real, 12-26): value-class cJSON +64 clean; only audits left -> next items 12-14 with memmove, debug-cells.
 - 15:31 (real, 12-26): USER: 'yes to all eleven' (items 1-11 as asked at 15:27: open 1,2,3,5,6,8,9,10 now, 7 after 4, 11 after 9; merge all as CI passes).
 - 15:32 (real, 12-26): OPENED: 350 #8028, 370 #8029, B #8030, utf16 #8031, lint #8032, expand #8033, free cost #8034, arms #8035 (84d0f89f27); #8015 auto-merge on. NEXT: 378 after #8015 (row378.patch, pr378.md); free follow-ups 621bf20c3f+6e108982a9 after #8034 (pr-free-with.md, pr-free-folded.md); 372 still held (cost).
+- 15:40 (real, 12-26): 386 replacement 849f4aa108 -> lanes 26, 20, then 1; loses 7 true aimed (one have before block restores) -> USER. 389 new (u11).
