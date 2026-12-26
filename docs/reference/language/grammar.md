@@ -549,7 +549,7 @@ and [a range proof over an arbitrary type](https://github.com/clicklang/click/bl
 ## Generic resources in standalone Click and C sidecars
 
 In standalone proofs and [C sidecars](c.md#generic-resources), a resource
-can bind distinct, unbounded type parameters. Supply the full
+can bind distinct type parameters. Supply the full
 type list at each use, including in `fold` and `unfold`. A type argument
 selects a resource even when no value argument mentions the type.
 `payload<Integer>()` and `payload<Option<Integer>>()` grant different
@@ -572,6 +572,33 @@ such as `Option<Integer>` at the use outside the generic body. This keeps
 recursive resource declarations from generating successively larger types.
 Use algebraic types in model fields. The ordinary restrictions on resource
 value parameters still apply.
+
+### Resource bounds
+
+Use `T: Copy` when a resource requires a copyable value and
+`T: TrivialDrop` when it requires a value with no automatic cleanup.
+An unbounded parameter has neither guarantee. In the supported profiles
+`Copy` implies `TrivialDrop`. A resource can forward a requirement from
+its own parameter. Click checks this when reading the generic body, even
+if all callers supply the same concrete type.
+
+The [entry example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds.md)
+forwards both its copyable key and its payload model to a resource
+requiring only `TrivialDrop`. The [reverse direction](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds_missing.md)
+fails. These requirements restrict which instances can be used. They
+never copy a permission or run a destructor.
+
+| Source | Evidence accepted by a resource |
+| --- | --- |
+| Standalone Click and C | Machine arithmetic types, object pointers and `Integer` satisfy both bounds. Pure algebraic models satisfy `TrivialDrop`. |
+| C++ | Supported scalar template arguments satisfy both. An unconstrained class template parameter supplies neither. |
+| Rust | Scalars and compiler-confirmed `Copy` parameters satisfy both. An arbitrary struct or container needs an unbounded resource. |
+
+For a pointer, the bound concerns the pointer value. Copying its address
+leaves the allocation permission with its owner. Use an unbounded
+resource for a payload that needs destruction and account for its
+ownership in the destructor contract. These built-in resource checks
+are separate from [pure bounds](#generic-calls) and their instances.
 
 ## Generic calls
 

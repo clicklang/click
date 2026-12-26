@@ -7683,6 +7683,33 @@ fn verify_and_replay_rust_contract_at(
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
+// The source contains both duplicate<T: Copy> and discard<T>. Neither
+// the other function nor a concrete owner may borrow duplicate's evidence.
+#[test]
+fn charon_resource_bounds_are_local_to_the_binder() {
+    let project = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = project.prepared().unwrap();
+    for (bound, argument) in [
+        ("Copy", "T"),
+        ("TrivialDrop", "T"),
+        ("TrivialDrop", "Option<Box<u32>>"),
+    ] {
+        let source = format!(
+            "verifying \"owned.rs\";\nabstract resource marker<X: {bound}>();\n\
+             fn owned_generics::discard<T>(x: T) {{ views marker<{argument}>(); }}"
+        );
+        let error = ProgramVerificationSession::new_program_prepared(&source, &prepared)
+            .err()
+            .expect("an unbounded parameter or owner cannot satisfy the resource bound");
+        let message = error.report();
+        assert!(
+            message.contains(&format!("resource `marker` requires `{argument}: {bound}`")),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: scoped type parameters and checked expansion"]

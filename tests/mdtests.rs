@@ -45,6 +45,9 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    // Resource bounds, 0.61s each in a focused run.
+    "generic_resource_bounds.md",
+    "generic_resource_bounds_duplicate.md",
     "cpp_generic_slot_optional_pointer.md", // 6.56s focused: transfer, lend and destroy cells
     "cpp_generic_slot_borrow_delete.md",    // 0.90s focused: reject deletion through a view
     "cpp_generic_slot_borrow_own.md",       // 1.00s focused: reject ownership from a view
