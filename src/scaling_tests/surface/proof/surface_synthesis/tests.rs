@@ -152,10 +152,16 @@ fn read_origin_raising_ignores_other_points_with_equal_memory() {
 
 #[test]
 fn a_load_through_a_later_result_uses_only_its_point_and_call() {
-    let function = crate::languages::c::syntax::parse_function(
-        "int32* f() { int32* x; x = later(); return x; }",
-    )
-    .unwrap();
+    check_later_result("int32* f() { int32* x; x = later(); return x; }", false);
+}
+
+#[test]
+fn a_load_through_a_later_completion_result_uses_the_collecting_call_exit() {
+    check_later_result("int32 f() { int32 x; x = later(); return x; }", true);
+}
+
+fn check_later_result(source: &str, collected: bool) {
+    let function = crate::languages::c::syntax::parse_function(source).unwrap();
     // Typed imports retain a separate snapshot of call results at each point.
     let function = function
         .clone()
@@ -179,16 +185,31 @@ fn a_load_through_a_later_result_uses_only_its_point_and_call() {
             points.set_call_result_snapshot(&point, Some(points.call_results.clone()));
         }
         points.set_call_result_snapshot(&before, Some(points.call_results.clone()));
-        points.record_call_result(
-            index,
-            Some(ProgramValue::typed_pointer(
-                address.clone(),
-                ProgramType::Int32.ptr(),
-            )),
-        );
+        if collected {
+            points.record_call_transition_result(
+                index,
+                int32(0).into(),
+                Some(ProgramValue::typed_pointer(address.clone(), ProgramType::Void.ptr()).into()),
+            );
+        } else {
+            points.record_call_result(
+                index,
+                Some(ProgramValue::typed_pointer(
+                    address.clone(),
+                    ProgramType::Int32.ptr(),
+                )),
+            );
+        }
         points.set_call_result_snapshot(&after, Some(points.call_results.clone()));
         let _points = SynthesisRecordedPointsScope::enter(&points);
-        let call = SyntaxTerm::RegionResult(CodeRegionRef::Region(index));
+        let result = points.call_result_naming_pointer(&address).unwrap();
+        assert!(
+            points
+                .region_result_value_at(&result, Some(&before))
+                .is_err()
+        );
+        assert!(points.region_result_value_at(&result, Some(&after)).is_ok());
+        let call = SyntaxTerm::RegionResult(result.clone());
         let load = |pointer| {
             SyntaxTerm::Exact(Box::new(synthesize_memory_load(
                 pointer,
@@ -201,7 +222,20 @@ fn a_load_through_a_later_result_uses_only_its_point_and_call() {
             qualify_recorded_load_pointer(&mut earlier, &before, &address);
             qualify_recorded_load_pointer(&mut later, &after, &address);
         });
-        let region = layout.result_code_region(index).unwrap();
+        let (region, spelling) = if collected {
+            assert!(matches!(&result, CodeRegionRef::Path(steps)
+                if steps.last() == Some(&SourcePathStep::Completion)));
+            assert!(
+                points
+                    .call_result_bindings()
+                    .iter()
+                    .any(|(name, _)| name.ends_with("call(later, 0).completion.result"))
+            );
+            (layout.call_region_source(index).unwrap(), result)
+        } else {
+            let region = layout.result_code_region(index).unwrap();
+            (region.clone(), region)
+        };
         assert_eq!(
             earlier,
             load(SyntaxTerm::At {
@@ -210,7 +244,7 @@ fn a_load_through_a_later_result_uses_only_its_point_and_call() {
                     kind: ProgramPointKind::Exit
                 }
                 .into(),
-                expression: Box::new(SyntaxTerm::RegionResult(region)),
+                expression: Box::new(SyntaxTerm::RegionResult(spelling)),
             })
         );
         assert_eq!(later, load(call));

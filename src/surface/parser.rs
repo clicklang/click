@@ -14043,6 +14043,13 @@ impl Parser {
         ])
     }
 
+    fn completion_result_follows(&self) -> bool {
+        self.peek() == Some(&Token::Dot)
+            && matches!(self.peek_next(), Some(Token::Ident(step)) if step == "completion")
+            && self.tokens.get(self.position + 2) == Some(&Token::Dot)
+            && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(step)) if step == "result")
+    }
+
     /// Refuses a reference parameter as an assignment's local: binding a
     /// reference is not an assignment to it.
     fn expect_assignment_local(&mut self) -> Result<String, ClickError> {
@@ -14170,6 +14177,9 @@ impl Parser {
             let event = self.expect_index("read event index")?;
             self.expect(Token::RParen)?;
             steps.push(SourcePathStep::ReadEvent(event));
+        } else if self.completion_result_follows() {
+            self.position += 2;
+            steps.push(SourcePathStep::Completion);
         }
         if matches!(steps.as_slice(), [SourcePathStep::Loop(_)]) {
             return Ok(CodeRegionRef::Loop(match steps[0] {
@@ -14237,7 +14247,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let index = self.expect_index("region index")?;
                 self.expect(Token::RParen)?;
-                if self.chained_region_follows(&["read_event"]) {
+                if self.chained_region_follows(&["read_event"]) || self.completion_result_follows() {
                     return self.parse_source_path(vec![SourcePathStep::Region(index)]);
                 }
                 Ok(CodeRegionRef::Region(index))

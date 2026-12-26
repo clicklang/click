@@ -171,7 +171,11 @@ Review frontend and lowering changes against these checks.
   integer and Boolean synthesis uses a reverse term index, and algebraic
   synthesis (a Rust enum a call returned) an index from the value to the
   first call that returned it (`algebraic_call_results`). Replacing or removing
-  the recorded exit replaces or removes its result name too. A step's result
+  the recorded exit replaces or removes its result name too. A call that
+  collects a suspended invocation records its return alongside the status.
+  The address index selects its collecting call and the named-call index
+  gives the spelling `<region>.completion.result`. Its program point remains
+  `<region>.exit` (`mdtests/completion_result.md`). A step's result
   is also named from the state that holds it (`ExecutionState::step_results`, by step
   number; `SourceExecutionLayout::step_region` maps the number to its step).
   A postfix update's result, the value it replaced, is

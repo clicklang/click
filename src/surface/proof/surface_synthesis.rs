@@ -12908,30 +12908,47 @@ fn qualify_recorded_load_pointer(
     let SyntaxTerm::RegionResult(region) = pointer.as_ref() else {
         return;
     };
-    let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    let Some((call, result)) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
-        let index = points.result_region_index(region).ok()?;
-        if !points.result_uses_snapshot(index) {
+        let parent = region.completion_call();
+        let index = points
+            .result_region_index(parent.as_ref().unwrap_or(region))
+            .ok()?;
+        let held = match &parent {
+            Some(_) if points.records_call_snapshots() => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.completion(index)),
+            None if points.result_uses_snapshot(index) => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.get(&index)),
+            _ => return None,
+        };
+        if held
+            .and_then(|v| v.value().pointer())
+            .is_some_and(|p| p.address() == address)
+        {
             return None;
         }
-        let at_point = points
-            .call_results_at(selector)
-            .and_then(|results| results.get(&index))
-            .and_then(|value| value.value().pointer());
-        at_point
-            .is_none_or(|value| value.address() != address)
-            .then(|| points.source_call_region(region.clone()))
+        // The point is the collecting call's exit. Only the value inside
+        // `at` includes the projection onto the suspended invocation.
+        Some(match parent {
+            Some(call) => (points.source_call_region(call), region.clone()),
+            None => {
+                let call = points.source_call_region(region.clone());
+                (call.clone(), call)
+            }
+        })
     }) else {
         return;
     };
     **pointer = SyntaxTerm::At {
         selector: ProgramPointRef {
-            region: region.clone(),
+            region: call,
             kind: ProgramPointKind::Exit,
         }
         .into(),
-        expression: Box::new(SyntaxTerm::RegionResult(region)),
+        expression: Box::new(SyntaxTerm::RegionResult(result)),
     };
 }
 

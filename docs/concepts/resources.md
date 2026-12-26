@@ -1496,6 +1496,12 @@ worker's actual inputs.
 A collecting helper takes `consumes task: completion(h)`. The caller in
 `mdtests/completion_helpers.md` can read the worker's result after that call.
 `mdtests/completion_helper_early_read.md` rejects a read before collection.
+The [collecting call](../reference/program-points.md#values-a-region-names)
+names its own status with `R.result` and the worker's return with
+`R.completion.result`. This proof name works with a null C result slot and
+grants no permission to read through the returned pointer
+(`mdtests/completion_result_no_permission.md`).
+
 Both helpers must directly return the runtime call's status. They take
 only the parameters shown in that fixture. The runtime still requires
 null options, a unique joining parent and a resolved creation status before
