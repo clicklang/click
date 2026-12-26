@@ -3588,25 +3588,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have (id->__rb_parent_color & ~3) == address(above) by {
                                                         rewrite(id->__rb_parent_color, address(above) + 1); close();
                                                     }
-                                                    // The word under the mask is unchanged since `red_flip`, so its cast is too.
-                                                    have (at(red_flip, id->__rb_parent_color) & ~3) == address(above) by {
-                                                        rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color));
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); deduce(aligned(above, 8));
-                                                    }
-                                                    have (id->__rb_parent_color & ~3) == (at(red_flip, id->__rb_parent_color) & ~3) by close();
-                                                    have (parent->__rb_parent_color & ~3) == (at(red_flip, parent->__rb_parent_color) & ~3) by close();
-                                                    have (((at(red_flip, parent->__rb_parent_color) + 1u64) as uint64) & ~3) == (at(red_flip, id->__rb_parent_color) & ~3) by {
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close();
-                                                    }
-                                                    have (at(red_flip, parent->__rb_parent_color) & 1) == 0 by { rewrite(at(red_flip, parent->__rb_parent_color), address(above)); deduce(aligned(above, 8)); }
-                                                    have (at(red_flip, id->__rb_parent_color) & 1) == 0 by { rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color)); close(); }
-                                                    have (((at(red_flip, id->__rb_parent_color) + 1u64) as uint64) & ~3) == (at(red_flip, parent->__rb_parent_color) & ~3) by { rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color)); rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close(); }
-                                                    have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == at(red_flip, ((parent->__rb_parent_color & ~3) as (struct rb_node *))) by close();
-                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *))) by close();
-                                                    have at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *))) == above by close();
-                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                                        rewrite(((id->__rb_parent_color & ~3) as (struct rb_node *)), at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *)))); close();
-                                                    }
+                                                    have at(red_flip, ((parent->__rb_parent_color & ~3) as (struct rb_node *))) == above by close();
+                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                                     let nc = fold(ctx_at(node, root), { model: Context::Left(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, slm, srm), um), sibling: sn, up: u });
                                                     have plug(nc.model, nt.model) == plug(um, RbTree::Node(id, above, Color::Black, nt.model, RbTree::Node(sid, id, Color::Red, slm, srm))) by { rewrite(nc.model, Context::Left(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, slm, srm), um)); reveal(plug(Context::Left(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, slm, srm), um), nt.model)); rewrite(plug(Context::Left(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, slm, srm), um), nt.model), plug(um, RbTree::Node(id, above, Color::Black(), nt.model, RbTree::Node(sid, id, Color::Red(), slm, srm)))); close(); }
                                                     have is_rb_root(plug(nc.model, nt.model)) == 1 by { rewrite(plug(nc.model, nt.model), plug(um, RbTree::Node(id, above, Color::Black, nt.model, RbTree::Node(sid, id, Color::Red, slm, srm)))); close(); }
