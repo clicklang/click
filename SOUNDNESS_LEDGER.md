@@ -3247,3 +3247,4 @@ generated in resource bodies. Speed not measured.
 - 18:17 (real, 12-26): check-in: no open PRs of ours but #7710 draft; lane 13 c70a1eee00: gate 11,256/11,256, 104 Rust import, Clippy pass, audits+sets running, push ~19:00 UTC; next check-in 19:13 (trig_014cyS6vUhBpcP2Pc9YUKgnq).
 - 18:18 (real, 12-26): 393 9febb6bd8e cJSON work +6,995 (+0.004%); rbtree cost not visible there.
 - 18:22 (real, 12-26): 322 fix rebased on 3f49a2dddf: Rust losses 46 -> 2 (search took element from goal; both expected back with value-class (b)); C still 332 (2 shapes, ways round: contract stored(k,x); branch ensuring); gate/Clippy/audits running; 642 false C rerun pending; page to come.
+- 18:25 (real, 12-26): 394 pushed cac29563f5 (claude/soundness-21-loop-throw-handler), gate exit 0 no checked-in proof changed; random 0/335 false, 228/235 true (7 = two throws to one handler). Expansion/audits/Clippy/C++ import running. ASKED USER (item 3).
