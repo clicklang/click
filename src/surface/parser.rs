@@ -456,6 +456,10 @@ pub(in crate::surface) struct ProgramLayouts {
     /// The Rust functions the import has bodies of, a trait's default methods
     /// among them.
     pub(in crate::surface) rust_bodies: BTreeSet<String>,
+    /// Each verified definition returning a loan, with the library
+    /// operation that specifies the resources of that loan.
+    pub(in crate::surface) rust_returned_loans:
+        BTreeMap<String, crate::languages::rust::LoanInterface>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -1101,6 +1105,11 @@ fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
 pub(super) enum Token {
     /// The input view carried into the loan of a generated shared pack.
     SharedObjectView,
+    /// A library view label local to the returned loan. The label is
+    /// distinct from the getter's parameters and authored view names.
+    RustLoanSource(String),
+    /// An intact move through a compiler-identified forwarding body.
+    RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
     RustSharedReferenceLoan(std::sync::Arc<crate::kernel::RustObjectConversion>),
     /// Frontend-only marker for a C++ method’s virtual interface.
@@ -1240,6 +1249,8 @@ impl Token {
             | Self::String(_)
             | Self::ByteString(_) => "",
             Self::SharedObjectView => "shared object view",
+            Self::RustLoanSource(_) => "returned loan source",
+            Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
             Self::OverrideContract => "implementation interface",
@@ -2373,11 +2384,24 @@ impl Parser {
                 std::mem::take(&mut parser.positions),
                 &parser.locals_by_function,
             );
-            parser.tokens = tokens;
-            parser.positions = positions;
+            // Only the compiler can establish Copy. Sidecar bounds are
+            // checked against their own signature when it is parsed.
+            let copy = parser
+                .rust_copy_parameters
+                .values()
+                .flatten()
+                .cloned()
+                .collect();
+            let (tokens, positions) =
+                rust_type_resources::scope_copy_parameters(tokens, positions, &copy);
+            let (tokens, positions) = rust_generic_functions::write_returned_loans(
+                tokens,
+                positions,
+                &layouts.rust_returned_loans,
+            )?;
             let (tokens, positions, written) = rust_generic_functions::expand_generic_functions(
-                std::mem::take(&mut parser.tokens),
-                std::mem::take(&mut parser.positions),
+                tokens,
+                positions,
                 &function_instances,
                 &impl_instances,
             )?;
@@ -2407,6 +2431,7 @@ impl Parser {
                 written,
                 &parser.struct_layouts,
                 &layouts.rust_enums,
+                copy,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
@@ -5902,9 +5927,10 @@ impl Parser {
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
         let mut moves_in = BTreeSet::new();
-        let mut moves_out = BTreeSet::new();
+        let mut moves_out = BTreeMap::new();
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
+        let mut loan_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut iterated_views = Vec::new();
         let mut decreases = None;
@@ -6022,7 +6048,8 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            match self.peek_ident() {
+            let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
+            match self.peek_ident().or(forwarded_move.then_some("moves_out")) {
                 Some("let") => {
                     let binding = self.parse_contract_let_binding()?;
                     if parameter_names.contains(binding.name.as_str()) {
@@ -6338,6 +6365,11 @@ impl Parser {
                             if shared_object_view.replace(requires.len()).is_some() {
                                 return Err(self.error("duplicate shared object view"));
                             }
+                        } else if let Some(Token::RustLoanSource(name)) = self.peek() {
+                            if loan_inputs.insert(name.clone(), requires.len()).is_some() {
+                                return Err(self.error("duplicate returned loan source"));
+                            }
+                            self.position += 1;
                         } else {
                             let name = self.expect_ident("input view name")?;
                             if view_inputs.insert(name.clone(), requires.len()).is_some() {
@@ -6358,10 +6390,8 @@ impl Parser {
                     );
                 }
                 Some(keyword @ ("moves_in" | "moves_out")) => {
-                    // An assumed transfer has the same resource requirement
-                    // or return as a consume or produce, with one additional
-                    // promise about its effects. Never infer it from a body.
-                    if !external
+                    // Authored move promises remain assumption-only.
+                    if (!external && !forwarded_move)
                         || self.in_contract_definition
                         || self.in_override_contract
                         || self.rust_trait_interface.is_some()
@@ -6394,7 +6424,14 @@ impl Parser {
                         requirement_positions.push(clause_start);
                         requires.push(Requirement::Resource(resource));
                     } else {
-                        moves_out.insert(ensures.len());
+                        moves_out.insert(
+                            ensures.len(),
+                            if forwarded_move {
+                                crate::kernel::IntactTransfer::Forwarded
+                            } else {
+                                crate::kernel::IntactTransfer::Assumed
+                            },
+                        );
                         ensure_kinds.push(ClaimClauseKind::Produces);
                         clause_positions.push(clause_start);
                         ensures.push(resource_ensure(
@@ -6529,12 +6566,21 @@ impl Parser {
                                 ));
                             }
                             self.position += 1;
-                            let source =
-                                self.parse_view_source(&view_inputs, shared_object_view)?;
-                            Some(if projection {
-                                ResourceViewSource::Projection(source)
+                            Some(if let Some(Token::RustLoanSource(name)) = self.peek() {
+                                let source = loan_inputs
+                                    .get(name)
+                                    .copied()
+                                    .ok_or_else(|| self.error("missing returned loan source"))?;
+                                self.position += 1;
+                                ResourceViewSource::ForwardedProjection(source)
                             } else {
-                                ResourceViewSource::Covered(source)
+                                let source =
+                                    self.parse_view_source(&view_inputs, shared_object_view)?;
+                                if projection {
+                                    ResourceViewSource::Projection(source)
+                                } else {
+                                    ResourceViewSource::Covered(source)
+                                }
                             })
                         } else if projection {
                             return Err(
@@ -6851,7 +6897,10 @@ impl Parser {
                         && boolean_referent(Some(signature.return_type())).is_some()
                         && matches!(
                             ensures[index].view_source,
-                            Some(crate::kernel::ResourceViewSource::Projection(_))
+                            Some(
+                                crate::kernel::ResourceViewSource::Projection(_)
+                                    | crate::kernel::ResourceViewSource::ForwardedProjection(_)
+                            )
                         ) =>
                 {
                     vec![boolean_byte_fact(

@@ -991,7 +991,7 @@ impl AnnotationLowerer<'_> {
                     lowered.push(self.lower_range_binder(
                         *quantifier == crate::surface::typed_surface::Quantifier::All,
                         item,
-                        *item_type == ProgramType::UInt64,
+                        *item_type,
                         start,
                         end,
                         body,

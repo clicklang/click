@@ -30,12 +30,33 @@ pub struct EnumInstance {
 
 pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 
+/// The value of an argument to the operation opening a returned loan.
+/// Both the contract and the expiry call use this same substitution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoanInput {
+    Parameter(usize),
+    Usize(u64),
+}
+
+/// Where the implicit resources of a Rust reference result come from.
+#[derive(Clone, Debug)]
+pub struct LoanInterface {
+    pub operation: String,
+    pub inputs: Vec<LoanInput>,
+    /// The original call is the only effect on the entire forwarding path.
+    pub transparent: bool,
+}
+
 /// The exact Rust instances in scope, keyed by their importer names.
 /// A primitive has a carrier but no public constructor declaration.
 #[derive(Clone, Debug, Default)]
 pub struct ValueTypes {
     pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
     pub enums: EnumInstances,
+    /// Definition to the library operation whose loan it returns.
+    pub returned_loans: std::collections::BTreeMap<String, LoanInterface>,
+    /// Companion instances reached only through a generic function.
+    loan_companions: std::collections::BTreeSet<String>,
 }
 
 /// Prepare the same contract-facing execution package as the other typed frontend.
@@ -47,7 +68,8 @@ pub(crate) fn prepare_execution(
     for function in &mut functions {
         function.interface_only = import.assumes(function.source_name());
     }
-    let (contracts, library_models) = standard_library::contracts(import.export());
+    let (contracts, mut library_models) = standard_library::contracts(import.export());
+    library_models.extend(rust_types.loan_companions.iter().cloned());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
         value_layouts: lowering::value_layouts(import.export())?,
         functions,

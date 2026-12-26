@@ -1993,10 +1993,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
-    /// Source clauses of an assumed interface that transfer a resource
-    /// intact. Indices precede expansion, as for the diagnostic positions.
+    /// Source clauses that transfer a resource intact. Indices precede
+    /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
-    moves_out: BTreeSet<usize>,
+    moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,

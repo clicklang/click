@@ -40,115 +40,192 @@ struct TypeParameters {
     copy: BTreeSet<String>,
 }
 
-/// The type parameters the sidecar's function and `impl` heads declare, and
-/// those bound by `Copy`. Click names a type parameter by its name alone, so
-/// a name is `Copy` in every function or in none. A written library
-/// instance's head, `extern fn Box::new<T>`, declares its parameters but
-/// bounds nothing and is not read for `Copy`.
-fn type_parameters(
+/// Visit the head's own binders, skipping nested trait arguments.
+fn parameters_at(
     source: &[Spanned],
-    structs: &BTreeMap<String, RecordLayout>,
-) -> Result<TypeParameters, ClickError> {
+    index: usize,
+    mut visit: impl FnMut(&str, bool),
+) -> Option<(usize, usize)> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
-    let mut copy = BTreeMap::<String, SourcePosition>::new();
-    let mut owning = BTreeMap::<String, SourcePosition>::new();
-    let mut declared = BTreeSet::<String>::new();
-    for index in 0..source.len() {
-        let external = index > 0 && is_ident(source.get(index - 1), "extern");
-        let resource = is_ident(source.get(index), "resource");
-        let open = if resource || is_ident(source.get(index), "fn") {
-            // `fn path::name<...>(`: the list after the path.
-            let mut at = index + 1;
-            while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
-                at += 1;
-            }
-            at
-        } else if is_ident(source.get(index), "impl") {
-            index + 1
-        } else {
-            continue;
-        };
-        if token(open) != Some(&Token::LessThan) {
-            continue;
-        }
-        let Some(close) = matching(source, open) else {
-            continue;
-        };
-        let mut at = open + 1;
-        while at < close {
-            let Some((Token::Ident(name), position)) = source.get(at) else {
-                at += 1;
-                continue;
-            };
-            // A written instance's head names its concrete arguments, `u32`
-            // a box's instance name `Box_A3_u32`, or a single-file unit's
-            // struct `Log`: types, not parameters.
-            if concrete_type_name(name) || external && structs.contains_key(name) {
-                at += 1;
-                while at < close && token(at) != Some(&Token::Comma) {
-                    at += 1;
-                }
-                if token(at) == Some(&Token::Comma) {
-                    at += 1;
-                }
-                continue;
-            }
-            let mut bounded_copy = false;
-            let mut bounded_callable = false;
+    let resource = is_ident(source.get(index), "resource");
+    let open = if resource || is_ident(source.get(index), "fn") {
+        // `fn path::name<...>(`: the list after the path.
+        let mut at = index + 1;
+        while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
             at += 1;
-            if token(at) == Some(&Token::Colon) {
+        }
+        at
+    } else if is_ident(source.get(index), "impl") {
+        index + 1
+    } else {
+        return None;
+    };
+    if token(open) != Some(&Token::LessThan) {
+        return None;
+    }
+    let close = matching(source, open)?;
+    let mut at = open + 1;
+    while at < close {
+        let Some((Token::Ident(name), _)) = source.get(at) else {
+            at += 1;
+            continue;
+        };
+        // A written instance's head names its concrete arguments, `u32`
+        // a box's instance name `Box_A3_u32`, or a single-file unit's
+        // struct `Log`: types, not parameters.
+        if concrete_type_name(name) {
+            at += 1;
+            while at < close && token(at) != Some(&Token::Comma) {
                 at += 1;
-                let mut depth = 0usize;
-                while at < close && (depth > 0 || token(at) != Some(&Token::Comma)) {
-                    match token(at) {
-                        Some(Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace) => {
-                            depth += 1;
-                        }
-                        Some(
-                            Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace,
-                        ) => {
-                            depth = depth.saturating_sub(1);
-                        }
-                        _ if depth == 0 => {
-                            bounded_copy |= is_ident(source.get(at), "Copy");
-                            bounded_callable |= is_ident(source.get(at), "Fn")
-                                || is_ident(source.get(at), "FnMut")
-                                || is_ident(source.get(at), "FnOnce");
-                        }
-                        _ => {}
-                    }
-                    at += 1;
-                }
-            }
-            if !bounded_callable {
-                declared.insert(name.clone());
-                if external || resource {
-                    // Generated instances rebind their free parameters. Their
-                    // use of T does not change the original function's bounds.
-                } else if bounded_copy {
-                    copy.insert(name.clone(), position.clone());
-                } else {
-                    owning.insert(name.clone(), position.clone());
-                }
             }
             if token(at) == Some(&Token::Comma) {
                 at += 1;
             }
+            continue;
+        }
+        let mut bounded_copy = false;
+        let mut bounded_callable = false;
+        at += 1;
+        if token(at) == Some(&Token::Colon) {
+            at += 1;
+            let mut depth = 0usize;
+            while at < close && (depth > 0 || token(at) != Some(&Token::Comma)) {
+                match token(at) {
+                    Some(Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace) => {
+                        depth += 1;
+                    }
+                    Some(Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace) => {
+                        depth = depth.saturating_sub(1);
+                    }
+                    _ if depth == 0 => {
+                        bounded_copy |= is_ident(source.get(at), "Copy");
+                        bounded_callable |= is_ident(source.get(at), "Fn")
+                            || is_ident(source.get(at), "FnMut")
+                            || is_ident(source.get(at), "FnOnce");
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+        }
+
+        if !bounded_callable {
+            visit(name, bounded_copy);
+        }
+        if token(at) == Some(&Token::Comma) {
+            at += 1;
         }
     }
-    if let Some((name, position)) = owning.iter().find(|(name, _)| copy.contains_key(*name)) {
-        return Err(super::rust_trait_objects::error_at(
-            position,
-            format!(
-                "type parameter `{name}` is `Copy` in one function and not in another; Click \
-                 names a type parameter by its name, so give the two different names"
-            ),
-        ));
+    Some((open, close))
+}
+
+/// A Rust value can have the same name as a type parameter. Keep value
+/// binders, expressions, fields and path components in their own namespace.
+fn type_occurrence(source: &[Spanned], at: usize) -> bool {
+    let previous = &source[at - 1].0;
+    let next = source.get(at + 1).map(|s| &s.0);
+    match previous {
+        Token::Dot | Token::ColonColon => false,
+        _ if next == Some(&Token::LParen) => !is_ident(source.get(at - 1), "fn"),
+        Token::Colon | Token::Arrow | Token::Lifetime(_) | Token::Amp | Token::LBracket => true,
+        Token::Comma | Token::LessThan => matches!(
+            next,
+            Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
+        ),
+        Token::Ident(word) if matches!(word.as_str(), "mut" | "const" | "as") => {
+            next != Some(&Token::Colon)
+        }
+        Token::LParen if at >= 2 => {
+            is_ident(source.get(at - 2), "sizeof") || is_ident(source.get(at - 2), "alignof")
+        }
+        _ => false,
     }
-    Ok(TypeParameters {
-        declared,
-        copy: copy.into_keys().collect(),
-    })
+}
+
+/// Use the importer's keys before specializing any contract. The impl's
+/// binder includes all its methods and each function's attached proof.
+/// An occurrence at a call site belongs to the caller's scope.
+pub(super) fn scope_copy_parameters(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+    bounds: &BTreeSet<String>,
+) -> (Vec<Token>, Vec<SourcePosition>) {
+    use crate::languages::rust::names::{scoped_parameter, scoped_parameter_source};
+    let keys = bounds
+        .iter()
+        .filter_map(|key| scoped_parameter_source(key).map(|name| (name, key)))
+        .collect::<BTreeMap<_, _>>();
+    if keys.is_empty()
+        && !tokens
+            .iter()
+            .any(|t| matches!(t, Token::Ident(name) if scoped_parameter_source(name).is_some()))
+    {
+        return (tokens, positions);
+    }
+    let mut source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
+    for index in 0..source.len() {
+        crate::instrumentation::record_deterministic_work(1);
+        // Generated extern instances already have the importer's keys.
+        let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        let mut scope = BTreeMap::new();
+        let Some((open, close)) = parameters_at(&source, index, |name, copy| {
+            if copy && let Some(key) = keys.get(name) {
+                scope.insert(name.to_owned(), (*key).clone());
+            } else if !external && scoped_parameter_source(name).is_some() {
+                scope.insert(name.to_owned(), scoped_parameter(name, copy));
+            }
+        }) else {
+            continue;
+        };
+        if scope.is_empty() {
+            continue;
+        }
+        let Some(body) = (close + 1..source.len())
+            .find(|&i| matches!(source[i].0, Token::LBrace | Token::Semicolon))
+        else {
+            continue;
+        };
+        let Some(mut end) = matching(&source, body) else {
+            continue;
+        };
+        if is_ident(source.get(end + 1), "by")
+            && let Some(proof) = matching(&source, end + 2)
+        {
+            end = proof;
+        }
+        for at in open + 1..=end {
+            crate::instrumentation::record_deterministic_work(1);
+            if at > close && !type_occurrence(&source, at) {
+                continue;
+            }
+            if let Token::Ident(word) = &mut source[at].0
+                && let Some(key) = scope.get(word.as_str())
+            {
+                word.clone_from(key);
+            }
+        }
+    }
+    source.into_iter().unzip()
+}
+
+/// Collect already scoped keys. An instance rebinds its free parameters
+/// without changing the bounds selected at their original declaration.
+fn type_parameters(
+    source: &[Spanned],
+    structs: &BTreeMap<String, RecordLayout>,
+    copy: BTreeSet<String>,
+) -> TypeParameters {
+    let mut declared = BTreeSet::new();
+    for index in 0..source.len() {
+        let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        parameters_at(source, index, |name, _| {
+            if external && structs.contains_key(name) {
+                return;
+            }
+            declared.insert(name.to_owned());
+        });
+    }
+    TypeParameters { declared, copy }
 }
 
 /// Whether `name` names a type, not a type parameter: a Rust scalar, a
@@ -539,27 +616,14 @@ impl Writer<'_> {
                 index = semicolon + 1;
                 continue;
             }
-            let access = match &source[index].0 {
-                Token::Ident(word)
-                    if matches!(
-                        word.as_str(),
-                        "owns"
-                            | "views"
-                            | "consumes"
-                            | "produces"
-                            | "projects"
-                            | "moves_in"
-                            | "moves_out"
-                    ) =>
-                {
-                    Some(word.clone())
-                }
-                _ => None,
-            };
+            let access = &source[index].0;
+            let resource_clause = matches!(access, Token::RustLoanMove)
+                || matches!(access, Token::Ident(word) if matches!(word.as_str(),
+                    "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"));
             // A clause, `consumes Wrap<T>(w);`: the resources of what the
             // value owns, each with the clause's access; nothing for a value
             // that owns nothing.
-            if let Some(access) = &access
+            if resource_clause
                 && let Some((owned, open)) = self.application(source, index + 1)
                 && matches!(owned, Owned::Nothing | Owned::Fields(_))
                 && let Some(close) = matching(source, open)
@@ -583,7 +647,7 @@ impl Writer<'_> {
                     let Some(resource) = self.resource(&leaf) else {
                         continue;
                     };
-                    output.push((Token::Ident(access.clone()), position.clone()));
+                    output.push((access.clone(), position.clone()));
                     output.push((Token::Ident(resource), position.clone()));
                     output.push((Token::LParen, position.clone()));
                     for _ in 0..fields.len() {
@@ -918,6 +982,7 @@ pub(super) fn write_type_resources(
     written: BTreeSet<usize>,
     struct_layouts: &BTreeMap<String, RecordLayout>,
     enums: &EnumInstances,
+    copy: BTreeSet<String>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output: Vec<Spanned> = Vec::with_capacity(source.len());
@@ -935,7 +1000,7 @@ pub(super) fn write_type_resources(
         types: Types {
             struct_layouts,
             enums,
-            parameters: type_parameters(&source, struct_layouts)?,
+            parameters: type_parameters(&source, struct_layouts, copy),
             declared,
         },
         definitions: BTreeMap::new(),
@@ -988,6 +1053,7 @@ mod tests {
             BTreeSet::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            BTreeSet::new(),
         )
         .map(|(tokens, _, _)| tokens)
     }

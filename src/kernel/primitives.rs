@@ -15022,6 +15022,26 @@ pub enum ResourceStateSource {
 pub enum ResourceViewSource {
     Covered(usize),
     Projection(usize),
+    /// A verified body passes on a projection it holds on this exact
+    /// input. It must supply the live head and its borrow binding.
+    ForwardedProjection(usize),
+}
+
+impl ResourceViewSource {
+    pub fn input(self) -> usize {
+        match self {
+            Self::Covered(i) | Self::Projection(i) | Self::ForwardedProjection(i) => i,
+        }
+    }
+}
+
+/// What establishes preservation of the transferred allocations and bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum IntactTransfer {
+    Assumed,
+    /// The frontend forwards a library return through a body whose
+    /// only effect is the operation implementing that return.
+    Forwarded,
 }
 
 #[derive(Clone, Debug)]
@@ -15039,9 +15059,9 @@ pub struct ResourceSpec {
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
-    /// An assumed transfer changes custody without changing the memory
+    /// An intact transfer changes custody without changing the memory
     /// or retiring the allocations the resource covers.
-    pub(in crate::kernel) intact_transfer: bool,
+    pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -15196,7 +15216,7 @@ impl ResourceSpec {
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
-            intact_transfer: false,
+            intact_transfer: None,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15516,7 +15536,21 @@ impl ResourceSpec {
 
     /// A library promise on a consumed or produced owner. In particular,
     /// this is never a way to turn an owned loan into a read-only one.
-    pub fn with_intact_transfer(mut self) -> Option<Self> {
+    pub fn with_intact_transfer(self) -> Option<Self> {
+        self.intact_owner(IntactTransfer::Assumed)
+    }
+
+    /// A frontend can forward an intact output through a body consisting
+    /// of just the call and reference copies. Only the output owner, never
+    /// a borrowed cell or an input, can be preserved this way.
+    pub fn with_forwarded_transfer(self) -> Option<Self> {
+        if self.role != ResourceTransferRole::Produce {
+            return None;
+        }
+        self.intact_owner(IntactTransfer::Forwarded)
+    }
+
+    fn intact_owner(mut self, transfer: IntactTransfer) -> Option<Self> {
         if self.access != ResourceAccessMode::Own
             || self.role == ResourceTransferRole::Borrow
             || !matches!(
@@ -15527,7 +15561,7 @@ impl ResourceSpec {
         {
             return None;
         }
-        self.intact_transfer = true;
+        self.intact_transfer = Some(transfer);
         Some(self)
     }
 
@@ -15544,7 +15578,15 @@ impl ResourceSpec {
         self
     }
 
-    pub fn with_projected_view_source(mut self, index: usize, input: &Self) -> Option<Self> {
+    pub fn with_projected_view_source(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::Projection(index), input)
+    }
+
+    pub fn with_forwarded_projection(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::ForwardedProjection(index), input)
+    }
+
+    fn projection(mut self, source: ResourceViewSource, input: &Self) -> Option<Self> {
         if !input.is_view()
             || input.role != ResourceTransferRole::Borrow
             || input.guard.is_some()
@@ -15556,7 +15598,7 @@ impl ResourceSpec {
         {
             return None;
         }
-        self.view_source = Some(ResourceViewSource::Projection(index));
+        self.view_source = Some(source);
         Some(self)
     }
 
@@ -15810,7 +15852,12 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
-        self.intact_transfer &= role != ResourceTransferRole::Borrow;
+        if role == ResourceTransferRole::Borrow
+            || (self.intact_transfer == Some(IntactTransfer::Forwarded)
+                && role != ResourceTransferRole::Produce)
+        {
+            self.intact_transfer = None;
+        }
         self
     }
 
