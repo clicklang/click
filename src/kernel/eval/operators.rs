@@ -2977,6 +2977,46 @@ fn apply_pointer_object_nonnull_guard(
     apply_pointer_provenance_guard(is_null, false, facts, obligations, assumptions, apply)
 }
 
+/// Whether the held resources own or view a nonempty part of the very object
+/// `pointer` is written as a displacement in, which is live then. One keyed
+/// lookup.
+pub(in crate::kernel) fn holds_object_of(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let fact = state
+        .resources()
+        .memory_object_evidence(pointer, assumptions);
+    fact.is_some_and(|fact| {
+        fact.memory_range().is_some_and(|range| {
+            range.base().object_identity() == pointer.object_identity()
+                && range_is_nonempty(range, |condition| {
+                    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition)
+                        == Some(true)
+                })
+        }) && (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
+    })
+}
+
+fn range_is_nonempty(
+    range: &MemoryRange,
+    decide: impl FnOnce(StoredConditionTerm) -> bool,
+) -> bool {
+    decide(match range.wide_bound_operands() {
+        Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessThan,
+            start,
+            end,
+        ),
+        None => StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [range.start_operand(), range.end_operand()],
+        ),
+    })
+}
+
 fn pointer_has_object_provenance_evidence(
     state: &ExecutionState,
     pointer: &Address,
@@ -2992,18 +3032,7 @@ fn pointer_has_object_provenance_evidence(
         };
         (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
             && decide(pointer_object_identity_condition(pointer, range.base()))
-            && decide(match range.wide_bound_operands() {
-                Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
-                    CompareRelation::LessThan,
-                    start,
-                    end,
-                ),
-                None => StoredConditionTerm::word32_compare_views(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan,
-                    [range.start_operand(), range.end_operand()],
-                ),
-            })
+            && range_is_nonempty(range, decide)
     };
     state
         .resources()
