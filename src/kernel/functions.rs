@@ -12030,6 +12030,175 @@ fn one_of_each_folded_count(
         .collect()
 }
 
+/// What opened bodies say about the pointers they hide.
+#[derive(Default)]
+struct HiddenPointerFacts<'a> {
+    /// Each fact that says one of these pointers is a constant distance from
+    /// another pointer, under every hidden end.
+    ties: BTreeMap<Variable, Vec<HiddenPointerTie<'a>>>,
+    /// The other facts that mention one, except what owning its block says.
+    others: BTreeMap<Variable, Vec<&'a Proposition>>,
+}
+
+struct HiddenPointerTie<'a> {
+    /// The hidden pointer is `other` moved by `distance` bytes.
+    other: Address,
+    distance: i64,
+    fact: &'a Proposition,
+}
+
+/// How a caller knows a block that a consumed resource hid.
+enum HiddenBlockName<'a> {
+    /// These are all the pointers the body says it is.
+    Visible(Vec<Address>),
+    /// The body says something else about it, which only these facts state.
+    Stated(Vec<&'a Proposition>),
+}
+
+impl<'a> HiddenPointerFacts<'a> {
+    fn of(facts: &'a [Proposition], assumptions: &PureFactContext) -> Self {
+        let mut hidden = Self::default();
+        for fact in facts {
+            hidden.collect(fact, assumptions);
+        }
+        hidden
+    }
+
+    fn collect(&mut self, fact: &'a Proposition, assumptions: &PureFactContext) {
+        crate::instrumentation::record_deterministic_work(1);
+        match fact {
+            Proposition::And(left, right) => {
+                self.collect(left, assumptions);
+                self.collect(right, assumptions);
+                return;
+            }
+            Proposition::Implies(antecedent, body)
+                if matches!(antecedent.as_ref(), Proposition::ConditionIs(condition, value)
+                    if assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)) =>
+            {
+                self.collect(body, assumptions);
+                return;
+            }
+            Proposition::ResourceComposition(_) | Proposition::MemoryLoadable { .. } => return,
+            Proposition::Predicate { name, .. }
+                if name
+                    .starts_with(crate::kernel::primitives::SUBOBJECT_COVERS_PREDICATE_PREFIX) =>
+            {
+                return;
+            }
+            Proposition::ConditionIs(condition, truth) => {
+                let view = condition.producer_view();
+                let sides = view
+                    .written_address_operands()
+                    .map(|[left, right]| [left.clone(), right.clone()])
+                    .or_else(|| {
+                        view.written_pointer_values()
+                            .map(|[left, right]| [left.address().clone(), right.address().clone()])
+                    });
+                if let Some([left, right]) = sides {
+                    if !truth && (left == Address::null() || right == Address::null()) {
+                        return;
+                    }
+                    if *truth && self.tie([&left, &right], fact) {
+                        return;
+                    }
+                }
+            }
+            _ => {}
+        }
+        for variable in crate::kernel::api::proposition_variables(fact) {
+            crate::instrumentation::record_deterministic_work(1);
+            if is_hidden_pointer(variable) {
+                self.others.entry(variable).or_default().push(fact);
+            }
+        }
+    }
+
+    fn tie(&mut self, sides: [&Address; 2], fact: &'a Proposition) -> bool {
+        // An end is one pointer moved by a constant, not a sum of others.
+        let ends = sides.map(|side| {
+            let (stem, distance) =
+                crate::kernel::primitives::offset_stem_and_constant(&side.offset);
+            let one_pointer = !stem.is_some_and(|stem| matches!(stem.view(), OffsetView::Add(..)));
+            let hidden = hidden_pointer_block(side);
+            (one_pointer && (hidden.is_none() || stem.is_none())).then_some((hidden, distance))
+        });
+        let [Some(left), Some(right)] = ends else {
+            return false;
+        };
+        let mut tied = false;
+        for ((here, there), other) in [((left, right), sides[1]), ((right, left), sides[0])] {
+            let (Some(variable), Some(distance)) = (here.0, 0_i64.checked_sub(here.1)) else {
+                continue;
+            };
+            if there.1.checked_add(distance).is_none() {
+                return false;
+            }
+            tied = true;
+            self.ties
+                .entry(variable)
+                .or_default()
+                .push(HiddenPointerTie {
+                    other: other.clone(),
+                    distance,
+                    fact,
+                });
+        }
+        tied
+    }
+
+    fn name_of(&self, block: &Address) -> HiddenBlockName<'a> {
+        let mut names = Vec::new();
+        let mut named = BTreeSet::new();
+        let mut stated = Vec::new();
+        let mut said_otherwise = !matches!(block.offset.view(), OffsetView::Constant(_));
+        let mut reached = BTreeSet::new();
+        // Each entry spells `block` in one block.
+        let mut pending = vec![block.clone()];
+        while let Some(spelling) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(variable) = hidden_pointer_block(&spelling) else {
+                if spelling != Address::null() && named.insert(spelling.clone()) {
+                    names.push(spelling);
+                }
+                continue;
+            };
+            if !reached.insert(variable) {
+                continue;
+            }
+            if let Some(others) = self.others.get(&variable) {
+                said_otherwise = true;
+                stated.extend(others.iter().copied());
+            }
+            for tie in self.ties.get(&variable).into_iter().flatten() {
+                crate::instrumentation::record_deterministic_work(1);
+                stated.push(tie.fact);
+                pending.push(tie.other.with_offset(AddressOffset::add(
+                    AddressOffset::add(tie.other.offset.clone(), spelling.offset.clone()),
+                    AddressOffset::constant(tie.distance),
+                )));
+            }
+        }
+        if said_otherwise || names.is_empty() {
+            HiddenBlockName::Stated(stated)
+        } else {
+            HiddenBlockName::Visible(names)
+        }
+    }
+}
+
+fn is_hidden_pointer(variable: Variable) -> bool {
+    variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+}
+
+/// The hidden pointer whose block `address` is in.
+pub(in crate::kernel) fn hidden_pointer_block(address: &Address) -> Option<Variable> {
+    let AddressBase::Symbolic(variable) = &address.base else {
+        return None;
+    };
+    is_hidden_pointer(*variable).then_some(*variable)
+}
+
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
@@ -12068,11 +12237,34 @@ fn apply_verified_heap_allocation_delta(
                 assumptions,
             )
         };
-    let input = expand_allocations(input_resources, mutex_state, entry_state).ok_or_else(|| {
+    let uninspected_input = || {
         VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
             "could not inspect input allocation effects at call".to_string(),
         ))
-    })?;
+    };
+    let mut input = expand_allocations(input_resources, mutex_state, entry_state)
+        .ok_or_else(uninspected_input)?;
+    // A consumed resource says where a block it hides is, and nothing else
+    // does. Its facts are read in the opening that names the block.
+    let mut hidden_block_facts = Vec::new();
+    if input.owned_allocation_tokens().any(|fact| {
+        fact.allocation_size()
+            .is_some_and(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
+    }) {
+        let projection_state = mutex_state
+            .clone()
+            .with_memory_of(entry_state)
+            .with_resource_context(input_resources.clone());
+        let (opened, facts) = expand_all_composite_resource_facts_and_propositions_at_state(
+            input_resources,
+            interface.composite_resource_definitions(),
+            &projection_state,
+            assumptions,
+        )
+        .ok_or_else(uninspected_input)?;
+        input = opened;
+        hidden_block_facts = facts;
+    }
     let output =
         expand_allocations(output_resources, output_state, output_state).ok_or_else(|| {
             VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
@@ -12089,9 +12281,11 @@ fn apply_verified_heap_allocation_delta(
     let allocation_assumptions = input
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
+        .chain(hidden_block_facts.iter().cloned())
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    let hidden_pointers = HiddenPointerFacts::of(&hidden_block_facts, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
     // contribute continuity but never grant the caller a returned resource.
@@ -12300,6 +12494,25 @@ fn apply_verified_heap_allocation_delta(
         if bytes.constant_bytes() == Some(0) {
             continue;
         }
+        // The hidden name ends with the resource, and the caller knows the
+        // block by the names the resource gave it. The free is recorded under
+        // one of them, as it is when the caller owns the block directly.
+        let named = hidden_pointer_block(&base).map(|_| hidden_pointers.name_of(&base));
+        let (base, pointer) = match named {
+            None => (base, pointer.clone()),
+            Some(HiddenBlockName::Visible(names)) => {
+                let (name, others) = names.split_first().expect("a visible name");
+                effects.extend(others.iter().map(|other| {
+                    let same = StoredConditionTerm::address_equal(name, other);
+                    ExecutionPureFact::new(Proposition::ConditionIs(same, true))
+                }));
+                (name.clone(), pointer.clone().with_address(name.clone()))
+            }
+            Some(HiddenBlockName::Stated(facts)) => {
+                effects.extend(facts.into_iter().cloned().map(ExecutionPureFact::new));
+                (base, pointer.clone())
+            }
+        };
         let allocation_range = bytes.byte_range(base.clone());
         if let Some(error) = super::mutexes::storage_retirement_refusal(
             mutex_state,
@@ -12313,7 +12526,7 @@ fn apply_verified_heap_allocation_delta(
         // through a byte pointer at the root, retaining the original address
         // and provenance but dropping any narrower pointer bounds.
         retired_allocations
-            .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
+            .push(allocation_range.with_pointer_carrier(&pointer.with_root_bounds()));
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
             memory = memory.retire_contract_heap_allocation_claim(
@@ -12333,7 +12546,7 @@ fn apply_verified_heap_allocation_delta(
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
-            .free_heap_block_with_owned_frame(&base, assumptions, &preserved)
+            .free_heap_block_with_owned_frame(&base, &allocation_assumptions, &preserved)
             .map_err(|error| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::InvalidFree(error))
             })?;

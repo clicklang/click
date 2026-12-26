@@ -80,6 +80,10 @@ impl MemoryBlocks {
             retained
         });
     }
+    /// The blocks of arms that meet. Arms that disagree on a block's size do
+    /// not meet, except at a havoc marker: arms can number their havocs alike
+    /// and write different memory, and the marker's fingerprint then becomes
+    /// one that neither arm has.
     pub(crate) fn union_of_arms<'a>(
         &self,
         others: impl Iterator<Item = &'a Self>,
@@ -89,19 +93,43 @@ impl MemoryBlocks {
             for change in self.entries.diff(&other.entries) {
                 match change {
                     HashedOrdMapChange::Removed(_) => {}
-                    HashedOrdMapChange::Changed(key) => return Err(key.clone()),
+                    HashedOrdMapChange::Changed(key) => {
+                        let held = union.get(key).expect("a changed key is held");
+                        let met = Self::met_havoc_marker(
+                            key,
+                            held,
+                            other.get(key).expect("a changed key is held"),
+                        )
+                        .ok_or_else(|| key.clone())?;
+                        union.insert(key.clone(), met);
+                    }
                     HashedOrdMapChange::Added(key) => {
                         let value = other.get(key).expect("an added key is held").clone();
                         if let Some(existing) = union.insert(key.clone(), value.clone())
                             && existing != value
                         {
-                            return Err(key.clone());
+                            let met = Self::met_havoc_marker(key, &existing, &value)
+                                .ok_or_else(|| key.clone())?;
+                            union.insert(key.clone(), met);
                         }
                     }
                 }
             }
         }
         Ok(union)
+    }
+
+    fn met_havoc_marker(
+        key: &AddressBase,
+        left: &MemoryBlock,
+        right: &MemoryBlock,
+    ) -> Option<MemoryBlock> {
+        if !key.starts_with("call-havoc:") && !key.starts_with(HAVOC_BLOCK_PREFIX) {
+            return None;
+        }
+        let mut hasher = std::hash::DefaultHasher::new();
+        (left, right).hash(&mut hasher);
+        Some(MemoryBlock::new(hasher.finish() as u32 | 1))
     }
 }
 impl FromIterator<(AddressBase, MemoryBlock)> for MemoryBlocks {

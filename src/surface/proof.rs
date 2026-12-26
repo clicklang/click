@@ -2844,6 +2844,9 @@ fn evaluate_entry_resource_context(
             diagnostic
         }
     })?;
+    // The entry facts were read from the provisional resources, so these are
+    // the same instances, hiding the same pointers.
+    let evaluated = evaluated.supplied_by(state.resources());
     let state = state.with_resource_context(evaluated);
     // The entry partition (`kernel::contract_entry_partition_facts`): this
     // contract's transferred memory clauses are separate from its borrowed

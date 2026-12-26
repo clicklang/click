@@ -739,6 +739,8 @@ struct EqualityGraphState {
     filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
     /// One freed allocation base per affine class.
     freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
+    /// Whether a filed allocation is found by its address as an integer.
+    freed_by_number: bool,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1404,6 +1406,30 @@ impl EqualityGraph {
             state.register_blocks([base.base.clone()]);
             let id = state.register_pointer_address(base);
             state.terms.retain_freed_address(id, base);
+            // An integer can be all that says where a block named by one was,
+            // or a block a consumed resource hid. It is found by any pointer
+            // with that address. Another block is not: a later allocation can
+            // reuse its address.
+            if base.shared().integer_address_root().is_some()
+                || crate::kernel::functions::hidden_pointer_block(base).is_some()
+            {
+                let number = state.terms.numeric_address(base);
+                state.terms.retain_freed_address(number, base);
+                state.freed_by_number = true;
+            }
+            // A block may start a constant distance from the argument its owner
+            // names it by. A name equal to that argument is found through it.
+            if base.base == AddressBase::ExternalArgument
+                && let (Some(stem), constant) =
+                    crate::kernel::primitives::offset_stem_and_constant(&base.offset)
+                && constant != 0
+            {
+                let argument = base.with_offset(stem.clone());
+                let id = state.register_pointer_address(&argument);
+                if state.terms.freed_address(id).is_none() {
+                    state.terms.retain_freed_address(id, &argument);
+                }
+            }
             // Every external argument shares one block.
             if base.base != AddressBase::ExternalArgument {
                 let (root, _) = state.find(&base.base);
@@ -1434,6 +1460,10 @@ impl EqualityGraph {
             .cloned()
             .into_iter()
             .collect();
+        if state.freed_by_number {
+            let number = state.terms.numeric_address(pointer);
+            spellings.extend(state.terms.freed_address(number).cloned());
+        }
         let coordinate = state.canonical(pointer);
         // A call's result has a base of its own. Its equality to a pointer the
         // caller passed in gives its place among the caller's pointers.

@@ -13904,6 +13904,71 @@ fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
     assert_near_linear_scaling("equal instances", &samples);
 }
 
+/// Work to verify a call that frees the hidden blocks of `freed` resources,
+/// each at an argument's address through `chain` hidden pointers, beside
+/// `unrelated` resources of the same kind.
+fn freed_hidden_blocks_sample(freed: usize, chain: usize, unrelated: usize) -> ScalingSample {
+    let names = |prefix: &str, count: usize| -> Vec<String> {
+        (0..count).map(|index| format!("{prefix}{index}")).collect()
+    };
+    let listed = |names: &[String], one: &dyn Fn(&str) -> String| {
+        names.iter().map(|name| one(name)).collect::<Vec<_>>()
+    };
+    let (gone, kept) = (names("x", freed), names("k", unrelated));
+    let all = [gone.clone(), kept.clone()].concat();
+    let links = (0..chain)
+        .map(|link| match link {
+            0 => "let q0: int32* where q0 == x; ".to_string(),
+            _ => format!("let q{link}: int32* where q{link} == q{}; ", link - 1),
+        })
+        .collect::<String>();
+    let c_parameters = |names: &[String]| listed(names, &|name| format!("int *{name}")).join(", ");
+    let consumed =
+        |names: &[String]| listed(names, &|name| format!("consumes c({name}); ")).concat();
+    let c = format!(
+        "void drop({}); int f({}) {{ drop({}); return 0; }}",
+        c_parameters(&gone),
+        c_parameters(&all),
+        gone.join(", "),
+    );
+    let click = format!(
+        "resource c(x: int32*) {{ {links} owns allocation(q{last}, 4); owns q{last}[0..1]; }}
+        verifying \"probe.c\";
+        extern void drop({}) {{ {} }}
+        int32 f({}) {{ {} {} ensures result == 0; }} by {{ step(); step(); close(); }}",
+        listed(&gone, &|name| format!("int32* {name}")).join(", "),
+        consumed(&gone),
+        listed(&all, &|name| format!("int32* {name}")).join(", "),
+        consumed(&gone),
+        listed(&kept, &|name| format!("owns c({name}); ")).concat(),
+        last = chain - 1,
+    );
+    let (verified, sample) = scaling_sample(freed.max(chain).max(unrelated), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{freed} {chain} {unrelated}: {}", error.message()));
+    sample
+}
+
+/// Freeing a block that a resource hides finds the caller's name for it by
+/// following the body's own equalities, each once.
+#[test]
+fn naming_freed_hidden_blocks_is_linear_in_the_freed_bodies() {
+    let sizes = [2, 4, 8];
+    for (label, sample) in [
+        (
+            "freed blocks",
+            &(|n| freed_hidden_blocks_sample(n, 1, 1)) as &dyn Fn(usize) -> _,
+        ),
+        ("hidden pointers", &|n| freed_hidden_blocks_sample(1, n, 1)),
+        ("unrelated resources", &|n| {
+            freed_hidden_blocks_sample(1, 1, n)
+        }),
+    ] {
+        assert_near_linear_scaling(label, &sizes.map(sample));
+    }
+}
+
 /// Work to return `units` of a resource that owns an allocation, each opened
 /// and folded again first if `reopen`, beside `unrelated` resources.
 fn returned_units_sample(

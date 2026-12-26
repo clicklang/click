@@ -3232,7 +3232,7 @@ impl ResourceContext {
     /// This context, lowered from clauses that `held` supplies, with each
     /// composite made the instance that supplies it. Equal clauses are
     /// supplied by different instances.
-    pub(in crate::kernel) fn supplied_by(mut self, held: &Self) -> Self {
+    pub fn supplied_by(mut self, held: &Self) -> Self {
         let mut taken = TakenInstances::default();
         for entry in self.composite_entries() {
             crate::instrumentation::record_deterministic_work(1);
