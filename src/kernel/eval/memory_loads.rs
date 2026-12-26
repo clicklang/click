@@ -5813,8 +5813,7 @@ fn kept_call_edge_base(
     else {
         return None;
     };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
-    Some(base.clone())
+    kept.holds_cell(cell, bytes).then(|| base.clone())
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the

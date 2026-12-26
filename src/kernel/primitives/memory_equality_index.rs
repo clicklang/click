@@ -2785,21 +2785,21 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
         let class = index.query.class(pointer)?;
-        if index.points_initialized {
-            if let Some(bucket) = index.points.classes.get(&class) {
-                let capacities = if owned {
-                    &bucket.write_capacities
-                } else {
-                    &bucket.read_capacities
-                };
-                let bytes = u64::from(bytes);
-                if let Some(entries) = capacities.get(&bytes).or_else(|| {
-                    capacities
-                        .get_greater_than(&bytes)
-                        .map(|(_, entries)| entries)
-                }) {
-                    return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
-                }
+        if index.points_initialized
+            && let Some(bucket) = index.points.classes.get(&class)
+        {
+            let capacities = if owned {
+                &bucket.write_capacities
+            } else {
+                &bucket.read_capacities
+            };
+            let bytes = u64::from(bytes);
+            if let Some(entries) = capacities.get(&bytes).or_else(|| {
+                capacities
+                    .get_greater_than(&bytes)
+                    .map(|(_, entries)| entries)
+            }) {
+                return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
             }
         }
         None

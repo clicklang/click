@@ -40,9 +40,13 @@ and replay the expanded proof with search disabled.
 ### One declaration for callers and execution
 
 The runtime loads `library/c/pthread.interface.click` against its declaration-only
-header. The C name table resolves the call. The interface supplies parameter
-types, status guarantees and named transfers. The selected ABI supplies storage
-size and alignment. The dependency identity includes the interface and the
+header. Like the standard library, this interface expands its resource clauses
+from its own declarations. Loading it needs no client imports. A client still
+resolves its selected library and checks its own resource families and fields.
+
+The C name table resolves the call. The interface supplies parameter types,
+status guarantees and named transfers. The selected ABI supplies storage size
+and alignment. The dependency identity includes the interface and the
 synchronization specification.
 
 A resource type can come from an earlier named input. `type_of(before)`
