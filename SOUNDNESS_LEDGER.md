@@ -486,6 +486,7 @@ local libc++ copy, which is not included.
 | 380 | 29 | SEVERE: (also in straight code: a call consuming a `match` fold) a list-freeing loop runs while an unassigned local `q` still points at the first node; `q` stays usable; 7 is proved, gcc -O2/-O3 returns 1 | blocks freed out of a folded resource are not linked to other pointers | master 66dee714e9 | OPEN, lane 29 after 377 |
 | 381 | 29 | a call that frees its block and returns another (`allocation(result, 4)`) leaves an alias `q == p` usable; clang -O2 returns 1, Click proves 7 (attacks/returned-block R_ne.md, R_may.md) | produced allocation treated as possibly the consumed one | yes | R_ne: lane 29 with 380; R_may: loses correct programs, count then USER |
 | 382 | 16 | Rust accepts a trusted `extern fn` contract for a function whose body is in the crate (C refuses): `one() -> 1` with `ensures result == 2` | no check in the Rust front end; output does list it as an assumption | yes | lane 16 drafting refusal; rule question -> USER |
+| 383 | 26 | SEVERE: after `free(p)` another pointer `q` that may equal p (nothing in the contract says so, or an `if (q != p) return` ties them) stays usable, also `b->p`, `a[i]`, a global; whole program incl. caller proves 7, gcc -O2 returns 1 | partly documented (undefined-behavior.md: untied pointer keeps ordinary meaning) | yes | `if` form: lane 29; general rule: measure options -> USER |
 
 ## Large findings
 
@@ -3093,3 +3094,4 @@ generated in resource bodies. Speed not measured.
 - 11:27 (real, 12-26): #8027 MERGED (master e3e13af0e9); row 376 fixed. All ready heads merge without conflicts.
 - 11:36 (real, 12-26): 322: lane 20 0/541 false; loss kind 1 (if arms calling w/ different abstract owners, no way round, partly on master) -> lane 16 repairing first.
 - 11:37 (real, 12-26): expand fix FINAL 53ac3944c1 (pr-expand-tail.md), lane 1 to run 950:1 and 209:3 -> then USER.
+- 11:43 (real, 12-26): 372 0f782164ac ALL CHECKS PASS (lane 26 1/1,053 false = row 383 if form, 0/1,463 lost; lane 1 33/33) -> open under standing approval once 370 merged. 322 cJSON 33/33.
