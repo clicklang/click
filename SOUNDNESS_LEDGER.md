@@ -3028,3 +3028,4 @@ generated in resource bodies. Speed not measured.
 - 05:55 (real, 12-26): slow tests+clippy READY f7d4d1c5d1. 7942 repair: audits+work clean, new head coming (own borrow fix). Lane 7's 'Clippy clean' had an -A exception; right: cargo clippy --all-targets -- -D warnings.
 - 05:57 (real, 12-26): lane 20 opened #8015 (375, +61/-10 src) with auto-merge on its own; auto-merge turned OFF by me: 3 kinds of correct program refused (joined branch: no way round), needs user's yes.
 - 06:03 (real, 12-26): USER YES TO ALL five. #8016 slow tests, #8017 memcpy, #8018 cJSON expansion: auto-merge on. #8019 leaks: auto-merge OFF until lane 19 scaling clean. 7942 repair: open when lane 7 sends final head.
+- 06:05 (real, 12-26): 350 f459de5085 cJSON 33/33. Idiom prototype DROPPED (saves 5 of 7, loses 24-68 of 219 ordinary programs). 350 cost: 7 of 11 struct-hack + 3 position-form (requires defined(p->d+1)) lost -> user on its own after lane 26.
