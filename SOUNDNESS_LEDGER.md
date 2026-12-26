@@ -488,6 +488,7 @@ local libc++ copy, which is not included.
 | 382 | 16 | Rust accepts a trusted `extern fn` contract for a function whose body is in the crate (C refuses): `one() -> 1` with `ensures result == 2` | no check in the Rust front end; output does list it as an assumption | yes | lane 16 drafting refusal; rule question -> USER |
 | 383 | 26 | SEVERE: after `free(p)` another pointer `q` that may equal p (nothing in the contract says so, or an `if (q != p) return` ties them) stays usable, also `b->p`, `a[i]`, a global; whole program incl. caller proves 7, gcc -O2 returns 1 | partly documented (undefined-behavior.md: untied pointer keeps ordinary meaning) | yes | `if` form: lane 29; general rule: measure options -> USER |
 | 384 | 13 | POSSIBLE: the fast memory comparison at a join misses a changed cell (debug assertion `the runs' differing slots disagree with the logical diff`, differing_cell_pointers); release builds skip the check | unknown | yes | lane 27 investigating whether it proves something false |
+| 385 | 29 | POSSIBLE: every block a resource hides behind `let q` has one name, so a returned resource's block equals the old one (`fact h->d == q`: old and new h->d proved equal); #8027 closed the form with a visible free | shared hidden name | testing | lanes 29, 26; fix idea: fresh name per returned resource |
 
 ## Large findings
 
@@ -3120,3 +3121,4 @@ generated in resource bodies. Speed not measured.
 - 13:42 (real, 12-26): memmove.patch lane 1 clean (33/33, -2 units); lane 26 pending. arms.patch -> lane 1, 20.
 - 13:50 (real, 12-26): 372 HELD: lane 19: a[i] reads of viewed range after a free ~33,000 units each (refused at 60 rounds, master fine at 64). Checking whether 370 alone (item 2) has it.
 - 13:54 (real, 12-26): #8027 repair fbc166b709 (+19/-3, gate running) -> lane 26 attack + shared hidden name question on master (poss. row 385). One loss left: hidden block tied to a readable pointer + kept block + later call returning the resource.
+- 13:55 (real, 12-26): fbc166b709 WITHDRAWN by lane 29 (proves false equality); narrowing.
