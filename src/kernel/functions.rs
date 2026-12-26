@@ -4277,12 +4277,8 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = caller_state
-                .owners_kept_outside_open_members(
-                    &transfer.caller_resources_after_requirements,
-                    &effective_assumptions,
-                )
-                .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
+            let caller_frame =
+                caller_frame_during_call(caller_state, &transfer, &effective_assumptions);
             let kept = call_kept_ownership(
                 &caller_frame,
                 &interface.composite_resource_definitions,
@@ -4586,6 +4582,8 @@ fn execute_verified_function_applications_with_suspension(
                     super::mutexes::ProtocolSite::InCall {
                         entry: caller_state,
                     },
+                    // The state in progress holds only what the call was given.
+                    || caller_frame_during_call(caller_state, &transfer, &effective_assumptions),
                 ) {
                     Ok((fresh, ranges)) => {
                         worker_effects.extend(ranges);
@@ -9790,12 +9788,7 @@ fn forget_produced_memory(
     // neither, and it depends on what the caller holds.
     let kept = std::cell::LazyCell::new(|| {
         // The frame the call's own write set is checked against.
-        let caller_frame = caller_state
-            .owners_kept_outside_open_members(
-                &transfer.caller_resources_after_requirements,
-                assumptions,
-            )
-            .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+        let caller_frame = caller_frame_during_call(caller_state, transfer, assumptions);
         call_kept_ownership(
             &caller_frame,
             &interface.composite_resource_definitions,
@@ -16586,6 +16579,21 @@ fn escrowed_owners(transfer: &FunctionResourceTransfer) -> &[ResourceFact] {
         .as_ref()
         .map(|plan| plan.escrowed_owners())
         .unwrap_or_default()
+}
+
+/// What the caller keeps owning while the call runs, which nothing the call
+/// may write lies in: its residual, and the backing of the views it lent.
+fn caller_frame_during_call(
+    caller_state: &ExecutionState,
+    transfer: &FunctionResourceTransfer,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    caller_state
+        .owners_kept_outside_open_members(
+            &transfer.caller_resources_after_requirements,
+            assumptions,
+        )
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned())
 }
 
 #[allow(clippy::too_many_arguments)]

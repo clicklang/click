@@ -230,6 +230,7 @@ fn freshen_shared_mutex_payload(
         assumptions,
         budget,
         super::mutexes::ProtocolSite::Own,
+        || state.owners_kept_outside_open_members(state.resources(), assumptions),
     )
     .map_err(|error| error.into_runtime_error(mutex))
 }

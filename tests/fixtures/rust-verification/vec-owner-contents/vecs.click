@@ -116,3 +116,101 @@ fn vb::boxed<T>(a: T, x: T) -> T {
     produces T(result);
     ensures result == x;
 }
+
+fn vb::poke(x: &mut Option<Box<u32>>) {
+    ensures *x == old(*x);
+} by {
+    match *x {
+        Option::None => {
+            step_until(function.exit);
+        },
+        Option::Some(c) => {
+            unfold(Option<Box<u32>>(*x));
+            unfold(Box<u32>(c));
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            fold(Box<u32>(c));
+            fold(Option<Box<u32>>(*x));
+            step_until(function.exit);
+        },
+    }
+}
+
+fn vb::set(v: &mut Vec<Option<Box<u32>>>) {
+    requires v.len() == 1u64;
+    ensures v.len() == 1u64;
+    ensures v[0u64] == old(v[0u64]);
+} by {
+    step_until(statement(1).call(0).entry);
+    have 0u64 < vec::remaining_mut(it);
+    step();
+    match statement(1).call(0).result {
+        Option::None => {
+            step_until(function.exit);
+        },
+        Option::Some(q) => {
+            unfold(write_item<Option<Box<u32>>>(statement(1).call(0).result));
+            unfold(write_slot<Option<Box<u32>>>(q));
+            have *q == old(v[0u64]);
+            step_until(statement(1).statement(0).call(0).entry);
+            have *v == old(*v);
+            have separate(memory(*v), memory(*q));
+            step();
+            have *q == old(v[0u64]);
+            have *v == old(*v);
+            fold(write_slot<Option<Box<u32>>>(q));
+            fold(write_item<Option<Box<u32>>>(statement(1).call(0).result));
+            step();
+            have *v == vec::set(old(*v), 0u64, old(v[0u64]));
+            apply(vec::get_set_same(old(*v), 0u64, old(v[0u64])));
+            have v[0u64] == old(v[0u64]);
+            step_until(function.exit);
+        },
+    }
+}
+
+fn vb::visited() -> u32 {
+    ensures result == 5u32;
+} by {
+    step_until(statement(1).call(0).entry);
+    have v == statement(0).call(0).result;
+    have vec::len(v) == 0u64;
+    let { result: ptr } = step();
+    have *ptr == 5u32;
+    fold(Box<u32>(ptr));
+    fold(Option<Box<u32>>(Option<Box<u32>>::Some(ptr)));
+    step_until(statement(2).call(0).entry);
+    have vec::len(v) == 1u64;
+    have vec::get(v, 0u64) == Option<Box<u32>>::Some(ptr);
+    let full = statement(3).call(0).entry;
+    step_until(full);
+    have vec::len(v) == 1u64;
+    have vec::get(v, 0u64) == Option<Box<u32>>::Some(ptr);
+    have 0u64 < vec::len(v);
+    step();
+    have vec::len(v) == vec::len(at(full, v)) - 1;
+    have vec::len(v) == 0u64;
+    have statement(3).call(0).result == Option<Option<Box<u32>>>::Some(vec::get(at(full, v), vec::len(v)));
+    have statement(3).call(0).result == Option<Option<Box<u32>>>::Some(Option<Box<u32>>::Some(ptr));
+    have statement(3).call(0).result != Option<Option<Box<u32>>>::None;
+    step_until(statement(3).call(2).entry);
+    have statement(3).call(1).result == Option<Box<u32>>::Some(ptr);
+    have statement(3).call(1).result != Option<Box<u32>>::None;
+    step_until(statement(4).entry);
+    have b == ptr;
+    unfold(Box<u32>(b));
+    have *b == 5u32;
+    step_until(function.exit);
+}

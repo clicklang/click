@@ -74,3 +74,24 @@ pub fn boxed<T>(a: T, x: T) -> T {
     }
     *b
 }
+
+pub fn poke(x: &mut Option<Box<u32>>) {
+    if let Some(b) = x {
+        **b = 7;
+    }
+}
+
+pub fn set(v: &mut Vec<Option<Box<u32>>>) {
+    let mut it = v.iter_mut();
+    if let Some(x) = it.next() {
+        poke(x);
+    }
+}
+
+pub fn visited() -> u32 {
+    let mut v: Vec<Option<Box<u32>>> = Vec::new();
+    v.push(Some(Box::new(5)));
+    set(&mut v);
+    let b = v.pop().unwrap().unwrap();
+    *b
+}
