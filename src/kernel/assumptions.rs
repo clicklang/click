@@ -12142,7 +12142,12 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        self.call_result.as_ref()
+        Some(&self.call_result.as_ref()?.value)
+    }
+
+    /// The result of a suspended invocation collected by this step.
+    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
+        self.call_result.as_ref()?.completion.as_ref()
     }
 
     /// The entry premises this path was checked under.

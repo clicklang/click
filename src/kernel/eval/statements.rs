@@ -2169,7 +2169,7 @@ fn execute_program_aggregate_copy_paths(
 
 /// The composition of what the writer owns at `state`, if it has one to
 /// state: the ownership a write at `state` is separated by.
-fn current_store_owner(
+pub(in crate::kernel) fn current_store_owner(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
@@ -5753,9 +5753,10 @@ fn execute_execution_statement_leaf_paths(
                 )?
             };
             for path in &mut paths {
-                let Some(retained_value) = path.call_result.as_ref() else {
+                let Some(returned) = path.call_result.as_ref() else {
                     continue;
                 };
+                let retained_value = &returned.value;
                 // The result has the callee's declared type, as it would
                 // assigned to a local of that type.
                 let value = match result_type {

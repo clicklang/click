@@ -2594,8 +2594,11 @@ fn normalization_preserves_support_through_unrelated_merge() {
         .unchecked_with_fact(authority.clone())
         .unchecked_with_supported_facts(&authority, [view.clone()])
         .unchecked_with_fact(unit.clone())
-        .unchecked_with_fact(unit)
-        .normalized(&PureFactContext::new());
+        .unchecked_with_fact(unit);
+    let views = context.occurrences_for_fact(&view);
+    assert_eq!(views.len(), 1);
+    let context = context.normalized(&PureFactContext::new());
+    assert_eq!(context.occurrences_for_fact(&view), views);
 
     assert_eq!(
         context
@@ -2604,6 +2607,29 @@ fn normalization_preserves_support_through_unrelated_merge() {
         Some(&authority),
         "an unrelated normalization must not detach an observation",
     );
+}
+
+#[test]
+fn normalization_retires_only_projections_of_consumed_occurrences() {
+    let owner = ResourceFact::own_token("unit".to_string(), Vec::new());
+    let view = ResourceFact::view_token("derived".to_string(), vec![int32(7)]);
+    let expanded = ResourceFact::own_token("expanded".to_string(), vec![int32(9)]);
+    let input = ResourceContext::new()
+        .unchecked_with_fact(owner.clone())
+        .unchecked_with_supported_facts(&owner, [view.clone()])
+        .with_cached_supported_expansion(&owner, vec![expanded])
+        .unchecked_with_fact(owner.clone());
+    let normalized = input.clone().normalized(&PureFactContext::new());
+    assert_eq!(normalized.fact_count(), 1);
+    assert!(normalized.occurrences_for_fact(&view).is_empty());
+    assert!(
+        normalized
+            .storage
+            .expansions_by_support_occurrence
+            .is_empty()
+    );
+    assert_eq!(input.occurrences_for_fact(&view).len(), 1);
+    assert_eq!(input.storage.expansions_by_support_occurrence.len(), 1);
 }
 
 #[test]
@@ -6817,6 +6843,70 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!count.has_cached_native_argument());
+}
+
+/// An owner counted in `int32` elements covers a `uint64` byte window inside
+/// it, at its own base or at a member's, and the pieces left by a split cover
+/// the rest of the member. Nothing past either end is covered.
+#[test]
+fn an_int32_struct_owner_covers_wide_byte_windows_of_its_members() {
+    use crate::kernel::primitives::{memory_range_covers, split_memory_range};
+    let _session = crate::kernel::VerificationSession::enter();
+    let facts = PureFactContext::new();
+    let base = Address::symbolic(Variable(983_450));
+    let member = base.with_offset(AddressOffset::constant(4));
+    let owner =
+        |start, end| int32_width_range(base.clone(), int32_literal(start), int32_literal(end), 20);
+    let bytes = |at: &Address, start, end| {
+        wide_range(at.clone(), uint64_literal(start), uint64_literal(end), 1)
+    };
+    let one = owner(0u32, 1u32);
+    for window in [
+        bytes(&base, 0, 20),
+        bytes(&base, 16, 20),
+        bytes(&member, 0, 4),
+        bytes(&member, 12, 16),
+    ] {
+        assert!(memory_range_covers(&one, &window, &facts), "{window:?}");
+    }
+    for window in [
+        bytes(&base, 16, 21),
+        bytes(&member, 12, 17),
+        // `4 + (2^64 - 4)` is 0 in 64 bits.
+        bytes(&member, u64::MAX - 3, u64::MAX),
+    ] {
+        assert!(!memory_range_covers(&one, &window, &facts), "{window:?}");
+    }
+    // An owner that starts later does not cover what precedes it, and one
+    // whose signed start is negative has no `uint64` reading.
+    assert!(!memory_range_covers(
+        &owner(1, 2),
+        &bytes(&member, 12, 16),
+        &facts
+    ));
+    assert!(memory_range_covers(
+        &owner(1, 2),
+        &bytes(&member, 16, 20),
+        &facts
+    ));
+    assert!(!memory_range_covers(
+        &owner(u32::MAX, 1),
+        &bytes(&member, 12, 16),
+        &facts
+    ));
+
+    let pieces = split_memory_range(&one, &bytes(&member, 0, 12), &facts).expect("a split");
+    assert_eq!(pieces.len(), 2);
+    let covering = |window: &MemoryRange| {
+        pieces
+            .iter()
+            .filter(|piece| memory_range_covers(piece, window, &facts))
+            .count()
+    };
+    assert_eq!(covering(&bytes(&member, 12, 16)), 1);
+    assert_eq!(covering(&bytes(&base, 0, 4)), 1);
+    assert_eq!(covering(&bytes(&member, 11, 16)), 0);
+    assert_eq!(covering(&bytes(&member, 0, 4)), 0);
 }
 
 /// A field of a struct in a held range of `k`-byte structs, and its element

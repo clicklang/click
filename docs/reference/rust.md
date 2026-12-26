@@ -3021,9 +3021,39 @@ must end before the next pass. The range loan survives until loop exit.
 
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
-and calling `take` updates the original indexed slot. Returning a loan
-packaged inside an enum from a user function is unsupported.
+and calling `take` updates the original indexed slot.
 Integer slice loops use the separate slice iterator support.
+
+### Returning an optional vector element
+
+A function can forward a single optional loan from a borrowed vector.
+
+```rust
+pub fn lookup<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    v.get(i)
+}
+
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    v.get_mut(i)
+}
+```
+
+For a `usize` index, `Some` gives the caller access to the element at
+that index. A miss returns `None` and leaves the vector unchanged.
+When a mutable loan ends, the final value replaces just the borrowed
+slot. The shared methods `first()` and `last()` return `None` exactly
+when the vector is empty.
+
+See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
+and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
+In `take`, the outer `Option` reports whether the index exists.
+The inner `Option<Box<T>>` reports whether that slot holds a box.
+
+The [contracts](library/index.md#optional-vector-elements) apply to
+direct vector access through the compiler's temporary slice conversion.
+Click must be able to trace the result to one call on the inputs.
+Choosing between different loans on separate branches or returning
+an item from a local iterator's `next()` is unsupported.
 
 ### Returning a borrowed iterator
 

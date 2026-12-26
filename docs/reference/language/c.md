@@ -8,6 +8,15 @@ The same is true of C++ and Rust, whose coverage is described in
 [language coverage](../coverage.md) summarizes all three side by side. When C syntax appears inside Surface
 Click, this documentation calls that syntax a **C fragment**.
 
+## Source names
+
+A `verifying` source named `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.C` or `.H`
+is C++, which Click reads only from a [capture](../cli/capture.md). It is
+refused as C, in a unit whose `language` is `c` too
+(`mdtests/a_cpp_source_is_not_read_as_c.md`). A `.h` header can belong to
+either language and is read as C: a claim proved about it holds for the C
+programs that include it, not for C++ ones.
+
 ## C implementation target
 
 A C target is a target triple and a mode. The one supported triple is

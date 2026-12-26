@@ -64,7 +64,7 @@ impl Adapter<'_> {
         } else {
             self.type_argument(element)?
         };
-        if element.is_integer() {
+        if element.is_integer() && !matches!(method.as_str(), "deref" | "deref_mut") {
             return Ok(None);
         }
         let input = self.ty(arg.ty())?;
@@ -109,7 +109,8 @@ impl Adapter<'_> {
                         "deref",
                         if *mutable { "DerefMut" } else { "Deref" },
                     ])
-                    || !handle(&output, if *mutable { "SliceMut" } else { "SliceRef" })
+                    || !(handle(&output, if *mutable { "SliceMut" } else { "SliceRef" })
+                        || output.as_slice_ref() == Some((&element, *mutable)))
                 {
                     return Err(refused());
                 }

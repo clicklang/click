@@ -1465,3 +1465,46 @@ fn attached_resource_updates_advance_only_their_caller() {
     assert!(current(&resources));
     assert!(resources.is_empty());
 }
+
+#[test]
+fn memory_index_census_distinguishes_publication_from_a_query_in_an_earlier_fork() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let _ = take();
+    let parent = PureFactContext::new();
+    let sibling = parent.clone();
+    let address = Address::symbolic(Variable(896_100));
+    let resources = ResourceContext::new().unchecked_with_facts([
+        view(&address, 0, 4),
+        view(&Address::symbolic(Variable(896_101)), 0, 4),
+    ]);
+    resources.synchronize_memory_equalities(&parent);
+    let initial = take();
+    assert_eq!(initial.len(), 1);
+    let build = &initial[&(false, MemoryIndexBuild::Initial)];
+    assert_eq!((build.calls, build.items), (1, 2));
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &sibling)
+            .unwrap()
+            .exact()
+    );
+    let query = take();
+    assert_eq!(query.len(), 1);
+    let build = &query[&(true, MemoryIndexBuild::AddressClasses)];
+    assert_eq!((build.calls, build.items), (1, 2));
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+}

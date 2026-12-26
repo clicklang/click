@@ -16,6 +16,7 @@ pub(super) mod symbolic;
 use read_intervals::ReadIntervals;
 
 use super::*;
+use crate::instrumentation::MemoryIndexBuild;
 use crate::kernel::equality_graph::{AffineOffset, EqualityGraph, PointerClassMerge, RangeClasses};
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -2354,7 +2355,7 @@ impl ResourceContext {
         let Some(old) = pairing.published.clone() else {
             return;
         };
-        if let Some(index) = self.advance_caller_index(&old, &graph) {
+        if let Ok(index) = self.advance_caller_index(&old, &graph) {
             self.memory_equalities
                 .get_mut()
                 .expect("memory equality index")
@@ -2385,7 +2386,7 @@ impl ResourceContext {
         };
         // A sibling's class IDs cannot be advanced in this caller. Leave
         // its journal intact until a query actually needs the paired index.
-        if let Some(index) = self.advance_caller_index(&old, graph) {
+        if let Ok(index) = self.advance_caller_index(&old, graph) {
             let mut pairing = self
                 .memory_equalities
                 .lock()
@@ -2438,8 +2439,17 @@ impl ResourceContext {
             .filter(|old| old.graph.input_key().root() == graph.input_key().root());
         if register_input || prepared.is_some() {
             let mut index = prepared
+                .ok_or_else(|| {
+                    if saved.is_some() {
+                        MemoryIndexBuild::GraphOrigin
+                    } else {
+                        MemoryIndexBuild::Initial
+                    }
+                })
                 .and_then(|old| self.advance_caller_index(old, graph))
-                .unwrap_or_else(|| self.registered_memory_index(graph));
+                .unwrap_or_else(|reason| {
+                    self.registered_memory_index(graph, query.is_some(), reason)
+                });
             if register_input || query.is_none() {
                 let mut pairing = self
                     .memory_equalities
@@ -2464,6 +2474,12 @@ impl ResourceContext {
             // A small, cold contract beside a large caller equality history:
             // index its actual occurrences in the already closed namespace.
             // Keep this a raw index; it publishes no read or storage authority.
+            #[cfg(any(test, feature = "test-support"))]
+            crate::instrumentation::memory_index::record(
+                query.is_some(),
+                MemoryIndexBuild::ColdEntries,
+                self.storage.facts.len(),
+            );
             let mut addresses = MemoryAddresses::default();
             for (entry, fact) in self.storage.facts.iter() {
                 crate::instrumentation::record_deterministic_work(1);
@@ -2483,6 +2499,12 @@ impl ResourceContext {
                 }
                 None => graph.pointer_merges(),
             };
+            #[cfg(any(test, feature = "test-support"))]
+            crate::instrumentation::memory_index::record(
+                query.is_some(),
+                MemoryIndexBuild::ColdPointerMerges,
+                merges.len(),
+            );
             for merge in merges {
                 addresses.merge(merge);
             }
@@ -2504,15 +2526,15 @@ impl ResourceContext {
         &self,
         old: &PairedMemoryIndex,
         graph: &EqualityGraph,
-    ) -> Option<PairedMemoryIndex> {
+    ) -> Result<PairedMemoryIndex, MemoryIndexBuild> {
         if !std::sync::Arc::ptr_eq(&old.resources.origin, &self.storage.origin) {
-            return None;
+            return Err(MemoryIndexBuild::ResourceHistory);
         }
         // No old class buckets need replaying when the frame was empty.
         if shape_points::payload_is_empty(&old.resources)
             && shape_points::payload_is_empty(&self.storage)
         {
-            return Some(PairedMemoryIndex {
+            return Ok(PairedMemoryIndex {
                 query: Default::default(),
                 resources: self.storage.clone(),
                 graph: graph.clone(),
@@ -2526,7 +2548,7 @@ impl ResourceContext {
         let mut cursor = self.storage.history.as_ref();
         let mut changed = Vec::new();
         while !Self::history_tail_is(cursor, old.resources.history.as_ref()) {
-            let change = cursor?;
+            let change = cursor.ok_or(MemoryIndexBuild::ResourceHistory)?;
             crate::instrumentation::record_deterministic_work(1);
             if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
                 changed.push(EntryUpdate::new(entry, inserted, &change.fact));
@@ -2537,8 +2559,12 @@ impl ResourceContext {
         for update in changed.iter_mut().rev() {
             update.register(graph, &mut symbolic);
         }
-        let merges = graph.address_merges_since(&old.graph)?;
-        let pointer_merges = graph.pointer_merges_since(&old.graph)?;
+        let merges = graph
+            .address_merges_since(&old.graph)
+            .ok_or(MemoryIndexBuild::AddressClasses)?;
+        let pointer_merges = graph
+            .pointer_merges_since(&old.graph)
+            .ok_or(MemoryIndexBuild::PointerClasses)?;
         let mut points = old.points.clone();
         let mut shapes = old.shapes.clone();
         let mut addresses = old.addresses.clone();
@@ -2562,7 +2588,7 @@ impl ResourceContext {
         for merge in pointer_merges {
             addresses.merge(merge);
         }
-        Some(PairedMemoryIndex {
+        Ok(PairedMemoryIndex {
             query: PreparedQuery::default(),
             resources: self.storage.clone(),
             graph: graph.clone(),
@@ -2574,7 +2600,16 @@ impl ResourceContext {
         })
     }
 
-    fn registered_memory_index(&self, graph: &EqualityGraph) -> PairedMemoryIndex {
+    fn registered_memory_index(
+        &self,
+        graph: &EqualityGraph,
+        query: bool,
+        reason: MemoryIndexBuild,
+    ) -> PairedMemoryIndex {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::instrumentation::memory_index::record(query, reason, self.storage.facts.len());
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = (query, reason);
         let mut symbolic = symbolic::RangeSupports::default();
         let mut updates = Vec::with_capacity(self.storage.facts.len());
         for (entry, fact) in self.storage.facts.iter() {
@@ -2604,19 +2639,6 @@ impl ResourceContext {
         }
     }
 
-    // A replacement invalidates occurrence IDs. Drop the stale snapshot
-    // until the next explicit synchronization.
-    pub(super) fn rebuild_paired_memory_entries(&self) {
-        *self
-            .memory_equalities
-            .lock()
-            .expect("memory equality index") = Default::default();
-    }
-
-    /// Concrete interval coverage supports decisive hits and misses. Exact
-    /// whole-cell payloads supply eligible known-equal occurrences; a missing
-    /// footprint is unknown when containment, arithmetic or state reasoning
-    /// could apply.
     /// Tests of the concrete fragment keep unknown distinct from a miss.
     #[cfg(test)]
     pub(super) fn concrete_read_entries(
@@ -2635,21 +2657,21 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
         let class = index.query.class(pointer)?;
-        if index.points_initialized {
-            if let Some(bucket) = index.points.classes.get(&class) {
-                let capacities = if owned {
-                    &bucket.write_capacities
-                } else {
-                    &bucket.read_capacities
-                };
-                let bytes = u64::from(bytes);
-                if let Some(entries) = capacities.get(&bytes).or_else(|| {
-                    capacities
-                        .get_greater_than(&bytes)
-                        .map(|(_, entries)| entries)
-                }) {
-                    return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
-                }
+        if index.points_initialized
+            && let Some(bucket) = index.points.classes.get(&class)
+        {
+            let capacities = if owned {
+                &bucket.write_capacities
+            } else {
+                &bucket.read_capacities
+            };
+            let bytes = u64::from(bytes);
+            if let Some(entries) = capacities.get(&bytes).or_else(|| {
+                capacities
+                    .get_greater_than(&bytes)
+                    .map(|(_, entries)| entries)
+            }) {
+                return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
             }
         }
         None
