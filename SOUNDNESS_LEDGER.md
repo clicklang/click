@@ -3034,3 +3034,4 @@ generated in resource bodies. Speed not measured.
 - 06:24 (real, 12-26): #8016 merged, #8018 merged; #8017 queue/merged see log. 350 cJSON work clean. #8015 (375) grew to ~200 lines, losses reduced, not merged.
 - 06:25 (real, 12-26): #8017 merged, master 6c3c7c580b. #8019 (leaks) HELD: lane 19 found exit folding ~cubic, R=20 returned pairs refused where master accepts; lane 14 fixing. 313 series final on d2345f4857, moving to master; lanes 17+12 split gates.
 - 06:31 (real, 12-26): 350 PASS lane 26: 0/1,757 false (master 1,188); loses 220/2,069 correct, all blocks ending inside the claimed member -> NEXT USER LIST. row 377 new (377 found, 330 fixed).
+- 06:36 (real, 12-26): ASKED USER (06:35): #350 f459de5085 and 370 904f8d1da7 (370 if cJSON passes). 350 through resources: 18 false refused, 10 correct lost, same kind at fold.
