@@ -36,13 +36,6 @@ impl TermClasses {
         let id = self.intern_read(point.congruence_read_key(), ReadResult::Scalar(kind), cell);
         if !self.registered_scalar_reads.contains(&id) {
             self.registered_scalar_reads = self.registered_scalar_reads.with_value(id);
-            self.pending_call_kept_reads.push((
-                id,
-                point.clone(),
-                address.clone(),
-                kind,
-                kind.byte_width(),
-            ));
         }
         id
     }
@@ -87,21 +80,10 @@ impl TermClasses {
         {
             let source = self.intern_read(
                 version.congruence_read_key(),
-                ReadResult::Algebraic(ty.clone()),
+                ReadResult::Algebraic(ty),
                 address,
             );
-            self.pending_parameter_reads
-                .push(super::PendingParameterRead::Unchanged((id, source)));
-        }
-        if !self.registered_scalar_reads.contains(&id) {
-            self.registered_scalar_reads = self.registered_scalar_reads.with_value(id);
-            self.pending_parameter_reads
-                .push(super::PendingParameterRead::AcrossCall(
-                    id,
-                    point.clone(),
-                    pointer.clone(),
-                    ty,
-                ));
+            self.pending_parameter_reads.push((id, source));
         }
         id
     }
@@ -175,8 +157,6 @@ impl TermClasses {
         // The scalar atom is already an exact spelling of this application.
         // Reuse its id to retain load witnesses and avoid a forwarding union.
         self.register_application(id, Application::Apply(head, address));
-        self.pending_call_kept_reads
-            .push((id, point, pointer, kind, scalar_cell_bytes(kind)));
     }
 }
 

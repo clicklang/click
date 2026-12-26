@@ -16,6 +16,37 @@ struct RuntimeInterface {
     binding: ThreadRuntimeBinding,
 }
 
+/// A child whose type is determined entirely by the parent's declared
+/// parameters. It neither exposes a folded field nor identifies a particular
+/// child occurrence. Argument positions are resolved at the definition.
+pub(super) struct ChildProjection {
+    family: String,
+    arguments: Box<[usize]>,
+}
+
+impl ChildProjection {
+    fn instantiate(&self, actuals: &[SyntaxTerm]) -> Option<ResourceClause> {
+        let arguments = self
+            .arguments
+            .iter()
+            .map(|index| {
+                crate::instrumentation::record_deterministic_work(1);
+                actuals.get(*index).cloned()
+            })
+            .collect::<Option<_>>()?;
+        Some(ResourceClause::Declared {
+            type_schema: None,
+            resource_type_arguments: Vec::new(),
+            resource_arguments: Vec::new(),
+            access: ResourceAccessMode::Own,
+            kind: ResourceKind::Token,
+            name: self.family.clone(),
+            arguments,
+            parameter_types: Vec::new(),
+        })
+    }
+}
+
 fn runtime_interface() -> Result<&'static RuntimeInterface, ClickError> {
     static INTERFACE: OnceLock<Result<RuntimeInterface, String>> = OnceLock::new();
     INTERFACE
@@ -26,6 +57,16 @@ fn runtime_interface() -> Result<&'static RuntimeInterface, ClickError> {
 
 pub(in crate::surface) fn runtime_binding() -> Result<ThreadRuntimeBinding, ClickError> {
     Ok(runtime_interface()?.binding.clone())
+}
+
+pub(in crate::surface) fn transfer_runtime(
+    transfers: &[DependentTransfer],
+) -> Result<Option<&'static ThreadRuntimeBinding>, ClickError> {
+    if transfers.iter().any(|t| t.source.is_invocation()) {
+        Ok(Some(&runtime_interface()?.binding))
+    } else {
+        Ok(None)
+    }
 }
 
 fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
@@ -120,7 +161,7 @@ fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
             )
             .map_err(|err| ClickError::new(format!("{name}: {err}")))?;
     }
-    for operation in crate::kernel::thread_runtime::MutexOperation::ALL {
+    for operation in runtime::PthreadOperation::all() {
         use runtime::PthreadName;
         if binding.interface(operation.name()).is_none() {
             return Err(ClickError::new(format!(
@@ -146,6 +187,7 @@ impl Parser {
         if self.deferred_types {
             return Err(self.error("a runtime interface cannot select a runtime"));
         }
+        self.has_thread_contracts = true;
         self.callee_resource_binders
             .extend(runtime_interface()?.binders.clone());
         self.callee_resource_binders
@@ -165,35 +207,129 @@ impl Parser {
         Ok(())
     }
 
-    fn projection(&mut self) -> Result<(String, bool), ClickError> {
+    /// Index only unconditional children with direct parameter arguments.
+    /// A field, witness or variant can vary between two instances of the
+    /// same parent type, so none may choose an associated resource type.
+    pub(super) fn record_child_projections(
+        &mut self,
+        family: &str,
+        parameters: &[FunctionParameter],
+        body: &CompositeResourceBody,
+    ) {
+        if body.condition().is_some()
+            || self
+                .declared_resource_child_slots
+                .get(family)
+                .is_none_or(BTreeMap::is_empty)
+        {
+            return;
+        }
+        let indices = parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.name.as_str(), i))
+            .collect::<BTreeMap<_, _>>();
+        for clause in body.contains() {
+            let ResourceClause::Named { binding, resource } = clause else {
+                continue;
+            };
+            let ResourceClause::Declared {
+                name,
+                arguments,
+                resource_arguments,
+                resource_type_arguments,
+                access: ResourceAccessMode::Own,
+                ..
+            } = resource.as_ref()
+            else {
+                continue;
+            };
+            if binding.unnamed
+                || !resource_arguments.is_empty()
+                || !resource_type_arguments.is_empty()
+            {
+                continue;
+            }
+            let Some(arguments) = arguments
+                .iter()
+                .map(|arg| {
+                    let name = match arg {
+                        SyntaxTerm::Binding(n)
+                        | SyntaxTerm::ProgramBinding(n)
+                        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::BindingName::Named(n),
+                        )) => n,
+                        _ => return None,
+                    };
+                    indices.get(name.as_str()).copied()
+                })
+                .collect::<Option<Box<[_]>>>()
+            else {
+                continue;
+            };
+            self.child_projections
+                .entry(family.to_owned())
+                .or_default()
+                .insert(
+                    binding.name.clone(),
+                    ChildProjection {
+                        family: name.clone(),
+                        arguments,
+                    },
+                );
+        }
+    }
+
+    fn projection(&mut self) -> Result<(String, Option<String>), ClickError> {
         self.expect_ident_spelling("type_of")?;
         self.expect(Token::LParen)?;
         let input = self.expect_resource_binder("resource input")?;
-        let payload = self.peek() == Some(&Token::Dot);
-        if payload {
+        let association = if self.peek() == Some(&Token::Dot) {
             self.position += 1;
-            self.expect_ident_spelling("payload")?;
-        }
+            Some(self.expect_ident("associated resource type")?)
+        } else {
+            None
+        };
         self.expect(Token::RParen)?;
-        Ok((input, payload))
+        Ok((input, association))
+    }
+
+    fn associated_type(&self, resource: &ResourceClause, slot: &str) -> Option<ResourceClause> {
+        let ResourceClause::Declared {
+            name, arguments, ..
+        } = resource
+        else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        if slot == "payload"
+            && let Some(payload) = payload_type(resource)
+        {
+            return Some(payload.clone());
+        }
+        self.child_projections
+            .get(name)?
+            .get(slot)?
+            .instantiate(arguments)
     }
 
     /// A projected concrete clause takes the input's family and arguments.
     /// The outer declaration supplies an independent instance ID.
     pub(super) fn project_input_type(&mut self) -> Result<ResourceClause, ClickError> {
-        let (input, payload) = self.projection()?;
+        let (input, association) = self.projection()?;
         let Some(ResourceClause::Named { resource, .. }) = self.entry_resource_targets.get(&input)
         else {
             return Err(self.error(format!(
                 "type_of requires an earlier resource input `{input}`"
             )));
         };
-        let mut projected = if payload {
-            payload_type(resource).cloned().ok_or_else(|| {
-                self.error(format!(
-                    "resource input `{input}` does not declare a payload type"
-                ))
-            })?
+        let mut projected = if let Some(association) = association {
+            self.associated_type(resource, &association)
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "resource input `{input}` has no fixed associated type `{association}`"
+                    ))
+                })?
         } else {
             *resource.clone()
         };
@@ -214,19 +350,85 @@ impl Parser {
         Ok(projected)
     }
 
-    /// A trusted declaration may leave the family abstract. Record a
-    /// dependency on the supplied binder ID, never its local spelling.
-    pub(super) fn parse_dependent_transfer(&mut self, callee: &str) -> Result<bool, ClickError> {
-        let role = match self.peek_ident() {
-            Some("consumes") => ResourceTransferRole::Consume,
-            Some("produces") => ResourceTransferRole::Produce,
-            _ => return Ok(false),
+    /// The binder describes the invocation, never an ordinary C return
+    /// value. Resolve the slot, callback and argument at declaration time.
+    fn parse_completion_type(
+        &mut self,
+        signature: &FunctionSignature,
+        producing: bool,
+    ) -> Result<TransferSource, ClickError> {
+        use crate::kernel::DeferredWorker;
+        let index = |name: &str| signature.parameters().iter().position(|p| p.name == name);
+        self.expect_ident_spelling("completion")?;
+        self.expect(Token::LParen)?;
+        if producing {
+            self.expect(Token::Star)?;
+        }
+        let target = self.expect_ident("handle parameter")?;
+        let target =
+            index(&target).ok_or_else(|| self.error("completion needs a handle parameter"))?;
+        let source = if producing {
+            self.expect(Token::Comma)?;
+            let worker = self.expect_ident("worker")?;
+            let worker = match index(&worker) {
+                Some(i) => DeferredWorker::Parameter(i),
+                None => DeferredWorker::Direct(worker),
+            };
+            self.expect(Token::LParen)?;
+            let argument = self.expect_ident("worker argument")?;
+            let argument = index(&argument)
+                .ok_or_else(|| self.error("completion needs a worker argument parameter"))?;
+            self.expect(Token::RParen)?;
+            TransferSource::Suspend {
+                slot: target,
+                worker,
+                argument,
+            }
+        } else {
+            TransferSource::Completion { handle: target }
         };
-        if self.tokens.get(self.position + 2) != Some(&Token::Colon)
-            || !matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "type_of" || word == "optional")
+        self.expect(Token::RParen)?;
+        Ok(source)
+    }
+
+    /// Resolve the complete transfer at its declaration. A projection
+    /// depends on its input ID, independent of the binder's spelling.
+    pub(super) fn parse_dependent_transfer(
+        &mut self,
+        signature: &FunctionSignature,
+        condition: Option<&SyntaxProposition>,
+    ) -> Result<bool, ClickError> {
+        let callee = signature.name();
+        let [
+            Token::Ident(keyword),
+            _,
+            Token::Colon,
+            Token::Ident(family),
+            ..,
+        ] = &self.tokens[self.position..]
+        else {
+            return Ok(false);
+        };
+        let completion =
+            family == "completion" && (self.deferred_types || self.has_thread_contracts);
+        if !completion
+            && (condition.is_some() || !matches!(family.as_str(), "type_of" | "optional"))
         {
             return Ok(false);
         }
+        if !self.deferred_types
+            && self
+                .symbols
+                .declares(names::DeclarationKind::Resource, family)
+        {
+            return Ok(false);
+        }
+        let role = match keyword.as_str() {
+            "owns" if completion => ResourceTransferRole::Borrow,
+            "consumes" => ResourceTransferRole::Consume,
+            "produces" => ResourceTransferRole::Produce,
+            _ => return Ok(false),
+        };
         let start = self.position;
         self.position += 1;
         let name = self.expect_resource_binder("resource binder")?;
@@ -240,14 +442,21 @@ impl Parser {
             self.position += 1;
             self.expect(Token::LParen)?;
         }
-        let source = if optional && self.peek_ident() == Some("Resource") {
+        let source = if completion {
+            let producing = role == ResourceTransferRole::Produce;
+            if producing != condition.is_some() || condition.is_some_and(|c| !zero_result(c)) {
+                return Err(self.error("a completion is produced only under `if result == 0`"));
+            }
+            self.parse_completion_type(signature, producing)?
+        } else if optional && self.peek_ident() == Some("Resource") {
             self.expect_ident_spelling("Resource")?;
             if role != ResourceTransferRole::Consume {
                 return Err(self.error("an optional deposit is an input"));
             }
             TransferSource::Supplied
         } else {
-            let (input, payload) = self.projection()?;
+            let (input, association) = self.projection()?;
+            let payload = association.as_deref() == Some("payload");
             if !self.deferred_types {
                 // Concrete types expand through the ordinary clause parser.
                 // Only a unary permission carries an abstract payload.
@@ -282,10 +491,18 @@ impl Parser {
         }
         self.names
             .set_scoped(NameKind::ContractBinding, &name, true);
-        let identity = self.resource_ids.instance();
+        let identity = if completion {
+            ResourceBinder::Authority(self.resource_ids.authority())
+        } else {
+            ResourceBinder::Instance(self.resource_ids.instance())
+        };
+        if completion && role != ResourceTransferRole::Produce {
+            self.names
+                .bind_instance(name.clone(), (identity, "completion".into()));
+        }
         let entry = CalleeResourceBinder {
-            identity: ResourceBinder::Instance(identity),
-            family: None,
+            identity,
+            family: completion.then(|| "completion".to_string()),
             resource: None,
             parameter_names: vec![],
             kind: if role == ResourceTransferRole::Produce {
@@ -395,6 +612,26 @@ impl Parser {
     }
 }
 
+/// The ordinary contract parser already owns the conditional block. Only
+/// equality to zero selects the branch that establishes an invocation.
+fn zero_result(condition: &SyntaxProposition) -> bool {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = condition
+    else {
+        return false;
+    };
+    let is_result = |term: &SyntaxTerm| match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => name == "result",
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => name.is_named("result"),
+        _ => false,
+    };
+    (is_result(left) && contract_literal_number(right) == Some(0))
+        || (is_result(right) && contract_literal_number(left) == Some(0))
+}
+
 fn payload_type(resource: &ResourceClause) -> Option<&ResourceClause> {
     let ResourceClause::Declared {
         resource_type_arguments,
@@ -407,6 +644,11 @@ fn payload_type(resource: &ResourceClause) -> Option<&ResourceClause> {
         return None;
     };
     Some(payload)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/transfers.rs");
 }
 
 #[cfg(test)]
@@ -476,10 +718,7 @@ mod tests {
             }
             for t in contract.dependent_transfers() {
                 assert!(ids.insert(t.identity.variable()));
-                assert_eq!(
-                    interface.binders[op.name()][&t.name].identity.instance(),
-                    Some(t.identity)
-                );
+                assert_eq!(interface.binders[op.name()][&t.name].identity, t.identity);
             }
             if matches!(op, Lock | Unlock) {
                 assert_eq!(
@@ -545,5 +784,57 @@ mod tests {
             .find("int pthread_mutex_destroy")
             .unwrap()];
         assert!(load_interface(omitted).is_err());
+    }
+
+    #[test]
+    fn completion_transfers_are_linked_to_parameters_and_the_success_edge() {
+        use crate::kernel::DeferredWorker;
+        use runtime::PthreadOperation::{Create, Join};
+        let source = runtime::INTERFACE.replace("child:", "invocation:");
+        let linked = load_interface(&source).unwrap();
+        let reversed = source
+            .replace("if result == 0", "if (0 == result)")
+            .replace("ensures result == 0", "ensures 0 == result")
+            .replace("requires attr == 0", "requires 0 == attr")
+            .replace("requires retval == 0", "requires 0 == retval");
+        let alternate = load_interface(&reversed).unwrap();
+        assert_eq!(alternate.binding.null_parameter(Join.name()), Some(1));
+        assert_eq!(alternate.binding.null_parameter(Create.name()), Some(1));
+        for (op, role, source) in [
+            (
+                Create,
+                Produce,
+                TransferSource::Suspend {
+                    slot: 0,
+                    worker: DeferredWorker::Parameter(2),
+                    argument: 3,
+                },
+            ),
+            (Join, Consume, TransferSource::Completion { handle: 0 }),
+        ] {
+            let [transfer] = linked
+                .binding
+                .interface(op.name())
+                .unwrap()
+                .dependent_transfers()
+            else {
+                panic!("one completion")
+            };
+            assert_eq!(transfer.source, source);
+            assert_eq!(transfer.role, role);
+            assert_eq!(
+                transfer.identity,
+                linked.binders[op.name()]["invocation"].identity
+            );
+        }
+        for (old, new) in [
+            ("if result == 0", "if result != 0"),
+            ("start_routine(arg)", "start_routine(attr)"),
+            ("start_routine(arg)", "missing(arg)"),
+            ("completion(thread)", "completion(retval)"),
+            ("completion(thread)", "completion(missing)"),
+        ] {
+            assert!(load_interface(&source.replace(old, new)).is_err(), "{new}");
+        }
     }
 }

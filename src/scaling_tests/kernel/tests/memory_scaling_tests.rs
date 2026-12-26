@@ -4089,11 +4089,15 @@ fn kept_call_read_equality_work_from(
             &assumptions,
             kept_by_caller.then_some(&kept),
         ));
-    let left = Address::loaded_value_at(&before.program_point(), &cell);
-    let right = Address::loaded_value_at(&after.program_point(), &cell);
-    assert_ne!(left, right, "the call ends the read's version");
     let context = unrelated_condition_facts(fact_count);
     crate::instrumentation::measure_deterministic_work(|| {
+        let left = Address::loaded_value_at(&before.program_point(), &cell);
+        let right = Address::loaded_value_at(&after.program_point(), &cell);
+        assert_eq!(
+            left == right,
+            kept_by_caller,
+            "only retained cells keep their version"
+        );
         context.pointers_known_equal(&left, &right)
     })
 }
@@ -4141,11 +4145,17 @@ fn kept_call_scalar_read_equality_work(
             read.written_read(LoadKind::Int32),
         )
     };
-    let (left, right) = (read(&before), read(&after));
-    assert_ne!(left, right, "the call ends the read's version");
-    let equal = Proposition::condition_is(root_condition::int32_equal(left, right), true);
     let context = unrelated_condition_facts(fact_count);
-    crate::instrumentation::measure_deterministic_work(|| context.contains_known(&equal))
+    crate::instrumentation::measure_deterministic_work(|| {
+        let (left, right) = (read(&before), read(&after));
+        assert_eq!(
+            left == right,
+            kept_by_caller,
+            "only retained cells keep their version"
+        );
+        let equal = Proposition::condition_is(root_condition::int32_equal(left, right), true);
+        context.contains_known(&equal)
+    })
 }
 
 /// A scalar read across a call of memory its caller kept owning is the same

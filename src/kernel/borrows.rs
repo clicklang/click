@@ -487,6 +487,37 @@ pub(crate) fn next_borrow_binding_identity() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+impl BorrowBindings {
+    /// The occurrence journal can retain a consumed composite's binding.
+    /// Only disregard new records for holds created and released during
+    /// this pass whose occurrence has disappeared from the frame.
+    pub(in crate::kernel) fn returns_loop_bindings(
+        &self,
+        head: &Self,
+        top: &ExecutionState,
+        next: &ExecutionState,
+    ) -> bool {
+        if self == head {
+            return true;
+        }
+        let (Some(before), Some(after)) = (top.borrow_ledger(), next.borrow_ledger()) else {
+            return false;
+        };
+        let before = &before.storage.data;
+        let after = &after.storage.data;
+        head.state.map.diff(&self.state.map).all(|(id, old, new)| {
+            old.is_none()
+                && new.and_then(|binding| binding.hold).is_some_and(|hold| {
+                    hold.arena == after.arena
+                        && (before.next_hold..after.next_hold).contains(&hold.ordinal)
+                        && !after.holds.contains_key(&hold)
+                        && next.resources().owned_fact_for_occurrence(*id).is_none()
+                        && next.resources().view_fact_for_occurrence(*id).is_none()
+                })
+        })
+    }
+}
+
 impl PartialEq for BorrowBindings {
     fn eq(&self, other: &Self) -> bool {
         self.state.live_identity() == other.state.live_identity()
@@ -1343,6 +1374,34 @@ impl std::fmt::Debug for BorrowLedger {
             .field("state", &self.storage.state)
             .field("arena", &self.storage.data.arena)
             .finish_non_exhaustive()
+    }
+}
+
+impl BorrowLedger {
+    /// A back edge may have held and released a projection. Require all
+    /// authorities and every live hold to be exactly as at entry. Only the
+    /// fresh hold counter may advance. Transition replay still checks the
+    /// exact predecessor identity. Memory indexes derive from the borrows.
+    pub(in crate::kernel) fn returns_loop_authority(&self, head: &Self) -> bool {
+        if self == head {
+            return true;
+        }
+        let a = &head.storage.data;
+        let b = &self.storage.data;
+        a.arena == b.arena
+            && a.next_hold < b.next_hold
+            && a.next_scope == b.next_scope
+            && a.next_share == b.next_share
+            && a.next_borrow == b.next_borrow
+            && a.exclusive_calls.diff(&b.exclusive_calls).next().is_none()
+            && a.exclusive_holders
+                .diff(&b.exclusive_holders)
+                .next()
+                .is_none()
+            && a.holds.diff(&b.holds).next().is_none()
+            && a.scopes.diff(&b.scopes).next().is_none()
+            && a.borrows.diff(&b.borrows).next().is_none()
+            && a.shares.diff(&b.shares).next().is_none()
     }
 }
 

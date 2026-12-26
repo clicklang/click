@@ -137,8 +137,10 @@ the proof holds for any C library that implements the specification. Click
 does not verify the host's pthread library. The first checked
 create/join transitions support one unresolved create, scalar local work, and
 an owner-authorized store to disjoint external memory before its status branch.
-The selector alone does not prove a concurrent parent; the worker and every
-parent path still need proofs.
+A successful create produces a [completion right](../../concepts/resources.md#thread-completions).
+The parent may name it and select it at join. A call without a map uses the
+right identified by the handle. The worker and every parent path still need
+proofs.
 
 Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program

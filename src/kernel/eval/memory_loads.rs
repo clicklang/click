@@ -5759,10 +5759,8 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// same read. Like the read-over-write authority this is term metadata,
 /// decided from the call edge alone: its recorded kept members and their
 /// placement premises, never the querying context's facts. One indexed
-/// member lookup; it never walks older states. Pointer and scalar reads ask
-/// this one question ([`call_kept_pointer_read_source`],
-/// [`call_kept_scalar_read_source`]).
-fn call_kept_read_source_point(
+/// member lookup for [`call_kept_scalar_read_source`].
+pub(in crate::kernel) fn call_kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
     bytes: u32,
@@ -5824,48 +5822,20 @@ fn kept_call_edge_base(
     Some(base.clone())
 }
 
-/// The same pointer read made just before the call its version names, when
-/// the caller kept owning the whole cell across that call
-/// ([`call_kept_read_source_point`]).
-pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
-    let before = call_kept_read_source_point(
-        &read.point,
-        &read.defining_address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?;
-    Some(Address::loaded_value_at(&before, &read.defining_address))
-}
-
-/// The version of the same read of a type parameter's or library type's
-/// value at `cell` made just before the call that versions a read at `point`, when the caller kept
-/// the whole object across that call. Only a call that may open an abstract
-/// owner needs this link: every other call names the memory it may write. One
-/// indexed member lookup, on the call edge's own record.
-pub(crate) fn call_kept_parameter_read_source(
+/// [`call_kept_read_source_point`] for the whole object of a type parameter's
+/// value. Only a call that may open an abstract owner needs this link: every
+/// other call names the memory it may write.
+pub(crate) fn call_kept_object_source_point(
     point: &ProgramPoint,
     cell: &Address,
-    ty: &AlgebraicType,
+    parameter: crate::kernel::TypeParameterName,
 ) -> Option<ProgramPoint> {
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let extent = crate::kernel::AccessExtent::of_algebraic(ty);
-    let before = opening_call_kept_source_point(point, cell, |kept| {
-        let context = PureFactContext::new();
-        match extent {
-            crate::kernel::AccessExtent::Bytes(bytes) => {
-                kept.range_holding(&context, None, cell, bytes).is_some()
-            }
-            crate::kernel::AccessExtent::Object(parameter) => {
-                kept.holds_whole_object(&context, cell, parameter)
-            }
-        }
-    })?;
-    Some(
-        before
-            .unchanged_since_extent(cell, extent)
-            .unwrap_or_else(|| before.for_exact_read()),
-    )
+    opening_call_kept_source_point(point, cell, |kept| {
+        kept.holds_whole_object(&PureFactContext::new(), cell, parameter)
+    })
 }
 
 /// The point just before the call that versions a read of `cell` at `point`,

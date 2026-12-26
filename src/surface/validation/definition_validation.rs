@@ -725,6 +725,7 @@ pub(in crate::surface) fn validate_module_definitions(
 
         if function.ensures().is_empty()
             && function.exceptional_ensures().is_empty()
+            && function.dependent_transfers.is_empty()
             && !function
                 .requires()
                 .iter()

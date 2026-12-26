@@ -874,7 +874,7 @@ fn memory_index_registers_each_range_endpoint_once() {
             }));
             let graph = PureFactContext::new().equality_graph.clone();
             let before = registrations.get();
-            let index = resources.registered_memory_index(graph);
+            let index = resources.registered_memory_index(&graph);
             let objects = if shared { 0 } else { count };
             assert_eq!(registrations.get() - before, (count * 2 + objects) as usize);
             assert_eq!(index.points.entries.len(), count as usize);

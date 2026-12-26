@@ -193,7 +193,7 @@ impl Loans {
                     // A scalar argument, including an index read through a
                     // reference, has already been captured by value.
                     if (saved.is_some()
-                        || crate::languages::rust::standard_library::result_only(callee))
+                        || crate::languages::rust::standard_library::detached_result(callee))
                         && matches!(
                             param.value_type,
                             Type::Reference { .. } | Type::Borrowed { .. }
@@ -202,7 +202,7 @@ impl Loans {
                         parents.extend(sources);
                     }
                 }
-                if crate::languages::rust::standard_library::result_only(callee)
+                if crate::languages::rust::standard_library::detached_result(callee)
                     && parents.is_empty()
                 {
                     return Err("unsupported Rust construct: loan without a live backing".into());
@@ -214,6 +214,37 @@ impl Loans {
                     return Err(
                         "unsupported Rust construct: reference loan crosses its origin".into(),
                     );
+                }
+                if let Some(expected) =
+                    crate::languages::rust::standard_library::expiry_backing(callee)
+                {
+                    let Some(&origin) = parents.first().filter(|_| parents.len() == 1) else {
+                        return Err("unsupported Rust construct: ambiguous backing loan".into());
+                    };
+                    let T::Call {
+                        function: MirCallee::Direct(source),
+                        ..
+                    } = &mir.blocks[origin].terminator
+                    else {
+                        unreachable!()
+                    };
+                    let parent = &plan.opened[&origin];
+                    if cx.callee(source)?.parameters.first().map(|p| &p.value_type)
+                        != Some(&expected)
+                    {
+                        return Err("unsupported Rust construct: incompatible backing loan".into());
+                    }
+                    let saved = parent
+                        .captures
+                        .first()
+                        .copied()
+                        .flatten()
+                        .ok_or("missing Rust backing loan receiver")?;
+                    plan.opened
+                        .get_mut(&block)
+                        .unwrap()
+                        .inputs
+                        .push(observe_operand(operand(saved)));
                 }
                 plan.opened.get_mut(&block).unwrap().parents = parents;
                 // Even a result that is immediately discarded must be returned.
@@ -241,19 +272,22 @@ impl Loans {
 
     /// Only the first live use needs to activate the loan's parents. In
     /// particular, N nested reborrows mark N loans, not N chains of ancestors.
-    fn activate(&self, live: &mut imbl::OrdSet<usize>, origin: usize) -> Vec<usize> {
-        if live.contains(&origin) {
+    fn activate(&self, live: &mut imbl::OrdSet<(usize, usize)>, origin: usize) -> Vec<usize> {
+        // Minimum postorder identifies the youngest live origin at a
+        // loop header without scanning enclosing loans.
+        let key = |block| (self.opened[&block].order, block);
+        if live.contains(&key(origin)) {
             return Vec::new();
         }
-        live.insert(origin);
+        live.insert(key(origin));
         let mut added = vec![origin];
         let mut next = 0;
         while let Some(&child) = added.get(next) {
             crate::instrumentation::record_deterministic_work(1);
             for &parent in &self.opened[&child].parents {
                 crate::instrumentation::record_deterministic_work(1);
-                if !live.contains(&parent) {
-                    live.insert(parent);
+                if !live.contains(&key(parent)) {
+                    live.insert(key(parent));
                     added.push(parent);
                 }
             }
@@ -275,68 +309,87 @@ impl Loans {
     ) -> Result<(), String> {
         use imbl::{OrdSet, ordset::DiffItem};
         let mut entry = vec![OrdSet::new(); mir.blocks.len()];
-        for &block in &flow.order {
-            let node = &mir.blocks[block];
-            let mut targets = node.terminator.successors(None);
-            targets.sort_unstable();
-            targets.dedup();
-            let mut live = OrdSet::new();
-            // A returned pointer remains live *through* the exit. Its
-            // caller will run the companion at the last use there.
-            if matches!(node.terminator, T::Return)
-                && let Some(origin) = self.returned
-            {
-                self.activate(&mut live, origin);
-            }
-            if let Some((&first, others)) = targets.split_first() {
-                live = entry[first].clone();
-                for &target in others {
-                    for change in entry[first].diff(&entry[target]) {
-                        crate::instrumentation::record_deterministic_work(1);
-                        if let DiffItem::Add(&origin) = change {
-                            live.insert(origin);
-                        }
-                    }
-                }
-            }
-            let mut last = uses[block].iter().rev().copied().peekable();
-            if matches!(node.terminator, T::If { .. } | T::Switch { .. }) {
-                // A use by the test itself must stay live up to every edge.
-                while let Some((origin, _)) =
-                    last.next_if(|&(_, statement)| statement > node.statements.len())
+        // First compute the live-ins along the acyclic paths. A backedge
+        // can keep a loan from before the loop, never one created inside.
+        // Reuse the persistent header sets once to place exact expiries.
+        let passes = if flow.loops.is_empty() { 1 } else { 2 };
+        for pass in 0..passes {
+            for (order, &block) in flow.order.iter().enumerate() {
+                let node = &mir.blocks[block];
+                let mut targets = node.terminator.successors(None);
+                targets.sort_unstable();
+                targets.dedup();
+                let mut live = OrdSet::new();
+                // A returned pointer remains live *through* the exit. Its
+                // caller will run the companion at the last use there.
+                if matches!(node.terminator, T::Return)
+                    && let Some(origin) = self.returned
                 {
                     self.activate(&mut live, origin);
                 }
-                for target in targets {
-                    for change in entry[target].diff(&live) {
-                        crate::instrumentation::record_deterministic_work(1);
-                        if let DiffItem::Add(&origin) = change {
-                            self.edges.entry((block, target)).or_default().push(origin);
+                if let Some((&first, others)) = targets.split_first() {
+                    live = entry[first].clone();
+                    for &target in others {
+                        for change in entry[first].diff(&entry[target]) {
+                            crate::instrumentation::record_deterministic_work(1);
+                            if let DiffItem::Add(&origin) = change {
+                                live.insert(origin);
+                            }
                         }
                     }
                 }
-            }
-            // Later uses of a parent can keep it live beyond its child.
-            for (origin, statement) in last {
-                let added = self.activate(&mut live, origin);
-                if !added.is_empty() {
-                    self.ending
-                        .entry(MirPoint { block, statement })
-                        .or_default()
-                        .extend(added);
+                let mut last = uses[block].iter().rev().copied().peekable();
+                if matches!(node.terminator, T::If { .. } | T::Switch { .. }) {
+                    // A use by the test itself must stay live up to every edge.
+                    while let Some((origin, _)) =
+                        last.next_if(|&(_, statement)| statement > node.statements.len())
+                    {
+                        self.activate(&mut live, origin);
+                    }
+                    for target in targets {
+                        for change in entry[target].diff(&live) {
+                            crate::instrumentation::record_deterministic_work(1);
+                            if let DiffItem::Add(&(_, origin)) = change {
+                                self.edges.entry((block, target)).or_default().push(origin);
+                            }
+                        }
+                    }
                 }
+                // Later uses of a parent can keep it live beyond its child.
+                for (origin, statement) in last {
+                    let added = self.activate(&mut live, origin);
+                    if !added.is_empty() {
+                        self.ending
+                            .entry(MirPoint { block, statement })
+                            .or_default()
+                            .extend(added);
+                    }
+                }
+                if self.opens(block) {
+                    live.remove(&(self.opened[&block].order, block));
+                }
+                if let Some(region) = flow.loops.get(&block) {
+                    let invalid = if pass == 0 {
+                        live.get_min()
+                            .is_some_and(|&(first, _)| !region.header_calls || first <= order)
+                    } else {
+                        entry[block].diff(&live).next().is_some()
+                    };
+                    if invalid {
+                        return Err("unsupported Rust construct: reference loan crosses a loop or its origin".into());
+                    }
+                }
+                entry[block] = live;
             }
-            if self.opens(block) {
-                live.remove(&block);
+            if pass + 1 < passes {
+                self.edges.clear();
+                self.ending.clear();
             }
-            entry[block] = live;
         }
         for ends in self.ending.values_mut().chain(self.edges.values_mut()) {
             ends.sort_unstable_by_key(|loan| self.opened[loan].order);
         }
-        // A backedge sees an empty entry in the acyclic pass. Accept that
-        // assumption only for loans contained within one iteration.
-        if !entry[0].is_empty() || flow.loops.keys().any(|&header| !entry[header].is_empty()) {
+        if !entry[0].is_empty() {
             return Err(
                 "unsupported Rust construct: reference loan crosses a loop or its origin".into(),
             );

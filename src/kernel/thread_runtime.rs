@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub const MUTEX_STORAGE_BYTES: u32 = 40;
 pub const MUTEX_STORAGE_ALIGNMENT: u32 = 8;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum MutexOperation {
     Init,
     Lock,
@@ -38,7 +38,7 @@ pub fn runtime_binder_ids() -> ResourceBinderIds {
     ids
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ThreadOperation {
     Create,
     Join,
@@ -135,6 +135,32 @@ impl ThreadRuntimeBinding {
         self.contracts.get(name)
     }
 
+    /// The callback position comes from the linked invocation. A caller
+    /// uses this for dependency selection and direct-worker restrictions.
+    pub fn worker_parameter(&self, name: &str) -> Option<usize> {
+        let [transfer] = self.interface(name)?.dependent_transfers() else {
+            return None;
+        };
+        match transfer.source {
+            super::TransferSource::Suspend {
+                worker: super::DeferredWorker::Parameter(index),
+                ..
+            } => Some(index),
+            _ => None,
+        }
+    }
+
+    pub fn null_parameter(&self, name: &str) -> Option<usize> {
+        let contract = self.interface(name)?;
+        let [requirement] = contract.contract_requires() else {
+            return None;
+        };
+        contract
+            .parameters()
+            .iter()
+            .position(|p| equals_zero(requirement, p.binding_name()))
+    }
+
     /// The operation a call to `name` performs, if this binding names it.
     pub fn operation(&self, name: &str) -> Option<RuntimeOperation> {
         self.names
@@ -203,6 +229,33 @@ fn link(
         return Err("incompatible runtime return status");
     }
     let ThreadOperation::Mutex(op) = operation else {
+        use super::DeferredWorker;
+        let [right] = interface.dependent_transfers() else {
+            return Err("a deferred call needs exactly one completion transfer");
+        };
+        if right.identity.authority().is_none()
+            || right.optional
+            || !interface.resource_requires().is_empty()
+            || !interface.resource_ensures().is_empty()
+            || !matches!(
+                (operation, right.role, &right.source),
+                (
+                    ThreadOperation::Create,
+                    Produce,
+                    TransferSource::Suspend {
+                        slot: 0,
+                        worker: DeferredWorker::Parameter(2),
+                        argument: 3,
+                    }
+                ) | (
+                    ThreadOperation::Join,
+                    Consume,
+                    TransferSource::Completion { handle: 0 }
+                )
+            )
+        {
+            return Err("the declared completion must refer to this invocation and handle");
+        }
         return Ok(());
     };
     let [state] = interface.dependent_transfers() else {
@@ -290,17 +343,22 @@ fn link(
 fn equals_zero(clause: &super::SpecProposition, name: &super::BindingName) -> bool {
     use super::{ComparisonOperator, ProgramExpression, SpecExpression, SpecProposition};
     let SpecProposition::Comparison {
-        left: SpecExpression::ProgramExpression(ProgramExpression::Variable(actual)),
+        left,
         operator: ComparisonOperator::Equal,
         right,
     } = clause
     else {
         return false;
     };
-    if actual != name {
+    let matches_name = |term: &SpecExpression| matches!(term, SpecExpression::ProgramExpression(ProgramExpression::Variable(actual)) if actual == name);
+    let constant = if matches_name(left) {
+        right
+    } else if matches_name(right) {
+        left
+    } else {
         return false;
-    }
-    match right {
+    };
+    match constant {
         SpecExpression::Value(value)
         | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {
             value.pointer().is_some_and(|p| p.is_null())
@@ -310,6 +368,153 @@ fn equals_zero(clause: &super::SpecProposition, name: &super::BindingName) -> bo
                     == Some((super::MachineIntegerType::Int32, 0))
         }
         _ => false,
+    }
+}
+
+/// The proof of a transparent forwarding body. The declared invocation
+/// specifies the substitution of parameters. This record ties it to a
+/// particular direct call whose status is returned unmodified. Only that
+/// call can use the abstract input and output in a modular body proof.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ForwardedInvocation {
+    pub(in crate::kernel) callee: String,
+    pub(in crate::kernel) call: u32,
+    pub(in crate::kernel) operation: ThreadOperation,
+    pub(in crate::kernel) binder: super::ResourceBinder,
+    pub(in crate::kernel) worker: Option<String>,
+}
+
+impl ForwardedInvocation {
+    pub(in crate::kernel) fn link(
+        function: &super::ProgramFunction,
+        transfer: &DependentTransfer,
+        runtime: &ThreadRuntimeBinding,
+    ) -> Result<Self, &'static str> {
+        use super::{
+            CallDispatch, DeferredWorker, ProgramExpression as E, ProgramStatement as S,
+            ResourceTransferRole::{Consume, Produce},
+            StepOrigin, TransferSource,
+        };
+        let invalid = "a completion helper must directly return the declared invocation and status";
+        let contract = function.contract_interface();
+        // No additional effects can be attached to the forwarded call.
+        // Its caller checks the slot, the selected worker's complete
+        // precondition and the deferred resource map together.
+        if contract.return_type() != ProgramType::Int32
+            || !contract.resource_requires().is_empty()
+            || !contract.resource_ensures().is_empty()
+            || !contract.contract_requires().is_empty()
+            || !contract.contract_mutable().is_empty()
+            || transfer.optional
+            || transfer.identity.authority().is_none()
+        {
+            return Err(invalid);
+        }
+        let S::Seq(items) = function.body() else {
+            return Err(invalid);
+        };
+        if items.len() != 2 {
+            return Err(invalid);
+        }
+        let S::CallResult {
+            call,
+            function_name,
+            arguments,
+            callee: None,
+            dispatch: CallDispatch::Direct,
+            result_type: Some(ProgramType::Int32),
+            aggregate_layout: None,
+            result_aggregate_layout: None,
+            ..
+        } = items.first().as_ref()
+        else {
+            return Err(invalid);
+        };
+        let S::Return(E::StepResult {
+            step,
+            origin: StepOrigin::Call(origin),
+            ends: true,
+        }) = items.get(1).unwrap().as_ref()
+        else {
+            return Err(invalid);
+        };
+        if step != call || origin != function_name {
+            return Err(invalid);
+        }
+        let operation = runtime.thread_operation(function_name).ok_or(invalid)?;
+        let params = contract.parameters();
+        let parameter = |e: &E, index: usize, ty| {
+            params.get(index).is_some_and(|p| {
+                p.program_type() == ty && matches!(e, E::Variable(name) if name == p.binding_name())
+            })
+        };
+        fn null(e: &E) -> bool {
+            match e {
+                E::Cast {
+                    expression,
+                    target_type: ProgramType::Pointer(_),
+                    ..
+                } => null(expression),
+                E::Value(v) => {
+                    v.value().pointer().is_some_and(|p| p.is_null())
+                        || v.value()
+                            .written_machine()
+                            .and_then(|(_, w)| w.written_literal_bits())
+                            == Some((super::MachineIntegerType::Int32, 0))
+                }
+                _ => false,
+            }
+        }
+        let worker = match (
+            operation,
+            transfer.role,
+            &transfer.source,
+            arguments.as_slice(),
+        ) {
+            (
+                ThreadOperation::Create,
+                Produce,
+                TransferSource::Suspend {
+                    slot,
+                    worker: DeferredWorker::Direct(worker),
+                    argument,
+                },
+                [out, attr, E::FunctionAddress(actual), arg],
+            ) if params.len() == 2
+                && slot != argument
+                && parameter(out, *slot, ProgramType::UInt64.ptr())
+                && parameter(arg, *argument, ProgramType::Void.ptr())
+                && null(attr)
+                && worker == actual
+                && contract.contract_ensures().is_empty() =>
+            {
+                Some(actual.clone())
+            }
+            (
+                ThreadOperation::Join,
+                Consume,
+                TransferSource::Completion { handle },
+                [child, result],
+            ) if params.len() == 1
+                && parameter(child, *handle, ProgramType::UInt64)
+                && null(result)
+                && matches!(contract.contract_ensures(), [] | [_])
+                && contract
+                    .contract_ensures()
+                    .iter()
+                    .all(|p| equals_zero(p, &super::CONTRACT_RESULT)) =>
+            {
+                None
+            }
+            _ => return Err(invalid),
+        };
+        Ok(Self {
+            callee: function_name.clone(),
+            call: *call,
+            operation,
+            binder: transfer.identity,
+            worker,
+        })
     }
 }
 
@@ -343,6 +548,7 @@ pub(super) fn test_thread_runtime() -> ThreadRuntimeBinding {
     );
     // The kernel-only fixtures step positionally. Named contract fixtures
     // exercise the actual declarations in the surface tests.
+    let mut ids = runtime_binder_ids();
     for (name, arity) in [
         ("pthread_mutex_init", 2),
         ("pthread_mutex_lock", 1),
@@ -354,10 +560,33 @@ pub(super) fn test_thread_runtime() -> ThreadRuntimeBinding {
         let parameters = (0..arity)
             .map(|index| super::ProgramParameter::new(format!("p{index}"), ProgramType::Void.ptr()))
             .collect();
-        Arc::make_mut(&mut runtime.contracts).insert(
-            name.into(),
-            FunctionContractInterface::new(ProgramType::Int32, parameters),
-        );
+        let mut contract = FunctionContractInterface::new(ProgramType::Int32, parameters);
+        use super::{DeferredWorker, ResourceBinder, ResourceTransferRole::*, TransferSource};
+        let invocation = match runtime.thread_operation(name) {
+            Some(ThreadOperation::Create) => Some((
+                Produce,
+                TransferSource::Suspend {
+                    slot: 0,
+                    worker: DeferredWorker::Parameter(2),
+                    argument: 3,
+                },
+            )),
+            Some(ThreadOperation::Join) => {
+                Some((Consume, TransferSource::Completion { handle: 0 }))
+            }
+            _ => None,
+        };
+        if let Some((role, source)) = invocation {
+            contract.dependent_transfers = vec![DependentTransfer {
+                identity: ResourceBinder::Authority(ids.authority()),
+                name: "completion".into(),
+                role,
+                source,
+                optional: false,
+            }]
+            .into();
+        }
+        Arc::make_mut(&mut runtime.contracts).insert(name.into(), contract);
     }
     runtime
 }

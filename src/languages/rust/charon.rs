@@ -639,7 +639,7 @@ pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out:
     let inputs = function
         .parameters
         .iter()
-        .filter(|_| !super::standard_library::result_only(function))
+        .filter(|_| !super::standard_library::detached_result(function))
         .map(|p| {
             (
                 p.name.source_name().expect("library parameter"),
@@ -650,6 +650,7 @@ pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out:
         expiry,
         Type::Unit,
         inputs
+            .chain(super::standard_library::expiry_backing(function).map(|ty| ("v", ty)))
             .chain([("slot", function.return_type.clone())])
             .chain(
                 super::standard_library::expiry_snapshot(function).map(|ty| ("before", ty.clone())),
