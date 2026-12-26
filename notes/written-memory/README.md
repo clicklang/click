@@ -1,13 +1,14 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head 5a73d9769c, which contains master 7cd2653e01. It waits for the user to accept the rule.
+head f96efae240, which contains master 7cd2653e01. It waits for the user to accept the rule.
 
 - `decision.md`: the one page to decide from.
 - `summary.md`: longer notes behind it, measurements, and correct programs still refused.
 - `programs/`: the test programs, with the verdicts of three builds.
-  `verdicts-5a73d9769c.tsv` has the newest: 0 is verified, 1 is refused. `struct-loan/` has
-  the programs for bytes lent as a struct with padding, `generic-values/` those for generic C++ objects.
+  `verdicts-f96efae240.tsv` has the newest: 0 is verified, 1 is refused. `struct-loan/` has
+  the programs for bytes lent as a struct with padding, `generic-values/` those for generic C++ objects,
+  and `memset-memcpy/` those for the two calls, with their own `verdicts-memset-memcpy.tsv`.
 
 The branch is merged with master 7cd2653e01. It is not merged with lane 5 or #7710; a trial
 merge of c46056026d with both was made and passed.

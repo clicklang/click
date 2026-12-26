@@ -105,6 +105,6 @@ The raise-lower audit reports 2 facts in arena that do not read back to the same
 - Fixed: a guarded `uninitialized(...)` clause was accepted as the written one.
 - Fixed: vectors whose length is `unsigned`, `size_t` or `long`, and a struct with an
   array field stored element by element, were refused.
-- `memset` before a fold needs one extra proof step. `memcpy` into memory that is not a
+- Repaired in f96efae240, except for `memcpy` into a typed range: `memset` before a fold needs one extra proof step. `memcpy` into memory that is not a
   local is refused at the fold. Master accepts both folds, but already refuses to
   produce or read the same memory.

@@ -26,12 +26,13 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 
 | | Lines |
 |---|---|
-| Verifier source, without tests | +3,140 / -231 |
+| Verifier source, without tests | +3,216 / -233 |
 | Its scaling, unit and audit tests | +373 / -11, and one Rust test with its project |
-| New mdtests | 86 files, 4,776 lines, of which 78 are tests and the rest C++ captures |
-| Language reference | +20 / -2 |
+| New mdtests | 94 files, 4,944 lines, of which 86 are tests and the rest C++ captures |
+| Language and library reference | +32 / -6 |
+| Contract of `memset` | +2 / -1 |
 | Example proofs | +59 / -25, in 3 files |
-| Existing mdtests | +45 / -47, in 36 files |
+| Existing mdtests | +53 / -51, in 37 files |
 
 No C program changes, and the cJSON and json-c proofs need no edits.
 
@@ -54,9 +55,7 @@ Master accepts these. Where a way round is given, I ran it.
 |---|---|
 | Folds a plain `owns` before writing the bytes | Fold after the write, or say `uninitialized(...)` in the body |
 | Writes `p[j]`, then folds over `p[1]`, where only a fact says `j == 1` | Three proof lines after the write, below |
-| `memset`, then fold | State first that each byte is `defined`, one `have` line. It works for a constant size only |
-| `memcpy` into memory that is not a local, then fold | Say `uninitialized(...)` in the body. Whoever unfolds it then cannot read the bytes without other evidence |
-| `memcpy` as above, where the body must promise written bytes | **None** |
+| `memcpy` into unwritten memory held as an `int` array or other typed range, not a local, then a fold that promises written values | Say `uninitialized(...)` in the body, and whoever unfolds it needs other evidence to read. Or hold the range as bytes, `(o as (uint8*))[0..8]`, in both the contract and the body (`programs/memset-memcpy/w0_word`, `w3_bytes_named`) |
 | A loop that copies partly unwritten bytes into one local array while it reads another at a variable index | None found |
 
 For the index:
@@ -72,9 +71,12 @@ With several such writes, step over them one at a time and put these lines after
 when a call unwrites `p[i]`, the code then writes `p[j]` under `requires i == j`, and the
 length is `n` (`a4`): I tried about ten forms and found none that folds.
 
-For `memset` and `memcpy`, master accepts the fold only because it does not check it. It
-already refuses to read or `produce` the same bytes. Teaching Click that these two calls
-write their destination would remove both rows; that is separate work.
+`memset`, and `memcpy` between byte ranges, are no longer in this table: f96efae240 counts
+what they write. For `memset` this **changes a library contract**. It said
+`owns uninitialized(destination[0..bytes])`; it now consumes that and produces
+`destination[0..bytes]`. For `memcpy` the contract stays, and the destination counts as
+written only when the caller shows every source byte written. Several programs that master
+refuses now verify, such as `memset` on an `int` followed by a read.
 
 Programs that use the new word, or fill memory a caller handed over unwritten, are refused
 in these cases. Master has no such programs, or refuses them too:
@@ -123,7 +125,7 @@ units, for two new `ensures defined(...)`. One added proof line brings that sear
 This rule lets a resource body say `owns uninitialized(p[0..1])`. A function that borrows
 `uninitialized(p[0..1])` can then fold it, lend it to a call that leaves it unwritten,
 unfold it and return, and its caller still counts its own old write as kept. The program in
-`programs/loan-through-resource` verifies at 5a73d9769c and should not. Master refuses the
+`programs/loan-through-resource` verifies at f96efae240 and should not. Master refuses the
 resource body as syntax, but has the same hole in its plain form, row 335. Lane 3 has the
 check for that; **this rule must not land without it.** Another session found this one.
 
@@ -164,16 +166,16 @@ correct mdtests would have to expect a refusal until the rest lands.
   | A loop pass unwrote a byte, and the next pass held it as written | me, after merging master | 3a3e48a452 |
   | Bytes lent as a struct came back with its padding still counted as written | another session | 57f2680e31 |
 
-- The branch now contains master 7cd2653e01, and the figures here are for 5a73d9769c
-  unless they say otherwise.
-- The full fast suite, now run with the Rust front end, passes 11,134 of 11,136 tests. One
-  Rust test hits its 30-second limit in the full run and passes alone in 12 seconds. The
-  other failure was a mistake in a test added here; it is fixed and passes, and the full
-  run was not repeated.
+- The branch contains master 7cd2653e01, and the figures here are for f96efae240 unless they
+  say otherwise.
+- The full fast suite, with the Rust front end, passes 11,135 of 11,136 tests. The other is a
+  Rust test that hits its 30-second limit in the full run and passes alone in 12 seconds.
 - The Rust import suite passes: 93 tests. Its 497 nightly ones were not run.
 - All 59 examples other than rbtree verify. Another session verified 93 of rbtree's 96 files
   at 3a3e48a452; the other 3 do not stand alone and fail on master too.
-- 527 earlier test programs give the same verdicts as at 3a3e48a452. The programs in
+- Of 527 earlier test programs, 517 give the same verdicts as at 3a3e48a452. The other 10 are
+  correct programs that now verify: 7 with `memset`, and 3 C++ ones that were run without the
+  C++ front end before. The programs in
   `programs/struct-loan` and `programs/generic-values`, and the 20 false ones from the
   session that found the fifth hole, are refused where they claim something false.
 - A correct generic Rust function was refused up to 57f2680e31: one that lends an
@@ -182,7 +184,17 @@ correct mdtests would have to expect a refusal until the rest lands.
 - Merging master also closed a hole that master had at f2cd06594b: a byte handed back
   unwritten could shorten the record of a longer unwritten range.
 - Other sessions attacked earlier heads: C++ at 5eded74e99 and C at c46056026d and
-  3a3e48a452. Nobody else has attacked 5a73d9769c yet.
+  3a3e48a452. Later
+  sessions attacked C at 57f2680e31 and found no new false proof. Nobody else has attacked
+  f96efae240 yet, and the `memset` and `memcpy` change is the newest part.
+- An early version of the `memcpy` change let copied bytes be read as an `int` from fresh
+  storage. An existing mdtest caught it before it was committed. 34 false programs about
+  `memset` and `memcpy` are all refused; master accepts 9 of them.
+- One existing mdtest, `a_copy_hands_on_only_the_padding_shown_written`, used `memset` to leave
+  padding unwritten. It now gets its bytes from a call instead and is still refused for the
+  same read. The old program is kept as a new test that passes.
+- Master, and this branch, count every byte of a Rust enum as written, including bytes its
+  variant does not write. Another session found this; it is not repaired here.
 - Not run at any recent head: the nightly suite.
 - One rule, "a body that owns `d[0..n]` may be lent to a call that takes it as
   `uninitialized(...)`", is safe only once the change to plain ranges in lane 3 lands too.
@@ -206,6 +218,7 @@ The repair is to publish the fact after the cell is named.
 | `mdtests/a_call_accepts_proved_initialization_of_a_symbolic_byte_range.md` | +1 / -11 |
 | `mdtests/a_call_forgets_a_write_that_spans_an_inner_pointer.md` | +1 / -1 |
 | `mdtests/a_call_is_given_bytes_written_on_both_sides_of_an_equality.md` | +2 / -1 |
+| `mdtests/a_copy_hands_on_only_the_padding_shown_written.md` | +8 / -4 |
 | `mdtests/a_copied_heap_pointer_retains_its_root_bounds.md` | +1 / -1 |
 | `mdtests/a_field_past_the_unwritten_bytes_of_an_equal_pointer_is_read.md` | +3 / -2 |
 | `mdtests/a_function_returns_a_bounded_64_bit_malloc_block.md` | +1 / -1 |
@@ -240,5 +253,5 @@ The repair is to publish the fact after the cell is named.
 | `mdtests/unfolding_through_an_equal_pointer_keeps_an_unwritten_field_unwritten.md` | +1 / -1 |
 | `mdtests/unfolding_through_loaded_equal_pointers_does_not_write_their_bytes.md` | +1 / -1 |
 
-In 27 of the 36 mdtests the only change is `uninitialized(...)` put around a clause; in 3 a
-clause is split; in 4 the proof changes; 2 already expected a refusal and now get it at `fold`.
+In 27 of the 37 mdtests the only change is `uninitialized(...)` put around a clause; in 3 a
+clause is split; in 4 the proof changes; in 1 the program changes, as described above; 2 already expected a refusal and now get it at `fold`.

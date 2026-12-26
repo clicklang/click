@@ -1,4 +1,4 @@
-program	3a3e48a452	5a73d9769c
+program	3a3e48a452	f96efae240
 dz/bad_consume	1	1
 dz/bad_cpy_local	1	1
 dz/bad_cpy_malloc	1	1
@@ -223,10 +223,10 @@ l27/ok_B1_push_int	0	0
 l27/ok_B1_push_long	0	0
 l27/ok_B1_push_uint	0	0
 l27/ok_B1_push_ulong	0	0
-l27/ok_B2_8	1	1
-l27/ok_B2_arr	1	1
+l27/ok_B2_8	1	0
+l27/ok_B2_arr	1	0
 l27/ok_B2_cpy	1	1
-l27/ok_B2_sizeof	1	1
+l27/ok_B2_sizeof	1	0
 l27/ok_B3	0	0
 l27/ok_same	0	0
 l27/ok_swap	0	0
@@ -238,10 +238,10 @@ l27m/ok_forall_cpy	1	1
 l27m/ok_forall_prod	0	0
 l27r/ok_memcpy_produce	1	1
 l27r/ok_memcpy_read	1	1
-l27r/ok_memset_arr_read	1	1
-l27r/ok_memset_produce	1	1
-l27r/ok_memset_read	1	1
-l27r/ok_memset_sproduce	1	1
+l27r/ok_memset_arr_read	1	0
+l27r/ok_memset_produce	1	0
+l27r/ok_memset_read	1	0
+l27r/ok_memset_sproduce	1	0
 l27r/ok_q_arr	0	0
 l27r/ok_q_produce	0	0
 l27w/ok_param_int	0	0
