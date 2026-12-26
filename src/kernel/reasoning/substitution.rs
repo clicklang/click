@@ -3992,6 +3992,10 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
     for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
         collect_pointer_bound_variables(start, variables);
     }
+    let dropped = memory.heap.dropped_objects.values();
+    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
+        collect_memory_range_bound_variables(range, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bound_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -4048,6 +4052,10 @@ fn collect_memory_bound_variables_entering(
     }
     for start in memory.padded_starts_entering(base) {
         collect_pointer_bound_variables(start, variables);
+    }
+    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
+    for range in crate::kernel::primitives::dropped_ranges_entering(before, after) {
+        collect_memory_range_bound_variables(range, variables);
     }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
@@ -7609,6 +7617,18 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
                 .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (substitution.pointer(base), dropped)
+                })
+                .collect(),
             padded_objects: crate::kernel::primitives::map_padded_objects(
                 &memory.heap.padded_objects,
                 |start| substitution.pointer(start),
@@ -8045,6 +8065,21 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     (
                         substitute_pointer_variable_in_pointer(base, from, to),
                         *bytes,
+                    )
+                })
+                .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        dropped,
                     )
                 })
                 .collect(),

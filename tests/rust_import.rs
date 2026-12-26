@@ -7704,7 +7704,7 @@ fn verify_and_replay_rust_contract_at(
         click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(
-        !["Box_A", "Option_A", "Result_A", "__rust_q_"]
+        !["Box_A", "Option_A", "Result_A", "__rust_q_", "__rust_copy_"]
             .iter()
             .any(|name| expanded.contains(name)),
         "expanded proof exposed importer names: {expanded}"
@@ -7723,13 +7723,76 @@ fn verify_and_replay_rust_contract_at(
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: scoped type parameters and checked expansion"]
+fn charon_copy_bound_is_local_to_the_binder() {
+    let p = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        OWNED_GENERICS_SIDECAR,
+        &prepared,
+        "fn owned_generics::through_box<T: Copy>(x: T) -> Box<T> {\n    produces Box<T>(result);\n    ‸ensures *result == x;",
+    );
+    // The renamed controls have identical ownership and use the same
+    // Rust declarations and sidecar, with only the type names changed.
+    for (bounded, owning, value) in [
+        ("C", "T", "x"),
+        ("T", "U", "x"),
+        ("T", "T", "x"),
+        ("T", "T", "T"),
+        ("T", "__rust_copy_1_T", "x"),
+    ] {
+        let copy = format!(
+            "pub fn duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ *out = {value}; {value} }}"
+        );
+        let discard = format!("pub fn discard<{owning}>(x: {owning}) {{ let _ = x; }}");
+        let project = Project::isolated(&format!("{copy}\n{discard}"));
+        fs::write(
+            project.project_file(),
+            r#"{"units":{"borrow":{"language":"rust","sources":{"borrow.rs":{}},
+                "crate":{"name":"borrow","edition":"2021","features":[],
+                "roots":["borrow::duplicate","borrow::discard"],"files":["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        let source = format!(
+            "verifying \"borrow.rs\";\nfn borrow::duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ owns *out; ensures result == {value}; ensures *out == {value}; }}\nfn borrow::discard<{owning}>(x: {owning}) {{}}"
+        );
+        fs::write(project.root.join("borrow.click"), &source).unwrap();
+        project.refresh().unwrap();
+        ProgramVerificationSession::new_program_prepared(&source, project.prepared().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        if owning == "__rust_copy_1_T" {
+            let invalid = source.replace(
+                "(x: __rust_copy_1_T) {}",
+                "(x: __rust_copy_1_T) { owns __rust_copy_1_T(x); }",
+            );
+            fs::write(project.root.join("borrow.click"), invalid).unwrap();
+            let result = project.cli(&["verify"]);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && error.contains("owns __rust_copy_1_T(x)"),
+                "{error}"
+            );
+        }
+    }
+    let error = Project::new(
+        "pub fn duplicate<T: Copy>(x: T) -> T { x }
+        pub fn discard<T>(x: T) { drop(x); drop(x); }",
+    )
+    .refresh()
+    .unwrap_err();
+    assert!(error.contains("use of moved value"), "{error}");
+}
+
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
 // Dropping a value of `T`, or the value in a box, is the abstract drop
 // `mem::drop<T>`, which consumes `T(x)`: a box of a box frees both.
-// A contract that also keeps `T(x)` for the caller is refused, and so is a
-// sidecar that bounds `T` by `Copy` in one function and not another.
+// A contract that also keeps `T(x)` for the caller is refused even beside
+// `duplicate<T: Copy>`, which can store x and return x.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust owned generics fixture"]
@@ -7775,11 +7838,18 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
     );
-    let (verified, output) = verify(&format!(
-        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"
+    let (before, bounded) =
+        OWNED_GENERICS_SIDECAR.split_at(OWNED_GENERICS_SIDECAR.find("// Copying a T").unwrap());
+    let (header, owning) = before.split_at(before.find("// A value of").unwrap());
+    let reversed = format!("{header}{bounded}\n{owning}");
+    let (verified, output) = verify(&reversed);
+    assert!(verified, "{output}");
+    let (verified, output) = verify(&reversed.replace(
+        "fn owned_generics::discard<T>(x: T) {",
+        "fn owned_generics::discard<T>(x: T) { owns T(x);",
     ));
     assert!(
-        !verified && output.contains("is `Copy` in one function and not in another"),
+        !verified && output.contains("owned_generics::discard"),
         "{output}"
     );
     // `==` on two boxes compares the values in them: `wrap`'s

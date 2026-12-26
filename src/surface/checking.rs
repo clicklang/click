@@ -86,9 +86,13 @@ impl CheckedResourceClaim<'_> {
 }
 
 /// A plain produced memory clause hands the caller initialized bytes, so the
-/// function must have written every byte of it that holds a value. The first
-/// range it has not, rendered for a diagnostic.
-fn produced_range_left_uninitialized(
+/// function must have written every byte of it that holds a value. One that
+/// only borrows `uninitialized(...)` memory must have written again what a
+/// call it made took away, since its caller may have written there before. The
+/// first range it has not, rendered for a diagnostic.
+fn returned_range_left_uninitialized(
+    function: &crate::kernel::ProgramFunction,
+    borrowed: bool,
     resource: &ResourceClause,
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
@@ -100,7 +104,13 @@ fn produced_range_left_uninitialized(
         ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
         _ => return None,
     };
-    if segments.iter().any(ContractSegment::is_uninitialized) {
+    let unwritten = segments.iter().any(ContractSegment::is_uninitialized);
+    if unwritten
+        && !(borrowed
+            && function
+                .contract_interface()
+                .borrows_memory_its_caller_may_have_written())
+    {
         return None;
     }
     expected.iter().enumerate().find_map(|(index, fact)| {
@@ -114,20 +124,33 @@ fn produced_range_left_uninitialized(
                 segment,
             )
         });
-        let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
-        (!crate::kernel::returned_range_is_initialized(
-            entry_state,
-            post_state,
-            range,
-            runs.as_deref(),
-            padding.as_ref(),
-            assumptions,
-        ))
-        .then(|| {
+        let initialized = if unwritten {
+            crate::kernel::borrowed_range_keeps_initialization(
+                entry_state,
+                post_state,
+                range,
+                runs.as_deref(),
+                assumptions,
+            )
+        } else {
+            let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
+            crate::kernel::returned_range_is_initialized(
+                entry_state,
+                post_state,
+                range,
+                runs.as_deref(),
+                padding.as_ref(),
+                assumptions,
+            )
+        };
+        (!initialized).then(|| {
             let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
-            rendered
-                .strip_prefix("owns ")
-                .map_or(rendered.clone(), str::to_string)
+            let range = rendered.strip_prefix("owns ").unwrap_or(&rendered);
+            if unwritten {
+                format!("uninitialized({range})")
+            } else {
+                range.to_owned()
+            }
         })
     })
 }
@@ -292,13 +315,20 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
-            if let Some(uninitialized) = produced_range_left_uninitialized(
+            if let Some(uninitialized) = returned_range_left_uninitialized(
+                checked_execution.function(),
+                borrowed,
                 resource,
                 &expected,
                 parameter_binding,
                 [entry_state, post_state],
                 &assumptions,
             ) {
+                if uninitialized.starts_with("uninitialized(") {
+                    return Err(ClickError::new(format!(
+                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning, or say that they may come back unwritten with `consumes {uninitialized}; produces {uninitialized};`"
+                    )));
+                }
                 requirement = Some(uninitialized.clone());
                 return Err(ClickError::new(format!(
                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"

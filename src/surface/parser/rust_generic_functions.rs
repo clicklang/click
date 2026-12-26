@@ -12,7 +12,7 @@
 //!
 //! Every other token is kept, with its position.
 
-use super::rust_generic_resources::abstract_parameters;
+use super::generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
 use super::*;
