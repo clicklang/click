@@ -1106,6 +1106,7 @@ impl CheckedPopulationMemberRewrite {
         )?;
         // Whoever opens the member may read its plain clauses, as after a fold.
         if produce
+            && !definition.contains().is_empty()
             && crate::kernel::functions::composite_claims_unwritten_bytes(
                 selected.resource(),
                 function.composite_resource_definitions(),
@@ -1864,7 +1865,24 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        if !before_state
+        // Opening the wrapper records which of its children's bytes are
+        // written, as every opening does.
+        let opened = if exposing {
+            Some(
+                crate::kernel::functions::open_composite_body_initialization(
+                    selected.resource(),
+                    definitions,
+                    expanded.facts(),
+                    before_state.clone(),
+                    assumptions,
+                )?,
+            )
+        } else {
+            None
+        };
+        if !opened
+            .as_ref()
+            .unwrap_or(before_state)
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access

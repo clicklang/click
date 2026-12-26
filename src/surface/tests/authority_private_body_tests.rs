@@ -66,6 +66,7 @@ fn authority_member_local_body_uses_scalar_allocation_ownership() {
             ensures result == 7;
         } by {
             step();
+            step();
             create(authority(reference(&x)));
             create(reference(&x));
             have count(reference(&x)) == 1 by { close(); }
@@ -145,7 +146,7 @@ fn authority_helper_returns_member_with_private_memory_body() {
     "#;
     let click_source = r#"
         authorized resource reference(p: int32*) {
-            owns p[0..1];
+            owns uninitialized(p[0..1]);
         }
         verifying "private_body.c";
 
@@ -353,7 +354,7 @@ fn authority_member_private_heap_body_cannot_back_two_births() {
     "#;
     let click_source = r#"
         authorized resource reference(p: int32*) {
-            owns p[0..1];
+            owns uninitialized(p[0..1]);
         }
         verifying "private_body.c";
 

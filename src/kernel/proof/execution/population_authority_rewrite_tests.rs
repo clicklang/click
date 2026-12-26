@@ -709,7 +709,13 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
         .proof_composite_resource_definition("reference")
         .unwrap();
     let facts = PureFactStore::default();
+    // A member's plain clause claims written bytes.
+    let written = before
+        .memory()
+        .clone()
+        .with_initialized_object(pointer.address(), 4);
     let (established, _) = before
+        .with_memory(written)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(memory.clone()))
         .checked_population_authority_exchange(&authority, true, facts.assumptions())
         .unwrap();
