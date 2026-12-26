@@ -79,6 +79,7 @@ fn borrowed_vectors::extract<T>(x: T) -> T {
     unfold(Box<T>(value));
     have *value == x;
     step_until(statement(6).entry);
+    have *value == at(statement(5).call(mem::drop<alloc::vec::Vec<core::option::Option<Box<T>>>>, 0).entry, *value);
     have *value == x;
     step_until(function.exit);
 }
@@ -353,7 +354,10 @@ fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
     let { result: slot } = step();
     have *slot == old(v[i]);
     match *slot {
-        Option::None => { step_until(function.exit); },
+        Option::None => {
+            step_until(function.exit);
+            have *v == at(call(mem::drop<T>, 1).entry, *v);
+        },
         Option::Some(p) => {
             unfold(Option<Box<T>>(*slot));
             unfold(Box<T>(p));

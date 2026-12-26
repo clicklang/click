@@ -59,3 +59,7 @@ int32 go(int32* c, int32* a, int32 n) {
     close();
 }
 ```
+
+```expect
+pass
+```

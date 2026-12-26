@@ -67,3 +67,7 @@ void go() {
     }
 }
 ```
+
+```expect
+pass
+```
