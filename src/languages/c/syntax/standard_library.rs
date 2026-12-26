@@ -102,6 +102,12 @@ static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
                     vec![arg(Void.ptr()), read_only(Void), arg(size_t)],
                 ),
                 function(
+                    "memmove",
+                    "void *memmove(void *dest, const void *src, size_t n)",
+                    Void.ptr(),
+                    vec![arg(Void.ptr()), read_only(Void), arg(size_t)],
+                ),
+                function(
                     "memcmp",
                     "int memcmp(const void *s1, const void *s2, size_t n)",
                     Int32,
@@ -221,7 +227,9 @@ pub(super) fn implies(header: &CFunctionHeader, attribute: &str) -> bool {
     declared(header).is_some_and(|(_, function)| {
         function.compatible(header)
             && match function.name {
-                "memcpy" | "memset" | "memcmp" | "strcmp" | "strlen" => attribute == "nonnull",
+                "memcpy" | "memmove" | "memset" | "memcmp" | "strcmp" | "strlen" => {
+                    attribute == "nonnull"
+                }
                 "fabs" | "fabsf" | "__errno_location" => attribute == "const",
                 "__builtin_abort" => attribute == "noreturn",
                 _ => false,

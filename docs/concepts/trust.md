@@ -108,7 +108,7 @@ Click verifies C as it models it. The following are trusted:
   through either character type as the same eight bits. See
   [Supported C](../reference/language/c.md#c-implementation-target).
 - Modeled system headers: `src/languages/c/modeled_*.h` declare `memcpy`,
-  `memcmp`, `memset`, `strcmp`, `strlen`, the allocation functions, and the selected
+  `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, the allocation functions, and the selected
   pthread and atomic interfaces. They carry no executable semantics; their
   behavior comes from the [library interfaces](#library-interfaces).
 
@@ -386,7 +386,7 @@ proved. Each family is an assumption in the same sense:
 | --- | --- | --- | --- |
 | Your `extern` contracts | `extern` | Each `extern` block a sidecar declares | Your sidecars |
 | Interface theorem exports | `loaded interface theorems` | The conclusions of each proofless pure theorem whenever its premises hold | A loaded `*.interface.click` file |
-| C library | `C library` | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
+| C library | `C library` | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
 | C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |

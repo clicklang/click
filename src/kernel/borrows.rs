@@ -3634,8 +3634,8 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     // Owner occurrences that must back a view whose byte bounds are not
     // concrete.  The concrete sweep below cannot order such a range, so the
     // covering owner itself becomes the single lent backing for everything
-    // grouped under it.  See `symbolic_covering_owner`.
-    let mut symbolic_covering_owner = BTreeMap::<ResourceOccurrenceId, ResourceFact>::new();
+    // grouped under it.  See `symbolic_covering_owners`.
+    let mut symbolic_covering_owners = BTreeSet::<ResourceOccurrenceId>::new();
     for (index, requirement) in requirements.iter().enumerate() {
         if !requirement.fact.is_view() {
             continue;
@@ -3743,7 +3743,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             let Resource::Memory(_) = owned.resource() else {
                 return Err(StableViewPlanError::UnsupportedPartition);
             };
-            symbolic_covering_owner.insert(support, owned.clone());
+            symbolic_covering_owners.insert(support);
         }
         grouped
             .entry(support)
@@ -3818,74 +3818,79 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         // guessing that two symbolic ranges are separate would create two
         // escrows for bytes that unknown aliasing can share (law 8).  The
         // owner's authority is fully suspended, so nothing is left writable.
-        if let Some(covering) = symbolic_covering_owner.get(&origin_support) {
-            let cluster = group;
-            let selected = covering.clone();
-            let (support, owned) = residual
-                .clone()
-                .directly_supporting_owned_entry(&selected, assumptions)
-                .map(|(support, owned)| (support, owned.clone()))
-                .ok_or_else(|| StableViewPlanError::ConflictingRequirement(selected.clone()))?;
-            if support != origin_support {
-                // The exclusive reservations above already took this owner,
-                // or an equal-looking occurrence would be lent instead of the
-                // one the coverage was checked against.
-                return Err(StableViewPlanError::ConflictingRequirement(selected));
+        //
+        // Where the exclusive reservations above took part of the owner, what
+        // is lent whole is the piece they left that covers the requirement.
+        // The split proved the pieces disjoint, so none is assumed separate.
+        if symbolic_covering_owners.contains(&origin_support) {
+            let mut pieces = BTreeMap::<ResourceOccurrenceId, (ResourceFact, Vec<_>)>::new();
+            for item in group {
+                let required = &item.1.fact;
+                let (support, owned) = residual
+                    .directly_supporting_owned_entry(required, assumptions)
+                    .filter(|(support, _)| split_origins.origin_of(*support) == origin_support)
+                    .ok_or_else(|| StableViewPlanError::ConflictingRequirement(required.clone()))?;
+                let piece = pieces
+                    .entry(support)
+                    .or_insert_with(|| (owned.clone(), Vec::new()));
+                piece.1.push(item);
             }
-            let opening = if split_reborrowed_views {
-                lend_owned_view_to_suspended_worker(
-                    &mut planned_ledger,
-                    &mut entry_transitions,
-                    &mut residual,
-                    &mut split_origins,
-                    &mut parent_view_bindings,
-                    &mut suspended_split_reborrows,
-                    &selected,
-                    support,
-                    caller,
-                    callee,
-                    assumptions,
-                )?
-            } else {
-                let opening = planned_ledger.lend(caller, callee, support, selected.clone())?;
-                entry_transitions.push(opening.transition.clone());
-                planned_ledger = planned_ledger.apply(&opening.transition)?;
-                residual = residual
-                    .without_selected_fact_with_origins(
-                        support,
-                        &selected,
-                        assumptions,
+            for (support, (selected, cluster)) in pieces {
+                let opening = if split_reborrowed_views {
+                    lend_owned_view_to_suspended_worker(
+                        &mut planned_ledger,
+                        &mut entry_transitions,
+                        &mut residual,
                         &mut split_origins,
-                    )
-                    .ok_or_else(|| StableViewPlanError::MissingResource(owned.clone()))?;
-                opening
-            };
-            borrow_roots.push((
-                opening.scope,
-                opening.borrow,
-                opening.root_share,
-                support,
-                !split_reborrowed_views,
-            ));
-            escrowed_owners.push(selected.clone());
-            protected_escrows.insert(
-                support,
-                RecoveredEscrow::from_borrow(
-                    &planned_ledger,
+                        &mut parent_view_bindings,
+                        &mut suspended_split_reborrows,
+                        &selected,
+                        support,
+                        caller,
+                        callee,
+                        assumptions,
+                    )?
+                } else {
+                    let opening = planned_ledger.lend(caller, callee, support, selected.clone())?;
+                    entry_transitions.push(opening.transition.clone());
+                    planned_ledger = planned_ledger.apply(&opening.transition)?;
+                    residual = residual
+                        .without_selected_fact_with_origins(
+                            support,
+                            &selected,
+                            assumptions,
+                            &mut split_origins,
+                        )
+                        .ok_or_else(|| StableViewPlanError::MissingResource(selected.clone()))?;
+                    opening
+                };
+                borrow_roots.push((
+                    opening.scope,
                     opening.borrow,
-                    selected.clone(),
+                    opening.root_share,
                     support,
-                    None,
-                ),
-            );
-            callee_resources = register_cluster(
-                callee_resources,
-                cluster,
-                support,
-                &opening,
-                &planned_ledger,
-                &parent_view_bindings,
-            )?;
+                    !split_reborrowed_views,
+                ));
+                escrowed_owners.push(selected.clone());
+                protected_escrows.insert(
+                    support,
+                    RecoveredEscrow::from_borrow(
+                        &planned_ledger,
+                        opening.borrow,
+                        selected.clone(),
+                        support,
+                        None,
+                    ),
+                );
+                callee_resources = register_cluster(
+                    callee_resources,
+                    cluster,
+                    support,
+                    &opening,
+                    &planned_ledger,
+                    &parent_view_bindings,
+                )?;
+            }
             continue;
         }
         // Children of a held composite share one indivisible escrow,
@@ -6536,6 +6541,18 @@ impl BorrowLedger {
             Resource::Memory(range.clone()),
             footprint,
         ))
+    }
+
+    /// [`Self::memory_access_requirement`] for a call's write. A range the
+    /// caller's facts prove empty writes no byte, as a literally empty one
+    /// does, so it owes nothing.
+    pub(super) fn call_write_requirement(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<super::Proposition> {
+        self.memory_access_requirement(range)
+            .filter(|_| !memory_range_is_proven_empty(range, assumptions))
     }
 
     /// A certified resource bound covers the write, even when the verifier
