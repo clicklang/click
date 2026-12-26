@@ -57,6 +57,7 @@ Master accepts these. Where a way round is given, I ran it.
 | Writes `p[j]`, then folds over `p[1]`, where only a fact says `j == 1` | Three proof lines after the write, below |
 | `memcpy` into unwritten memory held as an `int` array or other typed range, not a local, then a fold that promises written values | Say `uninitialized(...)` in the body, and whoever unfolds it needs other evidence to read. Or hold the range as bytes, `(o as (uint8*))[0..8]`, in both the contract and the body (`programs/memset-memcpy/w0_word`, `w3_bytes_named`) |
 | A loop that copies partly unwritten bytes into one local array while it reads another at a variable index | None found |
+| Stores into memory a caller handed over, then `memset` or `memcpy` of the rest, then a fold over all of it | Two, in `decision.md` |
 
 For the index:
 

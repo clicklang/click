@@ -1,0 +1,393 @@
+From 9d5ca08201c47fe1d39eb7d716a648ec10d77494 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 19:34:55 +0000
+Subject: [PATCH] Check named memory clauses as the memory they name
+
+Checks that look for memory clauses by their shape skipped one with a proof
+name. A function could read a named `uninitialized(...)` segment at entry,
+return bytes it had left unwritten, or, for a borrow, return a different
+place than the one it was lent. Look through the name at entry, at exit, and
+in the checks that refuse one place returned twice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43JH6tR73ErvGmvyHSt
+---
+ ...rrowed_unwritten_keeps_what_was_written.md | 30 +++++++++++++
+ ...named_segment_is_not_returned_unwritten.md | 42 +++++++++++++++++++
+ ...d_segment_is_returned_where_it_was_lent.md | 35 ++++++++++++++++
+ ...named_segment_is_returned_written_again.md | 28 +++++++++++++
+ ..._unwritten_segment_is_not_read_at_entry.md | 24 +++++++++++
+ src/surface.rs                                | 19 +++++++++
+ src/surface/checking.rs                       | 19 +++++----
+ src/surface/lowering/resource_lowering.rs     |  6 +--
+ src/surface/proof.rs                          |  7 +++-
+ .../validation/definition_validation.rs       | 15 ++++---
+ src/surface/verification.rs                   |  2 +-
+ 11 files changed, 206 insertions(+), 21 deletions(-)
+ create mode 100644 mdtests/a_named_segment_borrowed_unwritten_keeps_what_was_written.md
+ create mode 100644 mdtests/a_named_segment_is_not_returned_unwritten.md
+ create mode 100644 mdtests/a_named_segment_is_returned_where_it_was_lent.md
+ create mode 100644 mdtests/a_named_segment_is_returned_written_again.md
+ create mode 100644 mdtests/a_named_unwritten_segment_is_not_read_at_entry.md
+
+diff --git a/mdtests/a_named_segment_borrowed_unwritten_keeps_what_was_written.md b/mdtests/a_named_segment_borrowed_unwritten_keeps_what_was_written.md
+new file mode 100644
+index 0000000000..a483c3eff7
+--- /dev/null
++++ b/mdtests/a_named_segment_borrowed_unwritten_keeps_what_was_written.md
+@@ -0,0 +1,30 @@
++# A borrowed `uninitialized(...)` segment keeps what its caller wrote, named or not
++
++`owns uninitialized(*p)` promises that what the caller wrote there is still written.
++`hide` may take that away, so `clear` cannot give the segment back.
++
++```c filename=named.c
++void hide(int *p);
++void clear(int *p) { hide(p); }
++```
++
++```click
++verifying "named.c";
++
++extern void hide(int32* p) {
++    consumes uninitialized(*p);
++    produces uninitialized(*p);
++}
++
++void clear(int32* p) {
++    owns cell: uninitialized(*p);
++} by {
++    step();
++    step();
++    close();
++}
++```
++
++```expect
++fail: the function borrows `uninitialized(p[0])`, and a call it made returned bytes of it unwritten
++```
+diff --git a/mdtests/a_named_segment_is_not_returned_unwritten.md b/mdtests/a_named_segment_is_not_returned_unwritten.md
+new file mode 100644
+index 0000000000..d9669f1542
+--- /dev/null
++++ b/mdtests/a_named_segment_is_not_returned_unwritten.md
+@@ -0,0 +1,42 @@
++# A named memory segment is not returned unwritten
++
++`hide` may leave `*p` unwritten, so `clear` cannot give it back as written memory. The
++name on the clause does not change what it promises. If it did, `read` would read a
++byte nobody wrote.
++
++```c filename=named.c
++void hide(int *p);
++void clear(int *p) { hide(p); }
++int read(int *p) { clear(p); return *p; }
++```
++
++```click
++verifying "named.c";
++
++extern void hide(int32* p) {
++    consumes *p;
++    produces uninitialized(*p);
++}
++
++void clear(int32* p) {
++    consumes before: *p;
++    produces after: *p;
++} by {
++    step();
++    step();
++    close();
++}
++
++int32 read(int32* p) {
++    owns cell: *p;
++    ensures result == result;
++} by {
++    let { after: cleared } = step(clear, { before: cell });
++    step();
++    close();
++}
++```
++
++```expect
++fail: the function produces `p[0]` as initialized memory, but has not initialized every byte of it
++```
+diff --git a/mdtests/a_named_segment_is_returned_where_it_was_lent.md b/mdtests/a_named_segment_is_returned_where_it_was_lent.md
+new file mode 100644
+index 0000000000..7193a81e66
+--- /dev/null
++++ b/mdtests/a_named_segment_is_returned_where_it_was_lent.md
+@@ -0,0 +1,35 @@
++# A named memory segment is returned where it was lent
++
++`owns` names the place the caller lent, read at entry. `swap` uses that place up and
++points `p->q` at another one, so it does not hold what it borrowed.
++
++```c filename=named.c
++struct s { int *q; };
++void eat(int *p);
++void swap(struct s *p, int *r) {
++    int *o = p->q;
++    p->q = r;
++    eat(o);
++}
++```
++
++```click
++verifying "named.c";
++
++extern void eat(int32* p) {
++    consumes *p;
++}
++
++void swap(struct s* p, int32* r) {
++    owns p->q;
++    owns cell: p->q[0..1];
++    consumes r[0..1];
++} by {
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: missing resource fact `owns p->q[0..1]`
++```
+diff --git a/mdtests/a_named_segment_is_returned_written_again.md b/mdtests/a_named_segment_is_returned_written_again.md
+new file mode 100644
+index 0000000000..e5e7306cac
+--- /dev/null
++++ b/mdtests/a_named_segment_is_returned_written_again.md
+@@ -0,0 +1,28 @@
++# A named memory segment is returned once it is written again
++
++`hide` may leave `*p` unwritten, and the store writes it again.
++
++```c filename=named.c
++void hide(int *p);
++void clear(int *p) { hide(p); *p = 0; }
++```
++
++```click
++verifying "named.c";
++
++extern void hide(int32* p) {
++    consumes *p;
++    produces uninitialized(*p);
++}
++
++void clear(int32* p) {
++    owns cell: *p;
++} by {
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_named_unwritten_segment_is_not_read_at_entry.md b/mdtests/a_named_unwritten_segment_is_not_read_at_entry.md
+new file mode 100644
+index 0000000000..29e2c35650
+--- /dev/null
++++ b/mdtests/a_named_unwritten_segment_is_not_read_at_entry.md
+@@ -0,0 +1,24 @@
++# A named `uninitialized(...)` segment is unwritten at entry
++
++The caller does not say that `*p` was written, so `peek` may not read it. Naming the
++clause does not change that.
++
++```c filename=named.c
++int peek(int *p) { return *p; }
++```
++
++```click
++verifying "named.c";
++
++int32 peek(int32* p) {
++    owns cell: uninitialized(*p);
++    ensures result == result;
++} by {
++    step();
++    close();
++}
++```
++
++```expect
++fail: read of uninitialized storage
++```
+diff --git a/src/surface.rs b/src/surface.rs
+index 4e7eb16c45..703d225170 100644
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -2531,6 +2531,25 @@ pub enum ResourceClause {
+     Iterated(Box<IteratedResourceClause>),
+ }
+ 
++impl ResourceClause {
++    /// The clause a proof name is written on, or the clause itself. A name
++    /// changes how proofs refer to a resource, never what the clause promises.
++    pub(in crate::surface) fn without_name(&self) -> &Self {
++        match self {
++            Self::Named { resource, .. } => resource,
++            _ => self,
++        }
++    }
++
++    /// Whether this clause states memory directly.
++    pub(in crate::surface) fn names_memory(&self) -> bool {
++        matches!(
++            self,
++            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
++        )
++    }
++}
++
+ struct AuthorityAnchor<'a> {
+     clause: ResourceClause,
+     schema: &'a crate::kernel::ResourceFieldSchema,
+diff --git a/src/surface/checking.rs b/src/surface/checking.rs
+index b33b0f8b17..90b517b9f4 100644
+--- a/src/surface/checking.rs
++++ b/src/surface/checking.rs
+@@ -99,7 +99,7 @@ fn returned_range_left_uninitialized(
+     [entry_state, post_state]: [&ExecutionState; 2],
+     assumptions: &PureFactContext,
+ ) -> Option<String> {
+-    let segments = match resource {
++    let segments = match resource.without_name() {
+         ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+         ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
+         _ => return None,
+@@ -235,8 +235,14 @@ pub(super) fn prove_ensure_resource<'e>(
+             ));
+         }
+         // A borrowed resource is returned as it was lent: its clause is read at
+-        // entry, where address expressions still see the caller's values.
+-        let clause_state = if borrowed && !matches!(resource, ResourceClause::Named { .. }) {
++        // entry, where address expressions still see the caller's values. A
++        // name does not change that for memory. A named instance is found by
++        // its identity at exit.
++        let reads_places_at_exit = matches!(
++            resource,
++            ResourceClause::Named { resource, .. } if !resource.names_memory()
++        );
++        let clause_state = if borrowed && !reads_places_at_exit {
+             pre_state
+         } else {
+             post_state
+@@ -360,12 +366,7 @@ pub(super) fn prove_ensure_resource<'e>(
+                     .satisfies_fact(expected, &assumptions)
+             })
+             .expect("resource ensure has an unsatisfied fact");
+-        if matches!(
+-            resource,
+-            ResourceClause::OwnMemory(_)
+-                | ResourceClause::ViewMemory(_)
+-                | ResourceClause::MemoryAggregate { .. }
+-        ) {
++        if resource.without_name().names_memory() {
+             requirement = Some(render_resource_fact_diagnostic(expected, parameter_binding));
+         }
+         Err(ClickError::new(format!(
+diff --git a/src/surface/lowering/resource_lowering.rs b/src/surface/lowering/resource_lowering.rs
+index ccb7a3366e..5e3dc579cb 100644
+--- a/src/surface/lowering/resource_lowering.rs
++++ b/src/surface/lowering/resource_lowering.rs
+@@ -861,7 +861,7 @@ fn materialize_symbolic_access_resource_cells(
+         let Requirement::Resource(resource) = requirement else {
+             continue;
+         };
+-        match resource {
++        match resource.without_name() {
+             // A resource held only under a condition seeds nothing: its
+             // memory is not known to be held at entry.
+             ResourceClause::Conditional { .. } | ResourceClause::Named { .. } => {}
+@@ -910,7 +910,7 @@ fn mark_uninitialized_resource_memory(
+         let Requirement::Resource(resource) = requirement else {
+             continue;
+         };
+-        let segments = match resource {
++        let segments = match resource.without_name() {
+             ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                 std::slice::from_ref(segment)
+             }
+@@ -3331,7 +3331,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
+     resource: &ResourceClause,
+     parameter_binding: ParameterBinding<'_>,
+ ) -> Result<Vec<(String, ConcreteMemoryRangeSeed)>, ClickError> {
+-    let segments = match resource {
++    let segments = match resource.without_name() {
+         ResourceClause::Conditional { .. } => return Ok(vec![]),
+         ResourceClause::Named { .. } => return Ok(vec![]),
+         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+diff --git a/src/surface/proof.rs b/src/surface/proof.rs
+index 61313af4d4..c5739ba249 100644
+--- a/src/surface/proof.rs
++++ b/src/surface/proof.rs
+@@ -2456,8 +2456,11 @@ fn refuse_overlapping_returned_places(
+         if clause.condition().is_some() {
+             continue;
+         }
+-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
+-        else {
++        let Ensure::Resource(resource) = clause.ensure() else {
++            continue;
++        };
++        let resource = resource.without_name();
++        let ResourceClause::OwnMemory(segment) = resource else {
+             continue;
+         };
+         let fixed_place = [&segment.base, &segment.start, &segment.end]
+diff --git a/src/surface/validation/definition_validation.rs b/src/surface/validation/definition_validation.rs
+index 0bff97d155..4d84e7abc7 100644
+--- a/src/surface/validation/definition_validation.rs
++++ b/src/surface/validation/definition_validation.rs
+@@ -822,11 +822,14 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
+         .ensures()
+         .iter()
+         .filter(|clause| clause.condition().is_none())
+-        .filter_map(|clause| match clause.ensure() {
+-            Ensure::Resource(ResourceClause::OwnMemory(segment)) => {
+-                Some((segment, clause.borrowed()))
+-            }
+-            _ => None,
++        .filter_map(|clause| {
++            let Ensure::Resource(resource) = clause.ensure() else {
++                return None;
++            };
++            let ResourceClause::OwnMemory(segment) = resource.without_name() else {
++                return None;
++            };
++            Some((segment, clause.borrowed()))
+         })
+         .collect::<Vec<_>>();
+     for (index, (left, left_borrowed)) in returned.iter().enumerate() {
+@@ -929,7 +932,7 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
+ 
+ /// Whether a resource clause names memory as `uninitialized(...)`.
+ fn resource_is_unwritten_memory(resource: &ResourceClause) -> bool {
+-    match resource {
++    match resource.without_name() {
+         ResourceClause::OwnMemory(segment) => segment.is_uninitialized(),
+         ResourceClause::MemoryAggregate { segments, .. } => {
+             segments.iter().any(ContractSegment::is_uninitialized)
+diff --git a/src/surface/verification.rs b/src/surface/verification.rs
+index 9389e131d3..874bb70cd7 100644
+--- a/src/surface/verification.rs
++++ b/src/surface/verification.rs
+@@ -7210,7 +7210,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
+             }
+         }
+         if let Some(ranges) = entry_ranges.as_deref_mut() {
+-            match resource {
++            match resource.without_name() {
+                 ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                     ranges.insert(first_spec, segment.clone());
+                 }
+-- 
+2.43.0
+

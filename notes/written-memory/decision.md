@@ -62,9 +62,17 @@ Master accepts these. I ran every way round given here.
 | Folds a plain `owns` before writing the bytes | Fold after the write, or say `uninitialized(...)` in the body |
 | Writes `p[j]`, then folds over `p[1]`, where only a fact says `j == 1` | Three `have` lines after the write. None found when both indexes are variables and a call unwrote the element |
 | `memcpy` into memory held as `int[2]`, a struct or another typed range that is not a local, then a fold that promises written values | Say `uninitialized(...)` in the body, or name the range as bytes, `(o as (uint8*))[0..8]`, in the contract and the body |
-| `memset` of two parts with single stores between them, then a fold over all of it | None found. I estimate 50 to 100 lines to support it |
+| Stores into memory a caller handed over, then `memset` or `memcpy` of the rest, then a fold over all of it (`o[0] = 1; memset(o + 1, 0, 7);`) | Constant length: fold the stored part into a small resource before the call and unfold it after. Any length: two clauses in the body, `owns *o; owns (o + 1)[0..n];`. A local array needs neither, nor does `memset` first and the stores after |
 | A few longer sequences whose last step Click has to search for. One in 71 random programs with loops | Not looked for. Master refuses close variants too |
-| Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found |
+| Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found, in six forms |
+
+**How often.** I searched 409,000 lines of real C (aws-lc, zstd, mimalloc, ring) by pattern:
+
+- Stores, then a `memset` or copy to a later part of the same buffer: 50 calls, 40 of them
+  through a pointer. It is ordinary code, such as RSA padding. How many would need the way
+  round depends on their contracts, which I did not write.
+- The loop with no way round: none. One loop matched the pattern, but it copies only bytes
+  that were written.
 
 These use the new word, so master has no such programs or refuses them:
 
@@ -90,8 +98,10 @@ These use the new word, so master has no such programs or refuses them:
 `arena`'s proof needs one line more than the others: Click no longer finds in time that an
 element is `defined` when two rewrites are needed, so the proof names the address.
 
-**Speed:** not measured at this head yet; lane 19 will do it. An earlier head took 28% more
-CPU time on `owned-vector`, 1% more on `arena` and 5% more on the other examples.
+**Speed**, measured by lane 19 on c70a1eee00 against master e3e13af0e9, in work done: the
+linux-rbtree proofs, all 26 of which pass, +0.21%; C++ +1.21%; Rust +0.38%; examples +0.90%.
+The largest are `owned-vector`, +25.6%, whose bodies now hold two clauses, and `arena`,
++3.8%. Nothing comes near a limit.
 
 ## Can it be split?
 
