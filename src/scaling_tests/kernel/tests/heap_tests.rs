@@ -913,3 +913,47 @@ fn a_freed_pointer_query_through_displacements_ignores_the_chain_and_the_class()
         "{samples:?}"
     );
 }
+
+/// Asks whether a call's result points into a held object, as the aliases of
+/// that object and the other held objects grow.
+#[test]
+fn a_live_object_query_ignores_the_aliases_and_the_other_held_objects() {
+    let place = |id: u32| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(987_000 + u64::from(id))),
+        )
+    };
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let end = Address::symbolic(Variable(988_000));
+        let equal = |left: &Address, right: &Address| {
+            Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
+        };
+        let mut facts =
+            PureFactContext::new().assume_proposition(equal(&end, &place(0).offset_by_bytes(16)));
+        let mut held = ResourceContext::new();
+        for index in 0..count {
+            let alias = Address::symbolic(Variable(988_001 + u64::from(index)));
+            facts = facts.assume_proposition(equal(&alias, &place(0)));
+            held = held.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_width_range(place(index), 0, 4, 4),
+            ));
+        }
+        let state = ExecutionState::new().with_resource_context(held);
+        let ask = |pointer: &Address| {
+            crate::kernel::eval::points_into_live_object(&state, pointer, &facts)
+        };
+        let unheld = Address::symbolic(Variable(989_000));
+        // The first query builds the context's indexes.
+        assert!(ask(&end));
+        let (answers, work) =
+            crate::instrumentation::measure_deterministic_work(|| [ask(&end), ask(&unheld)]);
+        assert_eq!(answers, [true, false]);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{samples:?}"
+    );
+}

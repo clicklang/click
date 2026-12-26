@@ -6491,8 +6491,9 @@ impl SymbolicMemory {
 
     /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
     /// known equality places in the freed block, such as the result of a call
-    /// whose `ensures` gives it. A live neighbour's address may equal the freed
-    /// block's end, so a place known to be outside the block does not count.
+    /// whose `ensures` gives it. The block's end is a place in it: a pointer
+    /// there is as stale as one to an element. A live neighbour's address may
+    /// equal that end, so the caller excludes a pointer known to be live.
     pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
         &self,
         pointer: &Address,
@@ -6505,10 +6506,6 @@ impl SymbolicMemory {
             .find_map(|spelling| {
                 let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
                 let size = self.heap.deallocated_allocations.get(&base)?;
-                let distance =
-                    crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
-                let at_end = distance.is_some()
-                    && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
                 let outside = spelling
                     .offset_from_base(&base)
                     .and_then(|by| assumptions.indexed_byte_displacement(&by))
@@ -6516,9 +6513,9 @@ impl SymbolicMemory {
                         high < 0
                             || size
                                 .constant_bytes()
-                                .is_some_and(|size| low >= i64::from(size))
+                                .is_some_and(|size| low > i64::from(size))
                     });
-                (!at_end && !outside).then_some(base)
+                (!outside).then_some(base)
             })
     }
 

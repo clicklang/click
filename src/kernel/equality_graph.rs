@@ -1526,6 +1526,29 @@ impl EqualityGraph {
         ))
     }
 
+    /// The terms of the place that `pointer` is known to be at among the
+    /// pointers the caller passed in, each as an address of its own. One names
+    /// the object the place is written in; the rest are indices. Reads the
+    /// class relation and the sum it gives.
+    pub(in crate::kernel) fn passed_place_terms(&self, pointer: &Address) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let place = || {
+            let at = state.canonical(pointer)?;
+            let (outside, delta) = state.find(&AddressBase::ExternalArgument);
+            (at.representative == outside).then(|| at.offset.checked_sub(&delta))?
+        };
+        let terms = place().map(|place| place.terms).unwrap_or_default();
+        let terms = terms.into_iter().filter_map(|(atom, coefficient)| {
+            let mut term = AffineOffset::default();
+            term.terms.insert(atom, coefficient);
+            Some(Address::new(
+                AddressBase::ExternalArgument,
+                term.to_offset_term()?,
+            ))
+        });
+        terms.collect()
+    }
+
     /// Preserve a supplier's base spelling for a constant byte displacement.
     /// The trusted affine class relation answers without enumerating names;
     /// keeping the base first also preserves external-argument object tokens.
