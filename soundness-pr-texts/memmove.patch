@@ -1,23 +1,3 @@
-From 6f9a6ebfb94ca57366825e71cc680f2f26e1cd73 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sat, 26 Dec 2026 12:33:57 +0000
-Subject: [PATCH] Join returned pieces over the base of the first one
-
-A call given `o + 5` returns its byte over that base. Joining it with the rest
-of `o[0..10]` over the base of the later piece left the owner starting at index
--5, and a `uint64` view of the owner was then refused as not covered. The piece
-that comes first now supplies the base.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_011RV43Jg1nd1gBCEuupqdMw
----
- ...eturned_a_piece_of_covers_a_uint64_view.md | 46 +++++++++++++++++++
- ...l_returned_a_piece_of_ends_where_it_did.md | 28 +++++++++++
- src/kernel/primitives/resource_algebra.rs     | 25 +++++++---
- 3 files changed, 93 insertions(+), 6 deletions(-)
- create mode 100644 mdtests/an_owner_a_call_returned_a_piece_of_covers_a_uint64_view.md
- create mode 100644 mdtests/an_owner_a_call_returned_a_piece_of_ends_where_it_did.md
-
 diff --git a/mdtests/an_owner_a_call_returned_a_piece_of_covers_a_uint64_view.md b/mdtests/an_owner_a_call_returned_a_piece_of_covers_a_uint64_view.md
 new file mode 100644
 index 0000000000..8070f50422
@@ -104,23 +84,75 @@ index 0000000000..2d5fdb8126
 +```expect
 +fail: cannot supply `views o[9u64..11u64]` at this call
 +```
+diff --git a/mdtests/pieces_joined_over_a_later_base_cover_the_whole_view.md b/mdtests/pieces_joined_over_a_later_base_cover_the_whole_view.md
+new file mode 100644
+index 0000000000..ae47ab6459
+--- /dev/null
++++ b/mdtests/pieces_joined_over_a_later_base_cover_the_whole_view.md
+@@ -0,0 +1,49 @@
++# Pieces joined over a later base cover the whole view
++
++`a` is given the elements below its pointer, so joining over `e - 1` would start
++at a negative index. The pieces join over `e - 5` instead, and `v` gets all ten.
++`w` views through the pointer that `c` was given, and its piece stays over that.
++
++```c filename=pieces_joined_over_a_later_base_cover_the_whole_view.c
++void a(unsigned char *p);
++void b(unsigned char *p);
++void v(const unsigned char *p);
++void c(unsigned long *p);
++void w(const unsigned long *p);
++
++void below(unsigned char *o) {
++    unsigned char *e = o + 6;
++    a(e - 1);
++    b(e - 5);
++    v(o);
++}
++
++void through_the_same_pointer(unsigned long *o) {
++    c(o + 3);
++    w(o + 3);
++}
++```
++
++```click
++verifying "pieces_joined_over_a_later_base_cover_the_whole_view.c";
++
++extern void a(uint8* p) { owns p[(0 - 2)..0]; }
++extern void b(uint8* p) { owns p[4..8]; }
++extern void v(const uint8* p) { views p[0..10]; }
++extern void c(uint64* p) { owns p[3..4]; }
++extern void w(const uint64* p) { views p[3u64..4u64]; }
++
++void below(uint8* o) {
++    owns o[0u64..1u64];
++    owns o[1u64..10u64];
++}
++
++void through_the_same_pointer(uint64* o) {
++    owns o[5..7];
++    owns o[3..5];
++}
++```
++
++```expect
++pass
++```
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 585a05555f..73db2b9023 100644
+index 585a05555f..7a9d3d8386 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -16096,12 +16096,25 @@ fn merge_abutting_memory_ranges(
+@@ -16096,12 +16096,26 @@ fn merge_abutting_memory_ranges(
      if left.base() != right.base() {
          // Pieces over two spellings of one block, such as the residue of
          // `owns x[0..4]` and the `owns (x + i)[0..1]` a call returns, meet
 -        // over whichever base the other can be restated on exactly.
 -        if let Some(right) = memory_range_rebased(right, left.base(), assumptions) {
 -            return merge_abutting_memory_ranges(left, &right, assumptions);
--        }
--        let left = memory_range_rebased(left, right.base(), assumptions)?;
--        return merge_abutting_memory_ranges(&left, right, assumptions);
-+        // over whichever base the other can be restated on exactly. The piece
-+        // that comes first supplies it where either could: over the base of a
-+        // later one, the joined range would start at a negative index.
++        // over whichever base the other can be restated on exactly. A join that
++        // starts below the left base is made over the right one if it starts at
++        // or above that: no 64-bit range covers a negative index.
 +        let over_right = || {
 +            let left = memory_range_rebased(left, right.base(), assumptions)?;
 +            merge_abutting_memory_ranges(&left, right, assumptions)
@@ -128,17 +160,18 @@ index 585a05555f..73db2b9023 100644
 +        let Some(rebased) = memory_range_rebased(right, left.base(), assumptions) else {
 +            return over_right();
 +        };
-+        let right_is_first = bitvector_operands_proven_equal(
-+            rebased.end_operand(),
-+            left.start_operand(),
-+            assumptions,
-+        );
-+        return right_is_first
-+            .then(over_right)
-+            .flatten()
-+            .or_else(|| merge_abutting_memory_ranges(left, &rebased, assumptions));
++        let over_left = merge_abutting_memory_ranges(left, &rebased, assumptions)?;
++        let starts_below =
++            |range: &MemoryRange| range.signed_constant_start().is_some_and(|s| s < 0);
++        if starts_below(&over_left)
++            && let Some(over_right) = over_right()
++            && !starts_below(&over_right)
++        {
++            return Some(over_right);
+         }
+-        let left = memory_range_rebased(left, right.base(), assumptions)?;
+-        return merge_abutting_memory_ranges(&left, right, assumptions);
++        return Some(over_left);
      }
      let [left_start, left_end] = left.stored_bounds();
      let [right_start, right_end] = right.stored_bounds();
--- 
-2.43.0
