@@ -1768,6 +1768,7 @@ fn join_loop_exits(
     if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
         let (admitted, written_exports) = scope(
             &exit_state,
+            &head.top,
             &head.iterations,
             &source_exits,
             &facts,
