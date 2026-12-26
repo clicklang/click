@@ -28,14 +28,12 @@ With a later `malloc`, Click proved a result that gcc at `-O2` does not give.
 Every remaining view has been refused or proven separate from the block by then, so there is no
 new check. 47 lines added and 26 removed in two kernel files.
 
-A store had a matching gap: with two fields of `b` held, `a[1] = r` made Click forget a viewed
-`b->p`, because the lookup under `b` considered only owned fields when there was more than one.
-It now considers a borrowed view next, by one more keyed lookup.
-
 Correct proofs that read a viewed cell before and after an unrelated free now verify.
 
 ## Still accepted, and gcc gives a wrong result
 
+- A viewed `b->p` when another field of `b` is held too and the function stores through another
+  pointer, such as `a[1] = r`. Row 372 closes this one.
 - A pointer read from a cell at a symbolic index, `a[i]`
   (`attacks/row-372/symbolic_index.md`).
 - A pointer read from a global (`attacks/row-372/global.md`).
