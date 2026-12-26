@@ -3331,3 +3331,4 @@ generated in resource bodies. Speed not measured.
 - 21:38 (real, 12-26): 393 gate+Charon exit 0 on 38480096d4 merge; Clippy, rbtree, false programs running. 386/389 repair idea (lane 12): compare body resources at close; to build on lane 17's combined.patch after 393.
 - 21:38 (real, 12-26): #8046 attack (lane 20): 0 of 1,212 false, 0 of 447 true lost. Lend repair clean (14 gained, 0 lost). Lane 20 -> #8052/#8056/#8058 iterators.
 - 21:40 (real, 12-26): 372 cJSON 33/33, +102 units of 168.89M. Lane 1 building 38480096 baseline (~21:55). #8060 in merge queue.
+- 21:42 (real, 12-26): lane 19: d692edda13 (#8046) itself refuses rbtree_erase_color; parent building. ALSO examples/rbtree/rbtree-erase/rbtree_erase_color_flips_red_all.click fails on master with verify --locked (CI green: not run?). Copying #8046's steps doesn't repair integration.
