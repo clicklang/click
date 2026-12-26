@@ -36,6 +36,7 @@ Deterministic work units charged to the `free` steps:
 | one free beside 96 cells | refused | 188,845 |
 | 16 frees while a resource is open, total | 454,721 | 7,641 |
 | 32 frees while a resource is open, total | 1,867,439 | 21,067 |
+| 8 frees beside a viewed pointer cell, whole tactic | 1,506,717 | 8,231 |
 
 One free is linear in what is held. Each free still visits what is held, so the total for K frees can still grow quadratically in K.
 
