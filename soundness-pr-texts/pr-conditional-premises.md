@@ -68,9 +68,9 @@ close();
 - 618 checked-in `.click` files: the same result as master, 385 accepted by both.
 - Not run: the rest of the nightly suite.
 
-Two independent checks ran on b0003b728e, before the `rewrite` repair:
+Two independent checks (the first on b0003b728e, before the `rewrite` repair):
 - Random programs, against master f7a2f9213: 0 of 2,305 false ones accepted, all 1,886 correct ones that master verifies still verify, 453 more verify, and the 16 internal errors master gives are gone. About 7% more time in total.
-- cJSON, against master 66dee714: 33 of 33 verify, with 0.14% more tactic work. The largest rises in one step are 146,772 to 177,156 units and 385,456 to 415,149, both far below the limit.
+- cJSON, on this head against master 1a66d52592: 33 of 33 verify, with 0.13% more tactic work. The largest rises in one step are 30,384 units (to 177,156) and 29,693 (to 415,149), both far below the limit.
 
 Size against master: +296/-9 in the verifier, +10/-1 in the search lists, +11 in a design note, +356 in tests. No existing test or expected output changes.
 

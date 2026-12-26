@@ -3103,3 +3103,4 @@ generated in resource bodies. Speed not measured.
 - 12:10 (real, 12-26): 322 REDESIGN (lane 16): master already loses the same programs once the called fn's resource has a body; design = record per held range/fold of oldest point held (steps 1,2,4: 450-600 lines; 3: 200-300; 5 forall: 150-250; replaces 350-450). Prototype of 1,2,4 agreed; must reuse lane 17's coverage record if fits. USER to choose order: this first, or Vec change first with losses.
 - 12:22 (real, 12-26): free-cost fix DONE f0f957a2f1 (lane 12; N=16 363,621->31,645, N=24+ no longer refused; 0 verdict change), gate ok; lanes 19, 1 reviewing -> NEXT LIST. B: lane 1 33/33.
 - 12:26 (real, 12-26): #7710 now ac1a453129 local (gate 11,243 ok); losses for the user: loop calling lend with owns r(0) needs loop `owns r(0)`; two-level fold at exit needs explicit fold. Lane 12 fully free.
+- 12:28 (real, 12-26): B lane 1 DONE +0.13%; only lane 26 left.
