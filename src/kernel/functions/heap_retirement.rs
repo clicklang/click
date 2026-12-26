@@ -150,6 +150,9 @@ struct RetiredBlock {
     /// member stays listed beside its own exposed body, and the block may
     /// have been a piece of that body.
     settled: ResourceContext,
+    /// The state the block was held in: a containment fact about a resource
+    /// whose footprint is read from memory names the state it describes.
+    described: StateDescription,
 }
 
 impl RetiredBlock {
@@ -169,6 +172,7 @@ impl RetiredBlock {
                 element_width,
             )),
             settled: entry.owners_kept_outside_open_members(kept, assumptions),
+            described: entry.description(),
         })
     }
 
@@ -179,7 +183,11 @@ impl RetiredBlock {
     /// is not decided here. `false` proves nothing: the caller then asks for
     /// a separation in full.
     fn misses_kept_memory(&self, resource: &ResourceFact, assumptions: &PureFactContext) -> bool {
-        let Self { block, settled } = self;
+        let Self {
+            block,
+            settled,
+            described,
+        } = self;
         let Resource::Memory(_) = resource.resource() else {
             return false;
         };
@@ -202,8 +210,11 @@ impl RetiredBlock {
                 .owner_projecting_view(resource)
                 .is_some_and(|owner| {
                     owner.has_proven_positive_quantity(assumptions)
-                        && assumptions
-                            .proves_resource_contains(owner.resource(), resource.resource())
+                        && std::iter::once(owner.resource().clone())
+                            .chain(owner.resource().descriptions_in(described))
+                            .any(|owner| {
+                                assumptions.proves_resource_contains(&owner, resource.resource())
+                            })
                 })
     }
 }

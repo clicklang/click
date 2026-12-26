@@ -1147,8 +1147,16 @@ fn freeing_beside_held_resources_asks_each_view_of_its_own_supplier() {
         for index in 1..=size as u64 {
             let cell = parameter_cell("cell", FIRST_PARAMETER + index);
             let word = parameter_word(FIRST_PARAMETER + index);
+            // A resource whose footprint is read from memory has its facts
+            // under the state it is held in.
+            let name = if index % 2 == 0 {
+                let state = ExecutionState::new().description();
+                cell.resource().descriptions_in(&state).swap_remove(0)
+            } else {
+                cell.resource().clone()
+            };
             assumptions = assumptions.assume_proposition(Proposition::ResourceContains {
-                parent: Box::new(cell.resource().clone()),
+                parent: Box::new(name),
                 child: Box::new(Resource::Memory(word.clone())),
             });
             kept = kept
