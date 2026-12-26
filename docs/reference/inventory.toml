@@ -3388,6 +3388,10 @@ id = "library.rust.mem::drop"
 path = "reference/library/index.md#memdropt"
 
 [[item]]
+id = "library.rust.mem::swap"
+path = "reference/library/index.md#memswapt"
+
+[[item]]
 id = "library.rust.Option::expect"
 path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
 
@@ -3445,6 +3449,10 @@ path = "reference/library/index.md#vect-methods"
 
 [[item]]
 id = "library.rust.Vec::push"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::remove"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]

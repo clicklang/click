@@ -4748,7 +4748,8 @@ including a typed struct pointer, field, or resource parameter. A pointer to
 a struct's initial member converted this way points to the struct (C11
 6.7.2.1p15), so its bounds are the struct's. `pointer as (uint8 *) as (struct T
 *)` converts from the byte view of the pointer's allocation, as C code that
-steps back from a member with `container_of` does. This explicit
+steps back from a member with `container_of` does. The converted pointer may be
+displaced first, as in `((pointer as (uint8 *)) + 8) as (struct T *)`. This explicit
 form retains the target layout on the expression and does not assign a layout
 to the source parameter. Integer and function-pointer operands are rejected.
 Source const qualifications survive the conversion; field reads and writes
@@ -4756,6 +4757,7 @@ still require their ordinary memory permissions. Put `old(...)` or `at(...)`
 around the complete cast or field expression to read at another point.
 
 <!-- verified-example: mdtests/contract_object_pointer_casts.md -->
+<!-- verified-example: mdtests/a_contract_casts_a_displaced_byte_view_to_a_struct.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_missing_view.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_const_write.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_integer.md -->

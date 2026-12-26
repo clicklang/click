@@ -1,0 +1,20 @@
+{
+  "units": {
+    "virtual": {
+      "language": "c++",
+      "args": ["-funsigned-char", "-ffreestanding", "-nostdinc", "-nostdinc++"],
+      "sources": { "slot.cpp": { "functions": ["exchange"] } }
+    },
+    "slots": {
+      "language": "rust",
+      "sources": { "cell.rs": {} },
+      "crate": {
+        "name": "slots",
+        "edition": "2021",
+        "features": [],
+        "roots": ["slots::exchange"],
+        "files": ["cell.rs"]
+      }
+    }
+  }
+}

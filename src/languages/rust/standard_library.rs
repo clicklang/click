@@ -49,6 +49,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
     (&["Vec", "pop"], CORE_LIBRARY),
+    (&["Vec", "remove"], CORE_LIBRARY),
     (&["Vec", "len"], CORE_LIBRARY),
     (&["Vec", "index"], INDEX_LIBRARY),
     (&["Vec", "index", "on_expiry"], INDEX_LIBRARY),
@@ -67,6 +68,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Box", "new"], CORE_LIBRARY),
     (&["Box", "drop"], CORE_LIBRARY),
     (&["mem", "drop"], CORE_LIBRARY),
+    (&["mem", "swap"], CORE_LIBRARY),
 ];
 
 /// The `core_method` of `Box::new`, which moves a value into a new box.

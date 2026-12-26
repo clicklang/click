@@ -628,6 +628,25 @@ that depends on a memory read, the examples apply it to the entry value
 in the postcondition. The usual restrictions on opening a resource
 with opaque calls over current memory still apply.
 
+### Generic callback contracts
+
+In standalone Click and C sidecars, write a named contract such as
+`contract T Swap<T: Copy + Replace>(T* p, T x)`. The return type occupies
+one identifier, for example `void` or `T`. Supply concrete C arithmetic
+types explicitly at each use. `Swap<int>(method)` and
+`Swap<int32>(method)` select the same contract. Each distinct application
+in the file generates one checked signature and contract body. The
+declaration needs at least one concrete application.
+
+The [exchange example](https://github.com/clicklang/click/tree/master/examples/trait-dispatch)
+requires `owns *p;`, returns `old(*p)` and promises
+`*p == Replace::stored<T>(x)`. The logical instance selects the new
+value. The caller separately supplies the callback contract and the
+writable cell. A [missing instance](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_missing_instance.md)
+or an implementation that [returns the right result but omits the write](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_wrong_effect.md)
+fails verification. In a [callback execution theorem](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_effects.md),
+`step(Write<int32>)` selects the transition explicitly.
+
 ## Generic calls
 
 Pure functions, predicates and theorems can declare type parameters after

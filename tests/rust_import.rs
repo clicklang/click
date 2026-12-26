@@ -4629,6 +4629,64 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: generic removal and nested vector ownership"]
+fn charon_vector_removal_preserves_order_and_moves_one_owner() {
+    let source = include_str!("../design/charon-trial/vector-removal/slots.click");
+    let p = Project::from_fixture("design/charon-trial/vector-removal");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after, reason) in [
+        // An index equal to the length would panic.
+        (
+            "remove",
+            "requires i < v.len();",
+            "requires i <= v.len();",
+            "Vec::remove",
+        ),
+        // The header alone does not cover the initialized elements.
+        (
+            "remove",
+            "requires i < v.len();",
+            "owns *v; requires i < v.len();",
+            "Vec<T>",
+        ),
+        // Neither operation can duplicate the selected element.
+        (
+            "remove_slot",
+            "requires i < v.len();",
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            "must return",
+        ),
+        (
+            "pop_slot",
+            "ensures old(v.len())",
+            "produces Option<Option<Box<T>>>(result); produces Option<Option<Box<T>>>(result); ensures old(v.len())",
+            "must return",
+        ),
+    ] {
+        let head = format!("fn removal::{function}<");
+        let start = source.find(&head).unwrap();
+        let offset = start + source[start..].find(before).unwrap();
+        let mut invalid = source.to_owned();
+        invalid.replace_range(offset..offset + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("invalid vector removal");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
 #[cfg(not(feature = "fast-gate"))]
 const OWNED_VECTORS: &str = include_str!("../design/charon-trial/owned-vectors/vecs.click");
 

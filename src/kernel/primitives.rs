@@ -419,6 +419,7 @@ pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(in crate::kernel) use memory_state::indexed_byte_bounds;
+pub(in crate::kernel) use memory_state::local_byte_can_be_written;
 pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, dropped_ranges_entering, join_dropped_objects,
@@ -18282,6 +18283,10 @@ pub struct ProofObligation {
     /// This is planning metadata only and is excluded from obligation
     /// equality, hashing, and ordering just like lowering introductions.
     pub(super) call_requirement_site: Option<std::sync::Arc<CallRequirementSource>>,
+    /// The state a refused call had reached when this obligation arose, whose
+    /// point names the obligation's reads after the call's effect. Diagnostic
+    /// metadata only, excluded from equality, hashing, and ordering.
+    pub(super) refused_call_state: Option<Arc<ExecutionState>>,
     /// The head chain the lowering that built `proposition` recorded for it,
     /// outermost first, when the kernel built this obligation from a lowered
     /// specification proposition.

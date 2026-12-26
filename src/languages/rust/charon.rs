@@ -3388,6 +3388,7 @@ impl BodyAdapter<'_, '_> {
                     Adapter::str_method_call,
                     Adapter::slice_split_at_call,
                     Adapter::option_take_method_call,
+                    Adapter::mem_swap_call,
                     Adapter::vec_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
