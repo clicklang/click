@@ -26,16 +26,18 @@ fn naming_memory_is_linear_once_and_then_a_lookup() {
             let resources = chain(size, end);
             let top = format!("link_{}", size - 1);
             let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-                resources.names_no_memory(&top)
+                (resources.names_no_memory(&top), resources.holds_no_token(&top))
             });
-            assert_eq!(answer, names_none);
+            assert_eq!(answer, (names_none, !names_none));
             first.push(work / size);
             let (_, again) = crate::instrumentation::measure_deterministic_work(|| {
                 assert!(resources.names_no_memory("other_1"));
+                assert!(!resources.holds_no_token("other_1"));
                 assert!(!resources.names_no_memory("undeclared"));
+                assert!(!resources.holds_no_token("undeclared"));
             });
             assert_eq!(again, 0);
         }
-        assert!(first.iter().all(|per| *per <= 4), "{first:?}");
+        assert!(first.iter().all(|per| *per <= 8), "{first:?}");
     }
 }

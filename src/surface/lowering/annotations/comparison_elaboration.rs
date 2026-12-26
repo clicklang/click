@@ -729,18 +729,47 @@ impl AnnotationLowerer<'_> {
         proposition: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
+        let denied = self.denied;
+        let lowered = self.lower_signed_surface_proposition(proposition, environment);
+        self.denied = denied;
+        lowered
+    }
+
+    /// Lower a condition, whose falsehood selects a branch as its truth does.
+    fn lower_surface_condition(
+        &mut self,
+        condition: &SurfaceProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        let denied = std::mem::replace(&mut self.denied, true);
+        let lowered = self.lower_surface_proposition(condition, environment);
+        self.denied = denied;
+        lowered
+    }
+
+    /// Lower `proposition`, which the clause it is part of denies when
+    /// `self.denied` is set. Leaves it set to the last part's sign.
+    fn lower_signed_surface_proposition(
+        &mut self,
+        proposition: &SurfaceProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
         enum Frame<'p> {
-            Visit(&'p SurfaceProposition),
+            /// A part, and whether the clause denies it.
+            Visit(&'p SurfaceProposition, bool),
             BuildAnd,
             BuildOr,
             BuildImplies,
             BuildNot,
         }
-        let mut frames = vec![Frame::Visit(proposition)];
+        let mut frames = vec![Frame::Visit(proposition, self.denied)];
         let mut lowered = Vec::new();
         while let Some(frame) = frames.pop() {
             let visit = match frame {
-                Frame::Visit(visit) => visit,
+                Frame::Visit(visit, denied) => {
+                    self.denied = denied;
+                    visit
+                }
                 Frame::BuildNot => {
                     let body = lowered.pop().expect("lowered negation body");
                     lowered.push(SpecProposition::Not(Box::new(body)));
@@ -762,16 +791,28 @@ impl AnnotationLowerer<'_> {
             super::tests::PROPOSITION_VISITS.with(|visits| visits.set(visits.get() + 1));
             match visit {
                 SurfaceProposition::And(left, right) => {
-                    frames.extend([Frame::BuildAnd, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildAnd,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, self.denied),
+                    ]);
                 }
                 SurfaceProposition::Or(left, right) => {
-                    frames.extend([Frame::BuildOr, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildOr,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, self.denied),
+                    ]);
                 }
                 SurfaceProposition::Implies(left, right) => {
-                    frames.extend([Frame::BuildImplies, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildImplies,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, !self.denied),
+                    ]);
                 }
                 SurfaceProposition::Not(body) => {
-                    frames.extend([Frame::BuildNot, Frame::Visit(body)]);
+                    frames.extend([Frame::BuildNot, Frame::Visit(body, !self.denied)]);
                 }
                 // Elaboration refused the clause: report its reason.
                 SurfaceProposition::Refused { message } => return Err(message.clone()),
@@ -914,10 +955,12 @@ impl AnnotationLowerer<'_> {
                 }
                 // Reads resource propositions.
                 SurfaceProposition::Separate { left, right } => {
-                    lowered.push(SpecProposition::ResourceSeparate {
-                        left: self.lower_surface_resource(left, environment)?,
-                        right: self.lower_surface_resource(right, environment)?,
-                    })
+                    let left = self.lower_surface_resource(left, environment)?;
+                    let right = self.lower_surface_resource(right, environment)?;
+                    if self.denied {
+                        self.refuse_denied_separation(&left, &right)?;
+                    }
+                    lowered.push(SpecProposition::ResourceSeparate { left, right })
                 }
                 SurfaceProposition::Contains { parent, child } => {
                     let parent = self.lower_surface_resource(parent, environment)?;
@@ -1161,7 +1204,7 @@ impl AnnotationLowerer<'_> {
                 then_branch,
                 else_branch,
             } => Ok(SpecExpression::If {
-                condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                condition: Box::new(self.lower_surface_condition(condition, environment)?),
                 then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
                 else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
             }),
@@ -1792,7 +1835,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 check_integer_lowering_work(1)?;
                 Ok(SpecIntegerExpression::If {
-                    condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                    condition: Box::new(self.lower_surface_condition(condition, environment)?),
                     then_branch: Box::new(self.lower_surface_integer(then_branch, environment)?),
                     else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
                 })
@@ -2148,7 +2191,7 @@ impl AnnotationLowerer<'_> {
             else_branch,
         } = term
         {
-            let condition = self.lower_surface_proposition(condition, environment)?;
+            let condition = self.lower_surface_condition(condition, environment)?;
             let then_branch = self.lower_surface_algebraic(then_branch, environment)?;
             let else_branch = self.lower_surface_algebraic(else_branch, environment)?;
             if then_branch.algebraic_type != else_branch.algebraic_type {
@@ -2504,7 +2547,6 @@ impl AnnotationLowerer<'_> {
         ))
     }
 
-    /// Lower an elaborated resource subject.
     /// An abstract resource names no memory and holds nothing, so
     /// `contains(token(x), memory(p[0..1]))` is false however the token was
     /// produced. A contract that says it would contradict the separation the
@@ -2551,6 +2593,54 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// A resource that names no memory is separate from every one that holds
+    /// no abstract resource, so a clause that relies on that failing, as
+    /// `not separate(token(x), memory(p[0..1]))` does, says that the token
+    /// contains the memory. `contains` spelled so is refused with it.
+    fn refuse_denied_separation(
+        &self,
+        left: &SpecResource,
+        right: &SpecResource,
+    ) -> Result<(), String> {
+        let resources = self.spec_definitions.resources;
+        let nameless = |resource: &SpecResource| {
+            star_leaves(resource)
+                .into_iter()
+                .map(|leaf| match leaf {
+                    SpecResource::Token { name, .. } => Some(name.clone()),
+                    SpecResource::Composite { name, .. }
+                        if resources.is_some_and(|resources| resources.names_no_memory(name)) =>
+                    {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|names| names.into_iter().next())
+        };
+        let only_memory = |resource: &SpecResource| {
+            star_leaves(resource).into_iter().all(|leaf| match leaf {
+                SpecResource::Memory { .. } | SpecResource::Iterated { .. } => true,
+                SpecResource::Composite { name, .. } => {
+                    resources.is_some_and(|resources| resources.holds_no_token(name))
+                }
+                _ => false,
+            })
+        };
+        let name = nameless(left)
+            .filter(|_| only_memory(right))
+            .or_else(|| nameless(right).filter(|_| only_memory(left)));
+        match name {
+            Some(name) => Err(format!(
+                "`{name}` names no memory, so it is always separate from this resource, and a \
+                 clause cannot rely on the opposite. To keep memory in an abstract resource, \
+                 give it a field and write `owns p[0..1];` after it"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Lower an elaborated resource subject.
     fn lower_surface_resource(
         &mut self,
         resource: &crate::surface::SurfaceResource,

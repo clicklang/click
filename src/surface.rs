@@ -11343,6 +11343,8 @@ pub(super) struct ResourceEnvironment {
         std::sync::Arc<std::sync::OnceLock<crate::kernel::PreparedCompositeResourceDefinitions>>,
     /// The defined resources whose bodies name memory, worked out once.
     naming_memory: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
+    /// The defined resources whose bodies hold an abstract one, worked out once.
+    holding_tokens: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -11376,6 +11378,7 @@ impl ResourceEnvironment {
             compiled_definitions: Default::default(),
             prepared_definitions: Default::default(),
             naming_memory: Default::default(),
+            holding_tokens: Default::default(),
             iterated_projections: std::sync::Arc::new(
                 definitions
                     .iter()
@@ -11420,7 +11423,17 @@ impl ResourceEnvironment {
         self.definitions.contains_key(name)
             && !self
                 .naming_memory
-                .get_or_init(|| resources_naming_memory(&self.definitions))
+                .get_or_init(|| resources_naming(&self.definitions, BodyPart::Memory))
+                .contains(name)
+    }
+
+    /// Whether the resource `name` has a body that holds no abstract resource
+    /// in any case, itself or through a resource it holds.
+    fn holds_no_token(&self, name: &str) -> bool {
+        self.definitions.contains_key(name)
+            && !self
+                .holding_tokens
+                .get_or_init(|| resources_naming(&self.definitions, BodyPart::Token))
                 .contains(name)
     }
 
@@ -11436,16 +11449,26 @@ impl ResourceEnvironment {
     }
 }
 
-/// The resources whose bodies name memory, directly or through a resource they
-/// hold. One that `definitions` lacks may name some; an abstract one names
-/// none. Linear in the bodies.
-fn resources_naming_memory(definitions: &BTreeMap<String, ResourceDefinition>) -> BTreeSet<String> {
+/// What a resource's body holds that is no declared resource with a body.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum BodyPart {
+    Memory,
+    Token,
+}
+
+/// The resources whose bodies name a `part`, directly or through a resource
+/// they hold. One that `definitions` lacks may name some. Linear in the
+/// bodies.
+fn resources_naming(
+    definitions: &BTreeMap<String, ResourceDefinition>,
+    part: BodyPart,
+) -> BTreeSet<String> {
     let mut naming = BTreeSet::new();
     let mut pending = Vec::new();
     let mut holders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for definition in definitions.values() {
         let mut bodies: Vec<_> = definition.composite_body().into_iter().collect();
-        let mut names_memory = false;
+        let mut names_part = false;
         while let Some(body) = bodies.pop() {
             bodies.extend(
                 body.matched
@@ -11465,18 +11488,22 @@ fn resources_naming_memory(definitions: &BTreeMap<String, ResourceDefinition>) -
                     ResourceClause::Declared {
                         kind: ResourceKind::Token,
                         ..
-                    } => {}
+                    } => names_part |= part == BodyPart::Token,
                     ResourceClause::Declared { name, .. } => held.push(name),
-                    _ => names_memory = true,
+                    ResourceClause::ViewMemory(_)
+                    | ResourceClause::OwnMemory(_)
+                    | ResourceClause::MemoryAggregate { .. }
+                    | ResourceClause::Iterated(_) => names_part |= part == BodyPart::Memory,
+                    _ => names_part = true,
                 }
             }
             for name in held {
                 crate::instrumentation::record_deterministic_work(1);
-                names_memory |= !definitions.contains_key(name);
+                names_part |= !definitions.contains_key(name);
                 holders.entry(name).or_default().push(definition.name());
             }
         }
-        if names_memory {
+        if names_part {
             naming.insert(definition.name().to_owned());
             pending.push(definition.name());
         }
