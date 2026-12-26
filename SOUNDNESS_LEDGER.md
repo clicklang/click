@@ -3081,3 +3081,4 @@ generated in resource bodies. Speed not measured.
 - 10:47 (real, 12-26): lane 1: 372 cJSON -60 units clean; B b0003b728e cJSON +231,280 (+0.14%, max file +0.67%), corrects +0.03%.
 - 10:56 (real, 12-26): lint fix 96f40177d4 READY (pr-clippy-claims.md, item 6). #7710 44d4f5be68 sets 1/3 done, clean.
 - 10:56 (real, 12-26): 376 folded: lane 26 confirms newly refused callers were UNSOUND (callee may just free) -> STANDING APPROVAL applies once lane 1 cJSON clean. Mention in PR: callee whose contract names only an abstract resource must say where it keeps the block.
+- 11:11 (real, 12-26): 376 folded OPENED as PR #8027 (7345d6a1f5), auto-merge on; cJSON +175 units clean.
