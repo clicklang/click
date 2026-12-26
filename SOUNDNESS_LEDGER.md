@@ -3343,3 +3343,4 @@ generated in resource bodies. Speed not measured.
 - 21:57 (real, 12-26): #8063 (396) merged. Master 0c01ed5a2e.
 - 21:59 (real, 12-26): 8f22891d8f does NOT rescue rbtree twin; lane 19: is index rebuild the cause (#8062 counters), and proof-only repair incl. 5 flips on a branch.
 - 22:01 (real, 12-26): check-in 22:01; next ~22:57. 8f22891d8f both checks ok (text 00acc25b01), gate 9,520/11,278 clean. No own PR open.
+- 22:03 (real, 12-26): 393 final: gate exit 0 on 38480096d4, rbtree same as master, 0 false. ASKED USER (3): 393 open+merge; Clippy repair 49a29d0ec2; speed fix 8f22891d8f once gate passes. 386/389 repair works on first shapes.
