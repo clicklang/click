@@ -3327,3 +3327,4 @@ generated in resource bodies. Speed not measured.
 - 21:32 (real, 12-26): 322 dcbc359e1f lane 26 PASS (0 false of ~2,400; also closes a mutex hole on master); losses 214/1,477 known kinds + one new (owned cell across call given mutex with abstract owner) -> lane 16.
 - 21:34 (real, 12-26): lane 19 CONFIRMS rbtree_erase_color regression on master (____rb_erase_color). #8046 updated twin proof in examples/rbtree but not integrations/linux-rbtree; testing same steps on scratch copy; bisect builds ~21:50.
 - 21:36 (real, 12-26): 397 = 8d8f36e208 on 31f1eb2458, suite running. Second suspected #8046 loss: have o[j]==0 by close() after extern writes p[j] with separate given -> budget; lane 19 investigates. 46/95: lane 26's lost kind repaired (26/27).
+- 21:36 (real, 12-26): lane 17: series on combined patch on 31f1eb2458 compiling, first numbers ~23:10.
