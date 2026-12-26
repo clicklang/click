@@ -310,18 +310,12 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
 fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
     let admit = |depth: usize, unrelated: u32| {
         let _session = crate::kernel::VerificationSession::enter();
-        let owns = |name: String| {
-            ResourceSpec::composite(ResourceAccessMode::Own, name, vec![], vec![])
-        };
+        let owns =
+            |name: String| ResourceSpec::composite(ResourceAccessMode::Own, name, vec![], vec![]);
         let definitions = (0..=depth)
             .map(|level| {
                 let contained = if level == depth {
-                    ResourceSpec::token(
-                        ResourceAccessMode::View,
-                        "viewed".into(),
-                        vec![],
-                        vec![],
-                    )
+                    ResourceSpec::token(ResourceAccessMode::View, "viewed".into(), vec![], vec![])
                 } else {
                     owns(format!("nest{:04}", level + 1))
                 };
@@ -341,9 +335,10 @@ fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
         });
         let resources = ResourceContext::new()
             .unchecked_with_fact(head.clone())
-            .unchecked_with_facts((0..unrelated).map(|index| {
-                ResourceFact::own_token("other".into(), vec![int32_value(index)])
-            }));
+            .unchecked_with_facts(
+                (0..unrelated)
+                    .map(|index| ResourceFact::own_token("other".into(), vec![int32_value(index)])),
+            );
         let written = [crate::kernel::functions::CheckedResourceFact {
             fact: head,
             role: ResourceTransferRole::Borrow,
