@@ -5778,6 +5778,13 @@ fn execute_verified_function_applications_with_suspension(
             facts.extend(additional_facts.into_iter().skip(entry_fact_count));
         }
 
+        // Both kinds of return keep the very value the postconditions
+        // describe. A suspended call withholds it until collection.
+        let returned_value = || {
+            ExecutionValue::from(result)
+                .retain_pointer_result()
+                .retain_float_result()
+        };
         if let Some(completions) = suspended.as_deref_mut() {
             // A worker's guarantees are published at its join, against the
             // ledger the worker completion carries; lower its population
@@ -5910,8 +5917,10 @@ fn execute_verified_function_applications_with_suspension(
                     output_resources,
                     &post_state,
                     worker_effects,
-                    facts,
-                    post_state.mutex_ledger.clone(),
+                    super::threads::WorkerReturn {
+                        facts,
+                        result: returned_value().into(),
+                    },
                     creation,
                 )
                 .with_entry_partition(transfer.returned_entry_partition),
@@ -6197,10 +6206,7 @@ fn execute_verified_function_applications_with_suspension(
             budget,
         )?;
         let outcome = FunctionOutcome::Return {
-            value: ExecutionValue::from(result)
-                .retain_pointer_result()
-                .retain_float_result()
-                .into(),
+            value: returned_value().into(),
             state: Box::new(return_state),
         };
         if let Some(function) = evidence {

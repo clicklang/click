@@ -197,3 +197,61 @@ fn resolving_a_receiver_visits_only_its_reborrow_chain() {
         }
     }
 }
+
+#[test]
+fn vector_receivers_require_an_isolated_conversion() {
+    use crate::languages::rust::test_support::mir_function;
+    let methods = ["Vec::deref", "Vec::get"]
+        .map(|name| {
+            let mut method = mir_function(name, vec![], vec![], vec![]);
+            method.core_method = Some(name.into());
+            (name.to_string(), method)
+        })
+        .into_iter()
+        .collect();
+    let invoke = |function: &str, arguments, dest: &str, target| {
+        block(
+            vec![],
+            T::Call {
+                function: callee(function, false),
+                arguments,
+                destination: Some(dest.into()),
+                target,
+                result: None,
+                owned_arguments: vec![],
+            },
+        )
+    };
+    for n in [8, 64, 512] {
+        let mut locals = Vec::new();
+        let mut blocks = Vec::new();
+        let mut temps = BTreeSet::new();
+        for i in 0..n {
+            let name = format!("s{i}");
+            temps.insert(name.as_str().into());
+            locals.push(place(&name));
+            blocks.push(invoke("Vec::deref", vec![local("v")], &name, 2 * i + 1));
+            blocks.push(invoke(
+                "Vec::get",
+                vec![local(&name), local("i")],
+                "slot",
+                2 * i + 2,
+            ));
+        }
+        blocks.push(block(vec![], T::Return));
+        let mut reused = blocks.clone();
+        reused[2 * n].statements.push(assign("other", local("s0")));
+        assert!(
+            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+                .is_err()
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap();
+        });
+        assert!(locals.is_empty());
+        assert!(
+            matches!(&blocks[1].terminator,T::Call {arguments,..} if matches!(arguments.first(), Some(E::Local { name }) if name == &MirLocalId::from("v")))
+        );
+        assert!(work >= n && work < 32 * n, "n={n}, work={work}");
+    }
+}

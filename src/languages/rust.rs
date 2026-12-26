@@ -38,7 +38,7 @@ pub enum LoanInput {
     Usize(u64),
 }
 
-/// Where the implicit resources of a Rust reference result come from.
+/// Where the implicit resources of a Rust loan result come from.
 #[derive(Clone, Debug)]
 pub struct LoanInterface {
     pub operation: String,

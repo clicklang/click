@@ -27,6 +27,9 @@ impl Adapter<'_> {
         ty: &'t a::Ty,
         template: bool,
     ) -> Option<&'t a::Ty> {
+        if !self.scalar_iteration {
+            return None;
+        }
         let (decl, argument) = self.opaque_argument(ty, 0)?;
         if decl.item_meta.lang_item != Some(LangItem::Option)
             || !path(&decl.item_meta.name, &["core", "option", "Option"])

@@ -192,6 +192,10 @@ fn read_verification_inputs_with_c_target(
             },
         );
     }
+    // Named before its includes are read, whose errors would hide the cause.
+    for path in verifying_source_paths(click_source).map_err(|error| error.report())? {
+        crate::languages::check_not_cpp_name(&path)?;
+    }
     Ok(VerificationInput::Bundle(
         read_verifying_sources_for_target(sidecar, click_source, target)?,
     ))

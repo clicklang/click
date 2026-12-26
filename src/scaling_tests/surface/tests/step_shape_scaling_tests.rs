@@ -80,7 +80,10 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         root.insert(target.clone(), state.clone());
         root.insert(mark.clone(), state.clone());
         let mut results = RecordedCallResults::default();
-        results.insert(1, RetainedProgramValue::from(int32_literal_value(42)));
+        results.calls.insert(
+            1,
+            RetainedProgramValue::from(int32_literal_value(42)).into(),
+        );
         root.set_call_result_snapshot(&shared_point.clone().into(), Some(results.clone()));
         root.set_call_result_snapshot(&mark, Some(results));
         for index in 0..count {

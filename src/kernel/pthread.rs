@@ -957,6 +957,7 @@ fn join_paths(
         budget,
         Some(environment),
     )? {
+        let mut call_result = None;
         let current = super::reasoning::path_facts::assumptions_with_path_context(
             assumptions,
             &path.facts,
@@ -990,8 +991,12 @@ fn join_paths(
                     .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
             });
             match joined {
-                Ok((joined, facts)) => {
-                    path.facts.extend(facts);
+                Ok((joined, returned)) => {
+                    path.facts.extend(returned.facts);
+                    call_result = Some(super::primitives::CallReturn {
+                        value: ProgramValue::int32_literal(0).into(),
+                        completion: Some(returned.result),
+                    });
                     let next = joined.parent().clone();
                     StatementOutcome::Normal(Box::new(next))
                 }
@@ -1002,7 +1007,7 @@ fn join_paths(
         };
         paths.push(
             StatementExecutionPath::new(outcome, path.facts, path.obligations)
-                .with_call_result(Some(ProgramValue::int32_literal(0))),
+                .with_call_result(call_result),
         );
     }
     budget.check_path_width(paths.len())?;

@@ -46,6 +46,14 @@ pub fn type_resource_library() -> &'static str {
 /// that function, written out at the types its name carries, `Vec::push<u32>`
 /// of `Vec::push<T>`.
 const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["Vec", "get"], BORROWED_LIBRARY),
+    (&["Vec", "get", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "first"], BORROWED_LIBRARY),
+    (&["Vec", "first", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "last"], BORROWED_LIBRARY),
+    (&["Vec", "last", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "deref"], BORROWED_LIBRARY),
     (&["Vec", "deref", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "deref_mut"], BORROWED_LIBRARY),
@@ -143,10 +151,28 @@ pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
     Some(companion)
 }
 
+/// These resolved library operations change the handle while preserving
+/// the single loan of their receiver.
+pub(super) fn forwards_range(function: &super::schema::Function) -> bool {
+    matches!(
+        function.core_method.as_deref(),
+        Some("slice::iter" | "slice::iter_mut" | "Iter::into_iter" | "IterMut::into_iter")
+    )
+}
+
+/// A range can be forwarded as a different handle (slice to iterator).
+/// Its expiry uses the captured receiver, independent of the handle.
+pub(super) fn expiry_uses_slot(function: &super::schema::Function) -> bool {
+    !matches!(function.return_type, super::schema::Type::Borrowed { .. })
+}
+
 /// The expiry of a detached result cannot use its receiver's address.
 /// Both the result and any receiver snapshot survive moves of the receiver.
 pub(super) fn detached_result(function: &super::schema::Function) -> bool {
-    matches!(function.return_type, super::schema::Type::Enum { .. })
+    matches!(
+        function.core_method.as_deref(),
+        Some("Iter::next" | "IterMut::next")
+    )
 }
 
 /// Additional parameter in the library ABI for a detached loan which
