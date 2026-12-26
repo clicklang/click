@@ -2971,3 +2971,4 @@ generated in resource bodies. Speed not measured.
 - 01:51 (real, 12-26): #7992 165bfab92c cJSON 33/33 +0.14%; ASKED USER.
 - 01:55 (real, 12-26): 374 real and WIDER: byte claims through a type parameter also sidestep struct padding (g<T> consumes *p produces bytes). Lane 23 prototype ~290 lines on lane 13's 57f2680e31, 0 false, no verdict changes in 753+155+660+96; refuses fully-written enum bytes. Own PR after 46/95; user decides.
 - 01:55 (real, 12-26): 313/346/348 finished: lane 17 c079ecab5d attacks/lane-17/row-313, +1,238/-155 src, gate 11,191 ok, 0/690 false (master 343), 710 gained, 156 lost; optional commit +150 (search entry) separate yes/no. Lane 20 attacks; then lanes 1, 19; then USER.
+- 02:06 (real, 12-26): 335 on pair 6f960a68 cJSON 33/33 (work pending). NOTE: cjson-parse-string-mixed.click:798 close() is at 1,943,130 of 2,000,000 on master: any +3% there breaks cJSON; tell user, suggest expanding that proof.
