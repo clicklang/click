@@ -3139,3 +3139,4 @@ generated in resource bodies. Speed not measured.
 - 14:31 (real, 12-26): 385 prototype (lane 7): 33/34 let files unchanged, 1 lost (a_loop_may_lend_one_of_two_hidden_blocks); name lost across calls taking R, loops declaring R or declaring nothing + writing.
 - 14:32 (real, 12-26): viewed-parent child writes: nothing false found (lane 12). Row 386 found.
 - 14:36 (real, 12-26): 383 prototype: 4 routes open (if in loop, same(n) by address, block inside resource in a field x2), 7 hand + 6/773 true lost -> lane 3. 370 lane 19 clean.
+- 14:37 (real, 12-26): 6e108982a9 gate ok, pr-free-folded.md; lanes 19, 1 -> NEXT LIST. 386: nested with + consumes too; fix keeps the partition as before the scope; building.
