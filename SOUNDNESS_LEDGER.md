@@ -482,6 +482,7 @@ local libc++ copy, which is not included.
 | 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | FIXED, PR #8014 merged (folded form open) |
 | 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
 | 378 | 26 | SEVERE: after an explicit `branch` joins, the byte of a `_Bool` local or parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` | join drops the written byte (being traced) | master f7a2f92133 | OPEN, lane 20, on top of #8015 |
+| 379 | 20 | SEVERE: after a `with` opens and closes a resource, a postcondition `separate(buf(p), memory(a[0]))` is accepted though `buf(p)` owns `a[0]`; with `contains(...)` two opposite claims are proved | the postcondition check, cause open; lane 17's series closes only the plain form | master 1682ba26c5 | OPEN, lane 17 first |
 
 ## Large findings
 
@@ -3061,3 +3062,4 @@ generated in resource bodies. Speed not measured.
 - 08:59 (real, 12-26): utf16 tail: 13 hand lines (90.7% -> file max 36%), lane 1 to commit -> NEXT USER LIST. 13: join ownership repaired on 1682ba26c5, gate running; arena one-line have stays (budget 1.56M on master).
 - 09:03 (real, 12-26): 372 c19359d2b5 (+139/-9, 0 losses) gate ok, cJSON 33/33; needs 370 merged + lane 26 -> standing approval. 376 folded 3795530708 (+11/-12, no test reversed), gate running, then 26+1 -> standing approval.
 - 09:11 (real, 12-26): #8019 all clean (audits, 26, 19, 1, CI) -> auto-merge ON.
+- 09:16 (real, 12-26): row 379 new. 378: 27-line join fix, testing. 313 series final lane 20 counts: 3/510 false (all 379), 46/217 correct lost.
