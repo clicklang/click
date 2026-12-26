@@ -135,6 +135,7 @@ On 29cdcb2a5, which includes master 395ee5a2f and so #8001's joins at a symbolic
 - the full gate, Rust imports included: 11,194 unit tests and 5 of 5 fixture suites
 - Clippy
 - 988 generated programs: no false one accepted
+- 1,554 more false programs, 772 of them joining, splitting or returning ranges that meet at a symbolic end: none accepted, where master accepts 5. Of 1,798 correct ones 810 verify, against 754 on master, and 2 that master verifies are refused
 - 100 programs that join or split ranges at a symbolic offset: none of 60 false ones accepted, and 20 correct ones verify that did not before
 
 On cf74babc7, the same code before that merge:
