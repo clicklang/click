@@ -13147,24 +13147,14 @@ fn candidate_composite_view_adapter(
     // written, as a plain clause does. A body fact that does not hold is
     // the refusal below.
     let pieces_are_written = || {
-        lower_composite_resource_contained(
+        composite_claims_unwritten_bytes(
             required.resource(),
             definitions,
             caller_state,
             assumptions,
-        )
-        .and_then(|children| {
-            composite_body_unwritten_range(
-                required.resource(),
-                definitions,
-                &children,
-                caller_state,
-                assumptions,
-            )
-            .map(|unwritten| unwritten.is_none())
-        })
+        ) == Ok(false)
     };
-    if facts_hold && pieces_are_written() != Ok(true) {
+    if facts_hold && !pieces_are_written() {
         return Ok(None);
     }
     // A backing below is owned authority the view would be assembled from.

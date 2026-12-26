@@ -1104,6 +1104,19 @@ impl CheckedPopulationMemberRewrite {
             witness,
             before_facts.assumptions(),
         )?;
+        // Whoever opens the member may read its plain clauses, as after a fold.
+        if produce
+            && crate::kernel::functions::composite_claims_unwritten_bytes(
+                selected.resource(),
+                function.composite_resource_definitions(),
+                before_state,
+                before_facts.assumptions(),
+            )?
+        {
+            return Err(format!(
+                "`create` of `{name}` holds memory as initialized that this function has not initialized; a body that may hold unwritten bytes holds them as `uninitialized(...)`"
+            ));
+        }
         let rewrite = Self {
             before_state: before_state.clone(),
             after_state: after_state.clone(),

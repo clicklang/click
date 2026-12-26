@@ -1093,6 +1093,19 @@ pub fn composite_body_unwritten_range<'a>(
     ))
 }
 
+/// Whether the body of `composite` claims initialized bytes that `state` has
+/// not written.
+pub(in crate::kernel) fn composite_claims_unwritten_bytes(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<bool, String> {
+    let children = lower_composite_resource_contained(composite, definitions, state, assumptions)?;
+    composite_body_unwritten_range(composite, definitions, &children, state, assumptions)
+        .map(|range| range.is_some())
+}
+
 /// The state after opening a held `composite` into `children`, with the
 /// initialization its body claims, and what each folded child claims.
 pub fn open_composite_body_initialization(
