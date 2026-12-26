@@ -3132,3 +3132,4 @@ generated in resource bodies. Speed not measured.
 - 14:18 (real, 12-26): free-in-with follow-up 621bf20c3f (+14/-9) gate ok, pr-free-with.md; after item 9; lanes 19, 1 check -> NEXT LIST. Folded free 6e108982a9 testing (0/1,252 false; 298->494 of 875 true).
 - 14:19 (real, 12-26): 13: 11th hole (create without written bytes, found by 21) fixed locally, merged master, gate ~3h. Lane 12 to build viewed folded free (B, 25-40 lines) if borrow_dependency matches footprint.
 - 14:19 (real, 12-26): lane 12: borrow footprint omits nested folded children of a viewed resource; free is covered by retirement check; lane 12 testing stores/calls/realloc on master for a hole. Viewed folded free: B unsound, A or C.
+- 14:20 (real, 12-26): value-class lookup 638581d911 gate ok; lanes 26, 1 check; one existing fixture's message changes -> NEXT LIST (text in notification 91a8a5dc).
