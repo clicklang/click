@@ -1053,6 +1053,8 @@ pub(super) fn parse_c_source_unit(
     c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
 ) -> Result<Arc<syntax::CTranslationUnit>, ClickError> {
+    crate::languages::check_not_cpp_name(source_path)
+        .map_err(|error| ClickError::new(error).with_kind(ClickErrorKind::Unsupported))?;
     if let Some(import) = c_sources.prepared_c_import(source_path)
         && import.target() != target
     {
