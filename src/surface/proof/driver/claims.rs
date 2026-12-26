@@ -7968,6 +7968,26 @@ fn finish_ordered_proof<'a>(
                 }
             }
         }
+        // Nothing may follow a split whose arms all left it, so the implicit
+        // tail there has no place of its own: its steps go into the arms. The
+        // last step of the certificate holds the split with them in place.
+        let split_before_tail = (expansion_capture.is_some()
+            && proof_execution.presentation.continuation.follows_split())
+        .then(|| {
+            let written = match certificate_tactics.split_last()? {
+                (ProofTactic::ImplicitSolve, written) => written,
+                _ => &certificate_tactics[..],
+            };
+            let (split, before) = written.split_last()?;
+            let certificate = verified.first()?.expanded_proof.as_ref()?;
+            let first = source_tactic_count(before);
+            Some(SplitBeforeTail {
+                first,
+                tail: first + source_tactic_count(std::slice::from_ref(split)),
+                step: certificate.steps().last()?.clone(),
+            })
+        })
+        .flatten();
         if tactic_expansion_capture_is_active(expansion_capture.as_deref())
             && expansion_capture
                 .as_ref()
@@ -7984,6 +8004,7 @@ fn finish_ordered_proof<'a>(
                 &deferred_capture_prefixes_by_path,
                 &post_paths,
                 call_edges,
+                split_before_tail.as_ref(),
             );
         }
         if let Some(capture) = expansion_capture.as_deref_mut()
@@ -8030,6 +8051,7 @@ fn finish_ordered_proof<'a>(
                     &prefixes,
                     &post_paths,
                     call_edges,
+                    split_before_tail.as_ref(),
                 );
                 if let Some(target) = capture.target_mut(deferred.source_index) {
                     target.replaces_from =
@@ -8050,6 +8072,15 @@ fn finish_ordered_proof<'a>(
     result.map_err(|error| add_proof_branch_path(error, branch_path))
 }
 
+/// The written split an implicit tail follows, when no arm reaches the tail.
+struct SplitBeforeTail {
+    /// The source index of the split, and of the tail after it.
+    first: usize,
+    tail: usize,
+    /// The split with every arm's own closing steps.
+    step: ProofStep,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_deferred_expansion(
     expansion_capture: Option<&mut ExpansionCapture>,
@@ -8061,6 +8092,7 @@ fn finish_deferred_expansion(
     deferred_capture_prefixes_by_path: &[(usize, usize)],
     post_paths: &[PostExecutionPath],
     call_edges: Option<&Vec<bool>>,
+    split_before_tail: Option<&SplitBeforeTail>,
 ) {
     // A tactic whose claims all closed by exact checks or grouped
     // transitions contributes no surface tactics of its own (see
@@ -8092,6 +8124,17 @@ fn finish_deferred_expansion(
                 .iter()
                 .all(|(branch, _)| branch.is_none())
             && implicit_closure_by_path.iter().all(|closable| *closable));
+    if let Some(split) = split_before_tail
+        && split.tail == deferred.source_index
+        && deferred_capture_tactics_by_path
+            .iter()
+            .any(|tactics| !tactics.is_empty())
+    {
+        capture.steps = vec![split.step.clone()];
+        crate::surface::expansion::note_expansion_replaces_from(split.first);
+        finish_tactic_expansion_capture(expansion_capture, &capture, false);
+        return;
+    }
     if !contributes_no_tactics && path_independent_capture {
         // Every path produced the same checked expansion. It stands
         // at the selected source site, including inside an existing

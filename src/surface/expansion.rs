@@ -2994,7 +2994,7 @@ fn expand_selected_tactics_context(
                 span,
                 super::printing::format_partial_tactic_sequence(&tactics),
             ),
-            TacticSourceEdit::Append(at) => (at..at, appended_tail(&tactics)),
+            TacticSourceEdit::Append(at) => (at..at, appended_tail(&tactics, &owned_span)),
             TacticSourceEdit::PartialProofClause(span) if tactics.is_empty() => {
                 (span, format!("by {{ {} }}", printing::CLOSE_CALL))
             }
@@ -3141,7 +3141,11 @@ impl LocatedSourceTactic {
                 self.replaced_span(span),
                 super::printing::format_partial_tactic_sequence(replacement_tactics),
             ),
-            TacticSourceEdit::Append(at) => (at..at, appended_tail(replacement_tactics)),
+            TacticSourceEdit::Append(at) => {
+                let span = self.replaced_span(at..at);
+                let text = appended_tail(replacement_tactics, &span);
+                (span, text)
+            }
             // A whole phase can contribute no steps, but its written block
             // must still contain a checked tactic.
             TacticSourceEdit::PartialProofClause(span) if replacement_tactics.is_empty() => {
@@ -4189,11 +4193,13 @@ fn proof_tactic_entries(
             let flat = collect_source_tactics(tokens, source_proof_span, tactics)?;
             // The implicit tail follows the last written tactic and numbers
             // after it, as the script runner appends it. Its site is the
-            // script's closing brace.
+            // script's closing brace. A last tactic with arms lists theirs
+            // after itself and ends after them all.
             let tail = (super::proof::script_ends_with_implicit_tail(tactics)
                 && source_proof_span.end > source_proof_span.start)
-                .then(|| flat.last().map(|item| (flat.len(), item.span.end)))
-                .flatten();
+                .then(|| flat.iter().map(|item| item.span.end).max())
+                .flatten()
+                .map(|end| (flat.len(), end));
             for (source_index, item) in flat.into_iter().enumerate() {
                 let (tactic_name, smart, edit) = match item.tactic {
                     FlatTactic::Written(tactic) => (
@@ -5310,14 +5316,13 @@ fn find_tactic_span(
 
 /// The steps of a written script's implicit tail, on the lines after the
 /// script's last written tactic; nothing when the tail had nothing to do.
-fn appended_tail(tactics: &[ProofTactic]) -> String {
-    if tactics.is_empty() {
-        return String::new();
+/// Steps that also stand for written tactics take their place, `replaced`.
+fn appended_tail(tactics: &[ProofTactic], replaced: &Range<usize>) -> String {
+    let steps = super::printing::format_partial_tactic_sequence(tactics);
+    if tactics.is_empty() || !replaced.is_empty() {
+        return steps;
     }
-    format!(
-        "\n{}",
-        super::printing::format_partial_tactic_sequence(tactics)
-    )
+    format!("\n{steps}")
 }
 
 fn indent_replacement(source: &str, start: usize, replacement: &str) -> String {
