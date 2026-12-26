@@ -1678,7 +1678,7 @@ pub struct CallBinderBinding {
     /// The caller's resource name.
     instance: String,
     /// The binder number of the caller's resource; the callee's clause for
-    /// `binder` says whether it names an instance or a mutex authority.
+    /// `binder` says whether it names an instance or an authority.
     identity: crate::kernel::ResourceBinder,
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
@@ -2624,8 +2624,8 @@ pub struct ResourceInstanceBinding {
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
     name: String,
-    /// What the binder names comes from its resource: an instance, or a
-    /// mutex authority for a named mutex live, use or guard clause.
+    /// A folded instance or the authority for a memory range, mutex
+    /// resource or completion.
     identity: crate::kernel::ResourceBinder,
     children: Vec<String>,
     schema: Option<crate::kernel::ResourceFieldSchema>,
@@ -2647,13 +2647,11 @@ impl ResourceInstanceBinding {
         Ok((self.instance()?, &self.children))
     }
 
-    /// The instance this binding names. A binding of a named mutex live,
-    /// use or guard authority names no instance, so a use that needs one
-    /// (a field, a fold or unfold, a child, an instance argument) is refused.
+    /// Fields, child slots, fold and unfold require a resource instance.
     pub(crate) fn instance(&self) -> Result<crate::kernel::InstanceId, ClickError> {
         self.identity.instance().ok_or_else(|| {
             ClickError::new(format!(
-                "`{}` names a mutex authority, not a resource instance",
+                "`{}` names an authority with no resource body",
                 self.name
             ))
         })

@@ -1767,6 +1767,7 @@ impl ProgramFunction {
             }),
             string_literals: Vec::new(),
             address_taken_locals: AddressTakenLocals::default(),
+            forwarded_invocation: None,
             loop_source_index: LoopSourceIndexCache::default(),
             callee_static_storage: CalleeStaticStorage::default(),
             natural_loop_source: None,
@@ -1966,6 +1967,7 @@ impl ProgramFunction {
 
     pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
+        self.forwarded_invocation = None;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
         self
@@ -1980,6 +1982,7 @@ impl ProgramFunction {
             shared_static_storage,
             name,
             inline_body,
+            forwarded_invocation,
             body: _,
             source_body,
             control_targets,
@@ -1999,6 +2002,7 @@ impl ProgramFunction {
             && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
+            && forwarded_invocation == &other.forwarded_invocation
             && natural_loop_source == &other.natural_loop_source
             && source_body == &other.source_body
             && control_targets == &other.control_targets
@@ -2032,6 +2036,7 @@ impl ProgramFunction {
     pub fn with_dependent_transfers(
         mut self,
         transfers: &[DependentTransfer],
+        runtime: Option<&super::super::thread_runtime::ThreadRuntimeBinding>,
     ) -> Result<Self, &'static str> {
         if transfers.is_empty() {
             return Ok(self);
@@ -2039,6 +2044,34 @@ impl ProgramFunction {
         let [transfer] = transfers else {
             return Err("a checked guard transfer has exactly one associated payload");
         };
+        if let TransferSource::Completion { handle } = transfer.source
+            && transfer.role == ResourceTransferRole::Borrow
+        {
+            if runtime.is_none()
+                || !self
+                    .parameters()
+                    .get(handle)
+                    .is_some_and(|p| p.program_type() == ProgramType::UInt64)
+                || transfer.identity.authority().is_none()
+                || transfer.optional
+            {
+                return Err("a preserved completion needs a thread handle input");
+            }
+            // A preserving proof has no access to the suspended worker's
+            // state. Its right stays in the caller's frame throughout.
+            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
+            return Ok(self);
+        }
+        if transfer.source.is_invocation() {
+            let rule = super::super::thread_runtime::ForwardedInvocation::link(
+                &self,
+                transfer,
+                runtime.ok_or("completion requires a selected runtime")?,
+            )?;
+            self.forwarded_invocation = Some(Arc::new(rule));
+            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
+            return Ok(self);
+        }
         let interface = Arc::make_mut(&mut self.contract_interface);
         let helper = super::super::mutexes::helper_contracts::classify(interface)?
             .ok_or("an abstract payload must travel with its guard")?;

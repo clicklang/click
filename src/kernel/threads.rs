@@ -123,6 +123,9 @@ impl WorkerCompletion {
 
 #[derive(Clone, Debug)]
 struct CompletionRight {
+    /// Optional proof name for this one invocation. The stored completion
+    /// remains the sole owner of its worker delta and outstanding loans.
+    name: Option<super::AuthorityId>,
     completion: WorkerCompletion,
 }
 
@@ -556,6 +559,7 @@ impl ParentOwnershipPartition {
 struct ThreadLedgerStorage {
     state: u64,
     rights: PersistentMap<ThreadHandle, Arc<CompletionRight>>,
+    named: PersistentMap<super::AuthorityId, ThreadHandle>,
     borrow_trace: Option<ThreadBorrowTrace>,
     local_views: PersistentMap<ResourceFact, BorrowBinding>,
     mutex_workers: PersistentMap<Address, usize>,
@@ -585,6 +589,7 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 rights: PersistentMap::default(),
+                named: PersistentMap::default(),
                 borrow_trace: None,
                 local_views: PersistentMap::default(),
                 mutex_workers: PersistentMap::default(),
@@ -604,6 +609,14 @@ impl ThreadLedger {
         storage.state = Self::fresh_state();
         storage.parent_partition = established.then(|| ParentOwnershipPartition::of(resources));
         self
+    }
+
+    pub(super) fn has_completion_name(&self, name: super::AuthorityId) -> bool {
+        self.storage.named.contains_key(&name)
+    }
+
+    pub(super) fn names_invocation(&self, name: super::AuthorityId, handle: ThreadHandle) -> bool {
+        self.storage.named.get(&name) == Some(&handle)
     }
 
     fn right(&self, handle: ThreadHandle) -> Option<&Arc<CompletionRight>> {
@@ -739,6 +752,10 @@ impl ThreadLedger {
         Self {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
+                named: match right.name {
+                    Some(name) => self.storage.named.with_inserted(name, handle),
+                    None => self.storage.named.clone(),
+                },
                 rights: self.storage.rights.with_inserted(handle, Arc::new(right)),
                 borrow_trace: self.advanced_borrow_trace(before, after, participant),
                 local_views,
@@ -758,7 +775,11 @@ impl ThreadLedger {
     ) -> Self {
         let mut local_views = self.storage.local_views.clone();
         let mut mutex_workers = self.storage.mutex_workers.clone();
+        let mut named = self.storage.named.clone();
         if let Some(right) = self.right(handle) {
+            if let Some(name) = right.name {
+                named = named.without_key(&name);
+            }
             for usage in &right.completion.plan.mutex_uses {
                 let fact = usage.required_resource();
                 let super::Resource::MutexUse(identity) = fact.resource() else {
@@ -783,6 +804,7 @@ impl ThreadLedger {
         Self {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
+                named,
                 rights: self.storage.rights.without_key(&handle),
                 borrow_trace: self.advanced_borrow_trace(before, after, participant),
                 local_views,
@@ -1051,7 +1073,25 @@ impl PreparedThreadCreate<'_> {
         self.parent.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn success(self) -> (ThreadContext, ThreadHandle) {
+        self.success_as(None)
+            .expect("an unnamed completion is fresh")
+    }
+
+    pub(super) fn success_as(
+        self,
+        name: Option<super::AuthorityId>,
+    ) -> Result<(ThreadContext, ThreadHandle), &'static str> {
+        if name.is_some_and(|id| {
+            self.parent
+                .parent
+                .thread_ledger
+                .as_ref()
+                .is_some_and(|ledger| ledger.has_completion_name(id))
+        }) {
+            return Err("the selected completion name already owns a live invocation");
+        }
         assert!(
             self.obligations.is_empty(),
             "thread create obligations must be returned to its caller"
@@ -1117,6 +1157,7 @@ impl PreparedThreadCreate<'_> {
                 .with_right(
                     handle,
                     CompletionRight {
+                        name,
                         completion: self.completion,
                     },
                     before_borrows,
@@ -1125,7 +1166,7 @@ impl PreparedThreadCreate<'_> {
                 )
                 .with_parent_partition(next.parent.resources(), preserved_partition),
         );
-        (next, handle)
+        Ok((next, handle))
     }
 }
 
@@ -1311,9 +1352,25 @@ impl ThreadContext {
             }))
     }
 
+    #[cfg(test)]
     pub(super) fn join(
         &self,
         handle: ThreadHandle,
+        _runtime: JoinRuntimeAssumption,
+        assumptions: &PureFactContext,
+    ) -> Result<(Self, crate::kernel::ExecutionFacts), &'static str> {
+        self.join_selected(
+            handle,
+            None,
+            JoinRuntimeAssumption::ValidJoinSucceeds,
+            assumptions,
+        )
+    }
+
+    pub(super) fn join_selected(
+        &self,
+        handle: ThreadHandle,
+        selected: Option<super::AuthorityId>,
         _runtime: JoinRuntimeAssumption,
         assumptions: &PureFactContext,
     ) -> Result<(Self, crate::kernel::ExecutionFacts), &'static str> {
@@ -1323,6 +1380,9 @@ impl ThreadContext {
             .as_ref()
             .and_then(|ledger| ledger.right(handle))
             .ok_or("no live completion right for this handle")?;
+        if selected.is_some_and(|name| right.name != Some(name)) {
+            return Err("the selected completion does not belong to this thread handle");
+        }
         let completion = &right.completion;
         let ledger = self.parent.borrow_ledger().expect("parent ledger");
         if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {

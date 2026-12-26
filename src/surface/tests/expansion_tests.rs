@@ -33310,3 +33310,37 @@ fn named_projected_transfers_replay_without_search() {
             .unwrap_or_else(|e| panic!("{fixture}: {}\n{expanded}", e.report()));
     }
 }
+
+#[test]
+fn named_invocations_replay_with_their_selected_completions() {
+    for (fixture, function, bindings) in [
+        ("completion_helpers", "launch", &["child: started"][..]),
+        ("completion_helpers", "wait_for", &["child: task"]),
+        (
+            "completion_helpers",
+            "run",
+            &["pending: writing", "task: writing"],
+        ),
+        ("completion_reverse", "run", &["child: two", "child: one"]),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/{fixture}.md"));
+        let files = crate::source::source_refs(&files);
+        let file = expansion::parse_source_with_c_layouts(&source, &files).unwrap();
+        let claim = file
+            .function_blocks()
+            .iter()
+            .find(|block| block.signature().name() == function)
+            .unwrap()
+            .contract_claim_label();
+        let expanded = expand_c_claim_source_by_label(&source, &files, claim.as_str())
+            .unwrap_or_else(|e| panic!("{fixture}: {}", e.report()));
+        for &binding in bindings {
+            assert!(
+                expanded.contains(binding),
+                "missing {binding} in {expanded}"
+            );
+        }
+        replay_expanded_claim(&source, &expanded, &files, claim.as_str())
+            .unwrap_or_else(|e| panic!("{fixture}: {e}\n{expanded}"));
+    }
+}

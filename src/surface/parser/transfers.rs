@@ -28,6 +28,16 @@ pub(in crate::surface) fn runtime_binding() -> Result<ThreadRuntimeBinding, Clic
     Ok(runtime_interface()?.binding.clone())
 }
 
+pub(in crate::surface) fn transfer_runtime(
+    transfers: &[DependentTransfer],
+) -> Result<Option<&'static ThreadRuntimeBinding>, ClickError> {
+    if transfers.iter().any(|t| t.source.is_invocation()) {
+        Ok(Some(&runtime_interface()?.binding))
+    } else {
+        Ok(None)
+    }
+}
+
 fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
     let header = runtime::declarations().map_err(|error| ClickError::new(error.to_string()))?;
     let mut parser = Parser::with_program_layouts_and_catalog(
@@ -120,7 +130,7 @@ fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
             )
             .map_err(|err| ClickError::new(format!("{name}: {err}")))?;
     }
-    for operation in crate::kernel::thread_runtime::MutexOperation::ALL {
+    for operation in runtime::PthreadOperation::all() {
         use runtime::PthreadName;
         if binding.interface(operation.name()).is_none() {
             return Err(ClickError::new(format!(
@@ -146,6 +156,7 @@ impl Parser {
         if self.deferred_types {
             return Err(self.error("a runtime interface cannot select a runtime"));
         }
+        self.has_thread_contracts = true;
         self.callee_resource_binders
             .extend(runtime_interface()?.binders.clone());
         self.callee_resource_binders
@@ -214,16 +225,76 @@ impl Parser {
         Ok(projected)
     }
 
-    /// A trusted declaration may leave the family abstract. Record a
-    /// dependency on the supplied binder ID, never its local spelling.
-    pub(super) fn parse_dependent_transfer(&mut self, callee: &str) -> Result<bool, ClickError> {
+    /// The binder describes the invocation, never an ordinary C return
+    /// value. Resolve the slot, callback and argument at declaration time.
+    fn parse_completion_type(
+        &mut self,
+        signature: &FunctionSignature,
+        producing: bool,
+    ) -> Result<TransferSource, ClickError> {
+        use crate::kernel::DeferredWorker;
+        let index = |name: &str| signature.parameters().iter().position(|p| p.name == name);
+        self.expect_ident_spelling("completion")?;
+        self.expect(Token::LParen)?;
+        if producing {
+            self.expect(Token::Star)?;
+        }
+        let target = self.expect_ident("handle parameter")?;
+        let target =
+            index(&target).ok_or_else(|| self.error("completion needs a handle parameter"))?;
+        let source = if producing {
+            self.expect(Token::Comma)?;
+            let worker = self.expect_ident("worker")?;
+            let worker = match index(&worker) {
+                Some(i) => DeferredWorker::Parameter(i),
+                None => DeferredWorker::Direct(worker),
+            };
+            self.expect(Token::LParen)?;
+            let argument = self.expect_ident("worker argument")?;
+            let argument = index(&argument)
+                .ok_or_else(|| self.error("completion needs a worker argument parameter"))?;
+            self.expect(Token::RParen)?;
+            TransferSource::Suspend {
+                slot: target,
+                worker,
+                argument,
+            }
+        } else {
+            TransferSource::Completion { handle: target }
+        };
+        self.expect(Token::RParen)?;
+        Ok(source)
+    }
+
+    /// Resolve the complete transfer at its declaration. A projection
+    /// depends on its input ID, independent of the binder's spelling.
+    pub(super) fn parse_dependent_transfer(
+        &mut self,
+        signature: &FunctionSignature,
+    ) -> Result<bool, ClickError> {
+        let callee = signature.name();
+        let success = (self.deferred_types || self.has_thread_contracts)
+            && matches!(&self.tokens[self.position..],
+            [Token::Ident(when), Token::Ident(status), Token::EqualEqual, Token::Number(0),
+            Token::LBrace, Token::Ident(role), Token::Ident(_), Token::Colon,
+            Token::Ident(family), ..] if when == "if" && status == "result"
+                && role == "produces" && family == "completion");
+        if success {
+            self.position += 5;
+        }
         let role = match self.peek_ident() {
+            Some("owns")
+                if self.has_thread_contracts
+                    && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "completion") =>
+            {
+                ResourceTransferRole::Borrow
+            }
             Some("consumes") => ResourceTransferRole::Consume,
             Some("produces") => ResourceTransferRole::Produce,
             _ => return Ok(false),
         };
         if self.tokens.get(self.position + 2) != Some(&Token::Colon)
-            || !matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "type_of" || word == "optional")
+            || !matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "type_of" || word == "optional" || (word == "completion" && (self.deferred_types || self.has_thread_contracts)))
         {
             return Ok(false);
         }
@@ -240,7 +311,13 @@ impl Parser {
             self.position += 1;
             self.expect(Token::LParen)?;
         }
-        let source = if optional && self.peek_ident() == Some("Resource") {
+        let completion = self.peek_ident() == Some("completion");
+        let source = if completion {
+            if optional || success != (role == ResourceTransferRole::Produce) {
+                return Err(self.error("a completion is produced only under `if result == 0`"));
+            }
+            self.parse_completion_type(signature, success)?
+        } else if optional && self.peek_ident() == Some("Resource") {
             self.expect_ident_spelling("Resource")?;
             if role != ResourceTransferRole::Consume {
                 return Err(self.error("an optional deposit is an input"));
@@ -275,6 +352,9 @@ impl Parser {
             self.expect(Token::RParen)?;
         }
         self.expect(Token::Semicolon)?;
+        if success {
+            self.expect(Token::RBrace)?;
+        }
         if self.names.resource_bindings.contains_key(&name)
             || self.names.contains(NameKind::ContractBinding, &name)
         {
@@ -282,10 +362,18 @@ impl Parser {
         }
         self.names
             .set_scoped(NameKind::ContractBinding, &name, true);
-        let identity = self.resource_ids.instance();
+        let identity = if completion {
+            ResourceBinder::Authority(self.resource_ids.authority())
+        } else {
+            ResourceBinder::Instance(self.resource_ids.instance())
+        };
+        if completion && role != ResourceTransferRole::Produce {
+            self.names
+                .bind_instance(name.clone(), (identity, "completion".into()));
+        }
         let entry = CalleeResourceBinder {
-            identity: ResourceBinder::Instance(identity),
-            family: None,
+            identity,
+            family: completion.then(|| "completion".to_string()),
             resource: None,
             parameter_names: vec![],
             kind: if role == ResourceTransferRole::Produce {
@@ -476,10 +564,7 @@ mod tests {
             }
             for t in contract.dependent_transfers() {
                 assert!(ids.insert(t.identity.variable()));
-                assert_eq!(
-                    interface.binders[op.name()][&t.name].identity.instance(),
-                    Some(t.identity)
-                );
+                assert_eq!(interface.binders[op.name()][&t.name].identity, t.identity);
             }
             if matches!(op, Lock | Unlock) {
                 assert_eq!(
@@ -545,5 +630,49 @@ mod tests {
             .find("int pthread_mutex_destroy")
             .unwrap()];
         assert!(load_interface(omitted).is_err());
+    }
+
+    #[test]
+    fn completion_transfers_are_linked_to_parameters_and_the_success_edge() {
+        use crate::kernel::DeferredWorker;
+        use runtime::PthreadOperation::{Create, Join};
+        let source = runtime::INTERFACE.replace("child:", "invocation:");
+        let linked = load_interface(&source).unwrap();
+        for (op, role, source) in [
+            (
+                Create,
+                Produce,
+                TransferSource::Suspend {
+                    slot: 0,
+                    worker: DeferredWorker::Parameter(2),
+                    argument: 3,
+                },
+            ),
+            (Join, Consume, TransferSource::Completion { handle: 0 }),
+        ] {
+            let [transfer] = linked
+                .binding
+                .interface(op.name())
+                .unwrap()
+                .dependent_transfers()
+            else {
+                panic!("one completion")
+            };
+            assert_eq!(transfer.source, source);
+            assert_eq!(transfer.role, role);
+            assert_eq!(
+                transfer.identity,
+                linked.binders[op.name()]["invocation"].identity
+            );
+        }
+        for (old, new) in [
+            ("if result == 0", "if result != 0"),
+            ("start_routine(arg)", "start_routine(attr)"),
+            ("start_routine(arg)", "missing(arg)"),
+            ("completion(thread)", "completion(retval)"),
+            ("completion(thread)", "completion(missing)"),
+        ] {
+            assert!(load_interface(&source.replace(old, new)).is_err(), "{new}");
+        }
     }
 }

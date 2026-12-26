@@ -1423,6 +1423,52 @@ evaluating those arguments; a model pointer without read authority is refused
 (`mdtests/fold_argument_reads_through_model_pointer.md` and
 `mdtests/fold_argument_model_pointer_needs_read_authority.md`).
 
+### Thread completions
+
+Under [the modeled pthread runtime](../reference/language/c.md#conditional-modeled-pthread-binding)
+a successful creation gives the parent one right to collect the worker's
+outputs. Name that right with the same call pattern as any other output.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    let { child: one } = step(pthread_create);
+```
+
+The name refers to this invocation only where its creation succeeded.
+On failure the caller keeps the worker's inputs. A second attempt cannot
+invalidate a live right. After two successes the parent can join in either
+order. Each step releases only the selected child's loans and postconditions.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    step(pthread_join, { child: two });
+    step(pthread_join, { child: one });
+```
+
+A copied handle identifies the same invocation. It grants no additional
+right. A helper can preserve that right with `owns right: completion(h)`.
+See `mdtests/completion_preserve.md` for a rejected second join and
+`mdtests/completion_across_loop.md` for a loop that keeps the right live.
+
+A forwarding helper can give its output a different name. The invocation
+in the clause binds the new handle to a direct, verified, terminating worker
+and its argument. At a call the parent supplies the output slot and the
+worker's actual inputs.
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    if result == 0 {
+        produces pending: completion(*out, worker(job));
+    }
+```
+
+A collecting helper takes `consumes task: completion(h)`. The caller in
+`mdtests/completion_helpers.md` can read the worker's result after that call.
+Both helpers must directly return the runtime call's status. They take
+only the parameters shown in that fixture. The runtime still requires
+null options, a unique joining parent and a resolved creation status before
+a second launch. A completion cannot be folded into another resource.
+
 ### Conditional and recursive bodies
 
 A composite resource may put its entire body under one load-free `if`:

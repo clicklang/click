@@ -1484,6 +1484,7 @@ struct Parser {
     /// The embedded interface can declare an optional deposit. A
     /// checked helper may only project from an existing input.
     deferred_types: bool,
+    has_thread_contracts: bool,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
     /// the instance the point's scope binds it to.
@@ -2710,6 +2711,7 @@ impl Parser {
             contract_parameter_types: BTreeMap::new(),
             resource_ids: Default::default(),
             deferred_types: false,
+            has_thread_contracts: false,
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
@@ -6084,7 +6086,7 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            if self.parse_dependent_transfer(signature.name())? {
+            if self.parse_dependent_transfer(&signature)? {
                 continue;
             }
             let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
@@ -9480,6 +9482,28 @@ impl Parser {
         let family = declaration.family.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has not been instantiated")
         })?;
+        if declaration.transfer.as_ref().is_some_and(|transfer| {
+            matches!(
+                transfer.source,
+                crate::kernel::TransferSource::Suspend { .. }
+            )
+        }) {
+            if self.names.resource_bindings.contains_key(name) {
+                return Err(self.error(format!(
+                    "a completion requires a fresh name; `{name}` is already bound"
+                )));
+            }
+            let identity = crate::kernel::ResourceBinder::Authority(self.resource_ids.authority());
+            self.names
+                .bind_instance(name.into(), (identity, family.clone()));
+            return Ok(CallBinderBinding {
+                binder: produced.into(),
+                binder_identity: declaration.identity,
+                instance: name.into(),
+                identity,
+                family: Some(family.clone()),
+            });
+        }
         let resource = declaration.resource.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has no instantiated target")
         })?;
@@ -11955,7 +11979,7 @@ impl Parser {
             }
             let identity = identity
                 .instance()
-                .ok_or_else(|| self.error(format!("child `{name}` names a mutex authority")))?;
+                .ok_or_else(|| self.error(format!("child `{name}` names an authority")))?;
             result.push((slot, name, identity));
         }
         Ok(result)
@@ -17845,7 +17869,7 @@ impl Parser {
                             resource_name,
                             identity: identity
                                 .instance()
-                                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                                .ok_or_else(|| self.error("an authority has no fields"))?
                                 .into(),
                             children: vec![],
                             field,
@@ -19143,7 +19167,7 @@ impl Parser {
                     resource_name: name,
                     identity: identity
                         .instance()
-                        .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                        .ok_or_else(|| self.error("an authority has no fields"))?
                         .into(),
                     children: vec![],
                     field: path.join("."),
@@ -20213,7 +20237,7 @@ self.parse_tuple_components(|parser| {
             resource_name,
             identity: identity
                 .instance()
-                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                .ok_or_else(|| self.error("an authority has no fields"))?
                 .into(),
             children: vec![],
             field,

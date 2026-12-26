@@ -2879,6 +2879,11 @@ fn instantiate_dependent_transfers(
         [transfer] => transfer,
         _ => return Err("unsupported dependent transfer combination"),
     };
+    if matches!(transfer.source, super::TransferSource::Completion { .. })
+        && transfer.role == ResourceTransferRole::Borrow
+    {
+        return Ok(None);
+    }
     let super::TransferSource::Payload(input) = transfer.source else {
         return Err("a deposit requires its declaring runtime");
     };
@@ -2901,12 +2906,12 @@ fn instantiate_dependent_transfers(
         _ => return Err("the selected authority carries no protected type"),
     };
     let Some(description) = description else {
-        if bindings.instance(transfer.identity).is_some() {
+        if bindings.get(transfer.identity).is_some() {
             return Err("an opaque or empty permission has no separately named state");
         }
         return Ok(None);
     };
-    if bindings.instance(transfer.identity).is_none() {
+    if bindings.get(transfer.identity).is_none() {
         return Err("the selected permission requires a named state transfer");
     }
     if !description.resource_arguments().is_empty() {
@@ -2943,7 +2948,10 @@ fn instantiate_dependent_transfers(
         }
     }
     let spec = ResourceSpec::instance(
-        transfer.identity,
+        transfer
+            .identity
+            .instance()
+            .ok_or("expected an instance transfer")?,
         transfer.name.clone(),
         description.schema().clone(),
         resource,
@@ -3401,7 +3409,11 @@ pub(crate) fn function_instance_binders(
             Some((family.to_owned(), arity, identity))
         })
         .collect::<Vec<_>>();
-    crate::kernel::primitives::FunctionInstanceBinders { consumed, produced }
+    crate::kernel::primitives::FunctionInstanceBinders {
+        consumed,
+        produced,
+        forward: function.forwarded_invocation.clone(),
+    }
 }
 
 /// A function exit at which a `produces` binder is held under no name takes
@@ -7076,6 +7088,28 @@ fn prepare_verified_function_call<'a>(
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
+    for transfer in contract_interface.dependent_transfers() {
+        let super::TransferSource::Completion { handle } = transfer.source else {
+            continue;
+        };
+        // No loan leaves the parent at a preserving call. Authenticate the
+        // already evaluated argument and the selected proof name together.
+        let selected = resource_application
+            .and_then(|call| call.bindings.get(transfer.identity))
+            .and_then(ResourceBinder::authority);
+        let invocation = arguments_path
+            .values
+            .get(handle)
+            .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
+        if transfer.role != ResourceTransferRole::Borrow
+            || !matches!((selected, invocation, &caller_state.thread_ledger),
+                (Some(name), Some(handle), Some(ledger)) if ledger.names_invocation(name, handle))
+        {
+            return Ok(Err(resource_call_failure(
+                "the selected completion does not belong to this thread handle",
+            )));
+        }
+    }
     if let Some(application) = resource_application {
         entry_state.resource_bindings = Some(application.bindings.clone());
         // The bound instances are clauses of one contract, so they are
@@ -8670,7 +8704,7 @@ impl FunctionContractInterface {
         });
         let dependent = self.dependent_transfers().iter().map(|t| {
             (
-                ResourceBinder::Instance(t.identity),
+                t.identity,
                 t.role,
                 t.optional || matches!(t.source, super::TransferSource::Payload(_)),
             )

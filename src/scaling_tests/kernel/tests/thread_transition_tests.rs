@@ -233,3 +233,95 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
         );
     }
 }
+
+#[test]
+fn joining_a_named_invocation_ignores_other_calls_of_the_same_worker() {
+    // Every invocation has the same worker, argument and footprint. Only
+    // the returned handle and the success binder can distinguish them.
+    let (worker, termination) = certify_worker(
+        program_function(
+            ProgramType::Int32,
+            "empty_job",
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        )
+        .with_contract(
+            vec![],
+            vec![],
+            vec![],
+            vec![FunctionContractClaim::body_safety()],
+            true,
+        ),
+    );
+    let assumptions = PureFactContext::new();
+    let environment = ExecutionEnvironment::new();
+    let mut ids = crate::kernel::ResourceBinderIds::default();
+    let mut samples = Vec::new();
+    for size in [1usize, 16, 256] {
+        let mut budget = ExecutionBudget::new();
+        let mut context = ThreadContext::new(parent(0)).unwrap();
+        let mut children = Vec::new();
+        for _ in 0..=size {
+            let mut pending = context
+                .prepare_create(
+                    &worker,
+                    Some(&termination),
+                    ProgramValue::pointer(pointer(0)),
+                    &assumptions,
+                    &environment,
+                    &mut budget,
+                )
+                .unwrap()
+                .unwrap();
+            assert!(pending.take_obligations().is_empty());
+            let name = ids.authority();
+            let (next, handle) = pending.success_as(Some(name)).unwrap();
+            children.push((handle, name));
+            context = next;
+        }
+        let (handle, name) = children[0];
+        let absent = ids.authority();
+        let runtime = JoinRuntimeAssumption::ValidJoinSucceeds;
+        let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                for wrong in [absent, children[size].1] {
+                    assert!(
+                        context
+                            .join_selected(handle, Some(wrong), runtime, &assumptions)
+                            .is_err()
+                    );
+                }
+                let (next, _) = context
+                    .join_selected(handle, Some(name), runtime, &assumptions)
+                    .unwrap();
+                assert!(
+                    next.join_selected(handle, Some(name), runtime, &assumptions)
+                        .is_err()
+                );
+                assert!(
+                    !next
+                        .parent()
+                        .thread_ledger
+                        .as_ref()
+                        .unwrap()
+                        .has_completion_name(name)
+                );
+                assert!(
+                    next.parent()
+                        .thread_ledger
+                        .as_ref()
+                        .unwrap()
+                        .has_completion_name(children[size].1)
+                );
+            })
+        });
+        samples.push((size, work, indexed));
+    }
+    for &(size, work, indexed) in &samples {
+        let height = size.ilog2() as usize;
+        assert!(
+            work <= samples[0].1 + 64 * height && indexed <= samples[0].2 + 64 * height,
+            "one join visited unrelated children: {samples:?}"
+        );
+    }
+}

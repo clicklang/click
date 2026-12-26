@@ -9669,7 +9669,9 @@ transition by declaring a function with the same name.
 An optional deposit selects the empty assertion when omitted. A protected
 resource's type comes from the supplied permission or lifetime. A guard
 belongs to one acquisition, even across a release and reacquisition at the
-same address.
+same address. A [completion](../../concepts/resources.md#thread-completions)
+belongs to one successful invocation. The status guard selects the path
+on which it becomes available. The join contract consumes it.
 
 ```text
 int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr) {
@@ -9700,10 +9702,26 @@ int pthread_mutex_destroy(pthread_mutex_t *mutex) {
     produces state: optional(type_of(lifetime.payload));
     ensures result == 0;
 }
+
+// Only the zero-status branch owns the deferred invocation. Joining
+// consumes the right and installs that invocation's checked outputs.
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
+    requires attr == 0;
+    if result == 0 {
+        produces child: completion(*thread, start_routine(arg));
+    }
+}
+
+int pthread_join(pthread_t thread, void **retval) {
+    requires retval == 0;
+    consumes child: completion(thread);
+    ensures result == 0;
+}
 ```
 
 **Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
-[mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md)
+[mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md),
+[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md)
 and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
 
 ## C++ standard library interfaces

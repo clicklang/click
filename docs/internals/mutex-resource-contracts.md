@@ -5,9 +5,9 @@ a direct library call and use the same proof steps. The contract determines
 which resources move. The runtime establishes when the transfer is safe.
 
 The [selected interface](../reference/library/index.md#pthread-contracts)
-declares all four mutex operations. The verifier implements named storage,
+declares the four mutex operations and both thread operations. The verifier implements named storage,
 protected-state transfer across the full lifetime and synchronous helpers
-that can forward an abstract payload. The [thread design](#threads-as-deferred-calls)
+that can forward an abstract payload. The [thread interface](#threads-as-deferred-calls)
 uses the same distinction between a contract and a runtime transition.
 See [the implementation boundary](#current-boundary-and-implementation-sequence)
 and [the concurrency model](concurrency-contracts-and-diagnostics.md#remaining-gaps).
@@ -137,17 +137,16 @@ The parent may use the second result after the first join. It still owes a
 join for the first child. A contract indexed just by worker name, argument
 address or handle slot cannot express this distinction.
 
-The kernel already does much of this. In `src/kernel/functions.rs`,
-`suspend_verified_worker` uses ordinary verified function application.
-In `src/kernel/threads.rs`, `ThreadContext::join` looks up one completion
-right and composes its outputs with the current parent. The proposal exposes
-that same right through contracts. Keep one owner for it throughout. A
-contract binder refers to the existing right and cannot create a second one.
+In `src/kernel/functions.rs`, `suspend_verified_worker` prepares the worker
+through ordinary verified function application. In `src/kernel/threads.rs`,
+`PreparedThreadCreate::success_as` installs the right and its optional name.
+The ledger indexes names by authority ID. `ThreadContext::join_selected`
+looks up the handle, checks the selection and removes the right and name
+together. It composes the result with the current parent.
 
-Represent a successful invocation by a linear completion resource. It binds a
-fresh creation identity to a checked worker invocation, including termination
-evidence, captured arguments, outstanding loans and the deferred result.
-The handle value identifies the invocation. The right to collect it belongs
+A completion binds a fresh creation identity to the worker invocation,
+including termination evidence, captured arguments, outstanding loans and
+the deferred result. The handle value identifies the invocation. The right to collect it belongs
 to the resource. Copying the handle preserves the identity and leaves exactly
 one right. Reusing the output slot cannot retarget an earlier right.
 
@@ -157,28 +156,13 @@ one right. Reusing the output slot cannot retarget an earlier right.
 | Create returns nonzero | Leave task ownership and earlier children unchanged, issue no right and forget the old contents of the handle slot. |
 | Join succeeds | Consume the matching right, return that child's loans and apply its checked output delta and postconditions once. |
 
-In schematic contract notation, let `call` be the verified application of
-`worker(arg)` at creation. These clauses describe effects, not executable
-calls or accepted syntax.
-
-```text
-create, result == 0
-    suspend call;
-    produces child: completion(*out, call);
-create, result != 0
-    preserves inputs(call);
-    forgets *out;
-
-join, result == 0
-    consumes child: completion(handle, call);
-    collect call;
-```
-
-Here `*out` in the success output denotes the newly stored handle. At join,
-`call` is bound by the selected completion. It is never reconstructed by
-evaluating `worker(arg)` again. Collecting makes the worker's guarantees
-available even when the pthread result pointer is null. The worker's C
-return value and the status returned by join remain distinct.
+The [interface](../reference/library/index.md#pthread-contracts) uses
+`if result == 0` to guard creation's output. At a call the proof may select
+`child` in the ordinary output pattern. The status split guards *ownership*
+of that output. Keeping the spelling in scope is harmless on the failure
+path, where the ledger contains no such right. A join uses the saved call
+without evaluating the worker again. Its status and the worker's return
+value are distinct.
 
 For example, the worker in `examples/concurrency-fork-join/fork_join.click`
 consumes an output range and produces a folded `filled_range`. In the
@@ -214,14 +198,47 @@ Two general contract operations are needed here.
    Keep shared observations subject to interference. Recovering all shares
    permits destruction but proves no particular final counter value.
 
-A preserving helper or loop must return the same completion right. A joining
-helper must consume it and expose the corresponding outputs. Packaging the
-right must retain every loan and scope dependency. Reject a second join via
-a copy, early use of worker outputs, or return with an unaccounted child.
-Initially retain the [modeled pthread restrictions](../../src/languages/c/modeled_pthread_spec.md),
+### Forwarding and preserving a completion
+
+In `mdtests/completion_helpers.md` the launch and
+join helpers choose their own binders. The launch helper names the deferred
+call. The collecting helper needs just the handle parameter and its right.
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    if result == 0 {
+        produces pending: completion(*out, worker(job));
+    }
+```
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    consumes task: completion(h);
+    ensures result == 0;
+```
+
+`ForwardedInvocation::link` checks a direct call followed by its unchanged
+return. It ties the declaration's parameter positions and worker to the
+actual operands. There are no intervening effects or additional resource
+clauses. A helper body proof can reason about that status with abstract
+inputs. A caller applies the verified substitution once to its own arguments
+and executes the corresponding transfer in its current frame. This preserves
+the worker preconditions, success and failure paths, outstanding borrows and
+postcondition timing. A constant return or substitution of a different worker
+cannot justify the summary.
+
+A preserving helper uses `owns right: completion(h)`. Its caller checks
+the handle and right together and keeps the right throughout the call.
+The helper has no access to the child or its loans. Loop carry uses the
+same ledger equality as unnamed rights. Joining twice, reading the worker's
+outputs early and returning with an outstanding child are refused.
+
+This retains the [modeled pthread restrictions](../../src/languages/c/modeled_pthread_spec.md),
 including a direct verified terminating worker, null attributes, a null join
-result slot and a unique joining parent. This design adds no progress or
-deadlock guarantee.
+result slot and a unique joining parent. There is no progress or deadlock
+guarantee. Only the creation outcome can guard a completion. Arbitrary
+conditional resources, packaging completions in composites and forwarding
+bodies with other effects are outside this subset.
 
 ## Migration and acceptance tests
 
@@ -239,16 +256,15 @@ deadlock guarantee.
    functions. `mdtests/named_storage.md` selects the returned storage for
    another initialization. `mdtests/type_of_lifecycle.md` carries a
    replacement through destruction and then uses an empty mutex.
-4. **Expose deferred calls.** Migrate create and join together. Preserve
+4. **Deferred calls.** The unchanged unnamed regressions include
    `mdtests/modeled_pthread_second_failure_requires_join.md`,
    `mdtests/modeled_pthread_copied_handle_join_twice.md` and
-   `mdtests/modeled_pthread_two_create_reverse_join.md`. Add a helper that
-   returns a completion right and another that collects it. Exercise a loop
-   carrying the right and reject a path that silently drops it.
-
-Each stage should remove the superseded path. Keep public names in the
-interface, explicit selections in expanded proofs and synchronization
-identities in the kernel. Atomic publication can migrate independently.
+   `mdtests/modeled_pthread_two_create_reverse_join.md`.
+   `mdtests/completion_reverse.md` selects the two names explicitly.
+   `mdtests/completion_wrong_handle.md` and `mdtests/completion_failed_create.md`
+   reject mismatched selections. `mdtests/completion_across_loop.md` carries
+   the right through a loop. The kernel scaling test varies outstanding
+   invocations of one worker at 1, 16 and 256 unrelated live rights.
 
 ## Ordinary contracts determine the proof interface
 

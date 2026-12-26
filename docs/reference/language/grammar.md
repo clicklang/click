@@ -131,6 +131,7 @@ documentation inventory keep the following accepted words synchronized.
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
 | `type_of` | Quotes the static type of an unevaluated expression. In a named resource clause, `type_of(input)` or `type_of(input.payload)` [projects a resource type](../../concepts/resources.md#projecting-a-resource-type) from an earlier input. |
+| `completion` | A [deferred invocation](../../concepts/resources.md#thread-completions) under the selected thread runtime. A caller can name a zero-status output and select it as an input to a preserving or collecting call. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
 | `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |

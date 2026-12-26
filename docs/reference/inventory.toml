@@ -3392,6 +3392,14 @@ id = "library.runtime.pthread_mutex_destroy"
 path = "reference/library/index.md#pthread-contracts"
 
 [[item]]
+id = "library.runtime.pthread_create"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_join"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
 id = "library.rust.Box::drop"
 path = "reference/library/index.md#boxt"
 

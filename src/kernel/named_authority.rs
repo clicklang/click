@@ -135,7 +135,7 @@ impl NamedAuthorities {
     }
 
     /// Transport one checked name across a resource-context transfer that
-    /// inserted a new occurrence for the very same mutex authority atom.
+    /// inserted a new occurrence for the very same memory or mutex fact.
     /// The old occurrence need not survive, but its recorded fact must match
     /// exactly; a guard from a later acquisition cannot inherit this name.
     pub(in crate::kernel) fn rebind_existing_exact(
