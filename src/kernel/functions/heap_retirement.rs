@@ -174,8 +174,8 @@ impl RetiredBlock {
 
     /// Whether the partition separates kept memory from this block, asked of
     /// the one member that accounts for it: an owned range is its own member,
-    /// and a view's member is the owner that supplies it, once that owner is
-    /// shown to contain the view. A range that path facts place in the block
+    /// and a view's member is the owned range it is a view of, or the owner that
+    /// supplies it, once that owner is shown to contain the view. A range that path facts place in the block
     /// is not decided here. `false` proves nothing: the caller then asks for
     /// a separation in full.
     fn misses_kept_memory(&self, resource: &ResourceFact, assumptions: &PureFactContext) -> bool {
@@ -193,13 +193,18 @@ impl RetiredBlock {
             return settled.is_independent_member(resource)
                 && resource.has_proven_positive_quantity(assumptions);
         }
-        settled
-            .owner_projecting_view(resource)
-            .is_some_and(|owner| {
-                owner.has_proven_positive_quantity(assumptions)
-                    && assumptions.proves_resource_contains(owner.resource(), resource.resource())
-                    && !assumptions.proves_resource_contains(block, resource.resource())
-            })
+        if assumptions.proves_resource_contains(block, resource.resource()) {
+            return false;
+        }
+        // An open member's own views are of memory its exposed body owns.
+        settled.is_independent_member(&ResourceFact::own(resource.resource().clone()))
+            || settled
+                .owner_projecting_view(resource)
+                .is_some_and(|owner| {
+                    owner.has_proven_positive_quantity(assumptions)
+                        && assumptions
+                            .proves_resource_contains(owner.resource(), resource.resource())
+                })
     }
 }
 

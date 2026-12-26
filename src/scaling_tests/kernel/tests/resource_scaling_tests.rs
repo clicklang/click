@@ -1177,6 +1177,45 @@ fn freeing_beside_held_resources_asks_each_view_of_its_own_supplier() {
     assert_at_most_linear_growth("one free beside held resources", &samples, 2560);
 }
 
+/// An open member's views stay beside the body it exposed, and the member
+/// itself settles nothing while it is open. The owned range of the body that
+/// a view is of answers for it, so a free inside `with` does not ask the
+/// compositions held earlier on the path about each view.
+#[test]
+fn freeing_inside_an_opened_member_asks_each_view_of_its_exposed_range() {
+    let mut samples = Vec::new();
+    for size in PARAMETER_SIZES {
+        let exposed = parameter_word(FIRST_PARAMETER + 1);
+        let mut kept = ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::own_memory(exposed.clone()))
+            .unchecked_with_fact(ResourceFact::view_memory(exposed.clone()));
+        let mut assumptions = PureFactContext::new();
+        for index in 2..=size as u64 {
+            kept = kept.unchecked_with_fact(ResourceFact::own_memory(parameter_word(
+                FIRST_PARAMETER + index,
+            )));
+            assumptions =
+                assumptions.assume_proposition(Proposition::ResourceComposition(kept.clone()));
+        }
+        let (refusal, work) = refusal_of_freeing_the_first_parameter(&kept, &assumptions);
+        assert_eq!(refusal, None, "the exposed range is held beside the block");
+        samples.push((size, work));
+
+        // Without the owned range, nothing says where the view is.
+        let unowned = kept
+            .without_fact_incrementally(&ResourceFact::own_memory(exposed.clone()), &assumptions)
+            .expect("the exposed range is held")
+            .unchecked_with_fact(ResourceFact::view_memory(exposed));
+        assert!(
+            refusal_of_freeing_the_first_parameter(&unowned, &PureFactContext::new())
+                .0
+                .is_some(),
+            "a view nothing held accounts for may be of the freed block"
+        );
+    }
+    assert_constant_plus_log_growth("one free inside an opened member", &samples, 100.0);
+}
+
 /// Each owned range left beside a freed block was a member of the same
 /// partition, which settles it without asking the compositions held earlier
 /// on the path. Every state a proof passes through adds one of those, and
