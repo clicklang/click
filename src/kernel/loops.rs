@@ -420,7 +420,7 @@ fn call_statement_paths(
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },
@@ -451,7 +451,7 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },

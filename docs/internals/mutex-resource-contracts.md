@@ -175,7 +175,18 @@ The [interface](../reference/library/index.md#pthread-contracts) uses
 of that output. Keeping the spelling in scope is harmless on the failure
 path, where the ledger contains no such right. A join uses the saved call
 without evaluating the worker again. Its status and the worker's return
-value are distinct.
+value are distinct. At the collecting call `R`, `R.result` names the status
+and `R.completion.result` names the worker's C return. These names work even
+when the C program discards both values.
+
+Keep the return with the facts that mention it. The verified call constructs
+`WorkerReturn` once, and the right holds it until collection. The successful
+path records both values at the same source call, including at a verified
+forwarder. The recorded call table copies or replaces them together. Raising
+a pointer uses the recorded address and collection index. It needs neither
+a traversal of prior calls nor an equality such as `result == p` to recover a
+spelling. No launch or preserving helper publishes this result, and the
+projection creates no program point or memory permission.
 
 For example, the worker in `examples/concurrency-fork-join/fork_join.click`
 consumes an output range and produces a folded `filled_range`. In the

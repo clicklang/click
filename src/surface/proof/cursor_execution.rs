@@ -3667,7 +3667,11 @@ fn apply_certified_statement_successor(
             execution
                 .presentation
                 .recorded_states
-                .record_call_transition_result(statement_index, result.clone());
+                .record_call_transition_result(
+                    statement_index,
+                    result.clone(),
+                    transition.native_step.completion_result().cloned(),
+                );
         }
         if let Some(loop_index) = loop_index
             && !matches!(outcome, StatementOutcome::Normal(_))

@@ -18821,7 +18821,7 @@ pub struct SymbolicExecutionPath {
     /// have no separate proof-completion origin.
     pub(super) descent_step: Option<crate::kernel::DescentStep>,
     pub(super) completion_origin: Option<FunctionOutcome>,
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) assumptions: PureFactContext,
     /// The checked body context, retained by the Proof completion producer.
     /// It is available only after certification has checked the entry under
@@ -18969,13 +18969,36 @@ impl PartialEq for LoopInvariantCorrespondence {
 
 impl Eq for LoopInvariantCorrespondence {}
 
+/// The written call returns `value`. A call collecting a suspended
+/// invocation also publishes its result, independently of the C value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CallReturn {
+    pub(super) value: StoredExecutionValue,
+    pub(super) completion: Option<super::RetainedProgramValue>,
+}
+
+impl From<StoredExecutionValue> for CallReturn {
+    fn from(value: StoredExecutionValue) -> Self {
+        Self {
+            value,
+            completion: None,
+        }
+    }
+}
+
+impl From<ProgramValue> for CallReturn {
+    fn from(value: ProgramValue) -> Self {
+        StoredExecutionValue::from(value).into()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StatementExecutionPath {
     /// Declaration-indexed source correspondence for this loop's checked exit.
     /// This is presentation metadata, never an additional assumption.
     pub(super) loop_invariant_correspondence: LoopInvariantCorrespondence,
     /// Exact non-void result retained by the call producer, even when discarded.
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) outcome: StatementOutcome,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
@@ -18983,14 +19006,11 @@ pub(super) struct StatementExecutionPath {
 }
 
 impl StatementExecutionPath {
-    pub(super) fn with_call_result(
-        mut self,
-        result: Option<impl Into<StoredExecutionValue>>,
-    ) -> Self {
+    pub(super) fn with_call_result(mut self, result: Option<impl Into<CallReturn>>) -> Self {
         if matches!(self.outcome, StatementOutcome::Normal(_)) {
             self.call_result = result
                 .map(Into::into)
-                .filter(|value| value.program_type() != ProgramType::Void);
+                .filter(|result| result.value.program_type() != ProgramType::Void);
         }
         self
     }

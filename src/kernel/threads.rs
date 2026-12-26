@@ -50,13 +50,21 @@ pub(super) struct WorkerCompletion {
     /// memory of: the creator continues from it on success.
     point: crate::kernel::ProgramPoint,
     effects: Vec<MemoryRange>,
-    facts: crate::kernel::ExecutionFacts,
+    returned: WorkerReturn,
     mutex_ledger: Option<super::mutexes::MutexLedger>,
     /// The worker post state's mints. Its protected instances in
     /// `mutex_ledger` hold model fields those mints drew, so the creator
     /// that installs the ledger adopts the log with it.
     mint_log: crate::kernel::MintLog,
     creation: Option<WorkerCreation>,
+}
+
+/// A worker can state postconditions about its own result. Both are
+/// private until this invocation's unique right is collected.
+#[derive(Clone, Debug)]
+pub(super) struct WorkerReturn {
+    pub(super) facts: crate::kernel::ExecutionFacts,
+    pub(super) result: super::RetainedProgramValue,
 }
 
 /// Creation ledger transport. Create applies the worker's
@@ -95,8 +103,7 @@ impl WorkerCompletion {
         outputs: ResourceContext,
         post_state: &ExecutionState,
         effects: Vec<MemoryRange>,
-        facts: crate::kernel::ExecutionFacts,
-        mutex_ledger: Option<super::mutexes::MutexLedger>,
+        returned: WorkerReturn,
         creation: Option<WorkerCreation>,
     ) -> Self {
         Self {
@@ -106,8 +113,8 @@ impl WorkerCompletion {
             memory: post_state.memory().clone(),
             point: post_state.program_point(),
             effects,
-            facts,
-            mutex_ledger,
+            returned,
+            mutex_ledger: post_state.mutex_ledger.clone(),
             mint_log: post_state.mint_log().clone(),
             creation,
         }
@@ -1375,6 +1382,7 @@ impl ThreadContext {
             JoinRuntimeAssumption::ValidJoinSucceeds,
             assumptions,
         )
+        .map(|(next, returned)| (next, returned.facts))
     }
 
     pub(super) fn join_selected(
@@ -1383,7 +1391,7 @@ impl ThreadContext {
         selected: Option<super::AuthorityId>,
         _runtime: JoinRuntimeAssumption,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, crate::kernel::ExecutionFacts), &'static str> {
+    ) -> Result<(Self, WorkerReturn), &'static str> {
         let right = self
             .parent
             .thread_ledger
@@ -1539,7 +1547,7 @@ impl ThreadContext {
                 )
                 .with_parent_partition(next.parent.resources(), framed),
         );
-        Ok((next, completion.facts.clone()))
+        Ok((next, completion.returned.clone()))
     }
 }
 
