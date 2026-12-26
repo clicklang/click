@@ -479,7 +479,7 @@ local libc++ copy, which is not included.
 | 373 | 16 | SEVERE, reaches 0 == 1 in one step with an assumed contract (lane 21): `separate(box(c), memory(a))` stated before `a` moves into an abstract owner, plus `ensures contains(box(c), memory(a[0..1]))`, gives `separate(memory(a), memory(a))`; a store `*a = 7` then "leaves *a unchanged" and the function that returns 7 proves result == 5 | `contains`/`separate` about an abstract resource record no program point | on master 0f40be8a74; notification caae13b4 | FIXED, PR #8010 merged |
 | 374 | 23 | Rust enums: bytes the current variant does not write (and enum padding) count as written: `*p = None` then `consumes *p; produces (p as (uint8*))[0..8]` verifies for Option<u32>, Result, own enums; no observable program yet | OPEN (lane 23: make observable, design) |
 | 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
-| 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | OPEN, lane 29: remove one line in kernel/functions.rs, own small PR |
+| 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | FIXED, PR #8014 merged (folded form open) |
 
 ## Large findings
 
@@ -3024,3 +3024,4 @@ generated in resource bodies. Speed not measured.
 - 05:41 (real, 12-26): 13 11fed4c59d UNSOUND after merge (loop pass with C branch unwrites p[0]); arena_write over budget; new head coming, 20/23/26 hold. 322 rbtree culprit 74359566f7 (region_writing_read).
 - 05:45 (real, 12-26): leaks READY d08a22de6c (gate ok on master 724b83d924). 370 back to 75d92777fc source; 995a117a36 withdrawn (broke parse_buffer mdtest). #7710 on top is still +1,797/-281; 25 false tests accepted without it, one 'result==7' for return 1.
 - 05:45 (real, 12-26): ASKED USER (05:45): five = leaks d08a22de6c, 7942 repair 3a8c09e635 (if audits+speed pass), memcpy 78de321289, cJSON 693d00ee07, slow tests+clippy. 350 head f459de5085 gate/audits ok; lanes 26,1 next; idiom prototype building. #7992 B = ed6efe520 local.
+- 05:50 (real, 12-26): #8014 (376) merged. 370 head 904f8d1da7 (gate running).
