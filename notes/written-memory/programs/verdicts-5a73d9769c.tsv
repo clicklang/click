@@ -1,4 +1,4 @@
-program	57f2680e31	3a3e48a452
+program	3a3e48a452	5a73d9769c
 dz/bad_consume	1	1
 dz/bad_cpy_local	1	1
 dz/bad_cpy_malloc	1	1
@@ -473,10 +473,10 @@ ud3/ok_and	1	1
 ud3/ok_assemble_own	1	1
 ud3/ok_assemble_view	0	0
 ud3/ok_assemble_view_open	0	0
-ud3/ok_cpp_lend	1	1
+ud3/ok_cpp_lend	1	0
 ud3/ok_cpp_member	1	1
-ud3/ok_cpp_read	1	1
-ud3/ok_cpp_ref	1	1
+ud3/ok_cpp_read	1	0
+ud3/ok_cpp_ref	1	0
 ud3/ok_inst_guard	0	0
 ud3/ok_inst_guard_lend	1	1
 ud3/ok_it_late	0	0

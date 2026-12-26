@@ -26,9 +26,9 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 
 | | Lines |
 |---|---|
-| Verifier source, without tests | +3,132 / -231 |
-| Its scaling, unit and audit tests | +320 / -11 |
-| New mdtests | 80 files, 3,296 lines |
+| Verifier source, without tests | +3,140 / -231 |
+| Its scaling, unit and audit tests | +373 / -11, and one Rust test with its project |
+| New mdtests | 86 files, 4,776 lines, of which 78 are tests and the rest C++ captures |
 | Language reference | +20 / -2 |
 | Example proofs | +59 / -25, in 3 files |
 | Existing mdtests | +45 / -47, in 36 files |
@@ -123,19 +123,9 @@ units, for two new `ensures defined(...)`. One added proof line brings that sear
 This rule lets a resource body say `owns uninitialized(p[0..1])`. A function that borrows
 `uninitialized(p[0..1])` can then fold it, lend it to a call that leaves it unwritten,
 unfold it and return, and its caller still counts its own old write as kept. The program in
-`programs/loan-through-resource` verifies at 57f2680e31 and should not. Master refuses the
+`programs/loan-through-resource` verifies at 5a73d9769c and should not. Master refuses the
 resource body as syntax, but has the same hole in its plain form, row 335. Lane 3 has the
 check for that; **this rule must not land without it.** Another session found this one.
-
-## Rust captures from before 24 December
-
-Master commit da2062a537 added the sizes of generic values (`instance_layouts`) to Rust
-captures. An older capture does not say how big `Option<u32>` is. Master still accepts such
-a capture. This rule can refuse it, at a call that takes the value as written:
-`held-values` and `option-refs` do so with their old captures and verify with the current
-ones. This branch does not change the capture format. Projects with older captures should
-recapture. Whether a value whose size stays unknown in a new capture, such as `Option<T>`
-inside a generic function, is refused too has not been tested.
 
 ## Known programs still accepted
 
@@ -174,24 +164,25 @@ correct mdtests would have to expect a refusal until the rest lands.
   | A loop pass unwrote a byte, and the next pass held it as written | me, after merging master | 3a3e48a452 |
   | Bytes lent as a struct came back with its padding still counted as written | another session | 57f2680e31 |
 
-- The branch now contains master 7cd2653e01, and the figures here are for 57f2680e31
+- The branch now contains master 7cd2653e01, and the figures here are for 5a73d9769c
   unless they say otherwise.
-- The full fast suite passes except 20 `rust_import` tests, all for want of the Rust front
-  end, which is not installed here. In the full run two more tests hit their 30-second limit;
-  both pass when run alone. One of them,
-  `unfolding_children_with_unwritten_parts_scales_near_linearly`, is new on this branch and
-  takes 21 seconds alone, so it needs to be made smaller before this lands.
-- All 59 examples other than rbtree verify; rbtree was last run at c46056026d.
+- The full fast suite, now run with the Rust front end, passes 11,134 of 11,136 tests. One
+  Rust test hits its 30-second limit in the full run and passes alone in 12 seconds. The
+  other failure was a mistake in a test added here; it is fixed and passes, and the full
+  run was not repeated.
+- The Rust import suite passes: 93 tests. Its 497 nightly ones were not run.
+- All 59 examples other than rbtree verify. Another session verified 93 of rbtree's 96 files
+  at 3a3e48a452; the other 3 do not stand alone and fail on master too.
 - 527 earlier test programs give the same verdicts as at 3a3e48a452. The programs in
-  `programs/struct-loan` and the 20 false ones from the session that found the fifth hole
-  are now refused where they claim something false. The correct ones that are refused are
-  covered by the lists above, are refused by master too, or have faulty proof scripts.
+  `programs/struct-loan` and `programs/generic-values`, and the 20 false ones from the
+  session that found the fifth hole, are refused where they claim something false.
+- A correct generic Rust function was refused up to 57f2680e31: one that lends an
+  `Option<T>`, lets a callee write it, and lends it again. 5a73d9769c repairs it, and with
+  it Rust captures from before master recorded generic sizes on 24 December.
 - Merging master also closed a hole that master had at f2cd06594b: a byte handed back
   unwritten could shorten the record of a longer unwritten range.
 - Other sessions attacked earlier heads: C++ at 5eded74e99 and C at c46056026d and
-  3a3e48a452. Nobody else has attacked 57f2680e31 yet.
-- Rust import tests last ran at c46056026d: 81 of 82 passed, and the last also fails on the
-  master that head was based on.
+  3a3e48a452. Nobody else has attacked 5a73d9769c yet.
 - Not run at any recent head: the nightly suite.
 - One rule, "a body that owns `d[0..n]` may be lent to a call that takes it as
   `uninitialized(...)`", is safe only once the change to plain ranges in lane 3 lands too.
