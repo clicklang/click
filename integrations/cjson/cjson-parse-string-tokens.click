@@ -76,8 +76,8 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
     ensures result == 1 implies input_buffer->offset == stop + 1u64;
     ensures result == 1 implies exists (t: Nat) {
         token_start(text, start, t) == to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and size(decoded(text, start, t)) <= to_integer(count) and
-        forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
-        forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies (item->valuestring as (uint8 *))[j] == 0u8 }
+        forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
+        forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 }
     };
 } by {
     apply(integer::uint64_add_to_integer(start, 1u64));
@@ -261,7 +261,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
     apply(token_offset_before(text, start, to_nat(0), stop));
     have token_offset(text, start, to_nat(0)) == start + 1u64 by { close(); }
     have program::input_pointer == input_buffer->content + token_offset(text, start, to_nat(0)) by { rewrite(token_offset(text, start, to_nat(0)), start + 1u64); close(); }
-    have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(0))) implies to_integer(program::output[j]) == entry(decoded(text, start, to_nat(0)), to_integer(j)) } by { intro() { intro() { have to_integer(j) < 0 by { close(); } close(); } } }
+    have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(0))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(0)), to_integer(j)) } by { intro() { intro() { have to_integer(j) < 0 by { close(); } have 0 <= to_integer(j) by { close(); } have false by { deduce(to_integer(j) < 0, 0 <= to_integer(j)); } close(); } } }
     have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == byte_at(text, to_integer(k)) } by { intro() { intro() { instantiate(at(function.entry, forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == byte_at(text, to_integer(k)) }), k); have input_buffer->content[k] == old(input_buffer->content[k]) by { close(); } close(); } } }
     loop {
         decreases to_integer(stop) - to_integer(program::input_pointer - input_buffer->content);
@@ -279,7 +279,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
         invariant closes(text, token_start(text, start, to_nat(iterations)), to_integer(count) - steps_before(text, start, to_nat(iterations)), to_integer(stop));
         invariant tokens_ok(text, start, to_nat(iterations), to_integer(stop));
         invariant forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == byte_at(text, to_integer(k)) };
-        invariant forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations))) implies to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations)), to_integer(j)) };
+        invariant forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations)), to_integer(j)) };
         otherwise {
             finish();
             have exists (t: Nat) { t == to_nat(loop(1).iterations) } by { witness(to_nat(loop(1).iterations)); close(); }
@@ -310,7 +310,12 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             apply(room_left(to_integer(w), steps_before(text, start, t), to_integer(count)));
             have to_integer(w) <= to_integer(count) by { close(); }
             have w <= count by { close(); }
-            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { rewrite(t, to_nat(loop(1).iterations)); close(); }
+            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { intro() { intro() {
+                have to_integer(j) < size(decoded(text, start, to_nat(loop(1).iterations))) by { rewrite(to_nat(loop(1).iterations), t); close(); }
+                instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(loop(1).iterations))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(loop(1).iterations)), to_integer(j)) }), j);
+                rewrite(t, to_nat(loop(1).iterations));
+                close();
+            } } }
             have program::input_end == input_buffer->content + stop by { close(); }
             have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
             have address(program::input_end) <= address(program::input_pointer) by { close(); }
@@ -341,25 +346,49 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             have item->valuestring == (program::output as (int8 *)) by { close(); }
             have (item->valuestring as (uint8 *)) == program::output by { close(); }
             have (item->valuestring as (uint8 *)) + w == program::output_pointer by { close(); }
-            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { intro() { intro() {
-            instantiate(at(statement(8).entry, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
+            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { intro() { intro() {
+            instantiate(at(statement(8).entry, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
             have to_integer(j) < to_integer(w) by { rewrite(to_integer(w), size(decoded(text, start, t))); close(); }
             have j < w by { close(); }
             apply(separation::separate_elements(program::output, w, j));
             have separate(statement(8).footprint, memory(output[j])) by { close(); }
             have program::output[j] == at(statement(8).entry, program::output[j]) by { close(); }
+            have at(statement(8).entry, defined(program::output[j])) by { close(); }
+            have at(statement(8).exit, defined(program::output[j])) by { close(); }
+            have separate(statement(9).footprint, memory(output[j])) by { close(); }
+            have at(statement(9).exit, defined(program::output[j])) by { close(); }
+            have separate(statement(10).footprint, memory(output[j])) by { close(); }
+            have at(statement(10).exit, defined(program::output[j])) by { close(); }
+            have separate(statement(11).footprint, memory(output[j])) by { close(); }
+            have at(statement(11).exit, defined(program::output[j])) by { close(); }
+            have separate(statement(12).footprint, memory(output[j])) by { close(); }
+            have at(statement(12).exit, defined(program::output[j])) by { close(); }
+            have defined(program::output[j]) by { close(); }
             have to_integer(at(statement(8).entry, program::output[j])) == entry(decoded(text, start, t), to_integer(j)) by { close(); }
             have to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) by { rewrite(program::output[j], at(statement(8).entry, program::output[j])); close(); }
             close();
             } } }
+            have at(statement(8).exit, defined(program::output_pointer[0])) by { close(); }
+            have program::output + w == program::output_pointer by { close(); }
+            have at(statement(8).exit, defined(program::output[w])) by { rewrite(program::output + w, program::output_pointer); close(); }
+            have separate(statement(9).footprint, memory(output[w])) by { close(); }
+            have at(statement(9).exit, defined(program::output[w])) by { close(); }
+            have separate(statement(10).footprint, memory(output[w])) by { close(); }
+            have at(statement(10).exit, defined(program::output[w])) by { close(); }
+            have separate(statement(11).footprint, memory(output[w])) by { close(); }
+            have at(statement(11).exit, defined(program::output[w])) by { close(); }
+            have separate(statement(12).footprint, memory(output[w])) by { close(); }
+            have at(statement(12).exit, defined(program::output[w])) by { close(); }
+            have defined((item->valuestring as (uint8 *))[w]) by { rewrite((item->valuestring as (uint8 *)), program::output); close(); }
             have (item->valuestring as (uint8 *))[w] == 0u8 by { rewrite((item->valuestring as (uint8 *)) + w, program::output_pointer); close(); }
-            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } by { intro() { intro() {
-            instantiate(forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }, j);
+            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } by { intro() { intro() {
+            instantiate(forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }, j);
             have (item->valuestring as (uint8 *))[j] == program::output[j] by { rewrite((item->valuestring as (uint8 *)), program::output); close(); }
+            have defined((item->valuestring as (uint8 *))[j]) by { rewrite((item->valuestring as (uint8 *)), program::output); close(); }
             rewrite((item->valuestring as (uint8 *))[j], program::output[j]);
             close();
             } } }
-            have forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies (item->valuestring as (uint8 *))[j] == 0u8 } by { intro() { intro() {
+            have forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 } by { intro() { intro() {
             have to_integer(j) == to_integer(w) by { close(); }
             have j == w by { close(); }
             rewrite(j, w);
@@ -367,32 +396,38 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             } } }
             have exists (t: Nat) {
                     token_start(text, start, t) == to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and size(decoded(text, start, t)) <= to_integer(count) and
-                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
-                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies (item->valuestring as (uint8 *))[j] == 0u8 }
+                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
+                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 }
                 } by { witness(t); close(); }
             step_until(function.exit);
             let u = obtain(at(statement(12).exit, exists (t: Nat) {
                     token_start(text, start, t) == to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and size(decoded(text, start, t)) <= to_integer(count) and
-                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
-                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies (item->valuestring as (uint8 *))[j] == 0u8 }
+                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
+                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 }
                 }));
             have (item->valuestring as (uint8 *)) == at(statement(12).exit, (item->valuestring as (uint8 *))) by { close(); }
-            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, u)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, u), to_integer(j)) } by { intro() { intro() {
-            instantiate(at(statement(12).exit, forall (j: uint64) { to_integer(j) < size(decoded(text, start, u)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, u), to_integer(j)) }), j);
+            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, u)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, u), to_integer(j)) } by { intro() { intro() {
+            instantiate(at(statement(12).exit, forall (j: uint64) { to_integer(j) < size(decoded(text, start, u)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, u), to_integer(j)) }), j);
             have (item->valuestring as (uint8 *))[j] == at(statement(12).exit, (item->valuestring as (uint8 *))[j]) by { rewrite((item->valuestring as (uint8 *)), at(statement(12).exit, (item->valuestring as (uint8 *)))); close(); }
+            have at(statement(12).exit, defined((item->valuestring as (uint8 *))[j])) by { close(); }
+            have separate(statement(13).footprint, memory((item->valuestring as (uint8 *))[j])) by { close(); }
+            have defined((item->valuestring as (uint8 *))[j]) by { close(); }
             rewrite((item->valuestring as (uint8 *))[j], at(statement(12).exit, (item->valuestring as (uint8 *))[j]));
             close();
             } } }
-            have forall (j: uint64) { to_integer(j) == size(decoded(text, start, u)) implies (item->valuestring as (uint8 *))[j] == 0u8 } by { intro() { intro() {
-            instantiate(at(statement(12).exit, forall (j: uint64) { to_integer(j) == size(decoded(text, start, u)) implies (item->valuestring as (uint8 *))[j] == 0u8 }), j);
+            have forall (j: uint64) { to_integer(j) == size(decoded(text, start, u)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 } by { intro() { intro() {
+            instantiate(at(statement(12).exit, forall (j: uint64) { to_integer(j) == size(decoded(text, start, u)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 }), j);
             have (item->valuestring as (uint8 *))[j] == at(statement(12).exit, (item->valuestring as (uint8 *))[j]) by { rewrite((item->valuestring as (uint8 *)), at(statement(12).exit, (item->valuestring as (uint8 *)))); close(); }
+            have at(statement(12).exit, defined((item->valuestring as (uint8 *))[j])) by { close(); }
+            have separate(statement(13).footprint, memory((item->valuestring as (uint8 *))[j])) by { close(); }
+            have defined((item->valuestring as (uint8 *))[j]) by { close(); }
             rewrite((item->valuestring as (uint8 *))[j], at(statement(12).exit, (item->valuestring as (uint8 *))[j]));
             close();
             } } }
             have exists (t: Nat) {
                     token_start(text, start, t) == to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and size(decoded(text, start, t)) <= to_integer(count) and
-                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
-                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies (item->valuestring as (uint8 *))[j] == 0u8 }
+                    forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and to_integer((item->valuestring as (uint8 *))[j]) == entry(decoded(text, start, t), to_integer(j)) } and
+                    forall (j: uint64) { to_integer(j) == size(decoded(text, start, t)) implies defined((item->valuestring as (uint8 *))[j]) and (item->valuestring as (uint8 *))[j] == 0u8 }
                 } by { witness(u); close(); }
         }
         maintain by {
@@ -424,7 +459,13 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             apply(room_left(to_integer(w), steps_before(text, start, t), to_integer(count)));
             have to_integer(w) <= to_integer(count) by { close(); }
             have w <= count by { close(); }
-            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { rewrite(t, to_nat(iterations)); close(); }
+            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) } by { rewrite(t, to_nat(iterations)); close(); }
+            have forall (j: uint64) { j < w implies defined(program::output[j]) } by { intro() { intro() {
+                have to_integer(j) < to_integer(w) by { close(); }
+                have to_integer(j) < size(decoded(text, start, t)) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
+                instantiate(forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }, j);
+                close();
+            } } }
             have p < stop by { if p == stop { have program::input_pointer == program::input_end by { close(); } have not ((program::input_pointer as uint64) < (program::input_end as uint64)) by { rewrite(program::input_pointer, program::input_end); close(); } close(); } else { close(); } }
             have to_integer(p) < to_integer(stop) by { close(); }
             apply(closes_not_done(text, to_integer(p), to_integer(count) - steps_before(text, start, t), to_integer(stop)));
@@ -484,7 +525,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have program::output[w] == at(loop(1).head, program::input_pointer[0]) by { rewrite(program::output + w, at(loop(1).head, program::output_pointer)); close(); }
                     have program::output[w] == byte_at(text, to_integer(p)) by { close(); }
                     have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                    have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(0).region(6).footprint, memory(output[j])) by { close(); } close(); } } }
+                    have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(loop(1).head, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(0).region(6).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(0).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(0).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(1).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(0).region(2).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(2).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(0).region(3).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(3).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(0).region(4).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(4).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(0).region(5).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(0).region(5).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(0).region(6).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                     have same_allocation(program::output, program::output_pointer) by { close(); }
                     have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                     have to_integer(count) <= 2147483647 by { close(); }
@@ -501,12 +549,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     apply(entry_first(to_integer(byte_at(text, to_integer(p))), List<Integer>::Nil));
                     have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(byte_at(text, to_integer(p))), List<Integer>::Nil)); close(); }
                     have entry(token_bytes(text, to_integer(p)), 0) == to_integer(byte_at(text, to_integer(p))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(byte_at(text, to_integer(p))), List<Integer>::Nil)); close(); }
+                    have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                    have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                     have to_integer(program::output[w]) == to_integer(byte_at(text, to_integer(p))) by { close(); }
-                    have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                    have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                         apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                         have j == w by { close(); }
                         rewrite(to_integer(j) - to_integer(w), 0);
                         rewrite(j, w);
+                        have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                         close();
                     } } }
                     have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -549,7 +600,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                         instantiate(forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) }, k);
                         close();
                     } } }
-                    have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
+                    have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
                         rewrite(decoded(text, start, to_nat(iterations + 1)), list::append(decoded(text, start, t), token_bytes(text, to_integer(p))));
                         have to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
                         if j < w {
@@ -557,15 +608,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                             have to_integer(j) < size(decoded(text, start, t)) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                             have 0 <= to_integer(j) by { close(); }
                             apply(entry_append_left(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                            instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
-                            instantiate(forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }, j);
+                            instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
+                            instantiate(forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) }, j);
                             have to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) by { close(); }
                             close();
                         } else {
                             have to_integer(w) <= to_integer(j) by { close(); }
                             have size(decoded(text, start, t)) <= to_integer(j) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                             apply(entry_append_right(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                            instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
+                            instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
                             have to_integer(j) - size(decoded(text, start, t)) == to_integer(j) - to_integer(w) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                             have entry(token_bytes(text, to_integer(p)), to_integer(j) - size(decoded(text, start, t))) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) by { rewrite(to_integer(j) - size(decoded(text, start, t)), to_integer(j) - to_integer(w)); close(); }
                             close();
@@ -599,6 +650,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     step();
                     step();
                     step();
+                    have at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }) by { intro() { intro() {
+                        instantiate(at(loop(1).head, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
+                        have separate(statement(7).statement(0).statement(1).region(0).footprint, memory(output[j])) by { close(); }
+                        have at(statement(7).statement(0).statement(1).region(0).exit, defined(program::output[j])) by { close(); }
+                        have separate(statement(7).statement(0).statement(1).region(1).footprint, memory(output[j])) by { close(); }
+                        have at(statement(7).statement(0).statement(1).region(1).exit, defined(program::output[j])) by { close(); }
+                        close();
+                    } } }
                     have separate(memory(input_buffer->content[0u64..input_buffer->length]), memory(output_pointer)) by { close(); }
                     apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, p + 1u64));
                     have program::input_pointer + 1 == input_buffer->content + (p + 1u64) by { close(); }
@@ -761,10 +820,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                 fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                 fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                             } then {
                                 have unit_at(text, to_integer(p)) < 55296 or 57343 < unit_at(text, to_integer(p)) by { close(); }
                                 apply(unit_token(text, to_integer(p), to_integer(stop)));
@@ -779,10 +838,16 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(separation::viewable_offset_nonnull(program::output, 0u64, program::allocation_length + 1u64, w + 1u64));
                                 have program::output + (w + 1u64) != 0 by { close(); }
                                 step();
+                                have program::output + w == at(loop(1).head, program::output_pointer) by { close(); }
+                                have at(loop(1).head, program::output_pointer) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) by { close(); }
+                                have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[0])) by { close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, at(loop(1).head, program::output_pointer)); rewrite(at(loop(1).head, program::output_pointer), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer))); close(); }
                                 step();
                                 have program::sequence_length == 6u8 by { close(); }
                                 apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
                                 have program::output_pointer == program::output + (w + 1u64) by { close(); }
+                                have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w])) by { close(); }
+                                have defined(program::output[w]) by { close(); }
                                 have to_integer(program::output[w]) == unit_at(text, to_integer(p)) by { close(); }
                                 apply(utf8_1(unit_at(text, to_integer(p))));
                                 have token_bytes(text, to_integer(p)) == utf8(unit_at(text, to_integer(p))) by { close(); }
@@ -801,7 +866,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(cursor_distance(program::output, program::output_pointer, w + 1u64));
                                 have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 1u64); close(); }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + 1 by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                 have to_integer(j) < to_integer(w) + 1 by { close(); }
                                 have to_integer(w) + 0 <= to_integer(j) by { close(); }
                                 have to_integer(j) == to_integer(w) + 0 by { deduce(to_integer(w) + 0 <= to_integer(j), to_integer(j) < to_integer(w) + 1); }
@@ -809,6 +874,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have to_integer(j) - to_integer(w) == 0 by { rewrite(j, w); close(); }
                                 rewrite(to_integer(j) - to_integer(w), 0);
                                 rewrite(j, w);
+                                have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                 close();
                                 } } }
                                 have input_buffer->hooks.deallocate == old(input_buffer->hooks.deallocate) by { close(); }
@@ -829,7 +895,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 rewrite(input_buffer->content, old(input_buffer->content));
                                 close();
                                 } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                 have 0u64 <= j by { close(); }
                                 apply(separation::contains_element(program::output, 0u64, w, j));
                                 apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -837,7 +903,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                 have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                 have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                 have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                have defined(output[j]) by { close(); }
                                 have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                 have output[j] == at(loop(1).head, output[j]) by { close(); }
                                 close();
@@ -850,7 +920,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                 have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                 have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                 have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                             } else {
                                 if unit_at(text, to_integer(p)) < 2048 ensuring {
@@ -865,10 +935,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                    fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                    fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                     fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                     fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                    fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                    fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                                 } then {
                                     have unit_at(text, to_integer(p)) < 55296 or 57343 < unit_at(text, to_integer(p)) by { close(); }
                                     apply(unit_token(text, to_integer(p), to_integer(stop)));
@@ -883,12 +953,24 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     apply(separation::viewable_offset_nonnull(program::output, 0u64, program::allocation_length + 1u64, w + 2u64));
                                     have program::output + (w + 2u64) != 0 by { close(); }
                                     step();
+                                    have program::output + w == at(loop(1).head, program::output_pointer) by { close(); }
+                                    have at(loop(1).head, program::output_pointer) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) by { close(); }
+                                    have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[0])) by { close(); }
+                                    have defined(program::output[w]) by { rewrite(program::output + w, at(loop(1).head, program::output_pointer)); rewrite(at(loop(1).head, program::output_pointer), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer))); close(); }
+                                    have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[1])) by { close(); }
+                                    apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                    have program::output + (w + 1u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1 by { close(); }
+                                    have defined(program::output[w + 1u64]) by { rewrite(program::output + (w + 1u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1); close(); }
                                     step();
                                     have program::sequence_length == 6u8 by { close(); }
                                     apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 2u64));
                                     have program::output_pointer == program::output + (w + 2u64) by { close(); }
+                                    have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w])) by { close(); }
+                                    have defined(program::output[w]) by { close(); }
                                     have to_integer(program::output[w]) == 192 + truncating_quotient(unit_at(text, to_integer(p)), 64) by { close(); }
                                     apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                    have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 1u64])) by { close(); }
+                                    have defined(program::output[w + 1u64]) by { close(); }
                                     have to_integer(program::output[w + 1u64]) == 128 + truncating_remainder(unit_at(text, to_integer(p)), 64) by { close(); }
                                     apply(utf8_2(unit_at(text, to_integer(p))));
                                     have token_bytes(text, to_integer(p)) == utf8(unit_at(text, to_integer(p))) by { close(); }
@@ -908,13 +990,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     apply(cursor_distance(program::output, program::output_pointer, w + 2u64));
                                     have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 2u64); close(); }
                                     have to_integer(program::output_pointer - program::output) == to_integer(w) + 2 by { close(); }
-                                    have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                    have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     have to_integer(j) < to_integer(w) + 2 by { close(); }
                                     have to_integer(w) + 0 <= to_integer(j) by { close(); }
                                     if j == w {
                                         have to_integer(j) - to_integer(w) == 0 by { rewrite(j, w); close(); }
                                         rewrite(to_integer(j) - to_integer(w), 0);
                                         rewrite(j, w);
+                                        have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                         close();
                                     } else {
                                         have to_integer(j) != to_integer(w) + 0 by { close(); }
@@ -924,6 +1007,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         have to_integer(j) - to_integer(w) == 1 by { rewrite(j, w + 1u64); close(); }
                                         rewrite(to_integer(j) - to_integer(w), 1);
                                         rewrite(j, w + 1u64);
+                                        have to_integer(program::output[w + 1u64]) == entry(token_bytes(text, to_integer(p)), 1) by { close(); }
                                         close();
                                     }
                                     } } }
@@ -945,7 +1029,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     rewrite(input_buffer->content, old(input_buffer->content));
                                     close();
                                     } } }
-                                    have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                    have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                     have 0u64 <= j by { close(); }
                                     apply(separation::contains_element(program::output, 0u64, w, j));
                                     apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -953,7 +1037,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                     have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                     have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                    have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                    have defined(output[j]) by { close(); }
                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                     have output[j] == at(loop(1).head, output[j]) by { close(); }
                                     close();
@@ -966,7 +1054,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                     have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                     have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                 } else {
                                     if unit_at(text, to_integer(p)) < 55296 or 57343 < unit_at(text, to_integer(p)) ensuring {
@@ -981,10 +1069,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                         fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                         fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                        fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                        fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                         fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                         fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                        fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                        fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                                     } then {
                                         apply(unit_range(text, to_integer(p)));
                                         apply(unit_token(text, to_integer(p), to_integer(stop)));
@@ -999,14 +1087,32 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         apply(separation::viewable_offset_nonnull(program::output, 0u64, program::allocation_length + 1u64, w + 3u64));
                                         have program::output + (w + 3u64) != 0 by { close(); }
                                         step();
+                                        have program::output + w == at(loop(1).head, program::output_pointer) by { close(); }
+                                        have at(loop(1).head, program::output_pointer) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) by { close(); }
+                                        have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[0])) by { close(); }
+                                        have defined(program::output[w]) by { rewrite(program::output + w, at(loop(1).head, program::output_pointer)); rewrite(at(loop(1).head, program::output_pointer), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer))); close(); }
+                                        have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[1])) by { close(); }
+                                        apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                        have program::output + (w + 1u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1 by { close(); }
+                                        have defined(program::output[w + 1u64]) by { rewrite(program::output + (w + 1u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1); close(); }
+                                        have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[2])) by { close(); }
+                                        apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 2u64));
+                                        have program::output + (w + 2u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 2 by { close(); }
+                                        have defined(program::output[w + 2u64]) by { rewrite(program::output + (w + 2u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 2); close(); }
                                         step();
                                         have program::sequence_length == 6u8 by { close(); }
                                         apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 3u64));
                                         have program::output_pointer == program::output + (w + 3u64) by { close(); }
+                                        have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w])) by { close(); }
+                                        have defined(program::output[w]) by { close(); }
                                         have to_integer(program::output[w]) == 224 + truncating_quotient(unit_at(text, to_integer(p)), 4096) by { close(); }
                                         apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                        have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 1u64])) by { close(); }
+                                        have defined(program::output[w + 1u64]) by { close(); }
                                         have to_integer(program::output[w + 1u64]) == 128 + truncating_remainder(truncating_quotient(unit_at(text, to_integer(p)), 64), 64) by { close(); }
                                         apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 2u64));
+                                        have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 2u64])) by { close(); }
+                                        have defined(program::output[w + 2u64]) by { close(); }
                                         have to_integer(program::output[w + 2u64]) == 128 + truncating_remainder(unit_at(text, to_integer(p)), 64) by { close(); }
                                         apply(utf8_3(unit_at(text, to_integer(p))));
                                         have token_bytes(text, to_integer(p)) == utf8(unit_at(text, to_integer(p))) by { close(); }
@@ -1027,13 +1133,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         apply(cursor_distance(program::output, program::output_pointer, w + 3u64));
                                         have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 3u64); close(); }
                                         have to_integer(program::output_pointer - program::output) == to_integer(w) + 3 by { close(); }
-                                        have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                        have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                         have to_integer(j) < to_integer(w) + 3 by { close(); }
                                         have to_integer(w) + 0 <= to_integer(j) by { close(); }
                                         if j == w {
                                             have to_integer(j) - to_integer(w) == 0 by { rewrite(j, w); close(); }
                                             rewrite(to_integer(j) - to_integer(w), 0);
                                             rewrite(j, w);
+                                            have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                             close();
                                         } else {
                                             have to_integer(j) != to_integer(w) + 0 by { close(); }
@@ -1042,6 +1149,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 have to_integer(j) - to_integer(w) == 1 by { rewrite(j, w + 1u64); close(); }
                                                 rewrite(to_integer(j) - to_integer(w), 1);
                                                 rewrite(j, w + 1u64);
+                                                have to_integer(program::output[w + 1u64]) == entry(token_bytes(text, to_integer(p)), 1) by { close(); }
                                                 close();
                                             } else {
                                                 have to_integer(j) != to_integer(w) + 1 by { close(); }
@@ -1051,6 +1159,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 have to_integer(j) - to_integer(w) == 2 by { rewrite(j, w + 2u64); close(); }
                                                 rewrite(to_integer(j) - to_integer(w), 2);
                                                 rewrite(j, w + 2u64);
+                                                have to_integer(program::output[w + 2u64]) == entry(token_bytes(text, to_integer(p)), 2) by { close(); }
                                                 close();
                                             }
                                         }
@@ -1073,7 +1182,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         rewrite(input_buffer->content, old(input_buffer->content));
                                         close();
                                         } } }
-                                        have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                        have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                         have 0u64 <= j by { close(); }
                                         apply(separation::contains_element(program::output, 0u64, w, j));
                                         apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -1081,7 +1190,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                         have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                         have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                        have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                         have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                        have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                        have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                        have defined(output[j]) by { close(); }
                                         have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                         have output[j] == at(loop(1).head, output[j]) by { close(); }
                                         close();
@@ -1094,7 +1207,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                         have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                         have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                        have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                        have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                         have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                     } else {
                                         if token_ok(text, to_integer(p), to_integer(stop)) ensuring {
@@ -1109,10 +1222,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                             fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                             fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                            fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                            fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                             fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                             fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                            fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                            fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                                         } then {
                                             have 55296 <= unit_at(text, to_integer(p)) and unit_at(text, to_integer(p)) <= 57343 by { close(); }
                                             apply(surrogate_token(text, to_integer(p), to_integer(stop)));
@@ -1134,16 +1247,40 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             apply(separation::viewable_offset_nonnull(program::output, 0u64, program::allocation_length + 1u64, w + 4u64));
                                             have program::output + (w + 4u64) != 0 by { close(); }
                                             step();
+                                            have program::output + w == at(loop(1).head, program::output_pointer) by { close(); }
+                                            have at(loop(1).head, program::output_pointer) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) by { close(); }
+                                            have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[0])) by { close(); }
+                                            have defined(program::output[w]) by { rewrite(program::output + w, at(loop(1).head, program::output_pointer)); rewrite(at(loop(1).head, program::output_pointer), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer))); close(); }
+                                            have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[1])) by { close(); }
+                                            apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                            have program::output + (w + 1u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1 by { close(); }
+                                            have defined(program::output[w + 1u64]) by { rewrite(program::output + (w + 1u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 1); close(); }
+                                            have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[2])) by { close(); }
+                                            apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 2u64));
+                                            have program::output + (w + 2u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 2 by { close(); }
+                                            have defined(program::output[w + 2u64]) by { rewrite(program::output + (w + 2u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 2); close(); }
+                                            have defined((let written: uint8* = at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)); written[3])) by { close(); }
+                                            apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 3u64));
+                                            have program::output + (w + 3u64) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 3 by { close(); }
+                                            have defined(program::output[w + 3u64]) by { rewrite(program::output + (w + 3u64), at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, *(&program::output_pointer)) + 3); close(); }
                                             step();
                                             have program::sequence_length == 12u8 by { close(); }
                                             apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 4u64));
                                             have program::output_pointer == program::output + (w + 4u64) by { close(); }
+                                            have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w])) by { close(); }
+                                            have defined(program::output[w]) by { close(); }
                                             have to_integer(program::output[w]) == 240 + truncating_quotient(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6)), 262144) by { close(); }
                                             apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 1u64));
+                                            have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 1u64])) by { close(); }
+                                            have defined(program::output[w + 1u64]) by { close(); }
                                             have to_integer(program::output[w + 1u64]) == 128 + truncating_remainder(truncating_quotient(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6)), 4096), 64) by { close(); }
                                             apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 2u64));
+                                            have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 2u64])) by { close(); }
+                                            have defined(program::output[w + 2u64]) by { close(); }
                                             have to_integer(program::output[w + 2u64]) == 128 + truncating_remainder(truncating_quotient(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6)), 64), 64) by { close(); }
                                             apply(integer::uint8_pointer_add_associate_uint64(program::output, w, 3u64));
+                                            have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[w + 3u64])) by { close(); }
+                                            have defined(program::output[w + 3u64]) by { close(); }
                                             have to_integer(program::output[w + 3u64]) == 128 + truncating_remainder(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6)), 64) by { close(); }
                                             apply(utf8_4(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6))));
                                             have token_bytes(text, to_integer(p)) == utf8(pair_code(unit_at(text, to_integer(p)), unit_at(text, to_integer(p) + 6))) by { close(); }
@@ -1162,13 +1299,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             apply(cursor_distance(program::output, program::output_pointer, w + 4u64));
                                             have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 4u64); close(); }
                                             have to_integer(program::output_pointer - program::output) == to_integer(w) + 4 by { close(); }
-                                            have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                            have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                             have to_integer(j) < to_integer(w) + 4 by { close(); }
                                             have to_integer(w) + 0 <= to_integer(j) by { close(); }
                                             if j == w {
                                                 have to_integer(j) - to_integer(w) == 0 by { rewrite(j, w); close(); }
                                                 rewrite(to_integer(j) - to_integer(w), 0);
                                                 rewrite(j, w);
+                                                have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                                 close();
                                             } else {
                                                 have to_integer(j) != to_integer(w) + 0 by { close(); }
@@ -1177,6 +1315,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     have to_integer(j) - to_integer(w) == 1 by { rewrite(j, w + 1u64); close(); }
                                                     rewrite(to_integer(j) - to_integer(w), 1);
                                                     rewrite(j, w + 1u64);
+                                                    have to_integer(program::output[w + 1u64]) == entry(token_bytes(text, to_integer(p)), 1) by { close(); }
                                                     close();
                                                 } else {
                                                     have to_integer(j) != to_integer(w) + 1 by { close(); }
@@ -1185,6 +1324,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                         have to_integer(j) - to_integer(w) == 2 by { rewrite(j, w + 2u64); close(); }
                                                         rewrite(to_integer(j) - to_integer(w), 2);
                                                         rewrite(j, w + 2u64);
+                                                        have to_integer(program::output[w + 2u64]) == entry(token_bytes(text, to_integer(p)), 2) by { close(); }
                                                         close();
                                                     } else {
                                                         have to_integer(j) != to_integer(w) + 2 by { close(); }
@@ -1194,6 +1334,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                         have to_integer(j) - to_integer(w) == 3 by { rewrite(j, w + 3u64); close(); }
                                                         rewrite(to_integer(j) - to_integer(w), 3);
                                                         rewrite(j, w + 3u64);
+                                                        have to_integer(program::output[w + 3u64]) == entry(token_bytes(text, to_integer(p)), 3) by { close(); }
                                                         close();
                                                     }
                                                 }
@@ -1217,7 +1358,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             rewrite(input_buffer->content, old(input_buffer->content));
                                             close();
                                             } } }
-                                            have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                            have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                             have 0u64 <= j by { close(); }
                                             apply(separation::contains_element(program::output, 0u64, w, j));
                                             apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -1225,7 +1366,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                             have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                             have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                            have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                             have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                            have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                            have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                            have defined(output[j]) by { close(); }
                                             have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                             have output[j] == at(loop(1).head, output[j]) by { close(); }
                                             close();
@@ -1238,7 +1383,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                             have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                             have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                             have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                            have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                            have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                             have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                         } else {
                                             if 56319 < unit_at(text, to_integer(p)) ensuring {
@@ -1253,10 +1398,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                                 fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                                fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                                fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                                 fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                                 fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                                fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                                fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                                             } then {
                                                 have 55296 <= unit_at(text, to_integer(p)) and unit_at(text, to_integer(p)) <= 57343 by { close(); }
                                                 apply(surrogate_token(text, to_integer(p), to_integer(stop)));
@@ -1284,7 +1429,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 rewrite(input_buffer->content, old(input_buffer->content));
                                                 close();
                                                 } } }
-                                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                                 have 0u64 <= j by { close(); }
                                                 apply(separation::contains_element(program::output, 0u64, w, j));
                                                 apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -1292,7 +1437,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                                 have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                                 have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                                have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                                 have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                                have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                                have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                                have defined(output[j]) by { close(); }
                                                 have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                                 have output[j] == at(loop(1).head, output[j]) by { close(); }
                                                 close();
@@ -1302,7 +1451,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                 have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                                 have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                                 have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                                have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                                have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                                 have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                             } else {
                                                 if to_integer(program::input_end - program::input_pointer) < 12 ensuring {
@@ -1317,10 +1466,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output);
                                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8);
                                                     fact token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
-                                                    fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                                                    fact token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                                                     fact token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8;
                                                     fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                                                    fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                                                    fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                                                 } then {
                                                     have 55296 <= unit_at(text, to_integer(p)) and unit_at(text, to_integer(p)) <= 57343 by { close(); }
                                                     apply(surrogate_token(text, to_integer(p), to_integer(stop)));
@@ -1349,7 +1498,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     rewrite(input_buffer->content, old(input_buffer->content));
                                                     close();
                                                     } } }
-                                                    have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                                    have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                                     have 0u64 <= j by { close(); }
                                                     apply(separation::contains_element(program::output, 0u64, w, j));
                                                     apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -1357,7 +1506,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                                     have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                                     have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                                    have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                                    have defined(output[j]) by { close(); }
                                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                                     have output[j] == at(loop(1).head, output[j]) by { close(); }
                                                     close();
@@ -1367,7 +1520,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                                 } else {
                                                     have 55296 <= unit_at(text, to_integer(p)) and unit_at(text, to_integer(p)) <= 57343 by { close(); }
@@ -1407,7 +1560,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     rewrite(input_buffer->content, old(input_buffer->content));
                                                     close();
                                                     } } }
-                                                    have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                                                    have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j);
                                                     have 0u64 <= j by { close(); }
                                                     apply(separation::contains_element(program::output, 0u64, w, j));
                                                     apply(separation::contains_refl(memory(at(loop(1).head, program::output_pointer)[0..4])));
@@ -1415,7 +1568,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     have separate(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j])) by { apply(separation::separate_restrict(memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[0u64..w]), memory(at(loop(1).head, program::output_pointer)[0..4]), memory(output[j]))); }
                                                     have separate(memory(output_pointer), memory(output[j])) by { apply(separation::separate_restrict(memory(output_pointer), memory(output[0u64..w]), memory(output_pointer), memory(output[j]))); }
                                                     have separate(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).footprint, memory(output[j])) by { close(); }
+                                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, defined(output[j])) by { close(); }
                                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).effect, output[j]) == at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) by { close(); }
+                                                    have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).exit, defined(output[j])) by { close(); }
+                                                    have separate(statement(7).statement(0).statement(3).statement(12).region(1).footprint, memory(output[j])) by { close(); }
+                                                    have defined(output[j]) by { close(); }
                                                     have at(statement(7).statement(0).statement(3).statement(12).call(utf16_literal_to_utf8, 0).entry, output[j]) == at(loop(1).head, output[j]) by { close(); }
                                                     have output[j] == at(loop(1).head, output[j]) by { close(); }
                                                     close();
@@ -1425,7 +1582,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) implies defined(program::output_pointer - program::output) by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) implies defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
-                                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                                    have token_ok(text, to_integer(p), to_integer(stop)) implies forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                                     have token_ok(text, to_integer(p), to_integer(stop)) or program::sequence_length == 0u8 by { close(); }
                                                 }
                                             }
@@ -1468,17 +1625,17 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                             have token_ok(text, to_integer(p), to_integer(stop)) by { close(); }
                                 have defined(program::output_pointer - program::output) and to_integer(program::sequence_length) == token_length(text, to_integer(p)) and program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) and to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
                                 have (program::sequence_length == 6u8 or program::sequence_length == 12u8) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { close(); }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { close(); }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { close(); }
                                 have token_ok(text, to_integer(p), to_integer(stop)) by { close(); }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have defined(program::output_pointer - program::output) by { close(); }
                                 have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { close(); }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
                                 have to_integer(program::sequence_length) == token_length(text, to_integer(p)) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
                             apply(token_closes(text, to_integer(p), to_integer(count) - steps_before(text, start, t), to_integer(stop)));
                             apply(closes_nat(text, to_integer(p) + token_length(text, to_integer(p)), to_integer(count) - steps_before(text, start, t) - token_steps(text, to_integer(p)), to_integer(stop)));
                             have to_integer((program::sequence_length as uint64)) == token_length(text, to_integer(p)) by { close(); }
@@ -1527,14 +1684,20 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                             rewrite(input_buffer->content, old(input_buffer->content));
                             close();
                             } } }
-                            have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                            have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { 
                             have program::output[j] == at(statement(7).statement(0).statement(4).entry, program::output[j]) by { close(); }
-                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }), j);
+                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) }), j);
+                            have at(statement(7).statement(0).statement(4).entry, defined(program::output[j])) by { close(); }
+                            have separate(statement(7).statement(0).statement(4).footprint, memory(output[j])) by { close(); }
+                            have defined(program::output[j]) by { close(); }
                             close();
                             } } }
-                            have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                            have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                             have program::output[j] == at(statement(7).statement(0).statement(4).entry, program::output[j]) by { close(); }
-                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }), j);
+                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }), j);
+                            have at(statement(7).statement(0).statement(4).entry, defined(program::output[j])) by { close(); }
+                            have separate(statement(7).statement(0).statement(4).footprint, memory(output[j])) by { close(); }
+                            have defined(program::output[j]) by { close(); }
                             close();
                             } } }
                             have input_buffer->content == old(input_buffer->content) by { close(); }
@@ -1574,7 +1737,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 instantiate(forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) }, k);
                                 close();
                             } } }
-                            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
+                            have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
                                 rewrite(decoded(text, start, to_nat(iterations + 1)), list::append(decoded(text, start, t), token_bytes(text, to_integer(p))));
                                 have to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
                                 if j < w {
@@ -1582,15 +1745,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     have to_integer(j) < size(decoded(text, start, t)) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                     have 0 <= to_integer(j) by { close(); }
                                     apply(entry_append_left(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                                    instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
-                                    instantiate(forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }, j);
+                                    instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
+                                    instantiate(forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) }, j);
                                     have to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) by { close(); }
                                     close();
                                 } else {
                                     have to_integer(w) <= to_integer(j) by { close(); }
                                     have size(decoded(text, start, t)) <= to_integer(j) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                     apply(entry_append_right(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                                    instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
+                                    instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
                                     have to_integer(j) - size(decoded(text, start, t)) == to_integer(j) - to_integer(w) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                     have entry(token_bytes(text, to_integer(p)), to_integer(j) - size(decoded(text, start, t))) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) by { rewrite(to_integer(j) - size(decoded(text, start, t)), to_integer(j) - to_integer(w)); close(); }
                                     close();
@@ -1609,14 +1772,14 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                         have not (program::input_pointer[1] == 117u8) by { close(); }
                         branch ensuring {
                             fact forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) };
-                            fact forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) };
+                            fact forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) };
                             fact token_ok(text, to_integer(p), to_integer(stop));
                             fact same_allocation(program::output, program::output_pointer);
                             fact defined(program::output_pointer - program::output);
                             fact program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64);
                             fact to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p)));
                             fact to_integer(program::sequence_length) == token_length(text, to_integer(p));
-                            fact forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
+                            fact forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) };
                         } {
                             98 => {
                                 have byte_at(text, to_integer(p) + 1) == 98 by { close(); }
@@ -1631,7 +1794,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(0).region(2).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(0).region(2).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(0).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(0).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(0).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(0).region(1).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(0).region(2).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1648,12 +1814,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1673,7 +1842,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(2).region(2).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(2).region(2).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(2).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(2).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(2).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(2).region(1).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(2).region(2).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1690,12 +1862,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1715,7 +1890,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(4).region(2).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(4).region(2).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(4).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(4).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(4).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(4).region(1).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(4).region(2).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1732,12 +1910,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1757,7 +1938,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(6).region(2).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(6).region(2).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(6).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(6).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(6).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(6).region(1).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(6).region(2).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1774,12 +1958,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1799,7 +1986,10 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(8).region(2).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(8).region(2).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(8).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(8).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(8).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(8).region(1).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(8).region(2).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1816,12 +2006,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1847,7 +2040,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(10).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(1).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(2).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(2).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(10).region(3).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1864,12 +2061,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1894,7 +2094,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(10).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(1).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(2).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(2).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(10).region(3).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1911,12 +2115,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -1940,7 +2147,11 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::output[w] == decode_simple(byte_at(text, to_integer(p) + 1)) by { close(); }
                                 step_until(statement(7).statement(0).statement(4).entry);
                                 have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { intro() { intro() { apply(separation::contains_element(input_buffer->content, 0u64, input_buffer->length, k)); close(); } } }
-                                have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } close(); } } }
+                                have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() { instantiate(at(statement(7).statement(0).statement(1).exit, forall (j: uint64) { j < w implies defined(program::output[j]) }), j); apply(separation::separate_elements(program::output, w, j)); have separate(statement(7).statement(0).statement(3).statement(10).region(3).footprint, memory(output[j])) by { close(); } have program::output[j] == at(loop(1).head, program::output[j]) by { close(); } 
+have separate(statement(7).statement(0).statement(3).statement(10).region(0).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(0).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(1).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(1).exit, defined(program::output[j])) by { close(); }
+have separate(statement(7).statement(0).statement(3).statement(10).region(2).footprint, memory(output[j])) by { close(); } have at(statement(7).statement(0).statement(3).statement(10).region(2).exit, defined(program::output[j])) by { close(); }
+have at(statement(7).statement(0).statement(3).statement(10).region(3).entry, defined(program::output[j])) by { close(); } have defined(program::output[j]) by { close(); } close(); } } }
                                 have same_allocation(program::output, program::output_pointer) by { close(); }
                                 have viewable(memory(output[0u64..allocation_length + 1u64])) by { observe(output[0u64..allocation_length + 1u64]); }
                                 have to_integer(count) <= 2147483647 by { close(); }
@@ -1957,12 +2168,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 apply(entry_first(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil));
                                 have size(token_bytes(text, to_integer(p))) == 1 by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), 0) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { rewrite(token_bytes(text, to_integer(p)), List<Integer>::Cons(to_integer(decode_simple(byte_at(text, to_integer(p) + 1))), List<Integer>::Nil)); close(); }
+                                have program::output + w == program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64) by { rewrite(w, ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
+                                have defined(program::output[w]) by { rewrite(program::output + w, program::output + ((at(loop(1).head, program::output_pointer) - program::output) as uint64)); close(); }
                                 have to_integer(program::output[w]) == to_integer(decode_simple(byte_at(text, to_integer(p) + 1))) by { close(); }
-                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                                have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
                                     apply(only_byte(to_integer(j), to_integer(w), size(token_bytes(text, to_integer(p)))));
                                     have j == w by { close(); }
                                     rewrite(to_integer(j) - to_integer(w), 0);
                                     rewrite(j, w);
+                                    have to_integer(program::output[w]) == entry(token_bytes(text, to_integer(p)), 0) by { close(); }
                                     close();
                                 } } }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
@@ -2026,8 +2240,22 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                         step();
                         have program::input_pointer == input_buffer->content + r by { close(); }
                         have forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) } by { close(); }
-                        have forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) } by { close(); }
-                        have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { close(); }
+                        have forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) } by { intro() { intro() {
+                            have program::output[j] == at(statement(7).statement(0).statement(4).entry, program::output[j]) by { close(); }
+                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) }), j);
+                            have at(statement(7).statement(0).statement(4).entry, defined(program::output[j])) by { close(); }
+                            have separate(statement(7).statement(0).statement(4).footprint, memory(output[j])) by { close(); }
+                            have defined(program::output[j]) by { close(); }
+                            close();
+                        } } }
+                        have forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) } by { intro() { intro() {
+                            have program::output[j] == at(statement(7).statement(0).statement(4).entry, program::output[j]) by { close(); }
+                            instantiate(at(statement(7).statement(0).statement(4).entry, forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }), j);
+                            have at(statement(7).statement(0).statement(4).entry, defined(program::output[j])) by { close(); }
+                            have separate(statement(7).statement(0).statement(4).footprint, memory(output[j])) by { close(); }
+                            have defined(program::output[j]) by { close(); }
+                            close();
+                        } } }
                         have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
                         have same_allocation(input_buffer->content, program::input_pointer) by { close(); }
                         apply(cursor_distance(input_buffer->content, program::input_pointer, r));
@@ -2062,7 +2290,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                             instantiate(forall (k: uint64) { k < input_buffer->length implies input_buffer->content[k] == at(loop(1).head, input_buffer->content[k]) }, k);
                             close();
                         } } }
-                        have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
+                        have forall (j: uint64) { to_integer(j) < size(decoded(text, start, to_nat(iterations + 1))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, to_nat(iterations + 1)), to_integer(j)) } by { intro() { intro() {
                             rewrite(decoded(text, start, to_nat(iterations + 1)), list::append(decoded(text, start, t), token_bytes(text, to_integer(p))));
                             have to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) by { close(); }
                             if j < w {
@@ -2070,15 +2298,15 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have to_integer(j) < size(decoded(text, start, t)) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                 have 0 <= to_integer(j) by { close(); }
                                 apply(entry_append_left(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                                instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
-                                instantiate(forall (j: uint64) { j < w implies program::output[j] == at(loop(1).head, program::output[j]) }, j);
+                                instantiate(at(loop(1).head, forall (j: uint64) { to_integer(j) < size(decoded(text, start, t)) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) }), j);
+                                instantiate(forall (j: uint64) { j < w implies defined(program::output[j]) and program::output[j] == at(loop(1).head, program::output[j]) }, j);
                                 have to_integer(program::output[j]) == entry(decoded(text, start, t), to_integer(j)) by { close(); }
                                 close();
                             } else {
                                 have to_integer(w) <= to_integer(j) by { close(); }
                                 have size(decoded(text, start, t)) <= to_integer(j) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                 apply(entry_append_right(decoded(text, start, t), token_bytes(text, to_integer(p)), to_integer(j)));
-                                instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
+                                instantiate(forall (j: uint64) { to_integer(w) <= to_integer(j) and to_integer(j) < to_integer(w) + size(token_bytes(text, to_integer(p))) implies defined(program::output[j]) and to_integer(program::output[j]) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) }, j);
                                 have to_integer(j) - size(decoded(text, start, t)) == to_integer(j) - to_integer(w) by { rewrite(size(decoded(text, start, t)), to_integer(w)); close(); }
                                 have entry(token_bytes(text, to_integer(p)), to_integer(j) - size(decoded(text, start, t))) == entry(token_bytes(text, to_integer(p)), to_integer(j) - to_integer(w)) by { rewrite(to_integer(j) - size(decoded(text, start, t)), to_integer(j) - to_integer(w)); close(); }
                                 close();
