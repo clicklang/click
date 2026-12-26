@@ -1,7 +1,7 @@
 # Rows 386, 389 and 379 together
 
-`combined.patch` is three commits on master `2f7de7ae88`. Apply it with
-`git am`; the resulting tree is `bfd2970ed40c4f47727b6b1a8529c61094d7595a`.
+`combined.patch` is three commits on master `480d04b0b0`. Apply it with
+`git am`; the resulting tree is `3b46e803a937b631cbdb607fbb64df9c3fd2c70e`.
 
 **Status: not gated yet.** `pr-text.md` is added once the gate has passed.
 

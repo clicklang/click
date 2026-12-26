@@ -1,4 +1,4 @@
-From afb3d99d73a2888e18aef8337be42541b0a3e32b Mon Sep 17 00:00:00 2001
+From df6f6835227e4834fceb487d75ad050a5fbee426 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 16:55:06 +0000
 Subject: [PATCH 1/3] Do not count an open resource beside its own body
@@ -482,10 +482,10 @@ index fa96a22410..37315dced1 100644
          .into_iter()
          .find_map(|fact| match fact {
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index 7b9063be31..8d7df0ba90 100644
+index 3b511088a5..42d89e09be 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -7357,7 +7357,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7360,7 +7360,7 @@ fn prepare_verified_function_call<'a>(
              });
          if original_flat_partition {
              facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
@@ -494,7 +494,7 @@ index 7b9063be31..8d7df0ba90 100644
              )));
          }
      }
-@@ -18740,7 +18740,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18743,7 +18743,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          // composition alone cannot express separation from the outer frame.
          // Publish only after lowering the body: temporary body assumptions
          // must not prepare indexes over the unrelated caller frame.
@@ -504,7 +504,7 @@ index 7b9063be31..8d7df0ba90 100644
      let mut seen = BTreeSet::new();
      let semantic_facts = if unfold {
 diff --git a/src/kernel/functions/heap_retirement.rs b/src/kernel/functions/heap_retirement.rs
-index f71e8281d4..2dee349e09 100644
+index 9d40871c2a..08acce6a8e 100644
 --- a/src/kernel/functions/heap_retirement.rs
 +++ b/src/kernel/functions/heap_retirement.rs
 @@ -92,7 +92,6 @@ fn first_stale_resource<'a>(
@@ -1155,7 +1155,7 @@ index c76619b87e..4d4dda5553 100644
 2.43.0
 
 
-From 2c291573a8d881d60d0408cb39f31a88e33978a0 Mon Sep 17 00:00:00 2001
+From 7674225abeeb395d4c41a04083ed220c1d4f46ff Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 16:55:06 +0000
 Subject: [PATCH 2/3] Publish what a resource contains when its scope closes
@@ -1463,7 +1463,7 @@ index 4d4dda5553..a96f5a7895 100644
 2.43.0
 
 
-From 16d6266476e53472a495b5536425f162e7d4ea81 Mon Sep 17 00:00:00 2001
+From 07afb64049518ab5211ed8feb69133825e4ed234 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 11:18:01 +0000
 Subject: [PATCH 3/3] Return resources to the caller as it was at entry
@@ -1780,7 +1780,7 @@ index 7d44df8cbc..2cd85f23af 100644
                      &context.arguments,
                      outcome,
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 0242f489d4..1ad9c14c2a 100644
+index 97722d2bae..ee49b56fe2 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -5504,51 +5504,55 @@ impl ResourceContext {
