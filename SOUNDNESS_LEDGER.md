@@ -491,6 +491,7 @@ local libc++ copy, which is not included.
 | 385 | 20, 29 | every opening of a resource gives its hidden `let q` the same name, so `h->d == q` before and after an exchange proves old h->d == new h->d; complete proof, no extern, run returns 0 | shared hidden name | yes | SAME CAUSE AS 228, closed by #7710 (lane 7 measured) |
 | 386 | 12 | inside `with(R)` the open head stays listed beside its exposed body, so `have separate(cell(p), memory(*p))` closes and survives; complete proof, returns 1 where 0 is proved | proves_exact_partition_separation, proves_held_resources_separate | yes | OPEN: lane 12 fixing on plain master |
 | 387 | 26 | stack twin of 383: a pointer to a callee's dead local left in a caller's cell, compared with a fresh local (`q == &n`), is taken as different; with a comparison inside a callee, proves 7 where gcc -O1..-O3 gives 1 | stale pointer not known dead | yes | OPEN: lane 3 checks whether 383's rule covers it |
+| 388 | 20, 29 | (split from 377) a loop pass leaves a freed pointer in a field, element, global or heap cell; later comparisons of it are trusted | loop head/exit unknown cells carry no freed mark | yes | OPEN: plan 150-250 lines (lane 29), after 383-if, 372, 377 |
 
 ## Large findings
 
