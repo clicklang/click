@@ -3366,3 +3366,4 @@ generated in resource bodies. Speed not measured.
 - 22:35 (real, 12-26): LOST FACT reduced (soundness-repros/lost-fact-8046.md): owned name moved back across call, second equal name not; ProgramPoint::unchanged_since. #8068 in merge queue. Lane 19 shortens the rbtree repair (new hash coming).
 - 22:37 (real, 12-26): rbtree repair new head 330f2fbff9 (+95/-23), fresh capture OK 13/13; nightly example test running. 8068/8069/8070/8066 in queue.
 - 22:40 (real, 12-26): six-row patch 73217c01e8: 0/~20 false (lane 12) but LOSES if-with-writes-in-both-arms inside with; lane 12 builds combination on lane 17's tree; page later than 01:10.
+- 22:43 (real, 12-26): 383 full head fdd3104758 gate 11,280+5 OK; HOLD: design/concurrency-composition/shared_log.click fails (master or rule? lane 3 checks); erase twin = known. #8072 in queue.
