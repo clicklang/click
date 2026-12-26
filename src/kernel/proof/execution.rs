@@ -7020,10 +7020,7 @@ fn retain_return_context(
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
         let published = context.published_state()?;
-        for fact in published
-            .resources()
-            .observable_facts_assuming_valid(executed_under)
-        {
+        for fact in published.observable_facts_assuming_valid(executed_under) {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
         }
         // Relations describe the definition's footprint, not an

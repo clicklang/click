@@ -7357,7 +7357,7 @@ fn prepare_verified_function_call<'a>(
             });
         if original_flat_partition {
             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
-                caller_state.resources().clone(),
+                caller_state.held_partition(assumptions),
             )));
         }
     }
@@ -18740,7 +18740,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // composition alone cannot express separation from the outer frame.
         // Publish only after lowering the body: temporary body assumptions
         // must not prepare indexes over the unrelated caller frame.
-        facts.extend(next.resources.observable_facts_assuming_valid(assumptions));
+        facts.extend(next.observable_facts_assuming_valid(assumptions));
     }
     let mut seen = BTreeSet::new();
     let semantic_facts = if unfold {

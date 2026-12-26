@@ -29,7 +29,6 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
 ) -> Result<CheckedFixedStateTheoremApplication, ClickError> {
     let resource_facts = fixed_state
         .state
-        .resources()
         .observable_facts_assuming_valid(available.assumptions());
     let mut lowering_assumptions = available.assumptions().clone();
     for fact in resource_facts {

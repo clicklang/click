@@ -208,6 +208,27 @@ impl ExecutionState {
         kept
     }
 
+    /// The held resources that are members of one partition: what is held,
+    /// without the open heads, whose bytes their exposed bodies account for.
+    pub(in crate::kernel) fn held_partition(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> ResourceContext {
+        if self.population_access.0.is_none() {
+            return self.resources.clone();
+        }
+        self.owners_kept_outside_open_members(&self.resources, assumptions)
+    }
+
+    /// The facts that holding this state's partition supports.
+    pub fn observable_facts_assuming_valid(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> Vec<super::Proposition> {
+        self.held_partition(assumptions)
+            .observable_facts_assuming_valid(assumptions)
+    }
+
     /// Whether two held resources are separate members, by `separates` asked
     /// of a partition.
     ///
@@ -222,7 +243,7 @@ impl ExecutionState {
     ) -> bool {
         separates(&self.resources)
             && (self.population_access.0.is_none()
-                || separates(&self.owners_kept_outside_open_members(&self.resources, assumptions))
+                || separates(&self.held_partition(assumptions))
                 || std::iter::successors(self.population_access.0.as_deref(), |frame| {
                     frame.parent.0.as_deref()
                 })

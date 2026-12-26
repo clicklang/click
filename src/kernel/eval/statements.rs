@@ -2174,7 +2174,6 @@ fn current_store_owner(
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     state
-        .resources()
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
         .find_map(|fact| match fact {
@@ -3639,7 +3638,7 @@ fn execute_program_realloc_result_paths(
                 }
             };
             if let Some(error) = heap_retirement_refusal(
-                state.resources(),
+                &state.held_partition(&effective_assumptions),
                 &resources,
                 &old_pointer,
                 &old_bytes,
@@ -4025,7 +4024,7 @@ fn execute_program_heap_free_paths(
             }
         }
         if let Some(error) = heap_retirement_refusal(
-            state.resources(),
+            &state.held_partition(&effective_assumptions),
             &resources,
             pointer.address(),
             &bytes,
