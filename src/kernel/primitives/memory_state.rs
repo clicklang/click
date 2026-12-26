@@ -6530,8 +6530,9 @@ impl SymbolicMemory {
 
     /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
     /// known equality places in the freed block, such as the result of a call
-    /// whose `ensures` gives it. A live neighbour's address may equal the freed
-    /// block's end, so a place known to be outside the block does not count.
+    /// whose `ensures` gives it. The block's end is a place in it: a pointer
+    /// there is as stale as one to an element. A live neighbour's address may
+    /// equal that end, so the caller excludes a pointer known to be live.
     pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
         &self,
         pointer: &Address,
@@ -6544,10 +6545,6 @@ impl SymbolicMemory {
             .find_map(|spelling| {
                 let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
                 let size = self.heap.deallocated_allocations.get(&base)?;
-                let distance =
-                    crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
-                let at_end = distance.is_some()
-                    && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
                 let outside = spelling
                     .offset_from_base(&base)
                     .and_then(|by| assumptions.indexed_byte_displacement(&by))
@@ -6555,9 +6552,9 @@ impl SymbolicMemory {
                         high < 0
                             || size
                                 .constant_bytes()
-                                .is_some_and(|size| low >= i64::from(size))
+                                .is_some_and(|size| low > i64::from(size))
                     });
-                (!at_end && !outside).then_some(base)
+                (!outside).then_some(base)
             })
     }
 
@@ -11544,8 +11541,8 @@ impl ExecutionState {
                 self.opaque_mutex_acquisitions != other.opaque_mutex_acquisitions,
             ),
             (
-                "the named mutex authorities",
-                self.named_mutex_authorities != other.named_mutex_authorities,
+                "the named memory and mutex authorities",
+                self.named_authorities != other.named_authorities,
             ),
             (
                 "the pending thread creation",
@@ -11641,7 +11638,7 @@ impl ExecutionState {
             && self.preserves_mutex_protocols == other.preserves_mutex_protocols
             && self.mutex_input_reservations == other.mutex_input_reservations
             && self.opaque_mutex_acquisitions == other.opaque_mutex_acquisitions
-            && self.named_mutex_authorities == other.named_mutex_authorities
+            && self.named_authorities == other.named_authorities
             && self.population_access == other.population_access
             && self.population_effects.creation == other.population_effects.creation
             && self.pending_thread_create == other.pending_thread_create
@@ -11871,55 +11868,65 @@ impl ExecutionState {
         };
         self.resources.owned_instance(actual)
     }
-    pub fn resolve_named_mutex_authority(
-        &self,
-        identity: MutexAuthorityId,
-    ) -> Option<&ResourceFact> {
-        self.named_mutex_authorities
-            .as_ref()?
-            .resolve(identity, self)
+    pub fn resolve_named_authority(&self, identity: AuthorityId) -> Option<&ResourceFact> {
+        self.named_authorities.as_ref()?.resolve(identity, self)
     }
 
-    pub(in crate::kernel) fn bind_named_mutex_authority(
+    /// Attach an input name to the unique owner of the checked entry
+    /// range. Its base and bounds may have required other entry clauses.
+    pub fn bind_contract_memory_input(
+        self,
+        identity: AuthorityId,
+        range: &MemoryRange,
+    ) -> Result<Self, RuntimeError> {
+        self.bind_named_authority(identity, &ResourceFact::own_memory(range.clone()))
+            .map_err(|_| {
+                RuntimeError::FunctionContract(
+                    "a named memory input requires its own exclusive entry occurrence".into(),
+                )
+            })
+    }
+
+    pub(in crate::kernel) fn bind_named_authority(
         mut self,
-        identity: MutexAuthorityId,
+        identity: AuthorityId,
         fact: &ResourceFact,
-    ) -> Result<Self, super::super::named_authority::NamedMutexAuthorityError> {
+    ) -> Result<Self, super::super::named_authority::NamedAuthorityError> {
         let current = self
-            .named_mutex_authorities
+            .named_authorities
             .as_ref()
             .map(|aliases| aliases.as_ref().clone())
-            .unwrap_or_else(super::super::named_authority::NamedMutexAuthorities::new);
+            .unwrap_or_else(super::super::named_authority::NamedAuthorities::new);
         let next = current.bind(identity, fact, &self)?;
-        self.named_mutex_authorities = Some(Arc::new(next));
+        self.named_authorities = Some(Arc::new(next));
         Ok(self)
     }
 
-    pub(in crate::kernel) fn rebind_named_mutex_authority(
+    pub(in crate::kernel) fn rebind_named_authority(
         mut self,
-        identity: MutexAuthorityId,
+        identity: AuthorityId,
         expected: &ResourceFact,
-    ) -> Result<Self, super::super::named_authority::NamedMutexAuthorityError> {
+    ) -> Result<Self, super::super::named_authority::NamedAuthorityError> {
         let current = self
-            .named_mutex_authorities
+            .named_authorities
             .as_ref()
-            .ok_or(super::super::named_authority::NamedMutexAuthorityError::NotBound)?;
+            .ok_or(super::super::named_authority::NamedAuthorityError::NotBound)?;
         let next = current.rebind_existing_exact(identity, expected, &self)?;
-        self.named_mutex_authorities = Some(Arc::new(next));
+        self.named_authorities = Some(Arc::new(next));
         Ok(self)
     }
     pub(in crate::kernel) fn transport_named_mutex_use(
         mut self,
-        identity: MutexAuthorityId,
+        identity: AuthorityId,
         source: &ResourceFact,
         derived: &ResourceFact,
-    ) -> Result<Self, super::super::named_authority::NamedMutexAuthorityError> {
+    ) -> Result<Self, super::super::named_authority::NamedAuthorityError> {
         let current = self
-            .named_mutex_authorities
+            .named_authorities
             .as_ref()
-            .ok_or(super::super::named_authority::NamedMutexAuthorityError::NotBound)?;
+            .ok_or(super::super::named_authority::NamedAuthorityError::NotBound)?;
         let next = current.transport_checked_use(identity, source, derived, &self)?;
-        self.named_mutex_authorities = Some(Arc::new(next));
+        self.named_authorities = Some(Arc::new(next));
         Ok(self)
     }
     /// A state at the start of an execution, whose memory holds nothing

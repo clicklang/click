@@ -33227,6 +33227,12 @@ fn expansions_around_byte_copies_replay() {
              step(memmove, { before: 0u64, after: 8u64 }); }",
             "as (struct pair *)) as (const uint8 *))",
         ),
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
         let c = format!("#include <string.h>\n{c}");
@@ -33273,5 +33279,34 @@ fn byte_copies_from_typed_places_round_trip() {
             copies.iter().all(|record| record.starts_with("same\t")),
             "{c}: {copies:#?}"
         );
+    }
+}
+
+#[test]
+fn named_projected_transfers_replay_without_search() {
+    for (fixture, claim, calls) in [
+        (
+            "type_of_lifecycle",
+            "reset",
+            ["state: prior", "state: replacement"],
+        ),
+        (
+            "type_of_abstract_forwarder",
+            "inc",
+            ["data: current", "deposit: next"],
+        ),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/{fixture}.md"));
+        let files = crate::source::source_refs(&files);
+        let expanded = expand_function_proof_source(&source, &files, claim)
+            .unwrap_or_else(|e| panic!("{fixture}: {}", e.report()));
+        for binding in calls {
+            assert!(
+                expanded.contains(binding),
+                "missing {binding} in {expanded}"
+            );
+        }
+        without_implicit_solve(|| verify_c_sources(&expanded, &files))
+            .unwrap_or_else(|e| panic!("{fixture}: {}\n{expanded}", e.report()));
     }
 }

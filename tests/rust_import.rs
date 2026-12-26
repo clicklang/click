@@ -4631,6 +4631,42 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: borrowed generic iterator values and their element loans"]
+fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
+    let source = include_str!("../design/charon-trial/iterator-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/iterator-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (name, authority) in [("shared", "views *v;"), ("exclusive", "owns *v;")] {
+        let head = format!("fn loans::{name}<");
+        let start = source.find(&head).unwrap();
+        let at = start + source[start..].find('{').unwrap() + 1;
+        let mut missing = source.to_string();
+        missing.insert_str(at, authority);
+        let error = verify_rust_proof_after(&missing, &prepared, &head)
+            .expect_err("a vector header cannot grant access to its contents");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains("Vec"), "{report}");
+    }
+
+    let escaping = Project::new(
+        "pub fn escape(v: &mut Vec<Option<Box<u32>>>) -> Option<&mut Option<Box<u32>>> { v.iter_mut().next() }",
+    );
+    let error = escaping.refresh().unwrap_err();
+    assert!(error.contains("returning a loan inside a value"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: generic removal and nested vector ownership"]
 fn charon_vector_removal_preserves_order_and_moves_one_owner() {
     let source = include_str!("../design/charon-trial/vector-removal/slots.click");

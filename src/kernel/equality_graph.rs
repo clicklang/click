@@ -1404,6 +1404,8 @@ impl EqualityGraph {
             state.register_blocks([base.base.clone()]);
             let id = state.register_pointer_address(base);
             state.terms.retain_freed_address(id, base);
+            let numeric = state.terms.numeric_address(base);
+            state.terms.retain_freed_address(numeric, base);
             // Every external argument shares one block.
             if base.base != AddressBase::ExternalArgument {
                 let (root, _) = state.find(&base.base);
@@ -1524,6 +1526,29 @@ impl EqualityGraph {
             block.clone(),
             pointer.offset.checked_sub(&delta)?.to_offset_term()?,
         ))
+    }
+
+    /// The terms of the place that `pointer` is known to be at among the
+    /// pointers the caller passed in, each as an address of its own. One names
+    /// the object the place is written in; the rest are indices. Reads the
+    /// class relation and the sum it gives.
+    pub(in crate::kernel) fn passed_place_terms(&self, pointer: &Address) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let place = || {
+            let at = state.canonical(pointer)?;
+            let (outside, delta) = state.find(&AddressBase::ExternalArgument);
+            (at.representative == outside).then(|| at.offset.checked_sub(&delta))?
+        };
+        let terms = place().map(|place| place.terms).unwrap_or_default();
+        let terms = terms.into_iter().filter_map(|(atom, coefficient)| {
+            let mut term = AffineOffset::default();
+            term.terms.insert(atom, coefficient);
+            Some(Address::new(
+                AddressBase::ExternalArgument,
+                term.to_offset_term()?,
+            ))
+        });
+        terms.collect()
     }
 
     /// Preserve a supplier's base spelling for a constant byte displacement.
@@ -3390,8 +3415,18 @@ impl EqualityGraphState {
                 let Some(offset) = part.to_offset_term() else {
                     continue;
                 };
-                let id = self.register_pointer_address(&pointer.with_offset(offset.clone()));
-                if let Some(base) = self.terms.freed_address(id).cloned() {
+                let part_address = pointer.with_offset(offset.clone());
+                let id = self.register_pointer_address(&part_address);
+                // A C comparison equates the two addresses as numbers. Only a
+                // pointer that cannot point into the freed block, such as one
+                // past the end of a distinct one, stays usable.
+                let numeric = self.terms.numeric_address(&part_address);
+                let base = self.terms.freed_address(id).or_else(|| {
+                    self.terms
+                        .freed_address(numeric)
+                        .filter(|base| !base.base.proven_distinct(&pointer.base))
+                });
+                if let Some(base) = base.cloned() {
                     let rest = place
                         .checked_sub(part)
                         .and_then(|rest| rest.to_offset_term());

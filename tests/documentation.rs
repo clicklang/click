@@ -893,14 +893,16 @@ const PRIMITIVE_MODULES: &[&str] = &["library/primitives.click"];
 /// The Click library files an importer appends to a sidecar, with the
 /// inventory kind of their contracts. They are not modules, so no import or
 /// module path names them: each interface template is named by the C++ or Rust
-/// path it models, `library.cpp.std::span<T>::size`, `library.rust.Vec::push`
+/// path it models, `library.runtime.pthread_join`, `library.cpp.std::span<T>::size`, `library.rust.Vec::push`
 /// or `library.rust.u32::min`, and its verified use is in the tests its
 /// reference entry cites. They are otherwise under the same gates as the
 /// modules.
 const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
+    ("library/c/pthread.interface.click", "runtime"),
     ("library/cpp/", "cpp"),
     ("library/rust/core.interface.click", "rust"),
     ("library/rust/index.interface.click", "rust"),
+    ("library/rust/borrowed.interface.click", "rust"),
     ("library/rust/integers.interface.click", "rust"),
     ("library/rust/str.interface.click", "rust"),
 ];
@@ -1305,7 +1307,7 @@ fn every_standard_library_symbol_has_a_verified_use() {
     }
 }
 
-/// A C++ or Rust library interface is used by the import tests that exercise its
+/// A selected C runtime, C++ or Rust library interface is used by the import tests that exercise its
 /// family, not by `mdtests/stdlib_every_symbol.md`: the **Verified use** of
 /// its reference entry links a Rust test file, and the files it links call
 /// the modeled function, `.subspan(` or `push(`, or subscript for
@@ -1366,6 +1368,10 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         let call = match (path, method.split('<').next().expect("contract name")) {
             (path, _) if path.starts_with("str::index_") => "[".to_string(),
             // Indexing opens the loan and the last use ends it.
+            // A method call on a vector reborrows the corresponding slice.
+            ("Vec::deref" | "Vec::deref::on_expiry", _) => ".iter(".to_string(),
+            ("Vec::deref_mut" | "Vec::deref_mut::on_expiry", _) => ".iter_mut(".to_string(),
+            ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
             ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
@@ -1429,6 +1435,7 @@ fn every_library_model_family_is_a_listed_assumption() {
             continue;
         };
         let family = match kind {
+            "runtime" => "| `runtime` |",
             "cpp" => "| `C++ std` |",
             _ => "| `Rust core` |",
         };

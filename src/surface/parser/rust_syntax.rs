@@ -716,13 +716,15 @@ impl Parser {
                         _ => break,
                     }
                 }
-                let pointee = self.expect_ident("type argument")?;
-                if pointee != "str" && rust_scalar_type(&pointee).is_none() {
-                    return Err(self.error(
-                        "a reference type argument must be a shared scalar reference or `&str`",
-                    ));
+                let mutable = self.peek_ident() == Some("mut");
+                if mutable {
+                    self.position += 1;
                 }
-                arguments.push(format!("&{pointee}"));
+                let (pointee, closed) = self.expect_rust_nested_type_name()?;
+                arguments.push(format!("&{}{pointee}", if mutable { "mut " } else { "" }));
+                if closed {
+                    return Ok(arguments);
+                }
             } else {
                 let (argument, closed) = self.expect_rust_nested_type_name()?;
                 arguments.push(argument);
@@ -904,6 +906,21 @@ impl Parser {
     /// Also whether its own list ended in `>>`, which closes the list around
     /// it too.
     fn expect_rust_nested_type_name(&mut self) -> Result<(String, bool), ClickError> {
+        if self.peek() == Some(&Token::Amp) {
+            self.position += 1;
+            let mutable = self.peek_ident() == Some("mut");
+            if mutable {
+                self.position += 1;
+            }
+            if self.peek() == Some(&Token::Amp) {
+                return Err(self.error("nested reference type argument"));
+            }
+            let (pointee, closed) = self.expect_rust_nested_type_name()?;
+            return Ok((
+                format!("&{}{pointee}", if mutable { "mut " } else { "" }),
+                closed,
+            ));
+        }
         let path = self.expect_rust_path("type argument")?;
         let mut arguments = Vec::new();
         let mut closes_enclosing = false;
