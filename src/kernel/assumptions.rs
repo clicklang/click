@@ -6180,22 +6180,14 @@ impl PureFactContext {
     }
 
     /// The blocks at which a separation's side can be spelled and still hold
-    /// `pointer`, up to memory resolution: its related roots, those of the
-    /// names that follow by substitution, and its affine class when wide sides
-    /// exist.
+    /// `pointer`, up to memory resolution: its related roots, and its affine
+    /// class, which `a + i == q + i` joins with no root in common.
     pub(in crate::kernel) fn separation_side_blocks(
         &self,
         pointer: &Address,
     ) -> BTreeSet<AddressBase> {
         let mut blocks = crate::kernel::primitives::related_pointer_root_blocks(pointer, self);
-        let root = pointer.object_base();
-        let nearby = self
-            .equality_graph
-            .nearby_names(&root, &mut Default::default());
-        blocks.extend(nearby.iter().map(|name| name.base.clone()));
-        if !self.wide_separation_facts_by_block.is_empty() {
-            blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
-        }
+        blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
         blocks
     }
 

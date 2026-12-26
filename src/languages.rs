@@ -263,7 +263,11 @@ pub struct PreparedExecution {
 /// language spells it: a Rust item by its path, `quad::walk`, and a C++
 /// declaration as C++ names it, `Square::area`.
 pub fn display_source_names(text: &str) -> std::borrow::Cow<'_, str> {
-    match rust::names::display_rust_names(text) {
+    let rendered = rust::names::display_rust_names(text);
+    if let std::borrow::Cow::Owned(source) = rust::names::display_parameter_names(&rendered) {
+        return std::borrow::Cow::Owned(cpp::names::display_cpp_names(&source).into_owned());
+    }
+    match rendered {
         std::borrow::Cow::Borrowed(text) => cpp::names::display_cpp_names(text),
         std::borrow::Cow::Owned(text) => {
             std::borrow::Cow::Owned(cpp::names::display_cpp_names(&text).into_owned())

@@ -1,8 +1,7 @@
 # A call through an implied equal pointer leaves padding unwritten
 
-`set` promises only the fields of `*h->q`, which is `*d`. Finding what the call
-leaves alone once stopped the verifier here, because the facts that keep `*h` and
-`*d` apart are stated of `d`.
+`set` promises only the fields of `*h->q`, which is `*d`, so it may leave `p[1]`
+changed.
 
 ```c filename=a.c
 struct record { char c; int x; };

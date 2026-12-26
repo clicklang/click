@@ -97,7 +97,9 @@ The proofs cover these cases of the static `parse_string` function.
   UTF-8 bytes and the bytes a prefix of tokens decodes to.
   - Success sets the string tag, advances past the closing quote and
     transfers the allocation. The output is exactly the decoded bytes followed
-    by NUL. The proof bounds the decoded size by the number of scan steps, so
+    by NUL, and each of those bytes is `defined`, so a caller can read the whole
+    string even when the allocator returns uninitialized storage. The proof
+    bounds the decoded size by the number of scan steps, so
     every write stays inside the allocation. It makes no claim about the spare
     bytes after the NUL.
   - Failure leaves both item fields unchanged and releases the entire
