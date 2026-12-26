@@ -1235,7 +1235,12 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     }
     state
         .memory()
-        .deallocated_heap_allocation_holding(&address, assumptions)?;
+        .deallocated_heap_allocation_holding(&address, assumptions)
+        .or_else(|| {
+            state
+                .memory()
+                .deallocated_heap_allocation_equal_to(&address, assumptions)
+        })?;
     Some(UndefinedBehavior::FreedPointerUse)
 }
 
