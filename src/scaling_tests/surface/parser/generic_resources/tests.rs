@@ -21,7 +21,7 @@ fn nested_type_uses_select_only_their_resource_block() {
                 &BTreeMap::new(),
             )
         });
-        let (tokens, _, _) = result.unwrap();
+        let (tokens, _, _, _) = result.unwrap();
         let instances = tokens.windows(4).filter(|w|
             matches!(w, [Token::Ident(name), Token::LessThan, Token::Ident(t), Token::GreaterThan]
                 if name.ends_with("<Option<Box<T>>>") && t == "T")

@@ -600,6 +600,34 @@ resource for a payload that needs destruction and account for its
 ownership in the destructor contract. These built-in resource checks
 are separate from [pure bounds](#generic-calls) and their instances.
 
+### User-defined bounds on resources
+
+A resource can also require a [pure bound](#bound-laws) and use its methods
+in facts about model fields. For example, `resource item<K: Stocked>()`
+can state `fact amount == Price::cost<K>(key);` when `Stocked<K>` extends
+`Price<K>`. A nested `ticket<K>` requiring `Price` receives the same
+evidence. Use `+` to combine independent requirements, as in
+`cells<T: Copy + Label>`.
+
+In the [price example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits.md),
+the implementations for `int32` and `uint32` charge different amounts.
+Each proves the positive price law. Opening the two resources in one
+proof exposes the corresponding prices. Click checks that each concrete
+type has a unique instance with the required method signatures and law
+proofs. It rejects [missing evidence in a generic body](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_forward.md)
+and [a proof of a weaker law](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_law.md).
+
+Selection uses the logical type. The [C](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_c.md)
+and [C++](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)
+examples use `int` and `int32` for the same instance. A Rust scalar
+such as `u32` selects the instance for `uint32`. Imported C++ and Rust
+uses support scalar arguments and forwarding between resource binders.
+A source-language trait or method with the same name supplies no Click
+instance. Program calls still need their own contracts. For a method
+that depends on a memory read, the examples apply it to the entry value
+in the postcondition. The usual restrictions on opening a resource
+with opaque calls over current memory still apply.
+
 ## Generic calls
 
 Pure functions, predicates and theorems can declare type parameters after

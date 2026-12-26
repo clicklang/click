@@ -179,9 +179,15 @@ check the type arguments of each use before specialization. A resource
 can require `Copy` or the weaker `TrivialDrop`. The latter requires no
 automatic destruction of the value. Neither requirement changes what
 the resource owns. An unbounded body must still work for an owner that
-requires cleanup. This first check uses source evidence and forwarding
-between resource binders. Method selection and arbitrary user-defined
-trait implementations remain separate work.
+requires cleanup.
+
+The [price example](../mdtests/generic_resource_traits.md) uses a
+user-defined bound on a resource. The parser retains the typed application
+and its enclosing resource binder until module linking has supplied the
+visible instances. The ordinary bound checker selects a pure operation by
+logical type or forwards a declared parent. The instance must establish
+the declared laws. An imported source method still needs a program contract
+to relate its behavior and effects to that operation.
 
 Keep Rust's supported `Copy` rule local to its binder. An empty resource
 alone grants no permission to run a source-language copy. A `Clone` bound

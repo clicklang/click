@@ -18,6 +18,7 @@ use super::*;
 
 /// A top-level generic `resource` block.
 struct Block {
+    family: String,
     /// The index of its first token, `abstract` when it is abstract.
     start: usize,
     /// The index of its `resource` keyword.
@@ -30,6 +31,8 @@ struct Block {
     names: Vec<String>,
     /// Include unbounded parameters so an outer scope cannot supply evidence.
     bounds: BTreeMap<String, Option<Requirement>>,
+    /// Logical bounds select checked methods, independently of ownership.
+    traits: TypeBounds,
     /// Click and C use Click's type syntax. Imported Rust and C++
     /// instances follow their source language's spelling rules.
     click_syntax: bool,
@@ -44,6 +47,39 @@ enum Requirement {
 }
 
 impl Block {
+    fn record_uses(
+        &self,
+        position: &SourcePosition,
+        arguments: &[String],
+        owner: Option<&Block>,
+        requirements: &mut bounds::ResourceBounds,
+        concrete: impl Fn(usize) -> Result<ClickType, ClickError>,
+    ) -> Result<(), ClickError> {
+        if self.traits.is_empty() {
+            return Ok(());
+        }
+        for (index, (parameter, argument)) in self.names.iter().zip(arguments).enumerate() {
+            if !self.traits.contains_key(parameter) {
+                continue;
+            }
+            let binder = owner.filter(|b| b.bounds.contains_key(argument));
+            let mut ty = if binder.is_some() {
+                ClickType::Parameter(argument.clone())
+            } else {
+                concrete(index)?
+            };
+            generics::normalize_argument(&mut ty);
+            requirements.uses.push(bounds::ResourceUse {
+                family: self.family.clone(),
+                site: bounds::InstanceSite(Some(position.clone())),
+                parameter: parameter.clone(),
+                argument: ty,
+                owner: binder.map(|b| b.family.clone()),
+            });
+        }
+        Ok(())
+    }
+
     fn check_arguments(
         &self,
         name: &str,
@@ -168,13 +204,14 @@ fn click_builtin(name: &str) -> bool {
 
 impl Parser {
     pub(super) fn expand_click_resources(&mut self) -> Result<(), ClickError> {
-        let (tokens, positions, _) = expand_generic_resources(
+        let (tokens, positions, _, requirements) = expand_generic_resources(
             self.tokens.clone(),
             self.positions.clone(),
             BTreeSet::new(),
             Frontend::Click(self),
             &BTreeMap::new(),
         )?;
+        self.resource_bounds = requirements;
         self.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
         self.tokens = tokens;
         self.positions = positions;
@@ -203,6 +240,7 @@ impl Parser {
         &mut self,
         blocks: &BTreeMap<String, Block>,
         starts: &BTreeMap<usize, (&String, &Block)>,
+        requirements: &mut bounds::ResourceBounds,
     ) -> Result<Uses, ClickError> {
         let mut uses = Uses::new();
         let mut index = 0;
@@ -287,6 +325,9 @@ impl Parser {
                 },
                 &self.positions[at],
             )?;
+            block.record_uses(&self.positions[at], &types, owner, requirements, |i| {
+                Ok(arguments[i].clone())
+            })?;
             index = self.position;
             uses.insert(at, (name, types, index));
         }
@@ -306,7 +347,16 @@ pub(super) fn expand_generic_resources(
     written: BTreeSet<usize>,
     mut frontend: Frontend<'_>,
     object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
-) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
+) -> Result<
+    (
+        Vec<Token>,
+        Vec<SourcePosition>,
+        BTreeSet<usize>,
+        bounds::ResourceBounds,
+    ),
+    ClickError,
+> {
+    let mut requirements = bounds::ResourceBounds::default();
     let concrete: fn(&str) -> bool = match frontend {
         Frontend::Click(_) => click_builtin,
         Frontend::Rust(_) => rust_concrete,
@@ -346,7 +396,7 @@ pub(super) fn expand_generic_resources(
     }
     if blocks.is_empty() && object_instances.is_empty() {
         let (tokens, positions) = source.into_iter().unzip();
-        return Ok((tokens, positions, written));
+        return Ok((tokens, positions, written, requirements));
     }
     // Each generic resource is written at its own parameters, which checks
     // its body once for every type, and at each list a use names.
@@ -367,6 +417,11 @@ pub(super) fn expand_generic_resources(
     let mut instances = blocks
         .iter()
         .map(|(name, block)| {
+            if !block.traits.is_empty() {
+                requirements
+                    .scopes
+                    .insert(name.clone(), block.traits.clone());
+            }
             let mut own = block.names.clone();
             if let (Some(parser), Some(occupied)) = (&click, &occupied) {
                 for arg in &mut own {
@@ -395,7 +450,7 @@ pub(super) fn expand_generic_resources(
         .map(|(name, block)| (block.start, (name, block)))
         .collect::<BTreeMap<_, _>>();
     let mut typed = if let Frontend::Click(ref mut parser) = frontend {
-        Some(parser.click_resource_uses(&blocks, &starts)?)
+        Some(parser.click_resource_uses(&blocks, &starts, &mut requirements)?)
     } else {
         None
     };
@@ -446,6 +501,40 @@ pub(super) fn expand_generic_resources(
                     copy.then_some(Requirement::Copy)
                 },
                 &source[index].1,
+            )?;
+            block.record_uses(
+                &source[index].1,
+                &arguments,
+                containing.map(|(_, (_, owner))| *owner),
+                &mut requirements,
+                |i| {
+                    let arg = &arguments[i];
+                    let ty = if rust {
+                        super::rust_syntax::rust_scalar_type(arg)
+                    } else {
+                        match arg.as_str() {
+                            "bool" | "Bool" => Some(InterfaceType::Bool),
+                            "float" => Some(InterfaceType::Float32),
+                            "double" => Some(InterfaceType::Float64),
+                            "int128" => Some(InterfaceType::Int128),
+                            "uint128" => Some(InterfaceType::UInt128),
+                            _ => crate::languages::c::integer_specifiers::parse(
+                                arg.split_whitespace(),
+                                None,
+                            )
+                            .ok()
+                            .flatten()
+                            .filter(|(_, n)| *n == arg.split_whitespace().count())
+                            .map(|(ty, _)| ty),
+                        }
+                    };
+                    ty.map(ClickType::Program).ok_or_else(|| {
+                        error_at(
+                            &source[index].1,
+                            format!("resource `{name}` lacks bound evidence for `{arg}`"),
+                        )
+                    })
+                },
             )?;
         }
         if containing.is_some() {
@@ -505,6 +594,30 @@ pub(super) fn expand_generic_resources(
         crate::instrumentation::record_deterministic_work(1);
         if let Some(&(name, block)) = starts.get(&index) {
             for arguments in &instances[name] {
+                // Forward under the actual binder spelling, including
+                // fresh names and reordered or repeated parameters.
+                if !block.traits.is_empty() {
+                    let mut scope = TypeBounds::new();
+                    for (param, arg) in block.names.iter().zip(arguments) {
+                        if let Some(required) = block.traits.get(param)
+                            && (if typed.is_some() {
+                                free.contains(arg)
+                            } else {
+                                !concrete(arg)
+                            })
+                        {
+                            scope
+                                .entry(arg.clone())
+                                .or_default()
+                                .extend(required.iter().cloned());
+                        }
+                    }
+                    if !scope.is_empty() {
+                        requirements
+                            .scopes
+                            .insert(name_instance(name, arguments), scope);
+                    }
+                }
                 output.extend(instance(
                     &source,
                     block,
@@ -536,7 +649,7 @@ pub(super) fn expand_generic_resources(
         index += 1;
     }
     let (tokens, positions) = output.into_iter().unzip();
-    Ok((tokens, positions, moved))
+    Ok((tokens, positions, moved, requirements))
 }
 
 /// The generic `resource` block at `start`, with its name, when it has a
@@ -559,6 +672,7 @@ fn block_at(
         .ok_or_else(|| error_at(position, "unterminated resource type parameters"))?;
     let mut names = Vec::new();
     let mut bounds = BTreeMap::new();
+    let mut traits = TypeBounds::new();
     let mut at = open + 1;
     let invalid = || {
         error_at(
@@ -593,7 +707,13 @@ fn block_at(
                     // Preserve the existing Rust annotation. Clone alone
                     // supplies neither permission, as on a function head.
                     "Clone" if rust => {}
-                    _ => return Err(invalid()),
+                    "Clone" => return Err(invalid()),
+                    _ => {
+                        traits
+                            .entry(parameter.clone())
+                            .or_default()
+                            .insert(word.clone());
+                    }
                 }
                 at += 1;
                 if source[at].0 != Token::Plus {
@@ -632,12 +752,14 @@ fn block_at(
     Ok(Some((
         name.clone(),
         Block {
+            family: name.clone(),
             start,
             keyword: start,
             end,
             close,
             names,
             bounds,
+            traits,
             click_syntax: false,
         },
     )))
@@ -896,7 +1018,7 @@ mod tests {
         let source = "abstract resource loan<V, T>(p: *mut T, v: V); \
                       owns loan<Vec<u64>, u64>(p, v);";
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
-        let (tokens, _, _) = expand_generic_resources(
+        let (tokens, _, _, _) = expand_generic_resources(
             tokens,
             positions,
             BTreeSet::new(),
@@ -983,7 +1105,7 @@ mod tests {
                       owns cells<int>(p); owns cells<int32>(p); owns cells<int32_t>(p); \
                       owns cells<unsigned>(p); owns cells<uint32>(p); owns cells<double>(p);";
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
-        let (tokens, _, _) = expand_generic_resources(
+        let (tokens, _, _, _) = expand_generic_resources(
             tokens,
             positions,
             BTreeSet::new(),
@@ -1010,7 +1132,7 @@ mod tests {
                       resource nodes_A1_T(p: i32) {} \
                       owns nodes<T>(p); owns nodes<i32>(p);";
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
-        let (tokens, _, _) = expand_generic_resources(
+        let (tokens, _, _, _) = expand_generic_resources(
             tokens,
             positions,
             BTreeSet::new(),
