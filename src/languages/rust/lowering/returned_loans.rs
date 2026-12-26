@@ -84,11 +84,11 @@ impl<'a> FunctionIndex<'a> {
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
-            // An enum may carry multiple dependencies. An iterator has
-            // one backing loan, recovered from its construction below.
+            // Only an optional reference and a borrowed iterator have
+            // a single supported backing loan among aggregate results.
             if f.core_method.is_none()
                 && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut"))
-                    || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str())))
+                    || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
             {
                 return Err(located(
                     &export.logical_source,
@@ -104,16 +104,19 @@ impl<'a> FunctionIndex<'a> {
             }
         }
         for f in &export.functions {
-            if matches!(
+            if (matches!(
                 f.return_type,
                 Type::Reference { .. } | Type::Borrowed { .. }
-            ) && !f.return_type.is_wide_reference()
+            ) || f.return_type.optional_loan_element().is_some())
+                && !f.return_type.is_wide_reference()
                 && f.core_method.is_none()
                 && !index.returns.contains_key(&f.name)
             {
                 index.resolve(f).map_err(|e| {
                     let message = if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
                         "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
+                    } else if e == NO_ORIGIN && f.return_type.optional_loan_element().is_some() {
+                        "unsupported Rust construct: returning a loan inside a value requires one forwarded optional element loan".into()
                     } else { e };
                     located(&export.logical_source, f, message)
                 })?;
@@ -152,6 +155,11 @@ impl<'a> FunctionIndex<'a> {
             f = callee;
         };
         let library = root.library;
+        // A cursor's item also depends on the live range and its saved
+        // cursor. A single forwarded call cannot export that second loan.
+        if standard_library::detached_result(library) {
+            return Err("unsupported Rust construct: returning a loan inside a value with a detached backing".into());
+        }
         let (generic, arguments) = names::split_type_arguments(&library.name);
         if arguments != [element(library)?] {
             return Err(NO_ORIGIN.into());
@@ -248,6 +256,12 @@ fn element(f: &Function) -> Result<String, String> {
     let pointee = match &f.return_type {
         Type::Reference { pointee, .. } => pointee,
         Type::Borrowed { element, .. } => element,
+        Type::Enum { .. } => {
+            return f
+                .return_type
+                .optional_loan_element()
+                .ok_or_else(|| NO_ORIGIN.into());
+        }
         _ => return Err(NO_ORIGIN.into()),
     };
     pointee.resource_type_name().ok_or_else(|| NO_ORIGIN.into())
