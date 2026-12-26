@@ -222,7 +222,7 @@ fn a_value_handed_back_whole_reads_only_its_own_unwritten_objects() {
         let extent = crate::kernel::AccessExtent::of_type(value.program_type());
         let whole = MemoryRange::of_access(&start, extent);
         for index in 0..count {
-            let other = SymbolicMemory::local_pointer(&format!("other{index}"));
+            let other = SymbolicMemory::local_pointer(format!("other{index}"));
             memory = memory.with_uninitialized_object(other, 8);
         }
         let taken = memory
