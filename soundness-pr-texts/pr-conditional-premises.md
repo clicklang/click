@@ -35,7 +35,7 @@ Design check
 - Fast: not touched
 - Slow:
   - When: close()'s last strategy, tried only after every other one has missed; once per close(), not nested
-  - Bound: at most 16 facts connected to the goal that read an if through a conversion; 4,096 steps over their terms in all; then one more solve. All of it runs under the tactic's own work budget
+  - Bound: at most 16 facts connected to the goal that read an if through a conversion; 4,096 steps over their terms in all; then one more solve, skipped when every restated premise still reads an undecided `if`. All of it runs under the tactic's own work budget
   - Cost, measured on a goal that fails: 9,000 units with one such premise, 11,400 with 2, 17,500 with 4, 29,800 with 8, 53,400 with 16 and 67,900 with 32, on top of about 480,000 for the whole run
   - Past the bound: with 17 connected premises of this form, the one that matters can be missed; the author then writes the have
   - Expansion: writes the have below, which an author can write
@@ -67,7 +67,7 @@ close();
 - 29 of those programs, with a nested `if` whose inner guard is not directly known, now run out of budget where master answered "could not prove". None verified before. Failing searches take up to about 4 times as long, at most about 2 seconds.
 - Not run: the nightly suite.
 
-Size: +268/-5 in the verifier, +10/-1 in the search-boundary lists, +10 in docs, +280 in tests.
+Size: +277/-5 in the verifier, +10/-1 in the search-boundary lists, +11 in docs, +299 in tests.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
