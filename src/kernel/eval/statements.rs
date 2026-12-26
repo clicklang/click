@@ -2167,7 +2167,7 @@ fn execute_program_aggregate_copy_paths(
 
 /// The composition of what the writer owns at `state`, if it has one to
 /// state: the ownership a write at `state` is separated by.
-fn current_store_owner(
+pub(in crate::kernel) fn current_store_owner(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {

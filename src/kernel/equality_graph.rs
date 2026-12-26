@@ -967,7 +967,10 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left.address(), right.address());
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Unreported {
+            #[cfg(test)]
+            replay: inputs::Replayed::Pointer(left.clone(), right.clone()),
+        });
         if state.terms.add_pointer_equality(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -992,7 +995,10 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left, right);
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::PointerReadValue(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Unreported {
+            #[cfg(test)]
+            replay: inputs::Replayed::PointerReadValue(left.clone(), right.clone()),
+        });
         if state.terms.merge_pointer_read_domains(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1141,13 +1147,19 @@ impl EqualityGraph {
         for (read, stored) in stored_values {
             let read = Pointer::new(read, stored.program_type());
             if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+                state.remember_input(inputs::Input::Unreported {
+                    #[cfg(test)]
+                    replay: inputs::Replayed::Pointer(read.clone(), stored.clone()),
+                });
             }
             state.terms.add_pointer_equality(&read, &stored);
         }
         for (read, stored) in stored_slices {
             if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+                state.remember_input(inputs::Input::Unreported {
+                    #[cfg(test)]
+                    replay: inputs::Replayed::Pointer(read.clone(), stored.clone()),
+                });
             }
             state.terms.add_pointer_equality(&read, &stored);
         }
@@ -1161,6 +1173,7 @@ impl EqualityGraph {
 
     /// This graph as a resource index's working graph, which derives read
     /// definitions in its own state without logging them as inputs.
+    #[cfg(test)]
     pub(in crate::kernel) fn for_resource_index(mut self) -> Self {
         self.records_derived_inputs = false;
         self
@@ -1939,7 +1952,10 @@ impl EqualityGraph {
         let changed = state.terms.add_pointer_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Unreported {
+                #[cfg(test)]
+                replay: inputs::Replayed::Pointer(left.clone(), right.clone()),
+            });
         }
     }
 
@@ -1969,10 +1985,13 @@ impl EqualityGraph {
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Algebraic(
-                inputs::AlgebraicSide::new(left),
-                inputs::AlgebraicSide::new(right),
-            ));
+            state.remember_input(inputs::Input::Unreported {
+                #[cfg(test)]
+                replay: inputs::Replayed::Algebraic(
+                    inputs::AlgebraicSide::new(left),
+                    inputs::AlgebraicSide::new(right),
+                ),
+            });
         }
         changed
     }
@@ -2679,7 +2698,10 @@ impl EqualityGraph {
         let changed = changed || modular || native;
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Integer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Unreported {
+                #[cfg(test)]
+                replay: inputs::Replayed::Integer(left.clone(), right.clone()),
+            });
         }
         changed
     }

@@ -2442,10 +2442,6 @@ impl ResourceContext {
                 .ok_or_else(|| {
                     if saved.is_some() {
                         MemoryIndexBuild::GraphOrigin
-                    } else if self.storage.history.as_ref().is_some_and(|change| {
-                        matches!(change.kind, ResourceChangeKind::Normalization)
-                    }) {
-                        MemoryIndexBuild::Normalization
                     } else {
                         MemoryIndexBuild::Initial
                     }
@@ -2643,19 +2639,6 @@ impl ResourceContext {
         }
     }
 
-    // A replacement invalidates occurrence IDs. Drop the stale snapshot
-    // until the next explicit synchronization.
-    pub(super) fn rebuild_paired_memory_entries(&self) {
-        *self
-            .memory_equalities
-            .lock()
-            .expect("memory equality index") = Default::default();
-    }
-
-    /// Concrete interval coverage supports decisive hits and misses. Exact
-    /// whole-cell payloads supply eligible known-equal occurrences; a missing
-    /// footprint is unknown when containment, arithmetic or state reasoning
-    /// could apply.
     /// Tests of the concrete fragment keep unknown distinct from a miss.
     #[cfg(test)]
     pub(super) fn concrete_read_entries(
@@ -2674,21 +2657,21 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
         let class = index.query.class(pointer)?;
-        if index.points_initialized {
-            if let Some(bucket) = index.points.classes.get(&class) {
-                let capacities = if owned {
-                    &bucket.write_capacities
-                } else {
-                    &bucket.read_capacities
-                };
-                let bytes = u64::from(bytes);
-                if let Some(entries) = capacities.get(&bytes).or_else(|| {
-                    capacities
-                        .get_greater_than(&bytes)
-                        .map(|(_, entries)| entries)
-                }) {
-                    return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
-                }
+        if index.points_initialized
+            && let Some(bucket) = index.points.classes.get(&class)
+        {
+            let capacities = if owned {
+                &bucket.write_capacities
+            } else {
+                &bucket.read_capacities
+            };
+            let bytes = u64::from(bytes);
+            if let Some(entries) = capacities.get(&bytes).or_else(|| {
+                capacities
+                    .get_greater_than(&bytes)
+                    .map(|(_, entries)| entries)
+            }) {
+                return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
             }
         }
         None
