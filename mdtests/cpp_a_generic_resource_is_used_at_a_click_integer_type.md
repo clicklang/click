@@ -12,7 +12,7 @@ int outer(int* p) noexcept { return get(p); }
 ```click
 verifying "box.cpp";
 
-resource cells<T>(p: T*) {
+resource cells<T: Copy>(p: T*) {
     owns *p;
 }
 

@@ -2411,7 +2411,7 @@ impl Parser {
                 tokens,
                 positions,
                 written,
-                generic_resources::rust_concrete,
+                generic_resources::Frontend::Rust(&copy),
                 &parser.object_models.resource_instances(imported_models),
             )?;
             // A reference parameter's type grants the authority a safe
@@ -2510,7 +2510,7 @@ impl Parser {
                 tokens,
                 positions,
                 written,
-                generic_resources::cpp_concrete,
+                generic_resources::Frontend::Cpp,
                 &parser.object_models.resource_instances(imported_models),
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;

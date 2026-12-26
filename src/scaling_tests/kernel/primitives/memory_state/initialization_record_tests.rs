@@ -190,7 +190,7 @@ fn a_value_of_unknown_size_reads_only_its_own_unwritten_objects() {
         let (start, memory, value) = unknown_size_value("whole");
         let mut memory = memory.store(start.clone(), value.clone());
         for index in 0..count {
-            let other = SymbolicMemory::local_pointer(&format!("other{index}"));
+            let other = SymbolicMemory::local_pointer(format!("other{index}"));
             memory = memory.with_uninitialized_object(other, 8);
         }
         let partial = memory
