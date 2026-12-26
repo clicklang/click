@@ -1,0 +1,269 @@
+//! Where the caller's pointers lie from each other, and the freed blocks among
+//! them. An equality at a constant distance, `x == b + 4`, joins two offset
+//! classes in a union-find with distances, so each pointer has one exact place
+//! from its root, and the blocks freed under a root are ordered by place. An
+//! equality at a distance that is not constant has no such place: each class
+//! keeps a few of those, and says when it was given more.
+use super::*;
+
+/// How many equalities at a distance that is not constant a class keeps.
+const VARIABLE_DISTANCES: usize = 4;
+
+/// Another pointer, and the distance from it to a pointer of this class.
+type Distance = (AddressOffset, AddressOffset);
+
+#[derive(Clone, Default)]
+pub(super) struct FreedPlaces {
+    /// The root of a class, and its distance from it. A root has no link.
+    links: PersistentMap<u64, (u64, i128)>,
+    members: PersistentMap<u64, PersistentMap<u64, i128>>,
+    freed: PersistentMap<u64, imbl::OrdMap<i128, Address>>,
+    /// `None` for a class that was given more than it keeps.
+    variable: PersistentMap<u64, Option<Vec<Distance>>>,
+}
+
+impl FreedPlaces {
+    fn place(&self, class: u64) -> (u64, i128) {
+        self.links.get(&class).copied().unwrap_or((class, 0))
+    }
+
+    /// Join two classes, `left` at `distance` past `right`. The smaller side
+    /// moves, with the blocks freed in it.
+    fn join(&mut self, left: u64, right: u64, distance: i128) -> Option<()> {
+        let ((left, left_at), (right, right_at)) = (self.place(left), self.place(right));
+        if left == right {
+            return Some(());
+        }
+        let shift = right_at.checked_add(distance)?.checked_sub(left_at)?;
+        let size = |root| {
+            let members = self.members.get(&root).map_or(0, PersistentMap::len);
+            members + self.freed.get(&root).map_or(0, imbl::OrdMap::len)
+        };
+        let (moved, kept, shift) = if size(left) <= size(right) {
+            (left, right, shift)
+        } else {
+            (right, left, shift.checked_neg()?)
+        };
+        let mut members = self.members.get(&kept).cloned().unwrap_or_default();
+        let from = self.members.get(&moved).cloned().unwrap_or_default();
+        let from = from.iter().map(|(class, at)| (*class, *at));
+        for (class, at) in from.chain([(moved, 0)]) {
+            crate::instrumentation::record_deterministic_work(1);
+            let at = at.saturating_add(shift);
+            self.links.insert(class, (kept, at));
+            members.insert(class, at);
+        }
+        self.members.remove(&moved);
+        self.members.insert(kept, members);
+        if let Some(from) = self.freed.get(&moved).cloned() {
+            let mut freed = self.freed.get(&kept).cloned().unwrap_or_default();
+            for (at, base) in from {
+                crate::instrumentation::record_deterministic_work(1);
+                freed.insert(at.saturating_add(shift), base);
+            }
+            self.freed.remove(&moved);
+            self.freed.insert(kept, freed);
+        }
+        Some(())
+    }
+
+    fn keep_distance(&mut self, class: u64, distance: Distance) {
+        let kept = self.variable.get(&class).cloned();
+        let kept = kept
+            .unwrap_or_else(|| Some(Vec::new()))
+            .and_then(|mut kept| {
+                if !kept.contains(&distance) {
+                    kept.push(distance);
+                }
+                (kept.len() <= VARIABLE_DISTANCES).then_some(kept)
+            });
+        self.variable.insert(class, kept);
+    }
+
+    /// The class `moved` is now the class `kept`.
+    pub(super) fn merge(&mut self, moved: u64, kept: u64) {
+        if self.links.contains_key(&moved)
+            || self.members.contains_key(&moved)
+            || self.freed.contains_key(&moved)
+        {
+            self.join(moved, kept, 0);
+        }
+        match self.variable.get(&moved).cloned() {
+            Some(Some(distances)) => {
+                for distance in distances {
+                    self.keep_distance(kept, distance);
+                }
+            }
+            Some(None) => self.variable.insert(kept, None),
+            None => return,
+        }
+        self.variable.remove(&moved);
+    }
+}
+
+/// `offset` without its constant part, and that part.
+fn split_constant(offset: &AffineOffset) -> Option<(AddressOffset, i128)> {
+    let mut variable = offset.clone();
+    let constant = std::mem::take(&mut variable.constant);
+    (!variable.is_constant()).then(|| Some((variable.to_offset_term()?, constant)))?
+}
+
+/// The pointer a sum adds to, which is written before the indices added to it,
+/// and the rest of the sum.
+fn split_pointer(sum: &AddressOffset) -> Option<(AddressOffset, AffineOffset)> {
+    let mut pending = vec![sum];
+    let pointer = loop {
+        crate::instrumentation::record_deterministic_work(1);
+        let part = pending.pop()?;
+        match part.view() {
+            OffsetView::Add(left, right) => pending.extend([right, left]),
+            OffsetView::Constant(_) => {}
+            _ => break part,
+        }
+    };
+    let rest = AffineOffset::of(sum)?.checked_sub(&AffineOffset::of(pointer)?)?;
+    Some((pointer.clone(), rest))
+}
+
+impl TermClasses {
+    fn class_of(&mut self, offset: &AddressOffset) -> u64 {
+        let id = self.intern(offset);
+        self.root(id)
+    }
+
+    /// Keep the distance that `left == right` gives between two pointers.
+    /// Two pointers with nothing added are one class, which needs no distance.
+    pub(super) fn relate_places(&mut self, left: &AddressOffset, right: &AddressOffset) {
+        let is_sum = |offset: &AddressOffset| matches!(offset.view(), OffsetView::Add(..));
+        if !is_sum(left) && !is_sum(right) {
+            return;
+        }
+        let split = |sum| split_constant(&AffineOffset::of(sum)?);
+        let (Some((left_part, left_at)), Some((right_part, right_at))) =
+            (split(left), split(right))
+        else {
+            return;
+        };
+        if left_part != right_part
+            && let Some(distance) = right_at.checked_sub(left_at)
+        {
+            let classes = (self.class_of(&left_part), self.class_of(&right_part));
+            self.freed_places.join(classes.0, classes.1, distance);
+        }
+        let (Some((left, left_rest)), Some((right, right_rest))) =
+            (split_pointer(left), split_pointer(right))
+        else {
+            return;
+        };
+        for (at, other, distance) in [
+            (&left, &right, right_rest.checked_sub(&left_rest)),
+            (&right, &left, left_rest.checked_sub(&right_rest)),
+        ] {
+            self.keep_variable_distance(at, other, distance);
+        }
+    }
+
+    fn keep_variable_distance(
+        &mut self,
+        at: &AddressOffset,
+        other: &AddressOffset,
+        distance: Option<AffineOffset>,
+    ) {
+        let distance = distance.filter(|distance| !distance.is_constant());
+        if let Some(distance) = distance.and_then(|distance| distance.to_offset_term()) {
+            let class = self.class_of(at);
+            self.freed_places
+                .keep_distance(class, (other.clone(), distance));
+        }
+    }
+
+    /// File a freed block that starts at one of the caller's pointers.
+    pub(in crate::kernel::equality_graph) fn file_freed_place(&mut self, base: &Address) {
+        if let Some((part, constant)) =
+            AffineOffset::of(&base.offset).and_then(|offset| split_constant(&offset))
+        {
+            let class = self.class_of(&part);
+            let (root, at) = self.freed_places.place(class);
+            let mut freed = self
+                .freed_places
+                .freed
+                .get(&root)
+                .cloned()
+                .unwrap_or_default();
+            freed.insert(at.saturating_add(constant), base.clone());
+            self.freed_places.freed.insert(root, freed);
+        }
+        if let Some((pointer, rest)) = split_pointer(&base.offset) {
+            self.keep_variable_distance(&pointer, &base.offset, rest.checked_negate());
+        }
+    }
+
+    /// The nearest freed block that starts at or before `offset` and the
+    /// nearest that starts after it, each with `offset`'s distance from it.
+    fn freed_beside(&mut self, offset: &AddressOffset) -> Vec<(Address, i128)> {
+        let Some((part, constant)) =
+            AffineOffset::of(offset).and_then(|offset| split_constant(&offset))
+        else {
+            return Vec::new();
+        };
+        let class = self.class_of(&part);
+        let (root, at) = self.freed_places.place(class);
+        let Some(freed) = self.freed_places.freed.get(&root) else {
+            return Vec::new();
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let at = at.saturating_add(constant);
+        let after = freed.get_next(&at.saturating_add(1));
+        let beside = freed.get_prev(&at).into_iter().chain(after);
+        beside
+            .map(|(start, base)| (base.clone(), at.saturating_sub(*start)))
+            .collect()
+    }
+
+    /// Add the places in freed blocks that `offset`, one of the caller's
+    /// pointers, is known to be. False if the pointer has more equalities at
+    /// distances that are not constant than its class keeps.
+    pub(in crate::kernel::equality_graph) fn push_freed_beside(
+        &mut self,
+        offset: &AddressOffset,
+        spellings: &mut Vec<Address>,
+    ) -> bool {
+        let mut push = |beside: Vec<(Address, i128)>, rest: &AffineOffset| {
+            spellings.extend(beside.into_iter().filter_map(|(base, distance)| {
+                let rest = rest.checked_add(&AffineOffset::constant(distance))?;
+                let place = AddressOffset::raw_add(base.offset.clone(), rest.to_offset_term()?);
+                Some(base.with_offset(place))
+            }));
+        };
+        push(self.freed_beside(offset), &AffineOffset::default());
+        let mut parts = Vec::new();
+        if let Some((part, constant)) =
+            AffineOffset::of(offset).and_then(|offset| split_constant(&offset))
+        {
+            parts.push((part, AffineOffset::constant(constant)));
+        }
+        if let Some((pointer, rest)) = split_pointer(offset)
+            && !rest.is_constant()
+        {
+            push(self.freed_beside(&pointer), &rest);
+            parts.push((pointer, rest));
+        }
+        for (part, rest) in parts {
+            let class = self.class_of(&part);
+            match self.freed_places.variable.get(&class).cloned() {
+                Some(Some(distances)) => {
+                    for (other, distance) in distances {
+                        let rest = AffineOffset::of(&distance)
+                            .and_then(|distance| distance.checked_add(&rest));
+                        if let Some(rest) = rest {
+                            push(self.freed_beside(&other), &rest);
+                        }
+                    }
+                }
+                Some(None) => return false,
+                None => {}
+            }
+        }
+        true
+    }
+}

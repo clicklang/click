@@ -20,6 +20,7 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
@@ -581,6 +582,7 @@ pub(super) struct TermClasses {
     // One freed allocation base per address class; see
     // `EqualityGraph::freed_spellings`.
     freed_addresses: PersistentMap<u64, Address>,
+    freed_places: freed_places::FreedPlaces,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -2202,6 +2204,7 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
+        self.relate_places(left, right);
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
@@ -2896,6 +2899,7 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
+            self.freed_places.merge(moved, kept);
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);
