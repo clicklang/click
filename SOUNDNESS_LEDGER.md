@@ -481,6 +481,7 @@ local libc++ copy, which is not included.
 | 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
 | 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | FIXED, PR #8014 merged (folded form open) |
 | 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
+| 378 | After an explicit `branch` joins, the byte of a `_Bool` local/parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` (lane 26) | — | — | — | OPEN, lane 20 |
 
 ## Large findings
 
@@ -3055,3 +3056,4 @@ generated in resource bodies. Speed not measured.
 - 08:34 (real, 12-26): 313 series WITH optional: full gate 11,236 ok, Clippy ok, 0/3,962 false (master 168), loses 53 (48 one-line repair), wins back 506. #8019 lane 19 clean; left: audits, lane 26.
 - 08:41 (real, 12-26): #7992 B new head b0003b728e (gate 11,231 ok, Clippy ok); pending audits+618 (27), lane 26 recheck of 29, lane 1 cJSON; Checks section of text to rewrite then.
 - 08:43 (real, 12-26): 374 (lane 23) needs USER yes to reverse half of generic_layouts test a_whole_rust_value_of_unknown_size_lends_its_tail (from 328; shown false with rustc -O3); on top of 13.
+- 08:48 (real, 12-26): row 378 new. #8015 PASS lane 26 (0/1,138 false, master 441; refuses 124/1,245 aimed correct). #8019 exit check: 746 same verdicts, 0 false; views left. raise-lower ok on f7db449c20, fact-stability running ~09:30.
