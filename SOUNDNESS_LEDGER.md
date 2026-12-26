@@ -3022,3 +3022,4 @@ generated in resource bodies. Speed not measured.
 - 05:35 (real, 12-26): leaks 739b5ff190 PASS lane 26: 0 of 2,179 false (master 412); correct 152 gained 18 lost vs master (3 tried have way round). Waits only on lane 14's merged gate + fact-stability. 13 c0f1568329: 0/1,315 false; crash fixed 11fed4c59d.
 - 05:37 (real, 12-26): READY cJSON expansion 693d00ee07 (+242/-22, one .click; proof edit -> user). leaks cJSON work +0.001%. expand defects 1+2 -> lane 21.
 - 05:41 (real, 12-26): 13 11fed4c59d UNSOUND after merge (loop pass with C branch unwrites p[0]); arena_write over budget; new head coming, 20/23/26 hold. 322 rbtree culprit 74359566f7 (region_writing_read).
+- 05:45 (real, 12-26): leaks READY d08a22de6c (gate ok on master 724b83d924). 370 back to 75d92777fc source; 995a117a36 withdrawn (broke parse_buffer mdtest). #7710 on top is still +1,797/-281; 25 false tests accepted without it, one 'result==7' for return 1.
