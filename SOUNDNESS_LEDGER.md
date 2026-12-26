@@ -3338,3 +3338,4 @@ generated in resource bodies. Speed not measured.
 - 21:50 (real, 12-26): CONFIRMED d692edda13 (#8046) broke rbtree_erase_color (parent 48/48). Small program: o[0..9] owned, N calls ext(p+j), have o[j]==0 by close(): 1 call 126k->336k; 8 calls 953k->refused. Constant index better. Verifier regression (~3x search). Await run with lane 29's 8f22891d8f; projects+totals ~22:15.
 - 21:53 (real, 12-26): #8060 (392) merged.
 - 21:54 (real, 12-26): kept-cell speed fix 8f22891d8f PR text at e538064731 soundness-29/p32/kept-cell-pr.md; gate running; merges with #8062 head.
+- 21:56 (real, 12-26): #8046 breaks: linux-rbtree erase_color (2 captures), size-augmentation 42/47 (5 rbtree_size_insert_flip_*), example rbtree_erase_color_flips_red_all (nightly-only, so CI green). erase_color + twin repairable by 3 proof edits (48/48, max 1,864,048). Lane 19 builds 8f22891d8f, results ~22:10. cJSON on 38480096: 33/33, faster (114 vs 145 s).
