@@ -215,7 +215,8 @@ fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
 }
 
 /// A callee can take the tail of a whole value of unknown size, up to its
-/// size or to an equal length. One unwritten byte of the tail refuses it.
+/// size or to an equal length, but not as written: a `None` leaves bytes 8 to
+/// 15 of an `Option<u64>` as they were.
 #[test]
 fn a_whole_rust_value_of_unknown_size_lends_its_tail() {
     let p = project(
@@ -225,14 +226,14 @@ pub fn lend<T: Copy>(mut a: Option<T>, m: u64) { touch(&mut a); look(&mut a, m);
         &["touch", "look", "lend"].map(|name| format!("borrow::{name}")),
     );
     let prepared = p.prepared().unwrap();
-    let verify = |size: &str, touch: &str, end: &str| {
+    let verify = |size: &str, touch: &str, look: &str| {
         let sidecar = format!(
             "verifying \"borrow.rs\";
 fn borrow::touch<T>(p: &mut Option<T>) {{ requires sizeof(Option<T>) {size}; {touch} }}
 fn borrow::look<T>(p: &mut Option<T>, m: u64) {{
     requires sizeof(Option<T>) {size};
     requires m == sizeof(Option<T>);
-    views (p as (uint8 *))[8..{end}];
+    {look};
 }}
 fn borrow::lend<T>(a: Option<T>, m: u64) {{
     requires sizeof(Option<T>) {size};
@@ -249,12 +250,17 @@ fn borrow::lend<T>(a: Option<T>, m: u64) {{
     let unwritten = format!("consumes {byte}; produces uninitialized({byte});");
     for end in ["sizeof(Option<T>)", "m"] {
         for size in ["== 16", ">= 16"] {
-            verify(size, "owns *p;", end).unwrap();
-            let error = verify(size, &unwritten, end).unwrap_err();
-            assert!(
-                error.contains("has not initialized every byte"),
-                "{size} {end}: {error}"
-            );
+            let tail = format!("(p as (uint8 *))[8..{end}]");
+            let raw = format!("owns uninitialized({tail})");
+            let written = format!("views {tail}");
+            verify(size, "owns *p;", &raw).unwrap();
+            for touch in ["owns *p;", &unwritten] {
+                let error = verify(size, touch, &written).unwrap_err();
+                assert!(
+                    error.contains("has not initialized every byte"),
+                    "{size} {touch} {end}: {error}"
+                );
+            }
         }
     }
 }

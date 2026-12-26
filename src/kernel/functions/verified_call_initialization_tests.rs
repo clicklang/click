@@ -234,6 +234,8 @@ fn unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial() {
     );
     let equal = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::address_equal(&result, &start), true);
+    // Which bytes the value itself writes is not known, so ask at its own type.
+    let at_its_type = crate::kernel::ObjectPadding::opaque_of_unknown_size();
     let mut wrong = Vec::new();
     for (at, end) in [(0, 8), (0, 1), (3, 4), (8, 16), (100, 101)] {
         for (stated, assumptions) in [(true, equal.clone()), (false, PureFactContext::new())] {
@@ -311,7 +313,7 @@ fn unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial() {
                     &post_state.memory_point(),
                     &first,
                     None,
-                    None,
+                    Some(&at_its_type),
                     &assumptions,
                 );
                 assert!(at < 8 || kept, "{at}..{end} as {returned_as}, {stated}");
@@ -322,7 +324,7 @@ fn unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial() {
                         &post_state.memory_point(),
                         &whole,
                         None,
-                        None,
+                        Some(&at_its_type),
                         now,
                     ) {
                         wrong.push(format!(
