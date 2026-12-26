@@ -39,7 +39,7 @@ sum, as in every other map keyed by an address.
 ## Relation to #8062
 
 #8062 measures how often the memory index is rebuilt. This PR doesn't touch that index or the cost of
-rebuilding it after a call. The two merge without conflict (checked against 323f8fe8d5).
+rebuilding it after a call. The two merge without conflict (checked on master e765839095, which includes it).
 
 ```text
 Design check
@@ -55,7 +55,15 @@ Design check
 
 ## Checked
 
-@@CHECKED@@
+On master 38480096d4:
+
+- `scripts/check.sh` passes: 11,278 tests, then 5 more, including all mdtests.
+- Clippy fails on master already, with 10 errors in `equality_graph.rs`,
+  `equality_graph/inputs.rs` and `memory_equality_index.rs`, nine of them unused code left by #8046.
+  It reports nothing in the lines this PR changes in the kernel, and stopped before the verifier.
+- It doesn't repair `rbtree_erase_color_flips_red_all.click`, which reaches the 2,000,000 limit at
+  the `close()` on 3363:57 with and without this PR.
+- Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
