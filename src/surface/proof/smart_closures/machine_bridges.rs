@@ -50,6 +50,38 @@ fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedInte
     }
 }
 
+/// `a == b` for a goal `(a as T) == (b as T)`, or for the `to_integer` of
+/// both conversions, which it proves by congruence.
+fn equality_before_common_conversion(goal: &SyntaxProposition) -> Option<SyntaxProposition> {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = goal
+    else {
+        return None;
+    };
+    let observed = (
+        integer_composition::observed_argument(left),
+        integer_composition::observed_argument(right),
+    );
+    let (left, right) = match &observed {
+        (Some(left), Some(right)) => (left, right),
+        _ => (left, right),
+    };
+    let converted = |term: &SyntaxTerm| match term {
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
+            operand,
+            ..
+        } => Some((*target_type, operand.as_ref().clone())),
+        _ => None,
+    };
+    let (left_type, left) = converted(left)?;
+    let (right_type, right) = converted(right)?;
+    (left_type == right_type).then(|| eq(left, right))
+}
+
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
     super::super::surface_synthesis::integer_typed_expression(surface_signed_integer_literal(
         &value.into(),
@@ -1119,13 +1151,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .iter()
                 .any(|source| selected_premise_contains_goal(&source.kernel, goal))
         });
+        // A source can state the goal only up to normalization: `if == y` and
+        // `y == other_if` both reduce to `y == y`. `close()` may not see that.
         if selected_goal
-            || Self::known_bridge_using(&proof, &sources)?
+            && let Some(closed) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+        {
+            return Ok(Some(closed));
+        }
+        if Self::known_bridge_using(&proof, &sources)?
             || proof
                 .goal()
                 .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf)
         {
             return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
+        }
+        if let Some(operands) = proof
+            .goal_spelling()
+            .as_ref()
+            .and_then(equality_before_common_conversion)
+            && let Some(closed) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .apply_step(have(operands, vec![ProofStep::CloseByFact]))
+                    .and_then(|stated| stated.driver().apply_step(ProofStep::CloseByFact)),
+            )?
+        {
+            return Ok(Some(closed));
         }
         if let Some(closed) = Self::try_integer_composition_using(&proof, &sources)? {
             return Ok(Some(closed));

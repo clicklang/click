@@ -33017,6 +33017,29 @@ fn a_listed_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
     verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
 }
 
+/// Two conversions of equal values are proved equal at the values' own type,
+/// and the expansion states that equality.
+#[test]
+fn a_decided_conditional_beside_equal_arms_expands_to_a_checked_proof() {
+    for (wide, narrow) in [
+        ("int64", "int32"),
+        ("uint64", "uint32"),
+        ("uint32", "int32"),
+    ] {
+        let source = format!(
+            "theorem c(y: {narrow}, w: {wide}, g: int32) {{\n\
+             ensures (if 1 == 1 {{ y }} else {{ w }}) == (if g == 1 {{ y }} else {{ y }}) by {{\n\
+             close();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
 /// `defined` of a fold whose step owes a condition on its accumulator is
 /// refused as the contract's error, in a requirement and in a claim.
 #[test]
