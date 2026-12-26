@@ -13676,11 +13676,8 @@ impl std::hash::Hash for ResourceContext {
                 entry.hash(state);
             }
         }
-        // Hash the same structure-derived keys `compare_borrow_dependencies`
-        // orders by, so two contexts that compare equal never hash apart.
-        for dependency in stable_borrow_dependencies(self) {
-            dependency.hash(state);
-        }
+        // The borrow dependencies are left to `Eq`: they grow with the live
+        // borrows, and equal contexts hash alike without them.
     }
 }
 

@@ -2208,19 +2208,40 @@ impl ResourceContext {
             || (right_owned && !right_literal && direct(ResourceFact::View(left.clone())))
     }
 
-    /// Whether each of `views` is held here as a view and never also owned, so
-    /// that the partition separates it from every [`Self::holds_as_member`]
-    /// owner: [`Self::proves_exact_partition_separation`] for all pairs, with
-    /// one lookup for each side's members.
-    pub(crate) fn holds_only_as_views<'r>(
-        &self,
-        views: impl IntoIterator<Item = &'r Resource>,
-    ) -> bool {
-        views.into_iter().all(|view| {
-            crate::instrumentation::record_deterministic_work(1);
-            self.holds_direct_entry(&ResourceFact::View(view.clone()))
-                && !self.holds_direct_entry(&ResourceFact::own(view.clone()))
-        })
+    /// Whether `resource` is held here as a view and never also owned, so that
+    /// the partition separates it from every [`Self::holds_as_member`] owner:
+    /// [`Self::proves_exact_partition_separation`] with one side given.
+    pub(crate) fn holds_only_as_view(&self, resource: &Resource) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.holds_direct_entry(&ResourceFact::View(resource.clone()))
+            && !self.holds_direct_entry(&ResourceFact::own(resource.clone()))
+    }
+
+    /// Whether all memory that `earlier` held only as a view is still held so.
+    /// The answer for a range is read from its bucket and from whether the
+    /// bucket's entry has a support, so only changes to those are visited.
+    pub(crate) fn keeps_sole_views_of(&self, earlier: &Self) -> bool {
+        let (now, before) = (&self.storage, &earlier.storage);
+        let kept = |resource: &Resource| {
+            !earlier.holds_only_as_view(resource) || self.holds_only_as_view(resource)
+        };
+        let entry_kept = |entry: &ResourceEntryId| {
+            now.facts
+                .get(entry)
+                .is_none_or(|fact| fact.memory_range().is_none() || kept(fact.resource()))
+        };
+        now.index
+            .spatial_memory
+            .diff(&before.index.spatial_memory)
+            .all(|(key, _, _)| kept(key.resource()))
+            && now
+                .supported_by
+                .diff(&before.supported_by)
+                .all(|(entry, _, _)| entry_kept(entry))
+            && now
+                .support_occurrence_by_projection
+                .diff(&before.support_occurrence_by_projection)
+                .all(|(entry, _, _)| entry_kept(entry))
     }
 
     /// Whether `owner` is a member of this partition in its own right, and

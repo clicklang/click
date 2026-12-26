@@ -3947,13 +3947,11 @@ fn execute_verified_function_applications_with_suspension(
                 .enumerate()
                 .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
-                    // An abstract owner taken out of a resource the caller
-                    // owns, as a `Some`'s contents are, is separate from the
-                    // views held beside that resource.
-                    let held = caller_state.resources();
+                    // An abstract owner the caller holds, itself or inside a
+                    // resource as a `Some`'s contents are, is separate from
+                    // the views held beside it.
                     if matches!(bound, Resource::Token { .. })
-                        && !held.holds_as_member(bound)
-                        && held.holds_only_as_views(&ledger.protected_resources())
+                        && ledger.protects_only_views_of(caller_state.resources())
                     {
                         return None;
                     }
@@ -3991,7 +3989,6 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.construction_parameter().is_none()
                 })
                 .and_then(|bound| ledger.resource_access_requirement(bound))
-                .map(described)
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -4006,7 +4003,7 @@ fn execute_verified_function_applications_with_suspension(
             };
             written_write_requirements.unwrap_or_else(|| {
                 vec![call_borrow_requirement(
-                    requirement,
+                    described(requirement),
                     &Arc::new(call_site()),
                     first_write_ordinal,
                     CallBorrowEffect::CallWrite,

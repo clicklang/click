@@ -1245,19 +1245,74 @@ pub(crate) struct CellStore {
     unheld_index: std::sync::Mutex<Option<UnheldIndex>>,
 }
 
-/// The cells and whole runs outside the parameter block, less the slots the
-/// call's pointers cannot reach, that no flat owned range of `resources` holds by structure alone. A call that may write memory
-/// no clause names keeps every other one, so it asks about these only. Caught
-/// up by diffing the maps and ranges it was taken from.
+/// Entries of one kind, each filed under the held fact that alone keeps it, or
+/// unheld. Only the entries of a fact that is gone need a new holder.
+#[derive(Clone)]
+struct HeldEntries<K> {
+    unheld: HashedOrdMap<K, ()>,
+    holders: HashedOrdMap<K, crate::kernel::ResourceFact>,
+    held: HashedOrdMap<crate::kernel::ResourceFact, HashedOrdMap<K, ()>>,
+}
+
+impl<K: Ord + std::hash::Hash + Clone> Default for HeldEntries<K> {
+    fn default() -> Self {
+        Self {
+            unheld: HashedOrdMap::new(),
+            holders: HashedOrdMap::new(),
+            held: HashedOrdMap::new(),
+        }
+    }
+}
+
+impl<K: Ord + std::hash::Hash + Clone> HeldEntries<K> {
+    fn held_by(&self, fact: &crate::kernel::ResourceFact) -> Vec<K> {
+        self.held
+            .get(fact)
+            .map(|entries| entries.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn remove(&mut self, key: &K) {
+        self.unheld.remove(key);
+        if let Some(fact) = self.holders.get(key).cloned() {
+            self.holders.remove(key);
+            let mut entries = self.held.get(&fact).expect("filed entry").clone();
+            entries.remove(key);
+            if entries.is_empty() {
+                self.held.remove(&fact);
+            } else {
+                self.held.insert(fact, entries);
+            }
+        }
+    }
+
+    fn file(&mut self, key: K, holder: Option<crate::kernel::ResourceFact>) {
+        self.remove(&key);
+        let Some(fact) = holder else {
+            self.unheld.insert(key, ());
+            return;
+        };
+        let mut entries = self.held.get(&fact).cloned().unwrap_or_default();
+        entries.insert(key.clone(), ());
+        self.held.insert(fact.clone(), entries);
+        self.holders.insert(key, fact);
+    }
+}
+
+/// The cells and whole runs by what the caller still holds, less the slots the
+/// call's pointers cannot reach and the parameter cells the partition places. A
+/// call that may write memory no clause names keeps every held one, so it asks
+/// about the unheld ones only. Caught up by diffing what it was taken from.
 #[derive(Clone, Default)]
 struct UnheldIndex {
-    from: (
-        HashedOrdMap<Address, StoredMemoryValue>,
-        HashedOrdMap<RunKey, CellRun>,
-        HashedOrdMap<crate::kernel::MemoryRange, ()>,
-    ),
-    cells: HashedOrdMap<Address, ()>,
-    runs: HashedOrdMap<RunKey, ()>,
+    concrete: HashedOrdMap<Address, StoredMemoryValue>,
+    parameters: HashedOrdMap<Address, ()>,
+    all_runs: HashedOrdMap<RunKey, CellRun>,
+    parameter_runs: HashedOrdMap<RunKey, ()>,
+    memory_facts: HashedOrdMap<crate::kernel::ResourceFact, ()>,
+    composites: HashedOrdMap<crate::kernel::ResourceFact, usize>,
+    cells: HeldEntries<Address>,
+    runs: HeldEntries<RunKey>,
 }
 
 #[derive(Clone)]
@@ -1776,12 +1831,13 @@ impl CellStore {
         guard
     }
 
-    /// [`UnheldIndex`] for `resources`: the cost is the cells, runs and owned
-    /// ranges changed since this store's lineage last asked, and the entries
-    /// in the blocks of those ranges.
+    /// [`UnheldIndex`] for what `kept` says the caller holds: the cost is the
+    /// entries and held facts changed since this store's lineage last asked,
+    /// the entries those facts held, and the unheld entries.
     fn unheld_by(
         &self,
-        resources: &crate::kernel::ResourceContext,
+        kept: &super::memory_state::CallKeptOwnership,
+        partition: &ParameterPartitionIndex,
         through_pointer: bool,
     ) -> UnheldIndex {
         // A slot whose address is never taken is out of any pointer's reach.
@@ -1791,69 +1847,95 @@ impl CellStore {
             self.concrete.clone()
         };
         let mut guard = self.unheld_index.lock().unwrap();
-        let ranges = resources.flat_owned_memory_ranges();
-        // A first index asks about every entry, so no range adds one.
-        let mut index = guard.take().unwrap_or_else(|| UnheldIndex {
-            from: (HashedOrdMap::new(), HashedOrdMap::new(), ranges.clone()),
+        let resources = kept.residual();
+        let taken = guard.take();
+        let (mut cells, mut runs) = if taken.is_none() {
+            (
+                concrete.keys().cloned().collect(),
+                self.runs.keys().cloned().collect(),
+            )
+        } else {
+            (BTreeSet::new(), BTreeSet::new())
+        };
+        // What the index was taken from: the first time, what it asks now.
+        let mut index = taken.unwrap_or_else(|| UnheldIndex {
+            concrete: concrete.clone(),
+            parameters: partition.unknown.clone(),
+            all_runs: self.runs.clone(),
+            parameter_runs: partition.unknown_runs.clone(),
+            memory_facts: resources.memory_input_facts().clone(),
+            composites: resources.owned_composite_facts().clone(),
             ..Default::default()
         });
-        let mut cells = index
-            .from
-            .0
-            .diff(&concrete)
-            .map(|change| change.key().clone())
-            .collect::<BTreeSet<_>>();
-        let mut runs = index
-            .from
-            .1
-            .diff(&self.runs)
-            .map(|change| change.key().clone())
-            .collect::<BTreeSet<_>>();
-        let blocks = index
-            .from
-            .2
-            .diff(ranges)
-            .map(|change| change.key().base().base.clone())
-            .filter(|block| *block != AddressBase::ExternalArgument)
-            .collect::<BTreeSet<_>>();
-        for block in &blocks {
+        cells.extend(index.cells.unheld.keys().cloned());
+        runs.extend(index.runs.unheld.keys().cloned());
+        cells.extend(index.concrete.diff(&concrete).map(|c| c.key().clone()));
+        cells.extend(
+            index
+                .parameters
+                .diff(&partition.unknown)
+                .map(|c| c.key().clone()),
+        );
+        runs.extend(index.all_runs.diff(&self.runs).map(|c| c.key().clone()));
+        runs.extend(
+            index
+                .parameter_runs
+                .diff(&partition.unknown_runs)
+                .map(|c| c.key().clone()),
+        );
+        let mut release = |fact: &crate::kernel::ResourceFact| {
             crate::instrumentation::record_deterministic_work(1);
-            let block = AliasCandidates::only_block(block);
-            cells.extend(block.entries(&concrete).map(|(key, _)| key.clone()));
-            runs.extend(block.entries(&self.runs).map(|(key, _)| key.clone()));
-        }
-        let facts = PureFactContext::new();
-        let holds = |pointer: &Address, extent: crate::kernel::AccessExtent| {
-            crate::instrumentation::record_deterministic_work(1);
-            facts
-                .owned_member_holding_access(resources, pointer, extent)
-                .is_some()
+            cells.extend(index.cells.held_by(fact));
+            runs.extend(index.runs.held_by(fact));
         };
+        for change in index.memory_facts.diff(resources.memory_input_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
+        for change in index.composites.diff(resources.owned_composite_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
         for key in cells {
-            if key.base == AddressBase::ExternalArgument
-                || concrete
-                    .get(&key)
-                    .is_none_or(|value| holds(&key, value.cell_extent()))
-            {
-                index.cells.remove(&key);
-            } else {
-                index.cells.insert(key, ());
+            crate::instrumentation::record_deterministic_work(1);
+            let value = concrete.get(&key).filter(|_| {
+                key.base != AddressBase::ExternalArgument || partition.unknown.contains_key(&key)
+            });
+            match value {
+                Some(value) => {
+                    let holder = kept.structural_holder(&key, value.cell_extent());
+                    index.cells.file(key, holder);
+                }
+                None => index.cells.remove(&key),
             }
         }
         for key in runs {
-            if *key.block == AddressBase::ExternalArgument
-                || self.runs.get(&key).is_none_or(|run| {
-                    run.whole_extent().is_some_and(|bytes| {
-                        holds(run.base(), crate::kernel::AccessExtent::Bytes(bytes))
-                    })
-                })
-            {
-                index.runs.remove(&key);
-            } else {
-                index.runs.insert(key, ());
+            crate::instrumentation::record_deterministic_work(1);
+            let run = self.runs.get(&key).filter(|_| {
+                *key.block != AddressBase::ExternalArgument
+                    || partition.unknown_runs.contains_key(&key)
+            });
+            match run {
+                Some(run) => {
+                    let holder = run.whole_extent().and_then(|bytes| {
+                        kept.structural_holder(
+                            run.base(),
+                            crate::kernel::AccessExtent::Bytes(bytes),
+                        )
+                    });
+                    index.runs.file(key, holder);
+                }
+                None => index.runs.remove(&key),
             }
         }
-        index.from = (concrete, self.runs.clone(), ranges.clone());
+        index.concrete = concrete;
+        index.parameters = partition.unknown.clone();
+        index.all_runs = self.runs.clone();
+        index.parameter_runs = partition.unknown_runs.clone();
+        index.memory_facts = resources.memory_input_facts().clone();
+        index.composites = resources.owned_composite_facts().clone();
         *guard = Some(index.clone());
         index
     }
@@ -1866,7 +1948,7 @@ impl CellStore {
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
         through_pointer: bool,
-        held_stay: bool,
+        held_stay: Option<&super::memory_state::CallKeptOwnership>,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1876,14 +1958,25 @@ impl CellStore {
         };
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
-        let ordinary = candidates.excluding_external_arguments();
-        let unheld = held_stay.then(|| self.unheld_by(resources, through_pointer));
-        let mut cells = if let Some(unheld) = &unheld {
-            ordinary
-                .entries(&unheld.cells)
+        if let Some(kept) = held_stay {
+            let unheld = self.unheld_by(kept, index, through_pointer);
+            let mut cells = candidates
+                .entries(&unheld.cells.unheld)
                 .map(|(key, _)| key.clone())
-                .collect()
-        } else if through_pointer && cells_kept.is_empty() {
+                .collect::<Vec<_>>();
+            let mut runs = candidates
+                .entries(&unheld.runs.unheld)
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            cells.sort_unstable();
+            runs.sort_unstable();
+            return Some(CallHavocSelection {
+                cells,
+                runs: Some(runs),
+            });
+        }
+        let ordinary = candidates.excluding_external_arguments();
+        let mut cells = if through_pointer && cells_kept.is_empty() {
             ordinary
                 .entries(&self.caught_up_pointer_reachable())
                 .map(|(key, _)| key.clone())
@@ -1899,16 +1992,7 @@ impl CellStore {
         let mut runs = candidates
             .entries(&index.unknown_runs)
             .map(|(key, _)| key.clone())
-            .chain(match &unheld {
-                Some(unheld) => ordinary
-                    .entries(&unheld.runs)
-                    .map(|(key, _)| key.clone())
-                    .collect::<Vec<_>>(),
-                None => ordinary
-                    .entries(&self.runs)
-                    .map(|(key, _)| key.clone())
-                    .collect(),
-            })
+            .chain(ordinary.entries(&self.runs).map(|(key, _)| key.clone()))
             .collect::<Vec<_>>();
         cells.sort_unstable();
         runs.sort_unstable();

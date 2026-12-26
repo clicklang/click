@@ -3272,3 +3272,77 @@ fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work(
         "each call should add the same work: {work:?}"
     );
 }
+
+/// `N` cells the caller keeps, each under the clause `held` writes for it,
+/// beside three calls given an abstract owner.
+fn abstract_owner_calls_beside_kept_cells(
+    n: usize,
+    held: impl Fn(usize) -> String,
+) -> (String, String) {
+    let list = |item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let c = format!(
+        "void use(int *p);
+int f(int *p, {}) {{
+    use(p);
+    use(p);
+    use(p);
+    return 0;
+}}",
+        list(&|index| format!("int *a{index}"))
+    );
+    let click = format!(
+        "verifying \"hunt.c\";
+
+abstract resource held(p: int32*);
+resource cell(p: int32*) {{ owns *p; }}
+extern void use(int32* p) {{ owns held(p); }}
+
+int32 f(int32* p, {}) {{
+    owns held(p);
+{}
+    ensures result == 0;
+}} by {{
+    step_until(call(use, 0).entry);
+{}
+    step_until(function.exit);
+    close();
+}}",
+        list(&|index| format!("int32* a{index}")),
+        lines(n, |index| format!("    {}", held(index))),
+        steps(3)
+    );
+    (c, click)
+}
+
+/// A call that may write memory no clause names visits none of what the caller
+/// keeps folded or owned. A view beside it costs what a call writing nothing
+/// already pays to compare live borrows, at most three units.
+#[test]
+fn an_abstract_owner_call_ignores_kept_cells_and_views() {
+    let shapes: [(&str, usize, fn(usize) -> String); 3] = [
+        ("owned", 0, |index| format!("owns *a{index};")),
+        ("folded", 0, |index| format!("owns cell(a{index});")),
+        ("viewed", 3, |index| format!("views *a{index};")),
+    ];
+    for (name, each, held) in shapes {
+        let sizes = [4, 16];
+        let work = sizes.map(|n| {
+            let (c, click) = abstract_owner_calls_beside_kept_cells(n, held);
+            let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&click, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{name} {n}: {}", error.report()));
+            tactics
+                .iter()
+                .rfind(|sample| sample.tactic.tactic_name == "step")
+                .expect("the last call is measured")
+                .work
+        });
+        for (size, work_at) in sizes.iter().zip(work) {
+            assert!(
+                work_at <= work[0] + each * (size - sizes[0]) + 32,
+                "{name}: {work:?}"
+            );
+        }
+    }
+}

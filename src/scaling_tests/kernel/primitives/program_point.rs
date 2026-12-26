@@ -1135,8 +1135,42 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
     use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
     use crate::kernel::test_terms::{int32_literal_range, int32_literal_value};
 
+    use crate::kernel::{
+        CompositeResourceDefinition, MemorySegment, ProgramType, ResourceSpec, program_expression,
+        test_terms::int32_pointer,
+    };
+
+    let boxed = CompositeResourceDefinition::new(
+        "boxed",
+        vec![crate::kernel::program_parameter(
+            "p",
+            ProgramType::Int32.ptr(),
+        )],
+        None,
+        false,
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            program_expression::variable("p"),
+            program_expression::int32_literal(0),
+            program_expression::int32_literal(1),
+        ))],
+        vec![],
+    );
+    let shapes: [(&str, fn(Address) -> ResourceFact); 3] = [
+        ("owned", |cell| {
+            ResourceFact::own_memory(int32_literal_range(cell, 0, 1))
+        }),
+        ("viewed", |cell| {
+            ResourceFact::view_memory(int32_literal_range(cell, 0, 1))
+        }),
+        ("folded", |cell| {
+            ResourceFact::own_composite("boxed".into(), vec![int32_pointer(cell)])
+        }),
+    ];
     let mut samples = Vec::new();
-    for count in [4u64, 16, 64, 256] {
+    for ((shape, fact), count) in shapes
+        .into_iter()
+        .flat_map(|shape| [4u64, 16, 64, 256].map(|count| (shape, count)))
+    {
         let _session = crate::kernel::VerificationSession::enter();
         let registries = crate::kernel::primitives::capture_block_registries();
         let private = |index: u64| format!("private_{index}");
@@ -1163,14 +1197,12 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
             memory = memory.with_block(slot.base.clone(), 4).store(slot, value());
         }
         let owned = |held: std::ops::Range<u64>| {
-            ResourceContext::new().unchecked_with_facts(
-                held.map(|index| ResourceFact::own_memory(int32_literal_range(block(index), 0, 1))),
-            )
+            ResourceContext::new().unchecked_with_facts(held.map(|index| fact(block(index))))
         };
         let call = |memory: SymbolicMemory, variable, held| {
             let kept = CallKeptOwnership::new(
                 held,
-                CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                CallKeptRanges::new(ResourceContext::new(), vec![], Some([boxed.clone()].into())),
                 &context,
             )
             .keeping_cells();
@@ -1192,13 +1224,15 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
         assert_eq!(first.known_value(&block(count)), None);
         let again = first.store(block(count), value());
         let (second, repeated) = call(again, 981_001, all.clone());
-        // Give up one range, keeping the rest of the context.
-        let fewer = all
-            .without_fact(
-                &ResourceFact::own_memory(int32_literal_range(block(0), 0, 1)),
-                &context,
-            )
-            .expect("the held range");
+        // Give up one range, keeping the rest of the context. A view is not
+        // consumed: it goes with the borrow that lent it.
+        let consumed = shape != "viewed";
+        let fewer = if consumed {
+            all.without_fact(&fact(block(0)), &context)
+                .expect("the held range")
+        } else {
+            owned(1..count)
+        };
         let (third, given_up) = call(second.clone(), 981_002, fewer);
         for index in 1..count {
             assert_eq!(third.known_value(&block(index)), Some(value()));
@@ -1210,11 +1244,13 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
             let slot = SymbolicMemory::local_pointer(private(index));
             assert_eq!(third.known_value(&slot), Some(value()));
         }
-        samples.push((repeated, given_up));
+        samples.push((shape, repeated, consumed.then_some(given_up)));
         crate::kernel::primitives::restore_block_registries(&registries);
     }
     assert!(
-        samples.iter().all(|sample| *sample == samples[0]),
+        samples
+            .chunk_by(|a, b| a.0 == b.0)
+            .all(|sizes| { sizes.iter().all(|sample| *sample == sizes[0]) }),
         "{samples:?}"
     );
 }

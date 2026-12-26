@@ -45,6 +45,42 @@ impl ActiveFootprint {
         ))
     }
 
+    /// Whether `test` holds of each part of a borrow this footprint has and
+    /// `earlier` lacks. The work is the paths of the borrows changed between.
+    pub(super) fn all_added_since(
+        &self,
+        earlier: &Self,
+        mut test: impl FnMut(&Resource) -> bool,
+    ) -> bool {
+        let mut pending = vec![(self.0.as_ref(), earlier.0.as_ref())];
+        while let Some((node, earlier)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(node) = node else { continue };
+            if earlier.is_some_and(|earlier| Arc::ptr_eq(node, earlier)) {
+                continue;
+            }
+            if let [None, None] = node.children {
+                let mut parts = vec![&node.resource];
+                while let Some(part) = parts.pop() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match part {
+                        Resource::Star(pair) => parts.extend([&pair.0, &pair.1]),
+                        part if !test(part) => return false,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            for (side, child) in node.children.iter().enumerate() {
+                pending.push((
+                    child.as_ref(),
+                    earlier.and_then(|earlier| earlier.children[side].as_ref()),
+                ));
+            }
+        }
+        true
+    }
+
     pub(super) fn without_borrow(&self, borrow: BorrowId) -> Self {
         Self(update(self.0.as_ref(), borrow.ordinal, 64, None))
     }

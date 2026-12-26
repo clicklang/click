@@ -145,7 +145,11 @@ fn region_naming_goal_read<'a>(
         (Some(read), None) | (None, Some(read)) => read,
         _ => return None,
     };
-    region_writing_read(records, recorded_region_naming_read(records, &read.point)?)
+    region_writing_read(
+        records,
+        recorded_region_naming_read(records, &read.point)?,
+        false,
+    )
 }
 
 /// [`region_naming_goal_read`] for a goal that compares a read the function
@@ -164,7 +168,7 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
         (Some(index), None) | (None, Some(index)) => index,
         _ => return None,
     };
-    region_writing_read(records, index)
+    region_writing_read(records, index, true)
 }
 
 /// The regions the goal's observations are anchored at: for each read of a
@@ -198,7 +202,7 @@ pub(in crate::surface::proof) fn regions_naming_goal_reads(
                 // Rebinding a resource can change the entry snapshot without
                 // writing program bytes. Try the preceding write, still subject
                 // to the kernel's footprint and endpoint checks.
-                regions.extend(region_writing_read(records, previous));
+                regions.extend(region_writing_read(records, previous, false));
             }
         }
     };
@@ -414,13 +418,20 @@ fn recorded_region_naming_read(records: &RecordedStates, point: &ProgramPoint) -
 /// point with a read's memory. Regions that wrote nothing and left memory
 /// as it was, such as the storage markers a Rust call's operands leave
 /// behind it, keep that memory; step back over at most a bounded run of
-/// them to the region that wrote.
-fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<CodeRegionRef> {
+/// them to the region that wrote. `past_unrun` also steps over a region with
+/// no record: this path took another arm, or the region is still open.
+fn region_writing_read(
+    records: &RecordedStates,
+    mut index: usize,
+    past_unrun: bool,
+) -> Option<CodeRegionRef> {
     for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
         crate::instrumentation::record_deterministic_work(1);
         let region = CodeRegionRef::Region(index);
         let Ok(Resource::Footprint(footprint)) = records.footprint(&region) else {
-            // This path took another arm, or the region is still open.
+            if !past_unrun {
+                return None;
+            }
             index = index.checked_sub(1)?;
             continue;
         };
@@ -439,15 +450,17 @@ fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<Cod
 /// The region whose write a read at `memory` follows back to: the region
 /// recorded to end at that memory, or, when steps that recorded no region
 /// changed it since (the lifetime ends of a function's locals at its
-/// exit), the newest statement's region, stepping back over write-free ones.
+/// exit), the newest statement's region, stepping back over write-free ones
+/// and, with `past_unrun`, over those this path never ran.
 pub(in crate::surface::proof) fn region_writing_memory_or_latest(
     records: &RecordedStates,
     memory: &crate::kernel::SharedMemory,
+    past_unrun: bool,
 ) -> Option<CodeRegionRef> {
     records
         .region_writing_memory(memory)
         .cloned()
-        .or_else(|| region_writing_read(records, records.latest_statement()?))
+        .or_else(|| region_writing_read(records, records.latest_statement()?, past_unrun))
 }
 
 /// The region whose write a read at the start of `region` follows back to,
@@ -9004,6 +9017,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut next = region_writing_memory_or_latest(
             records,
             &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+            false,
         );
         while let Some(region) = next.take() {
             check_verification_deadline()?;
@@ -9434,7 +9448,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 endpoint = crate::kernel::intern_memory_ref(&footprint.after);
                 Some(region.clone())
             }
-            _ => region_writing_memory_or_latest(records, &endpoint),
+            _ => region_writing_memory_or_latest(records, &endpoint, false),
         };
         'regions: while let Some(region) = next.take() {
             check_verification_deadline()?;

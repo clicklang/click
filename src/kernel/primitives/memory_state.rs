@@ -4724,6 +4724,52 @@ impl CallKeptOwnership {
         }
     }
 
+    pub(super) fn residual(&self) -> &ResourceContext {
+        &self.residual
+    }
+
+    /// The one residual fact that holds every byte of the access by its written
+    /// address alone, whatever a path assumes: an owned or viewed range, or a
+    /// folded resource whose arguments give its ranges. The access stays held
+    /// while that fact is in the residual.
+    pub(super) fn structural_holder(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+    ) -> Option<ResourceFact> {
+        let facts = PureFactContext::new();
+        if let Some(range) = facts.readable_member_holding_access(&self.residual, pointer, extent) {
+            return [
+                ResourceFact::own_memory(range.clone()),
+                ResourceFact::view_memory(range.clone()),
+            ]
+            .into_iter()
+            .find(|fact| self.residual.memory_input_facts().contains_key(fact));
+        }
+        crate::kernel::assumptions::additive_base_spellings(pointer)
+            .iter()
+            .filter_map(|base| {
+                self.residual
+                    .unique_owned_composite_with_pointer_argument(base)
+            })
+            .find(|fact| {
+                self.residual.owned_composite_facts().contains_key(fact)
+                    && fact.has_proven_positive_quantity(&facts)
+                    && {
+                        let ranges = ResourceContext::new().unchecked_with_facts(
+                            self.opened
+                                .direct_ranges(fact)
+                                .into_iter()
+                                .map(ResourceFact::own_memory),
+                        );
+                        facts
+                            .readable_member_holding_access(&ranges, pointer, extent)
+                            .is_some()
+                    }
+            })
+            .cloned()
+    }
+
     /// The readable member that holds every byte of the access, from the opened
     /// bodies or the residual's own flat members: one base-index lookup in
     /// each, never a scan.
@@ -7956,7 +8002,7 @@ impl SymbolicMemory {
             &candidates,
             &cells_kept,
             preserve_local_slots && call_only_through_pointers(mutable_ranges, assumptions),
-            kept.is_some_and(|kept| kept.keeps_cells),
+            kept.filter(|kept| kept.keeps_cells),
         );
         let scope = match selected.as_ref() {
             Some(selected) => ForgetScope::Ordered {
@@ -8419,7 +8465,7 @@ impl SymbolicMemory {
             &candidates,
             &cells_kept,
             call_only_through_pointers(mutable_ranges, assumptions),
-            kept.is_some_and(|kept| kept.keeps_cells),
+            kept.filter(|kept| kept.keeps_cells),
         );
         let entries = before.cells.candidate_cell_widths(
             &candidates,

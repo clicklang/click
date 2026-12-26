@@ -8738,7 +8738,7 @@ fn loop_head_borrow_requirements(
         .filter_map(|range| loop_borrow_separation(ledger, range, context))
         .collect::<Vec<_>>();
     if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
-        let partitioned = owned.holds_only_as_views(&ledger.protected_resources());
+        let partitioned = ledger.protects_only_views_of(owned);
         for fact in owned.facts().iter().filter(|fact| fact.is_own()) {
             crate::instrumentation::record_deterministic_work(1);
             if partitioned && owned.holds_as_member(fact.resource()) {

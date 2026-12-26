@@ -2121,3 +2121,49 @@ fn folding_a_held_view_ignores_equal_owner_observations() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+/// Whether the live borrows protect only what the holder views is answered
+/// from what changed since the last yes, and a view given up, one that became
+/// an owner, or a borrow of memory not held as a view turns it into a no.
+#[test]
+fn protected_views_are_asked_again_only_where_something_changed() {
+    let mut samples = Vec::new();
+    for count in [4u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (mut ledger, owner, reader) = participants();
+        let lend = |ledger: &BorrowLedger, start: u32| {
+            let opening = lend_test(ledger, owner, reader, memory(start, start + 4, true));
+            ledger.apply(&opening.transition).unwrap()
+        };
+        for index in 0..count {
+            ledger = lend(&ledger, 4 * index);
+        }
+        let view = |index: u32| memory(4 * index, 4 * index + 4, false);
+        let held = ResourceContext::new().unchecked_with_facts((0..count).map(view));
+        assert!(ledger.protects_only_views_of(&held));
+        let ask = |ledger: &BorrowLedger, resources: &ResourceContext| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                ledger.protects_only_views_of(resources)
+            })
+        };
+        let (same, repeated) = ask(&ledger, &held);
+        let more = held.clone().unchecked_with_fact(view(count));
+        let borrowed = lend(&ledger, 4 * count);
+        let (known, one_more) = ask(&borrowed, &more);
+        assert!(same && known);
+        assert!(!ask(&lend(&borrowed, 4 * count + 4), &more).0);
+        let fewer = ResourceContext::new()
+            .unchecked_with_facts((0..=count).filter(|index| *index != 1).map(view));
+        assert!(!ask(&borrowed, &fewer).0);
+        assert!(ask(&borrowed, &more).0);
+        let owned = more.unchecked_with_fact(memory(4, 8, true));
+        assert!(!ask(&borrowed, &owned).0);
+        samples.push((repeated, one_more));
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|&(repeated, one_more)| repeated == samples[0].0 && one_more <= samples[0].1 + 16),
+        "{samples:?}"
+    );
+}
