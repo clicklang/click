@@ -276,8 +276,9 @@ bodies with other effects are outside this subset.
    `mdtests/completion_reverse.md` selects the two names explicitly.
    `mdtests/completion_wrong_handle.md` and `mdtests/completion_failed_create.md`
    reject mismatched selections. `mdtests/completion_across_loop.md` carries
-   the right through a loop. The kernel scaling test varies outstanding
-   invocations of one worker at 1, 16 and 256 unrelated live rights.
+   the right through a loop. The kernel scaling test measures one join
+   with 1, 4 and 16 other readers of the same cell in the gate. The
+   nightly test applies the same checks with 1, 16 and 256 other readers.
 
 ## Ordinary contracts determine the proof interface
 
