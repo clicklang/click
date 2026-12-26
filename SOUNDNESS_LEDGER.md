@@ -483,7 +483,7 @@ local libc++ copy, which is not included.
 | 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
 | 378 | 26 | SEVERE: after an explicit `branch` joins, the byte of a `_Bool` local or parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` | join drops the written byte (being traced) | master f7a2f92133 | OPEN, lane 20, on top of #8015 |
 | 379 | 20 | SEVERE: after a `with` opens and closes a resource, a postcondition `separate(buf(p), memory(a[0]))` is accepted though `buf(p)` owns `a[0]`; with `contains(...)` two opposite claims are proved | the postcondition check, cause open; lane 17's series closes only the plain form | master 1682ba26c5 | OPEN, lane 17 first |
-| 380 | 29 | SEVERE: a list-freeing loop runs while an unassigned local `q` still points at the first node; `q` stays usable; 7 is proved, gcc -O2/-O3 returns 1 | blocks freed out of a folded resource are not linked to other pointers | master 66dee714e9 | OPEN, lane 29 after 377 |
+| 380 | 29 | SEVERE: (also in straight code: a call consuming a `match` fold) a list-freeing loop runs while an unassigned local `q` still points at the first node; `q` stays usable; 7 is proved, gcc -O2/-O3 returns 1 | blocks freed out of a folded resource are not linked to other pointers | master 66dee714e9 | OPEN, lane 29 after 377 |
 
 ## Large findings
 
@@ -3074,3 +3074,4 @@ generated in resource bodies. Speed not measured.
 - 10:12 (real, 12-26): 326/332 local 827ec8cbd (lane 27; +605/-106): 0/94 false, loses 2/104 + 4 hand-found kinds, all w/ ways round; on top of 350. Lane 27 needs USER yes even to push it -> NEXT LIST. B a922be9bc gate running (12 nightly pass).
 - 10:14 (real, 12-26): utf16 patch caa908f745 READY (33/33), pr-utf16.md -> NEXT LIST.
 - 10:22 (real, 12-26): 378 patch saved (row378.patch, base 4fcf6b0826; apply with git apply --recount), pr378.md; loses 38/180 aimed correct, 12 gained. Awaiting lane 26, then USER.
+- 10:29 (real, 12-26): 372 new head 0f782164ac (struct copies, +7), gate running. 380: first-block rule agreed; second-node alias stays open. Lane 21 merging w/ #8026.
