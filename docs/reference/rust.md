@@ -3041,8 +3041,8 @@ pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
 For a `usize` index, `Some` gives the caller access to the element at
 that index. A miss returns `None` and leaves the vector unchanged.
 When a mutable loan ends, the final value replaces just the borrowed
-slot. The shared methods `first()` and `last()` return `None` exactly
-when the vector is empty.
+slot. The shared methods `first()` and `last()` and their mutable counterparts
+`first_mut()` and `last_mut()` return `None` exactly when the vector is empty.
 
 See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
 and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
@@ -3051,9 +3051,43 @@ The inner `Option<Box<T>>` reports whether that slot holds a box.
 
 The [contracts](library/index.md#optional-vector-elements) apply to
 direct vector access through the compiler's temporary slice conversion.
-Click must be able to trace the result to one call on the inputs.
-Choosing between different loans on separate branches or returning
-an item from a local iterator's `next()` is unsupported.
+Returning an item from a local iterator's `next()` is unsupported.
+
+### Choosing a borrowed element
+
+A boolean parameter can select which optional element loan to return.
+
+```rust
+pub fn pick<T>(v: &mut Vec<T>, front: bool) -> Option<&mut T> {
+    if front { v.first_mut() } else { v.last_mut() }
+}
+
+pub fn choose<'a, T>(a: &'a mut Vec<T>, b: &'a mut Vec<T>, left: bool) -> Option<&'a mut T> {
+    if left { a.first_mut() } else { b.last_mut() }
+}
+```
+
+Click saves the flag and the original arguments at the call. When the
+loan expires it runs only the selected method's expiry contract.
+For `choose`, the lifetime ties the result to both inputs. The flag
+determines which vector receives the update. An empty selected vector
+leaves both vectors unchanged, even when the other vector has elements.
+
+The [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.click)
+use explicit conditional resources for the mutable cases. The selector
+returns `write_item<T>(result)` along with `at_front` and `at_back`.
+Only the resource whose guard holds contains a loan. For two vectors,
+`untouched` also holds the unselected vector's owner. Split on the flag
+to fold these resources at return and unfold them in the caller.
+The [Rust callers](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+use `Option::take` on `Vec<Option<Box<T>>>`. Their proofs specify the
+whole resulting sequence for each vector.
+
+The supported choice is a single boolean input or its negation, with
+one direct library loan per arm returned without intervening work.
+Shared projections such as `first()` versus `last()` require the same
+backing vector. Direct indexed references and iterators still require
+a single origin.
 
 ### Returning a borrowed iterator
 
