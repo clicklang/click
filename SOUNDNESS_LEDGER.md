@@ -3368,3 +3368,4 @@ generated in resource bodies. Speed not measured.
 - 22:40 (real, 12-26): six-row patch 73217c01e8: 0/~20 false (lane 12) but LOSES if-with-writes-in-both-arms inside with; lane 12 builds combination on lane 17's tree; page later than 01:10.
 - 22:43 (real, 12-26): 383 full head fdd3104758 gate 11,280+5 OK; HOLD: design/concurrency-composition/shared_log.click fails (master or rule? lane 3 checks); erase twin = known. #8072 in queue.
 - 22:44 (real, 12-26): #8066 (397) merged -> 342 of 396.
+- 22:44 (real, 12-26): 322 970d1c84 cJSON 33/33; work ~23:06.
