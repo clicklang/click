@@ -151,7 +151,8 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
-    owns uninitialized(destination[0..bytes]);
+    consumes uninitialized(destination[0..bytes]);
+    produces destination[0..bytes];
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {
         defined(destination[k]) and destination[k] == (value as uint8)

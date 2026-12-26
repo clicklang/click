@@ -9148,7 +9148,11 @@ can be verified on a
 and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
 and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
 loops. The loops need an initialized source for their C loads. The library
-accepts a raw view so it can also transfer unwritten padding.
+accepts a raw view so it can also transfer unwritten padding. Where the caller
+shows every source byte written, the destination comes back written
+([`mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md)),
+as bytes: a typed name for them, such as an `int` array, gets no values
+([`mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md`](https://github.com/clicklang/click/blob/master/mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md)).
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one
@@ -9187,7 +9191,8 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 ```click
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
-    owns uninitialized(destination[0..bytes]);
+    consumes uninitialized(destination[0..bytes]);
+    produces destination[0..bytes];
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {
         defined(destination[k]) and destination[k] == (value as uint8)
@@ -9198,8 +9203,11 @@ uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
 **Meaning:** Fills `bytes` bytes (a `size_t` count, as in C) of an owned
 destination with `value` converted to `unsigned char`, and returns the
 destination pointer. Every `int32` fill value is accepted. Conversion reduces
-it modulo 256: `-1` fills with 255 and `300` fills with 44. The destination must
-be non-null even for a zero count, as for [`memcpy`](#memcpy).
+it modulo 256: `-1` fills with 255 and `300` fills with 44. The bytes may be
+unwritten before the call and are written after it
+([`mdtests/memset_leaves_its_bytes_written_for_a_fold.md`](https://github.com/clicklang/click/blob/master/mdtests/memset_leaves_its_bytes_written_for_a_fold.md)).
+The destination must be non-null even for a zero count, as for
+[`memcpy`](#memcpy).
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 

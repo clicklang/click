@@ -1,14 +1,15 @@
 # A copy hands on only the padding shown written
 
-The proof shows padding bytes 2 and 3 written, and the read takes byte 1.
+`pad` writes padding bytes 2 and 3 of `e`, and the read takes byte 1 of the copy.
 
 ```c filename=a.c
 #include <string.h>
 struct record { char c; int x; };
+void pad(struct record *e);
 int f(struct record *d, struct record *e) {
     int r;
     unsigned char *p = (unsigned char *)(void *)d;
-    memset(e, 0, 8);
+    pad(e);
     memcpy(d, e, 8);
     r = p[1];
     return r;
@@ -17,6 +18,11 @@ int f(struct record *d, struct record *e) {
 
 ```click
 verifying "a.c";
+extern void pad(struct record* e) {
+    owns *e;
+    ensures defined((e as (uint8*))[2]);
+    ensures defined((e as (uint8*))[3]);
+}
 int32 f(struct record* d, struct record* e) {
     owns *d;
     owns *e;
@@ -26,8 +32,6 @@ int32 f(struct record* d, struct record* e) {
     step();
     step();
     step();
-    instantiate((0u64..8u64).all(|k| { defined((e as (uint8*))[k]) and (e as (uint8*))[k] == 0u8 }), 2u64);
-    instantiate((0u64..8u64).all(|k| { defined((e as (uint8*))[k]) and (e as (uint8*))[k] == 0u8 }), 3u64);
     step();
     step();
     step();

@@ -254,6 +254,38 @@ fn representation_copy_initialization(
     })))
 }
 
+/// The destination of a copy whose `caller` shows every source byte written.
+/// The copy's own clause says only `uninitialized(...)`, since it may move
+/// unwritten bytes too. A copy loop between plain clauses claims the same.
+pub(super) fn copied_range_written(
+    caller: &ExecutionState,
+    interface: &FunctionContractInterface,
+    inputs: &[CheckedResourceFact],
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let effect = interface.representation_copy?;
+    let input = |index: usize| {
+        inputs
+            .get(index)
+            .filter(|input| input.section_index == Some(index))
+    };
+    let source = input(effect.raw_source_input?)?.fact.memory_range()?;
+    let destination = input(effect.destination_input)?.fact.memory_own_range()?;
+    let (memory, point) = (caller.memory(), caller.memory_point());
+    let shown = held_range_is_written(caller, source, assumptions)
+        || source.constant_byte_count().is_some_and(|bytes| {
+            bytes_are_initialized(
+                memory,
+                &point,
+                &source.start_pointer(),
+                bytes,
+                1,
+                assumptions,
+            )
+        }) && padding_is_initialized(memory, &point, source, None, None, assumptions);
+    shown.then(|| destination.clone().claimed_written(true))
+}
+
 /// The source clause of a copy: whether it lets bytes be unwritten, and the
 /// range it views then.
 #[derive(Clone, Copy)]
