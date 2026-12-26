@@ -3067,3 +3067,4 @@ generated in resource bodies. Speed not measured.
 - 09:36 (real, 12-26): 372 PASS lane 26 (0/1,650 lost; 4/1,031 false, struct-copy form open -> lane 29).
 - 09:44 (real, 12-26): 4 nightly guard_conditionals failures ARE #7992 (uint32 literal arms written bare); small fix goes on B; B final head pending on master 1a66d52592.
 - 09:46 (real, 12-26): B b0003b728e PASS lane 26 (19/6,000 still budget errors, all missed on master). 313 series: optional commit is NEEDED (saves contains claims), total work/projects clean; 2 findings open + 379. Master growth: one free beside 32 held cells exceeds step budget; K frees quadratic (lane 19 reducing) -> later list.
+- 09:49 (real, 12-26): master perf: one free beside >=24 plain resources refused (owned_memory_ranges_separate_from quadratic); K frees w/ open resource (separated_owned_members). Lane 12 prototypes; USER decision before PR.
