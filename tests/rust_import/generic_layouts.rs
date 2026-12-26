@@ -292,7 +292,7 @@ fn borrow::looped(d: &[u32], v: Vec<u32>, n: usize) -> u32 {
 }
 ";
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-    ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+    ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
         .unwrap_or_else(|error| panic!("{error:?}"));
 }
 

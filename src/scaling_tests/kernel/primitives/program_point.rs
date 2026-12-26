@@ -1159,7 +1159,7 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
                 .store(block(index), value());
         }
         for index in 0..count {
-            let slot = SymbolicMemory::local_pointer(&private(index));
+            let slot = SymbolicMemory::local_pointer(private(index));
             memory = memory.with_block(slot.base.clone(), 4).store(slot, value());
         }
         let owned = |held: std::ops::Range<u64>| {
@@ -1207,7 +1207,7 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
         assert_eq!(second.known_value(&block(count)), None);
         assert_eq!(third.known_value(&block(0)), None);
         for index in 0..count {
-            let slot = SymbolicMemory::local_pointer(&private(index));
+            let slot = SymbolicMemory::local_pointer(private(index));
             assert_eq!(third.known_value(&slot), Some(value()));
         }
         samples.push((repeated, given_up));

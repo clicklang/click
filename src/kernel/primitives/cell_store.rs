@@ -1791,8 +1791,12 @@ impl CellStore {
             self.concrete.clone()
         };
         let mut guard = self.unheld_index.lock().unwrap();
-        let mut index = guard.take().unwrap_or_default();
         let ranges = resources.flat_owned_memory_ranges();
+        // A first index asks about every entry, so no range adds one.
+        let mut index = guard.take().unwrap_or_else(|| UnheldIndex {
+            from: (HashedOrdMap::new(), HashedOrdMap::new(), ranges.clone()),
+            ..Default::default()
+        });
         let mut cells = index
             .from
             .0
