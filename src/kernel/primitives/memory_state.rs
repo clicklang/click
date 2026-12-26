@@ -5130,6 +5130,7 @@ impl CallKeptOwnership {
 
 /// What a caller stops knowing about the bytes a call takes
 /// ([`crate::kernel::functions::handed_over_bytes`]).
+#[derive(Default)]
 pub(in crate::kernel) struct HandedOverBytes {
     /// Ranges where it may have recorded its own writes.
     pub(in crate::kernel) written: Vec<MemoryRange>,
@@ -5138,6 +5139,10 @@ pub(in crate::kernel) struct HandedOverBytes {
     pub(in crate::kernel) lent: ResourceContext,
     /// Objects it recorded as unwritten.
     pub(in crate::kernel) unwritten: Vec<WholeUnwrittenObject>,
+    /// Ranges it consumes, whose contents it says nothing about.
+    pub(in crate::kernel) consumed: Vec<MemoryRange>,
+    /// Consumed footprints no range names, such as a list's.
+    pub(in crate::kernel) unnamed: Vec<MemoryRange>,
 }
 
 /// An unwritten object, all of whose bytes one range or value is known to
@@ -6386,7 +6391,7 @@ impl SymbolicMemory {
                 .constant_byte_count()
                 .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
             let start = range.start_pointer();
-            for spelling in crate::kernel::functions::base_spellings(&start, assumptions) {
+            for spelling in crate::kernel::functions::spellings_on_its_line(&start, assumptions) {
                 let mut record = self.heap.initialized.clone();
                 if record.forget_in_object_unless(&spelling, span, is_kept) {
                     std::sync::Arc::make_mut(&mut self.heap).initialized = record;
@@ -6396,6 +6401,25 @@ impl SymbolicMemory {
             changed |= self.forget_written_records_by_index(&start, span, is_kept, assumptions);
         }
         changed
+    }
+
+    /// The record of a value of unknown size covers only its first bytes, so
+    /// the bytes of it that a call consumes as `range` are named unwritten.
+    fn with_taken_whole_value_bytes(
+        mut self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let span = range
+            .constant_byte_count()
+            .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
+        let start = range.start_pointer();
+        for spelling in crate::kernel::functions::spellings_on_its_line(&start, assumptions) {
+            if self.is_in_whole_value_block(&spelling) {
+                self = self.with_uninitialized_object(spelling, span);
+            }
+        }
+        self
     }
 
     /// Makes a program read of the writable static object `pointer` lies in
@@ -9081,12 +9105,12 @@ impl SymbolicMemory {
         }
         // Published with this edge too: it already describes the transfer.
         if let Some(handed_over) = handed_over {
-            self.drop_written_records(
-                handed_over.written.iter(),
-                &handed_over.lent,
-                kept,
-                assumptions,
-            );
+            let taken = handed_over.written.iter().chain(&handed_over.consumed);
+            self.drop_written_records(taken, &handed_over.lent, kept, assumptions);
+            for range in &handed_over.consumed {
+                self = self.with_taken_whole_value_bytes(range, assumptions);
+            }
+            self = self.forgetting_writes_in_unnamed(&handed_over.unnamed);
             for object in &handed_over.unwritten {
                 self.forget_uninitialized_object(object);
             }
