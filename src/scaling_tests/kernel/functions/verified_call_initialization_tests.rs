@@ -15,7 +15,6 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 &state,
                 function.contract_interface(),
-                &[],
                 &mut post_state,
                 &assumptions,
                 &mut budget,
@@ -1228,4 +1227,60 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
         values[3] - values[2] <= (values[1] - values[0]) * 6,
         "{values:?}"
     );
+}
+
+/// A call drops what the caller wrote in the memory it consumes, by one lookup
+/// for each range and none for any other object the caller wrote.
+#[test]
+fn a_call_forgets_writes_in_what_it_consumes_without_visiting_others() {
+    let work = |taken: u64, others: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let object = |index| parameter_address(2_000_000 + index);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..taken + others {
+            memory = memory
+                .with_uninitialized_object(object(index), 4)
+                .with_initialized_object(&object(index), 4);
+        }
+        let consumed = (0..taken)
+            .map(|index| {
+                MemoryRange::new_with_element_width(
+                    object(index),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    4,
+                )
+            })
+            .collect::<Vec<_>>();
+        let edge = |handed_over: Option<&HandedOverBytes>| {
+            let before = memory.clone();
+            crate::instrumentation::measure_deterministic_work(|| {
+                before.with_bounded_call_memory_havoc(
+                    crate::kernel::Variable(3_000_000),
+                    &consumed,
+                    &assumptions,
+                    None,
+                    None,
+                    handed_over,
+                    &[],
+                    None,
+                )
+            })
+        };
+        let (_, plain) = edge(None);
+        let (after, forgetting) = edge(with_consumed_bytes(None, &consumed, false).as_ref());
+        for index in 0..taken + others {
+            assert_eq!(
+                after.has_initialized_bytes_at(&object(index), 4),
+                index >= taken
+            );
+        }
+        forgetting - plain
+    };
+    let one = work(1, 0);
+    for size in [16, 128, 512] {
+        assert!(work(1, size) <= one + 2, "{size}");
+        assert!(work(size, 0) <= one * size as usize, "{size}");
+    }
 }

@@ -834,19 +834,54 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
 /// Cost is the clauses of the owners, and none where no definition has an
 /// `uninitialized(...)` clause.
 pub(in crate::kernel) fn with_folded_body_initialization<'a>(
-    mut state: ExecutionState,
+    state: ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact> + Clone,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    record_folded_body_initialization(state, owners, definitions, false, assumptions)
+}
+
+/// [`with_folded_body_initialization`] for the `owners` a call returns. A
+/// member of an `authorized` family is recorded even where nothing is marked
+/// unwritten: the call may have taken its bytes with the evidence that the
+/// caller wrote them, and `with` and `destroy` open it without recording it,
+/// as `unfold` does. That costs the clauses of the members returned.
+pub(super) fn with_returned_body_initialization<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    record_folded_body_initialization(state, owners, definitions, true, assumptions)
+}
+
+fn record_folded_body_initialization<'a>(
+    mut state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    returned: bool,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
     let unwritten = folded_unwritten_ranges(&state, owners.clone(), definitions, assumptions);
     state = state.with_initialization_view(unwritten.iter(), []);
-    if !state.holds_unwritten_objects() {
+    let members_only = !state.holds_unwritten_objects();
+    if members_only && !returned {
         return state;
     }
+    let is_member = |fact: &ResourceFact| {
+        let name = match fact.resource() {
+            Resource::Composite { name, .. } => name.as_str(),
+            Resource::Instance(instance) => instance.name(),
+            _ => return false,
+        };
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .is_ok_and(|index| definitions[index].is_authorized())
+    };
     // The fold that made each owner checked its clauses.
     let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
-    for owner in owners.filter(|fact| fact.is_own()) {
+    for owner in owners.filter(|fact| fact.is_own() && (!members_only || is_member(fact))) {
         state = match owner.resource() {
             Resource::Instance(instance) => {
                 let children = super::composite_expansion::instance_body_memory_children(
@@ -925,6 +960,8 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
         } else {
             Vec::new()
         },
+        consumed: Vec::new(),
+        unnamed: Vec::new(),
     }
 }
 

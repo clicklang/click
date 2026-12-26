@@ -193,7 +193,6 @@ fn byte_output_initializes_the_concrete_storage_held_through_an_alias() {
             &state,
             &state,
             function.contract_interface(),
-            &[],
             &mut post_state,
             &assumptions,
             &mut budget,
@@ -291,12 +290,23 @@ fn unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial() {
                 );
                 let mut budget = ExecutionBudget::new();
                 budget.install_program_byte_order(ByteOrder::Little);
-                let mut post_state = state.clone();
+                // The step of the call that takes the bytes, which this or a
+                // later call then returns.
+                let memory = state.memory().clone().with_bounded_call_memory_havoc(
+                    Variable(987_102),
+                    std::slice::from_ref(&taken),
+                    &assumptions,
+                    None,
+                    None,
+                    with_consumed_bytes(None, std::slice::from_ref(&taken), true).as_ref(),
+                    &[],
+                    None,
+                );
+                let mut post_state = state.clone().with_memory(memory);
                 let _ = initialize_produced_memory(
                     &state,
                     &state,
                     function.contract_interface(),
-                    &[taken],
                     &mut post_state,
                     &assumptions,
                     &mut budget,

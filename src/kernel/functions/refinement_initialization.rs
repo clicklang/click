@@ -190,7 +190,6 @@ pub(super) fn refinement_preserves_initialization(
         function_entry,
         function_post,
         function,
-        &[],
         &mut returned,
         assumptions,
         budget,

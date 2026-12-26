@@ -351,7 +351,8 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
-    /// The part of `memory_effects` the call consumes.
+    /// The part of `memory_effects` the call consumes: writes there say
+    /// nothing afterwards.
     consumed_footprint: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
@@ -4190,6 +4191,15 @@ fn execute_verified_function_applications_with_suspension(
                     &effective_assumptions,
                 )
             });
+            // So are the bytes it consumes by name: a later call may hand them
+            // back unwritten under a pointer of its own. Those no range names
+            // may be any the caller wrote, so they count only when this call
+            // returns unwritten bytes.
+            let handed_over = with_consumed_bytes(
+                handed_over,
+                &transfer.consumed_footprint,
+                returns_unwritten_bytes(interface),
+            );
             // A call whose writes its consumed and borrowed inputs bound
             // records that bound on its step, unless mutex storage or a
             // construction also writes outside them.
@@ -4200,7 +4210,7 @@ fn execute_verified_function_applications_with_suspension(
             .flatten();
             let taken_statics =
                 taken_static_objects(&transfer.consumed_footprint, &effective_assumptions);
-            let memory = entry_state.memory().clone().with_bounded_call_memory_havoc(
+            entry_state.memory().clone().with_bounded_call_memory_havoc(
                 memory_identity,
                 &transfer.memory_effects,
                 &effective_assumptions,
@@ -4209,13 +4219,7 @@ fn execute_verified_function_applications_with_suspension(
                 handed_over.as_ref(),
                 &taken_statics,
                 resource_bound,
-            );
-            // Writes there say nothing once the call returns bytes unwritten.
-            if returns_unwritten_bytes(interface) {
-                memory.forgetting_writes_in_unnamed(&transfer.consumed_footprint)
-            } else {
-                memory
-            }
+            )
         };
         let mut exceptional_path = if let Some(payload_identity) = exceptional_payload_identity {
             Some(exceptional_direct_function_path(
@@ -5444,7 +5448,6 @@ fn execute_verified_function_applications_with_suspension(
                 &entry_resource_state,
                 &output_resource_state,
                 interface,
-                &transfer.consumed_footprint,
                 &mut post_state,
                 &effective_assumptions,
                 budget,
@@ -5558,7 +5561,7 @@ fn execute_verified_function_applications_with_suspension(
                 })
         };
         let held = post_state.resources().clone();
-        post_state = with_folded_body_initialization(
+        post_state = call_initialization::with_returned_body_initialization(
             post_state.with_resource_context(claiming_produced(&return_resources)),
             output_resources.facts().iter(),
             interface.composite_resource_definitions(),
@@ -5909,7 +5912,7 @@ fn execute_verified_function_applications_with_suspension(
         let claimed = claiming_produced(return_state.resources());
         return_state = return_state.with_resource_context(claimed);
         // Again, for a body whose condition the ensures decide.
-        return_state = with_folded_body_initialization(
+        return_state = call_initialization::with_returned_body_initialization(
             return_state,
             output_resources.facts().iter(),
             interface.composite_resource_definitions(),
@@ -6540,7 +6543,7 @@ fn exceptional_direct_function_path(
     throw_state.borrow_ledger = ledger;
     throw_state.borrow_participant = participant;
     throw_state = throw_state.with_borrow_bindings(bindings);
-    throw_state = with_folded_body_initialization(
+    throw_state = call_initialization::with_returned_body_initialization(
         throw_state,
         output_resources.facts().iter(),
         interface.composite_resource_definitions(),
@@ -15598,6 +15601,28 @@ fn returns_unwritten_bytes(interface: &FunctionContractInterface) -> bool {
     })
 }
 
+/// `handed_over` with the ranges a call `consumed` by name added, and the
+/// footprints without one if `unnamed_too`.
+fn with_consumed_bytes(
+    handed_over: Option<HandedOverBytes>,
+    consumed: &[MemoryRange],
+    unnamed_too: bool,
+) -> Option<HandedOverBytes> {
+    if consumed.is_empty() {
+        return handed_over;
+    }
+    let (unnamed, named): (Vec<_>, Vec<_>) = consumed
+        .iter()
+        .cloned()
+        .partition(MemoryRange::is_unnamed_footprint);
+    let mut handed_over = handed_over.unwrap_or_default();
+    handed_over.consumed = named;
+    if unnamed_too {
+        handed_over.unnamed = unnamed;
+    }
+    Some(handed_over)
+}
+
 /// A produced memory clause sets the initialization of the bytes it returns.
 /// `produces p[a..b]` returns them initialized, which the callee's exit
 /// checked, so the caller holds them written. `produces uninitialized(p[a..b])`
@@ -15608,7 +15633,6 @@ fn initialize_produced_memory(
     entry_state: &ExecutionState,
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    consumed_footprint: &[MemoryRange],
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -15692,30 +15716,6 @@ fn initialize_produced_memory(
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
-            let consumed_here = |spelling: &Address| {
-                let object = spelling.object_base();
-                consumed_footprint
-                    .iter()
-                    .any(|range| range.base().object_base() == object)
-            };
-            // A pointer of the call's own, such as its result: only its
-            // `ensures` can relate it to the memory the call consumed.
-            if !spellings.iter().any(consumed_here) {
-                for range in consumed_footprint {
-                    let taken = range.start_pointer();
-                    let span = range
-                        .constant_byte_count()
-                        .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
-                    for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
-                        memory = memory.without_written_record(&spelling, span);
-                        // The record of a value of unknown size covers only its
-                        // first bytes, so the others it lost are named.
-                        if memory.is_in_whole_value_block(&spelling) {
-                            memory = memory.with_uninitialized_object(spelling, span);
-                        }
-                    }
-                }
-            }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
@@ -26790,10 +26790,11 @@ pub(in crate::kernel) use call_initialization::{
     without_given_written_records, without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
-    base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, constant_range_holds_access,
     loop_body_loses_written_padding, padded_object_spellings, read_may_meet_unwritten_object,
     read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
+    spellings_on_its_line,
 };
 
 #[cfg(test)]

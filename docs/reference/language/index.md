@@ -2558,16 +2558,25 @@ through an equal pointer leaves its unwritten bytes unwritten
 
 Lending a range with `owns uninitialized` takes no initialization away unless
 the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
-what the caller wrote before the call it may still read after it. Consuming the
-range and producing it `uninitialized` does take it away. The caller then needs
-a store after the call
-(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`). When the call
-consumes a named resource, this takes away every write to memory the resource
-owns, through stored pointers and nested resources too
+what the caller wrote before the call it may still read after it. A call that
+consumes a range takes away what the caller wrote there, because this call or a
+later one may hand the bytes back unwritten under another pointer
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`,
+`mdtests/a_later_call_may_return_taken_bytes_unwritten.md`). The bytes count as
+written again when a call hands them back in a clause or a resource that holds
+them written, or after a store. When only a later call says that a returned
+pointer is a local's address, its contract can own the bytes, which hands them
+back written (`mdtests/a_call_that_places_a_local_hands_it_back_written.md`), or
+the program can read through the pointer
+(`mdtests/a_local_a_later_call_places_is_read_through_the_returned_pointer.md`).
+When the call consumes a named resource, this takes away every write to memory
+the resource owns, through stored pointers and nested resources too
 (`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
-memory of a recursive resource such as a list. Consuming one takes away every
-earlier write that may lie in it, except where the caller still knows the value
-(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+memory of a recursive resource such as a list. A call that consumes one and
+returns unwritten memory takes away every earlier write that may lie in it,
+except where the caller still knows the value
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Unwritten memory
+that a later call returns out of the list isn't covered. Whichever
 way the bytes are lost, they are lost under every pointer equal to theirs
 (`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
 about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
