@@ -479,6 +479,7 @@ local libc++ copy, which is not included.
 | 373 | 16 | SEVERE, reaches 0 == 1 in one step with an assumed contract (lane 21): `separate(box(c), memory(a))` stated before `a` moves into an abstract owner, plus `ensures contains(box(c), memory(a[0..1]))`, gives `separate(memory(a), memory(a))`; a store `*a = 7` then "leaves *a unchanged" and the function that returns 7 proves result == 5 | `contains`/`separate` about an abstract resource record no program point | on master 0f40be8a74; notification caae13b4 | FIXED, PR #8010 merged |
 | 374 | 23 | Rust enums: bytes the current variant does not write (and enum padding) count as written: `*p = None` then `consumes *p; produces (p as (uint8*))[0..8]` verifies for Option<u32>, Result, own enums; no observable program yet | OPEN (lane 23: make observable, design) |
 | 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
+| 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | OPEN, lane 29: remove one line in kernel/functions.rs, own small PR |
 
 ## Large findings
 
@@ -3009,3 +3010,4 @@ generated in resource bodies. Speed not measured.
 - 04:21 (real, 12-26): #8010 merged, master 6776e84883. #7992 at front of queue.
 - 04:24 (real, 12-26): #7992 merged, master 5ddde2e995. All 03:51 approvals in. User's #8011 in queue.
 - 04:31 (real, 12-26): memcpy follow-up ready 78de321289 (+49/-18), text pr-copy-refills.md; lane 3 checks overlap with lane 13 + audits before I ask user. cJSON expansion: 3 steps >90% (mixed:798, mixed:511, utf16 tail).
+- 04:41 (real, 12-26): row 376 new. 372: a[i] and globals closed (~70 lines), loop form = option A documented. Order 376, 370, 372 as separate small PRs.
