@@ -2963,3 +2963,4 @@ generated in resource bodies. Speed not measured.
 - 01:22 (real, 12-26): 373 404f060dd0 lane 20 CLEAN; documented gap stays (container with memory + false trusted contract). Awaiting lane 21 gate/text -> USER.
 - 01:23 (real, 12-26): pair new head 29cdcb2a55 (+master 395ee5a2f9 incl. #8001 symbolic joins), gate/Clippy/audits running, lane 26 reruns random sets there; s1_lp_n2 accepted by the pair (loop form; master accepts the loop-free form).
 - 01:28 (real, 12-26): #8002 MERGED 01:28:40Z, master d2345f4857 (regression repair, no row). #7994 177befa8 cJSON 33/33 no cost.
+- 01:31 (real, 12-26): 328 on pair 88986c6660 ready (11,196/11,197, 1 = known timeout), waits for 335. #7942 loss repair in progress (lane 7).
