@@ -456,6 +456,10 @@ through two calls to a pointer-taking helper without resetting the state.
   including pointers produced by casts that drop `const`.
 <!-- verified-example: mdtests/c_const_automatic_array.md -->
 <!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
+- `const` on a pointed-to struct: `const struct h *h` makes every member of
+  `*h` read-only, including struct members and the elements of array members,
+  but not what a pointer member points to, so `*(h->q) = r` is accepted.
+<!-- verified-example: mdtests/a_struct_is_assigned_through_a_pointer_in_a_const_struct.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.
