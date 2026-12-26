@@ -182,12 +182,12 @@ Dynamic dispatch and associated types need their own selection rules.
 
 ## Implementation order
 
-1. Scope ownership to binders. The [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
-   collects `Copy` by spelling across the file. Put `duplicate<T: Copy>`
-   beside `discard<T>`. Both must work in either order, and renaming either
-   parameter must preserve the result. A second use after moving the
-   unbounded value must still fail. Carry the enclosing impl's parameters
-   into its methods and retain source names for expansion.
+1. [Owned generics](charon-trial/owned-generics/owned.click) puts
+   `duplicate<T: Copy>` beside `discard<T>`. The import distinguishes
+   parameters with different ownership before specializing calls. The
+   [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
+   scopes the bound to the declaring function or implementation, including
+   method proofs. A second use of a moved unbounded value still fails.
 2. Resolve resource applications on typed declarations. Exercise the
    same option equations in pure proofs and C and C++ sidecars. Preserve
    explicit C ownership choices and reject mismatched callback contracts.
