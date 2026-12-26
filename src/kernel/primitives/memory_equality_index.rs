@@ -1837,6 +1837,30 @@ impl ResourceContext {
             return Clear;
         }
         let blocks = &self.storage.index.owned_memory_by_block;
+        // With one owner block we can translate the query once, even when
+        // the caller forked before the owners registered their addresses.
+        // Require the constant interval index to cover the entire block.
+        let translated = if aliases && blocks.len() == 1 && blocks.get(&origin.base).is_none() {
+            let (block, entries) = blocks.iter().next().expect("single owner block");
+            assumptions
+                .equality_graph
+                .pointer_in_block(&origin, block)
+                .and_then(|base| {
+                    super::resource_algebra::translated_byte_coordinates(&base, start, end)
+                })
+                .filter(|(base, _, _)| {
+                    self.storage
+                        .index
+                        .concrete_memory_by_base
+                        .get(&(base.clone(), true))
+                        .copied()
+                        == Some(entries.len())
+                })
+        } else {
+            None
+        };
+        let single_block = translated.is_some();
+        let (origin, start, end) = translated.unwrap_or((origin, start, end));
         // All nominal allocation identities are mutually distinct. The count
         // is producer-maintained; no differently spelled symbolic pointer is
         // treated as a distinct allocation by this shortcut.
@@ -1881,7 +1905,7 @@ impl ResourceContext {
             .get(&(origin, true))
             .copied()
             == Some(root_members);
-        if covered && complete {
+        if single_block || (covered && complete) {
             Clear
         } else {
             Unsupported
@@ -2348,17 +2372,26 @@ impl ResourceContext {
         &self,
         assumptions: &PureFactContext,
     ) {
-        let prepared = self
+        let graph = &assumptions.equality_graph;
+        let old = self
             .memory_equalities
             .lock()
             .expect("memory equality index")
             .published
-            .as_ref()
-            .is_some_and(|p| {
-                p.graph.input_key().root() == assumptions.equality_graph.input_key().root()
-            });
-        if prepared {
-            self.synchronize_memory_equalities(assumptions);
+            .clone();
+        let Some(old) = old.filter(|p| p.graph.input_key().root() == graph.input_key().root())
+        else {
+            return;
+        };
+        // A sibling's class IDs cannot be advanced in this caller. Leave
+        // its journal intact until a query actually needs the paired index.
+        if let Some(index) = self.advance_caller_index(&old, graph) {
+            let mut pairing = self
+                .memory_equalities
+                .lock()
+                .expect("memory equality index");
+            pairing.caller = assumptions.equality_graph.registration_target();
+            pairing.published = Some(std::sync::Arc::new(index));
         }
     }
 
@@ -2474,6 +2507,21 @@ impl ResourceContext {
     ) -> Option<PairedMemoryIndex> {
         if !std::sync::Arc::ptr_eq(&old.resources.origin, &self.storage.origin) {
             return None;
+        }
+        // No old class buckets need replaying when the frame was empty.
+        if shape_points::payload_is_empty(&old.resources)
+            && shape_points::payload_is_empty(&self.storage)
+        {
+            return Some(PairedMemoryIndex {
+                query: Default::default(),
+                resources: self.storage.clone(),
+                graph: graph.clone(),
+                addresses: Default::default(),
+                points: Default::default(),
+                shapes: Default::default(),
+                symbolic: Default::default(),
+                points_initialized: true,
+            });
         }
         let mut cursor = self.storage.history.as_ref();
         let mut changed = Vec::new();

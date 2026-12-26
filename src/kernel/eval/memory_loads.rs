@@ -5760,7 +5760,7 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// decided from the call edge alone: its recorded kept members and their
 /// placement premises, never the querying context's facts. One indexed
 /// member lookup for [`call_kept_scalar_read_source`].
-fn call_kept_read_source_point(
+pub(in crate::kernel) fn call_kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
     bytes: u32,

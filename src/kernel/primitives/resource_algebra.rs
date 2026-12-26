@@ -5149,6 +5149,12 @@ impl ResourceContext {
                 .then(|| self.occurrence(entry));
         }
         let range = required.memory_view_range()?;
+        if self.storage.facts.len() == 1 {
+            let (entry, available) = self.storage.facts.iter().next()?;
+            if available.is_view() && resource_fact_entails(available, required, assumptions) {
+                return Some(self.occurrence(*entry));
+            }
+        }
         let candidates = self.memory_fact_candidates(range, false, assumptions);
         let entry = candidates.entries.single_supplier()?;
         let available = self.fact(entry);
