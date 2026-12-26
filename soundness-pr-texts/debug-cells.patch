@@ -1,0 +1,256 @@
+From 4a8c52029b424d76d9c012912b8764bbd0a1eeb4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 13:40:31 +0000
+Subject: [PATCH] Compare cells by value whether or not two states share their
+ runs
+
+The fast comparison of two memory states counted a cell written in one and
+observed in the other at the same value as different when the states shared
+their runs, and as equal when they did not. The debug check of it always
+counted it as different, so a debug build stopped at a join with an active
+view after a loop in one arm. Compare values in all three.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Kv1gcQVDSvTqXxxME
+---
+ ...ave_a_cell_at_different_values_rejected.md | 44 +++++++++++++++
+ ...one_arm_and_kept_by_a_loop_in_the_other.md | 46 ++++++++++++++++
+ src/kernel/execution_value.rs                 |  5 ++
+ src/kernel/primitives/cell_store.rs           | 55 +++++++++++++++++++
+ src/kernel/primitives/memory_state.rs         |  9 +--
+ 5 files changed, 155 insertions(+), 4 deletions(-)
+ create mode 100644 mdtests/a_join_of_arms_that_leave_a_cell_at_different_values_rejected.md
+ create mode 100644 mdtests/a_join_reads_a_cell_written_in_one_arm_and_kept_by_a_loop_in_the_other.md
+
+diff --git a/mdtests/a_join_of_arms_that_leave_a_cell_at_different_values_rejected.md b/mdtests/a_join_of_arms_that_leave_a_cell_at_different_values_rejected.md
+new file mode 100644
+index 000000000..48bd2966a
+--- /dev/null
++++ b/mdtests/a_join_of_arms_that_leave_a_cell_at_different_values_rejected.md
+@@ -0,0 +1,44 @@
++# A join keeps a cell its arms leave at different values unknown
++
++The second arm leaves `p[2]` at 5 and the first at 1, so the join must see the
++cell as changed although a loop follows the write.
++
++```c filename=join.c
++int join(int *p, int c, int *q) {
++    p[2] = 1;
++    p[0] = 2;
++    if (c) {
++    } else {
++        p[2] = 5;
++        while (1) {
++            p[0] = 2;
++            p[0] = 2;
++            break;
++        }
++    }
++    return 0;
++}
++```
++
++```click
++verifying "join.c";
++
++int32 join(int32* p, int32 c, int32* q) {
++    owns p[0..4];
++    views q[0..2];
++    ensures p[2] == 1;
++} by {
++    step();
++    step();
++    branch {
++        true => {}
++        false => { step(); loop { owns p[0..1]; decreases 1; } }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `ensures p[2] == 1` failed
++```
+diff --git a/mdtests/a_join_reads_a_cell_written_in_one_arm_and_kept_by_a_loop_in_the_other.md b/mdtests/a_join_reads_a_cell_written_in_one_arm_and_kept_by_a_loop_in_the_other.md
+new file mode 100644
+index 000000000..b34c33c5f
+--- /dev/null
++++ b/mdtests/a_join_reads_a_cell_written_in_one_arm_and_kept_by_a_loop_in_the_other.md
+@@ -0,0 +1,46 @@
++# A join reads a cell written in one arm and kept by a loop in the other
++
++Both arms leave `p[2] == 1`. The first still holds the cell as the write left
++it; the second holds it as what the loop kept. While `q` is viewed, the join
++compares the arms' cells, and a cell that holds one value in both is no
++difference. A debug build once stopped here, because its own check of that
++comparison counted the two as different.
++
++```c filename=join.c
++int join(int *p, int c, int *q) {
++    p[2] = 1;
++    p[0] = 2;
++    if (c) {
++    } else {
++        while (1) {
++            p[0] = 2;
++            p[0] = 2;
++            break;
++        }
++    }
++    return 0;
++}
++```
++
++```click
++verifying "join.c";
++
++int32 join(int32* p, int32 c, int32* q) {
++    owns p[0..4];
++    views q[0..2];
++    ensures p[2] == 1;
++} by {
++    step();
++    step();
++    branch {
++        true => {}
++        false => { loop { owns p[0..1]; decreases 1; } }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/execution_value.rs b/src/kernel/execution_value.rs
+index d3eb14f05..9383cd737 100644
+--- a/src/kernel/execution_value.rs
++++ b/src/kernel/execution_value.rs
+@@ -872,6 +872,11 @@ impl StoredMemoryValue {
+         }
+         Self::labeled(self.into_value(), observed)
+     }
++    /// Whether the two cells hold one value, written in one and observed in
++    /// the other.
++    pub(in crate::kernel) fn differs_only_in_label(&self, other: &Self) -> bool {
++        self.0.observed != other.0.observed && self.identity() == other.identity()
++    }
+     /// The cell owns the defining load and the selected read spelling.
+     pub(in crate::kernel) fn written_machine_read(
+         &self,
+diff --git a/src/kernel/primitives/cell_store.rs b/src/kernel/primitives/cell_store.rs
+index 41700d8c9..043e71c40 100644
+--- a/src/kernel/primitives/cell_store.rs
++++ b/src/kernel/primitives/cell_store.rs
+@@ -2965,10 +2965,22 @@ impl CellStore {
+     /// two runs are never live at one slot. So the concrete diff's pointers
+     /// are checked one by one, and a run's slots are checked one by one only
+     /// when another differing run shares its block.
++    ///
++    /// Two cells differ when their values do. Whether a cell was written or
++    /// observed is part of its identity but not of what a load reads, so two
++    /// cells that differ only in that agree here, on a shared run or not.
+     pub(crate) fn differing_cells(&self, other: &Self) -> DifferingCells {
+         let concrete_changes = self
+             .concrete
+             .diff(&other.concrete)
++            .filter(|change| match change {
++                HashedOrdMapChange::Changed(key) => !self
++                    .concrete
++                    .get(key)
++                    .zip(other.concrete.get(key))
++                    .is_some_and(|(left, right)| left.differs_only_in_label(right)),
++                HashedOrdMapChange::Added(_) | HashedOrdMapChange::Removed(_) => true,
++            })
+             .map(|change| change.key().clone())
+             .collect::<Vec<_>>();
+         if self.runs.ptr_eq(&other.runs) {
+@@ -4759,6 +4771,38 @@ mod tests {
+         );
+     }
+ 
++    /// A cell one store wrote and the other observed at the same value is no
++    /// difference, whether the two stores share their runs or not. The other
++    /// cells still are.
++    #[test]
++    fn a_cell_written_here_and_observed_there_differs_only_by_value() {
++        let global = AddressBase::Concrete("cell-store-label".to_string());
++        let seeded = run(constant(&global, 0), 4, 4, &source(8));
++        let literal = crate::kernel::test_terms::int32_literal_value;
++        let mut written = CellStore::new();
++        seed(&mut written, &mut BTreeMap::new(), seeded.clone());
++        written.insert(seeded.slot_pointer(2), literal(1));
++        let mut observed = written.clone();
++        let label = |value| StoredMemoryValue::from(value).with_observed(true);
++        observed.insert_retained(seeded.slot_pointer(2), label(literal(1)));
++        assert_ne!(written, observed);
++        let mut unshared = observed.clone();
++        unshared.insert(seeded.slot_pointer(0), literal(2));
++        let mut other_value = observed.clone();
++        other_value.insert_retained(seeded.slot_pointer(2), label(literal(5)));
++        let slot = |index| seeded.slot_pointer(index);
++        for (left, right, expected) in [
++            (&written, &observed, vec![]),
++            (&written, &unshared, vec![slot(0)]),
++            (&written, &other_value, vec![slot(2)]),
++            (&unshared, &other_value, vec![slot(0), slot(2)]),
++        ] {
++            assert_eq!(left.differing_pointers(right), expected);
++            assert_eq!(right.differing_pointers(left), expected);
++            assert_eq!(left.same_cells_as(right), expected.is_empty());
++        }
++    }
++
+     /// The span cover built afresh from `store`'s runs alone.
+     fn cover_of_runs(store: &CellStore) -> imbl::OrdMap<(CoverLine, i64), CoverSegment> {
+         let mut fresh = CellStore::new();
+@@ -4912,6 +4956,17 @@ mod tests {
+                 let unpaired = work(|| {
+                     assert_eq!(reseeded.differing_pointers(&store), vec![probe.clone()]);
+                 });
++                // The same cell, written in one store and observed in the other.
++                let mut observed = stored.clone();
++                observed.insert_retained(
++                    probe.clone(),
++                    StoredMemoryValue::from(value.clone()).with_observed(true),
++                );
++                let relabelled = work(|| {
++                    assert!(stored.differing_pointers(&observed).is_empty());
++                    assert!(observed.differing_pointers(&stored).is_empty());
++                });
++                assert!(relabelled <= 4, "{name}: {runs} runs, {relabelled}");
+                 (runs, loads, stores, diffs, compares, unpaired)
+             });
+             let (_, loads, stores, diffs, compares, unpaired) = samples[0];
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index faae9bb3f..27ae59198 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -9419,10 +9419,10 @@ impl SymbolicMemory {
+         }
+     }
+ 
+-    /// The pointers at which the two states' cells or typed union views
+-    /// differ, ascending. A pointer differs exactly when some entry keyed by
+-    /// it is in one map's diff, so this walks only the paths the states
+-    /// do not share.
++    /// The pointers at which the two states' cells hold different values, or
++    /// their typed union views differ, ascending. A pointer that differs is
++    /// keyed by some entry in one map's diff, so this walks only the paths the
++    /// states do not share.
+     pub fn differing_cell_pointers(&self, other: &Self) -> Vec<Address> {
+         let mut pointers = self
+             .cells
+@@ -9441,6 +9441,7 @@ impl SymbolicMemory {
+                     .cells
+                     .diff(&other.cells)
+                     .map(|change| change.key().clone())
++                    .filter(|pointer| self.cells.get(pointer) != other.cells.get(pointer))
+                     .collect::<BTreeSet<_>>();
+                 assert_eq!(
+                     pointers, expected,
+-- 
+2.43.0
+
