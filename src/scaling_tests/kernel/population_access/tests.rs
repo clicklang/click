@@ -9,10 +9,11 @@ fn selected_scope_work_is_logarithmic_and_close_restores_the_same_root() {
     for size in [8usize, 32, 128, 512] {
         let mut access = PopulationAccess::default();
         for index in 0..size {
-            access = access.open(key(index), None).unwrap();
+            access = access.open(key(index), None, None).unwrap();
         }
-        let (next, work) =
-            crate::persistent::measure_persistent_work(|| access.open(key(size), None).unwrap());
+        let (next, work) = crate::persistent::measure_persistent_work(|| {
+            access.open(key(size), None, None).unwrap()
+        });
         assert!(
             work > 0 && work < 20 * (size.ilog2() as usize + 1),
             "size {size}: {work}"
@@ -39,7 +40,7 @@ fn checking_open_members_ignores_unrelated_resources() {
     for unrelated in [8usize, 32, 128, 512] {
         let resources = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
         let mut state = ExecutionState::new().with_resource_context(resources.clone());
-        state.population_access = state.population_access.open(key(0), None).unwrap();
+        state.population_access = state.population_access.open(key(0), None, None).unwrap();
         let without = |index| {
             resources
                 .clone()
@@ -171,7 +172,7 @@ fn a_step_inside_an_open_body_publishes_its_change_only() {
     for size in [8usize, 32, 128, 512] {
         let held = ResourceContext::new().unchecked_with_facts((0..=size).map(member));
         let mut state = ExecutionState::new().with_resource_context(held.clone());
-        state.population_access = state.population_access.open(key(0), None).unwrap();
+        state.population_access = state.population_access.open(key(0), None, None).unwrap();
         let publish = |state: &ExecutionState, facts: PureFactContext| {
             state
                 .observable_facts_assuming_valid(&facts)

@@ -220,3 +220,81 @@ fn a_write_in_an_open_body_restarts_only_the_open_member() {
     });
     assert_logarithmic("a write in an open body", &samples);
 }
+
+/// Opens `folded(1)` of `closed` over `pieces` cells of its own, writes, and
+/// closes it by giving `returned` back. The work is the close's.
+fn write_in_open_body(
+    closed: &ExecutionState,
+    pieces: &[ResourceFact],
+    returned: &[ResourceFact],
+) -> (ExecutionState, usize) {
+    let Resource::Composite { name, arguments } = folded(1) else {
+        unreachable!()
+    };
+    let exposed = closed
+        .resources()
+        .clone()
+        .unchecked_with_facts(pieces.iter().cloned());
+    let open = closed
+        .clone()
+        .with_resource_context(exposed)
+        .open_population_body(
+            name.clone(),
+            arguments.clone(),
+            closed,
+            &PureFactContext::new(),
+        )
+        .unwrap();
+    let mut before = write(&open, 0);
+    let added = returned.iter().filter(|fact| !pieces.contains(fact));
+    let more = before
+        .resources()
+        .clone()
+        .unchecked_with_facts(added.cloned());
+    before = before.with_resource_context(more);
+    let left = returned
+        .iter()
+        .fold(before.resources().clone(), |left, fact| {
+            left.without_fact_incrementally(fact, &PureFactContext::new())
+                .unwrap()
+        });
+    let after = before.clone().with_resource_context(left);
+    crate::instrumentation::measure_deterministic_work(|| {
+        after
+            .close_population_body(name, arguments, &before, returned, &[])
+            .unwrap()
+    })
+}
+
+/// A closed member that got back what its opening exposed covers what it did,
+/// and one that got other cells back does not. The close visits its pieces and
+/// nothing held beside them.
+#[test]
+fn closing_a_body_compares_its_own_pieces_only() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |index: u64| {
+        ResourceFact::own_memory(t::int32_literal_range(
+            Address::symbolic(Variable(920_000 + index)),
+            0,
+            1,
+        ))
+    };
+    let since = |state: &ExecutionState| state.description().moment_of(&folded(1), true);
+    let close = |beside: u64, pieces: u64| {
+        let closed = holding(beside);
+        let pieces = (0..pieces).map(cell).collect::<Vec<_>>();
+        let (same, work) = write_in_open_body(&closed, &pieces, &pieces);
+        assert_eq!(since(&same), since(&closed));
+        let mut moved = pieces.clone();
+        *moved.last_mut().unwrap() = cell(5_000);
+        let (moved, _) = write_in_open_body(&closed, &pieces, &moved);
+        assert_ne!(since(&moved), since(&closed));
+        work
+    };
+    assert_logarithmic("closing a body", &SIZES.map(|beside| close(beside, 4)));
+    let samples = [4, 16, 64, 256].map(|pieces| close(16, pieces));
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] * 5),
+        "closing a body must be near linear in its pieces: {samples:?}"
+    );
+}

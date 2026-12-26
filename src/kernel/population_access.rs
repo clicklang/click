@@ -32,6 +32,9 @@ struct Frame {
     /// member's own body is no part of it. A step in the body can change what
     /// the member covers, so it says nothing at any other place.
     beside: Option<(ResourceContext, Place)>,
+    /// What opening the body exposed, to tell at the close whether the member
+    /// covers what it did before.
+    exposed: Option<super::primitives::held_since::ExposedBody>,
 }
 impl PopulationAccess {
     fn id(&self) -> u64 {
@@ -46,6 +49,7 @@ impl PopulationAccess {
         &self,
         key: Key,
         beside: Option<(ResourceContext, Place)>,
+        exposed: Option<super::primitives::held_since::ExposedBody>,
     ) -> Result<Self, &'static str> {
         if self.contains(&key) {
             return Err("population body is already open");
@@ -64,6 +68,7 @@ impl PopulationAccess {
             active,
             parent: self.clone(),
             beside,
+            exposed,
         }))))
     }
     fn close(&self, key: &Key) -> Result<Self, &'static str> {
@@ -340,7 +345,7 @@ impl ExecutionState {
         let key = Key::Instance(Arc::new(instance.clone()));
         self.population_access = if opening {
             // Opening an instance consumed its head: nothing is asked beside it.
-            self.population_access.open(key, None)?
+            self.population_access.open(key, None, None)?
         } else {
             self.population_access.close(&key)?
         };
@@ -363,19 +368,35 @@ impl ExecutionState {
     ) -> Result<Self, &'static str> {
         let beside = before.owners_kept_outside_open_members(&before.resources, assumptions);
         let opened = ResourceMoment::current(&self).place();
-        self.population_access = self
-            .population_access
-            .open(Key::Family(name, arguments), Some((beside, opened)))?;
+        let exposed = self.body_exposed_since(before, &name, &arguments);
+        self.population_access = self.population_access.open(
+            Key::Family(name, arguments),
+            Some((beside, opened)),
+            exposed,
+        )?;
         Ok(self)
     }
+    /// Closes the innermost open body, which gave `returned` of what `before`
+    /// holds back to its member.
     pub fn close_population_body(
         mut self,
         name: String,
         arguments: ResourceArguments,
+        before: &ExecutionState,
+        returned: &[ResourceFact],
+        definitions: &[super::CompositeResourceDefinition],
     ) -> Result<Self, &'static str> {
+        let exposed = self
+            .population_access
+            .0
+            .as_ref()
+            .and_then(|frame| frame.exposed.clone());
         self.population_access = self
             .population_access
             .close(&Key::Family(name, arguments))?;
+        if let Some(exposed) = exposed {
+            self.resume_held_since(&exposed, before, returned, definitions);
+        }
         Ok(self)
     }
 }
@@ -392,13 +413,13 @@ mod tests {
     #[test]
     fn scopes_are_exclusive_ordered_and_cannot_reuse_an_old_epoch() {
         let closed = PopulationAccess::default();
-        let outer = closed.open(key(1), None).unwrap();
-        assert!(outer.open(key(1), None).is_err());
-        let inner = outer.open(key(2), None).unwrap();
+        let outer = closed.open(key(1), None, None).unwrap();
+        assert!(outer.open(key(1), None, None).is_err());
+        let inner = outer.open(key(2), None, None).unwrap();
         assert!(inner.close(&key(1)).is_err());
         assert_eq!(inner.close(&key(2)).unwrap(), outer);
         assert_eq!(outer.close(&key(1)).unwrap(), closed);
-        let reopened = closed.open(key(1), None).unwrap();
+        let reopened = closed.open(key(1), None, None).unwrap();
         assert_ne!(outer, reopened);
         assert!(!outer.checks_key(&reopened, &key(1)));
         assert!(!closed.checks_key(&inner, &key(2)));
