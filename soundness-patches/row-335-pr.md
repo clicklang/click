@@ -1,6 +1,6 @@
 Title: Refuse to hand back borrowed unwritten memory that a call took away
 
-`owns uninitialized(r)` promises the caller that what it wrote in `r` survives the call. `click verify` accepted functions that break this promise. This PR refuses them. It goes on top of lane 5's change (8fafa18727), and also closes the one false program that change accepts and master refuses.
+`owns uninitialized(r)` promises the caller that what it wrote in `r` survives the call. `click verify` accepted functions that break this promise. This PR refuses them. It follows #8003, and also closes a false program that #8003 accepts and master before it refused: a buffer of variable length lost after a loop (`lp_n2` in the comparison below).
 
 Design check
 - Part: call, loop and return checks in the kernel (fast)
@@ -58,14 +58,14 @@ A function whose caller does not need the bytes back can always use the pair in 
 
 ## Checks
 
-On 8fafa18727:
-- `scripts/check.sh` passes: 11,129 unit, API and proof tests, Charon's included, and the 5 fixture suites.
-- Clippy reports 5 errors, all in files this PR does not touch (`tests/rust_import/generic_layouts.rs`, `src/surface/tests/expansion_tests.rs`). Merged with master 0395733bd6 it reports none.
-- The fact-stability and raise-lower audits show the same failures as the base. They ran before the last commit, which only changes which variables are kept apart from fresh ones.
-- 9,718 programs written for this and earlier holes, compared with the base: no false one newly accepted, 214 false ones closed, 21 correct ones refused (the shapes in the table), 24 correct ones newly accepted. These ran before the last commit too.
-- 263 hand-written and 3,000 random programs from another session: the same verdict as the base on every one.
+- On this branch (#8003 at 29cdcb2a5e, with master 395ee5a2f9): `scripts/check.sh` passes, 11,198 unit, API and proof tests, Charon's included, and the 5 fixture suites. Clippy reports nothing.
+- 9,718 programs written for this and earlier holes, compared with cf74babc7d, the #8003 head before its last merge of master: no false one newly accepted, 214 false ones closed, 21 correct ones refused (the shapes in the table), 24 correct ones newly accepted.
+- 263 hand-written programs from another session, on the same two builds: identical verdicts. 3,000 random ones, on an earlier base: identical too.
+- The fact-stability and raise-lower audits show the same failures as the base. They ran on an earlier base (8fafa18727) and before the commit that keeps a lost range's variables apart from fresh ones.
+- The cJSON and json-c integration proofs pass, run on that same earlier build. None of the refused shapes occurs in our cJSON, json-c or Bitcoin proofs: the only contracts there that hand memory back unwritten are allocators returning a new block.
+- C++ functions left by an exception are covered: three false programs that lose the bytes on the normal exit, the throwing one or both are refused, and two correct ones still pass (run by hand; a C test covers the throwing exit).
 
-Size: 534 lines added and 39 removed in `src` without tests, 21 new mdtests and 1 changed, 4 scaling and unit tests, and 15 lines in the language reference.
+Size: 535 lines added and 39 removed in `src` without test files, 22 new mdtests and 1 changed, 4 scaling and unit tests, and 15 lines in the language reference.
 
 Not run: the nightly suite.
 

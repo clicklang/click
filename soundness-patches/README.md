@@ -1,10 +1,10 @@
 # Where row 335 stands
 
-- `0001` to `0005`: the change, on lane 5's final 8fafa18727. Apply with `git am`.
-- `merge-with-master.diff`: how conflicts with master 0395733bd6 were resolved,
-  and one line the merged tree needs that git does not report.
+- The change itself is the branch `claude/soundness-03-row-335-on-pair`
+  (8dfc3c10f2), on #8003.
 - `row-335-pr.md`: title and text of the pull request.
-- `old-443d0b9f7a/`: the first two patches on lane 5's older head, gated there.
+- `on-8fafa18727/` and `old-443d0b9f7a/`: the same change as patches for lane 5's
+  older heads.
 
 `../attack-335/` holds the program sets. Lane 2's set is in `attacks/lane-02/` at
 e16bc126da.
