@@ -57,22 +57,22 @@ form only because it had forgotten that `b->p` was `p`.
 
 ## Cost
 
-On programs with 1 to 16 viewed cells and 1 to 8 frees: 0.4% to 3.2% more work units, with the
-same growth as before.
+cJSON: 268,497,027 to 268,497,069 work units (+42) against master.
 
 ## Checked
 
-- 661 mdtests and examples that mention `free` or `realloc`: identical output before and after,
-  except the four new tests.
-- About 190 attack programs: overlapping views, frees inside calls, cells changed after the
-  free, loops, unions and byte views. No false result accepted beyond the gaps above.
-- Gate with Charon: 11,183 unit tests and 5 of 5 fixture suites pass. Clippy is clean.
-- Fact-stability audit on the mdtests that use `free` or `realloc`: 0 failing of 49,760.
-  Raise-lower audit on the same files: 8 differences, the same 8 as master.
-- The base is `7e436fe65f`, the repaired #7994 on master 0395733bd6.
-- Not run: the nightly suite, the whole-repository audits, and cJSON and json-c.
+On `904f8d1da7`, over master de08d24dc6:
 
-The three programs named above are on the branch `claude/soundness-29-c-against-compilers`.
+- cJSON: 33 of 33 proofs pass.
+- Gate with Charon: 11,216 unit tests and 5 of 5 fixture suites pass.
+- Clippy: 3 errors, all in test files this change does not touch; master has them too.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability 0 failing of 51,159;
+  raise-lower 8 differences, at the same places as before.
+- Attack programs, on 75d92777fc, which has the same kernel change: no false result accepted
+  beyond the gaps above and those already open after #7994.
+- Not run: the nightly suite, the whole-repository audits, and json-c.
+
+The programs named above are on the branch `claude/soundness-29-c-against-compilers`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
