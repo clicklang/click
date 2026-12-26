@@ -7210,7 +7210,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             }
         }
         if let Some(ranges) = entry_ranges.as_deref_mut() {
-            match resource {
+            match resource.without_name() {
                 ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
                     ranges.insert(first_spec, segment.clone());
                 }
