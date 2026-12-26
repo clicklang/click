@@ -2072,9 +2072,20 @@ fn describe_runtime_error_before_statement(
     if let crate::kernel::RuntimeError::PendingCallObligations(pending) = error {
         // Spell each goal in its authored form, naming loads by the program
         // points the execution recorded, so the text pastes back as a `have`.
-        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
-            &execution.presentation.recorded_states,
-        );
+        // A refused call's effect point is named as an accepted call's is: the
+        // goal's reads after the call are made there.
+        let mut recorded_states = execution.presentation.recorded_states.clone();
+        if let Some(reached) = pending.iter().find_map(|goal| goal.refused_call_state()) {
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
+                    kind: ProgramPointKind::Effect,
+                },
+                reached.clone(),
+            );
+        }
+        let _points =
+            super::surface_synthesis::SynthesisRecordedPointsScope::enter(&recorded_states);
         let entry = execution.core.frontier.execution_start_state(state);
         return crate::surface::diagnostics::describe_pending_call_obligations(
             pending,

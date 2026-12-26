@@ -4862,7 +4862,10 @@ fn execute_verified_function_applications_with_suspension(
             Ok(resources) => resources,
             Err(error) => {
                 paths.push(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(error),
+                    FunctionOutcome::RuntimeError(with_refused_call_state(
+                        error,
+                        &output_resource_state,
+                    )),
                     facts,
                     obligations,
                 ));
@@ -6340,7 +6343,7 @@ fn exceptional_direct_function_path(
         Ok(resources) => resources,
         Err(error) => {
             return Ok(FunctionPath::new(
-                FunctionOutcome::RuntimeError(error),
+                FunctionOutcome::RuntimeError(with_refused_call_state(error, &post_contract_state)),
                 facts,
                 obligations,
             ));
@@ -22504,6 +22507,26 @@ fn resource_clause_cycle_runtime_error(
     let (index, _) = resource_clause_position(resources, index);
     let (other, _) = resource_clause_position(resources, other);
     annotate_resource_clause_error(error, resource_clause_stall_note(index, other))
+}
+
+/// Keep, on each obligation a call's return left open, the state the call had
+/// reached: the refusal discards that state, and the obligation can read cells
+/// at its point.
+fn with_refused_call_state(error: RuntimeError, reached: &ExecutionState) -> RuntimeError {
+    let RuntimeError::PendingCallObligations(pending) = error else {
+        return error;
+    };
+    let reached = Arc::new(reached.clone());
+    RuntimeError::PendingCallObligations(
+        pending
+            .iter()
+            .cloned()
+            .map(|mut obligation| {
+                obligation.refused_call_state = Some(reached.clone());
+                obligation
+            })
+            .collect(),
+    )
 }
 
 pub(in crate::kernel) fn resource_context_runtime_error(
