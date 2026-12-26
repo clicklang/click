@@ -1,0 +1,167 @@
+From 1ee094f878a9042020ebe7c6e7bd434e9a0bb4e1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 11:18:01 +0000
+Subject: [PATCH] Return resources to the caller as it was at entry
+
+A function's exit put the returned resources beside what the caller kept,
+taken from the state the body's execution began in. When a proof opened a
+resource before the first step, that state listed the open body too, so the
+caller seemed to keep the body beside the resource given back. Two owners of
+the same cells looked separate, and a false `ensures separate(...)` was
+accepted. The exit now uses the state the function was entered in.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...eep_a_body_opened_before_the_first_step.md | 44 +++++++++++++++++++
+ .../contract_claims/closing.rs                | 22 ++++------
+ src/surface/proof/driver/claims.rs            |  1 -
+ 3 files changed, 53 insertions(+), 14 deletions(-)
+ create mode 100644 mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+
+diff --git a/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md b/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+new file mode 100644
+index 0000000000..0b38240944
+--- /dev/null
++++ b/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+@@ -0,0 +1,44 @@
++# An exit does not keep a body opened before the first step
++
++`buf(p)` owns `a[0]`, so the two are not separate. The proof opens `buf(p)`
++before the function's first step and gives it back. The caller held `buf(p)`,
++not its body, so the exit returns one owner of `a[0]`, not two.
++
++```c filename=t.c
++struct s { int *d; int n; };
++void nop(void);
++void f(struct s *p, int *a) {
++    nop();
++    while (1) { nop(); break; }
++    nop();
++}
++```
++
++```click
++verifying "t.c";
++
++resource buf(p: struct s*) { owns *p; owns p->d[0..p->n]; }
++
++extern void nop() { ensures 0 == 0; }
++
++void f(struct s* p, int32* a) {
++    owns buf(p);
++    requires aligned(p, 8);
++    requires p->d == a;
++    requires p->n == 1;
++    ensures separate(buf(p), memory(a[0]));
++} by {
++    with (buf(p)) { step(); }
++    loop {
++        decreases 0;
++        owns buf(p);
++        maintain by { with (buf(p)) { step(); } step(); }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `ensures separate(buf(p), memory(a[0]))` failed
++```
+diff --git a/src/kernel/api/contract_certification/contract_claims/closing.rs b/src/kernel/api/contract_certification/contract_claims/closing.rs
+index 7d44df8cbc..2cd85f23af 100644
+--- a/src/kernel/api/contract_certification/contract_claims/closing.rs
++++ b/src/kernel/api/contract_certification/contract_claims/closing.rs
+@@ -21,20 +21,15 @@ pub struct ContractClosingContext {
+     effect_claims: Vec<FunctionContractClaim>,
+     retained_entry: Option<Arc<PreparedContractEntryCases>>,
+     entry: OnceLock<Result<RetainedClosingFootprint, ContractClosingRefusal>>,
+-    // Both bindings use the exact caller snapshot captured at completion.
+-    // A retry still checks the current outcome and its current assumptions.
+-    transition_caller: ExecutionState,
++    // Bound to `caller` once. A retry still checks the current outcome and
++    // its current assumptions.
+     transition_entry: OnceLock<Option<crate::kernel::functions::ReturnResourceEntry>>,
+ }
+ 
+ impl ContractClosingContext {
+     #[cfg(test)]
+     pub(crate) fn new(execution: &CheckedFunctionExecution) -> Arc<Self> {
+-        Self::for_resource_prefix(
+-            execution,
+-            execution.function.resource_ensures().len(),
+-            execution.allocation_entry_state(),
+-        )
++        Self::for_resource_prefix(execution, execution.function.resource_ensures().len())
+     }
+ 
+     /// A clause-specific proof owes its jointly returned prefix, not clauses
+@@ -42,7 +37,6 @@ impl ContractClosingContext {
+     pub fn for_resource_prefix(
+         execution: &CheckedFunctionExecution,
+         resource_prefix: usize,
+-        transition_caller: &ExecutionState,
+     ) -> Arc<Self> {
+         crate::instrumentation::record_deterministic_work(execution.arguments.len() + 1);
+         let complete_boundary = resource_prefix >= execution.function.resource_ensures().len();
+@@ -73,6 +67,9 @@ impl ContractClosingContext {
+         Arc::new(Self {
+             completion_keys: completion_keys.into(),
+             function: execution.function.clone(),
++            // Not the state execution began in: a resource opened before the
++            // first step lists its body there, and the caller would seem to
++            // keep that body beside the resource the function returns.
+             caller: execution.allocation_entry_state().clone(),
+             arguments: execution.function_arguments().to_vec(),
+             entry_assumptions: execution.assumptions.clone(),
+@@ -86,7 +83,6 @@ impl ContractClosingContext {
+                 .as_ref()
+                 .map(|authority| authority.cases().clone()),
+             entry: OnceLock::new(),
+-            transition_caller: transition_caller.clone(),
+             transition_entry: OnceLock::new(),
+         })
+     }
+@@ -315,7 +311,7 @@ impl ContractExitObligations {
+         outcome: FunctionOutcome,
+         assumptions: &PureFactContext,
+     ) -> Result<(Self, FunctionOutcome), String> {
+-        let caller_state = &self.context.transition_caller;
++        let caller_state = &self.context.caller;
+         let function = &self.context.function;
+         let arguments = &self.context.arguments;
+         // The transition replaces the body's resources with the ones the
+@@ -414,7 +410,7 @@ impl ContractExitObligations {
+         let context = &self.context;
+         let entry = context.transition_entry.get_or_init(|| {
+             crate::kernel::functions::ReturnResourceEntry::bind(
+-                &context.transition_caller,
++                &context.caller,
+                 &context.function,
+                 &context.arguments,
+             )
+@@ -425,7 +421,7 @@ impl ContractExitObligations {
+             "return resources: clause meaning",
+             || {
+                 crate::kernel::functions::undefined_return_resource_clause(
+-                    &context.transition_caller,
++                    &context.caller,
+                     &context.function,
+                     &context.arguments,
+                     outcome,
+diff --git a/src/surface/proof/driver/claims.rs b/src/surface/proof/driver/claims.rs
+index 308fe1a881..7c62e59228 100644
+--- a/src/surface/proof/driver/claims.rs
++++ b/src/surface/proof/driver/claims.rs
+@@ -5540,7 +5540,6 @@ fn finish_ordered_proof<'a>(
+         let closing_context = crate::kernel::ContractClosingContext::for_resource_prefix(
+             &completed_execution,
+             resource_prefix,
+-            pre_state,
+         );
+         let mut contract_owner = outcome_substrate.open_contract_execution(
+             completed_execution.clone(),
+-- 
+2.43.0
+
