@@ -346,7 +346,8 @@ fn unfold_slot(
     let opened = state.opening_object_padding(iterated.padding.iter().flat_map(|padding| {
         crate::kernel::functions::opened_padding(&element, padding, assumptions)
     }));
-    let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
+    let resources = resources
+        .unchecked_with_fact(ResourceFact::own_memory(written_as_held(element, iterated)));
     Ok(opened.with_resource_context(resources))
 }
 
@@ -411,6 +412,13 @@ fn fold_slot(
         .ok_or_else(|| "the element is not owned here".to_string())?;
     let resources = replace_iterated(resources, current, next)?;
     Ok(state.clone().with_resource_context(resources))
+}
+
+/// `range`, taken out of `iterated`, with the claim the clause holds it under.
+/// Forming a plain clause, and giving an element back to it, required written
+/// bytes. Padding is recorded apart, so elements that have any claim nothing.
+fn written_as_held(range: MemoryRange, iterated: &IteratedMemory) -> MemoryRange {
+    range.claimed_written(!iterated.is_uninitialized() && iterated.padding.is_none())
 }
 
 /// The state in which elements taken out of `iterated` are held: a clause that
@@ -602,7 +610,10 @@ fn prepare_iterated_clause_unfold(
             let covering = template
                 .covering_range()
                 .ok_or_else(|| "the elements do not tile one range".to_string())?;
-            Some(exposed_range(covering, assumptions)?)
+            Some(written_as_held(
+                exposed_range(covering, assumptions)?,
+                template,
+            ))
         }
         Some(false) => None,
         None => return Err("unfolding the whole clause needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation".to_string()),
