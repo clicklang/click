@@ -296,7 +296,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
                         rewrite(sized_value(SizedTree::Empty), 0); close();
                     }
+                    let kept_root = fold(sized_rotation_saved_link(&root->rb_node), { child: p });
                     let { checked: checked } = step(RotateTreeLeft, { tree: rotated });
+                    unfold(kept_root);
                     have sized_shape(checked.model) == sized_right_three_after(g, p, node) by {
                         rewrite(sized_shape(checked.model), sized_shape(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));
                         reveal(sized_shape(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));

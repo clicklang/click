@@ -525,10 +525,9 @@ impl MemoryAddresses {
 #[derive(Clone)]
 pub(super) struct PairedMemoryIndex {
     resources: std::sync::Arc<ResourceContextStorage>,
+    // Snapshot of the caller at registration. Only a lookup result can
+    // extend its copy. Never register terms on the saved checkpoint.
     graph: EqualityGraph,
-    // Queries may register read definitions in `graph`. Payload coordinates
-    // belong to this immutable checkpoint until their merge delta is applied.
-    indexed_graph: EqualityGraph,
     addresses: MemoryAddresses,
     points: AddressPoints,
     shapes: shape_points::ShapePoints,
@@ -536,16 +535,11 @@ pub(super) struct PairedMemoryIndex {
     points_initialized: bool,
 }
 
-/// Disposable derived views keyed by admitted equality inputs. Term registrations
-/// may differ across forks; they are never used as proof-context identities.
+/// One lazy payload checkpoint. The caller owns term registration and
+/// equality closure. Branches that lack a shared prefix reindex live entries.
 #[derive(Clone, Default)]
 pub(super) struct MemoryPairings {
-    by_inputs:
-        PersistentMap<crate::kernel::equality_graph::InputKey, std::sync::Arc<PairedMemoryIndex>>,
     published: Option<std::sync::Arc<PairedMemoryIndex>>,
-    // One producer-selected caller boundary, before temporary opening facts.
-    // It has no memory payload and is refreshed while the input remains empty.
-    empty_caller: Option<std::sync::Arc<PairedMemoryIndex>>,
 }
 
 /// A payload attached to typed address classes in the trusted graph. It has
@@ -2043,29 +2037,9 @@ impl ResourceContext {
             let Some(published) = &cache.published else {
                 return Unsupported;
             };
-            let current = std::sync::Arc::ptr_eq(&published.resources, &self.storage);
-            // Publication may retain one lazy resource delta, never a growing
-            // backlog. Let the prepared index apply that producer delta.
-            let one_delta =
-                std::sync::Arc::ptr_eq(&published.resources.origin, &self.storage.origin)
-                    && Self::history_tail_is(
-                        self.storage
-                            .history
-                            .as_ref()
-                            .and_then(|change| change.parent.as_ref()),
-                        published.resources.history.as_ref(),
-                    );
             if !published.points_initialized
-                || !(current || one_delta)
                 || published.graph.input_key().root()
                     != assumptions.equality_graph.input_key().root()
-                || !cache
-                    .by_inputs
-                    .get(&assumptions.equality_graph.input_key().root())
-                    .is_some_and(|root| {
-                        root.points_initialized
-                            && std::sync::Arc::ptr_eq(&root.resources.origin, &self.storage.origin)
-                    })
             {
                 return Unsupported;
             }
@@ -2076,7 +2050,7 @@ impl ResourceContext {
         // A prepared lineage applies its equality/resource delta; this query
         // never registers a cold ambient input.
         let index = self.pair_memory_equalities_in_graph(
-            assumptions.equality_graph.clone(),
+            &assumptions.equality_graph,
             true,
             Some(MemoryQuery::Address(range.base())),
         );
@@ -2201,7 +2175,9 @@ impl ResourceContext {
         // select a spelling; the current graph must establish that equality.
         // Try this bounded selection before pairing another input, so recheck
         // does not rebuild an index over the frame or ambient equality history.
-        if published.graph.input_key().root() != assumptions.equality_graph.input_key().root()
+        let published = std::sync::Arc::new((*published).clone());
+        if std::sync::Arc::ptr_eq(&published.resources, &self.storage)
+            && published.graph.input_key().root() != assumptions.equality_graph.input_key().root()
             && let Some(entries) =
                 Self::indexed_access_entries(&published, pointer, bytes, !include_views)
                     .or_else(|| {
@@ -2236,310 +2212,88 @@ impl ResourceContext {
         self.pair_memory_equalities(assumptions, true, None);
     }
 
-    /// A provisional clause prefix captures its checked graph before any
-    /// memory supplier is admitted. Nonempty retained inputs keep their
-    /// existing publication; this boundary never republishes an ambient frame.
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
         if shape_points::payload_is_empty(&self.storage) {
-            let caller = self.pair_memory_equalities(assumptions, true, None);
-            self.memory_equalities
-                .lock()
-                .expect("memory equality index")
-                .empty_caller = Some(caller);
+            self.synchronize_memory_equalities(assumptions);
         }
     }
 
-    /// Maintain the two published checkpoints at the resource mutation that
-    /// produces the delta. Other cached forks remain persistent lazy views.
-    /// This never initializes a cold input or enumerates cached branches.
-    pub(super) fn advance_published_resource_entries(&self) {
-        let checkpoints = {
-            let cache = self
-                .memory_equalities
-                .lock()
-                .expect("memory equality index");
-            cache.published.as_ref().and_then(|published| {
-                // Keep a single first memory delta on the empty checkpoint.
-                // Its next attachment can adopt that branch's closed graph
-                // without traversing unrelated admitted inputs. A second
-                // mutation flushes both deltas, so work cannot accumulate.
-                if shape_points::payload_is_empty(&published.resources)
-                    && !shape_points::payload_is_empty(&self.storage)
-                    && Self::history_tail_is(
-                        self.storage
-                            .history
-                            .as_ref()
-                            .and_then(|change| change.parent.as_ref()),
-                        published.resources.history.as_ref(),
-                    )
-                {
-                    return None;
-                }
-                let key = published.graph.input_key();
-                let root = cache
-                    .by_inputs
-                    .get(&key.root())
-                    .expect("published input root");
-                Some((root.graph.clone(), published.graph.clone()))
-            })
-        };
-        let Some((root, published)) = checkpoints else {
-            return;
-        };
-        let same = root.input_key() == published.input_key();
-        self.pair_memory_equalities_in_graph(root, true, None);
-        if !same {
-            self.pair_memory_equalities_in_graph(published, true, None);
-        }
-    }
-
-    /// Delta-only composition must not attach an unrelated ambient input.
-    /// Advance a prepared lineage; first attachment belongs to fresh construction
-    /// or an explicit whole-input validation/publication boundary.
     pub(in crate::kernel) fn advance_prepared_memory_equalities(
         &self,
         assumptions: &PureFactContext,
     ) {
-        let root = assumptions.equality_graph.input_key().root();
         let prepared = self
             .memory_equalities
             .lock()
             .expect("memory equality index")
-            .by_inputs
-            .get(&root)
-            .is_some_and(|index| index.points_initialized);
+            .published
+            .as_ref()
+            .is_some_and(|p| {
+                p.graph.input_key().root() == assumptions.equality_graph.input_key().root()
+            });
         if prepared {
             self.synchronize_memory_equalities(assumptions);
         }
     }
 
-    // Pair against admitted inputs, not a foreign graph's query registrations.
-    // The index owns its graph checkpoint and term IDs. Advancing a fork applies
-    // only its explicit equality delta into that checkpoint, preserving payloads.
-    // Complete resource registration remains a proof-boundary operation.
     fn pair_memory_equalities(
         &self,
         assumptions: &PureFactContext,
         register_input: bool,
         query: Option<&Address>,
     ) -> std::sync::Arc<PairedMemoryIndex> {
+        if let Some(pointer) = query {
+            let selected = graph_for_memory_query(assumptions, pointer);
+            if selected.input_key() != assumptions.equality_graph.input_key() {
+                return self.pair_memory_equalities_in_graph(
+                    &selected,
+                    false,
+                    Some(MemoryQuery::Address(pointer)),
+                );
+            }
+        }
         self.pair_memory_equalities_in_graph(
-            query
-                .map(|pointer| graph_for_memory_query(assumptions, pointer))
-                .unwrap_or_else(|| assumptions.equality_graph.clone()),
+            &assumptions.equality_graph,
             register_input,
             query.map(MemoryQuery::Address),
         )
     }
 
+    // Mutations are recorded by ResourceContextStorage. At the next use,
+    // register their addresses in the supplied graph, then apply its class
+    // merges. No root graph or input replay is needed.
     fn pair_memory_equalities_in_graph(
         &self,
-        source: EqualityGraph,
+        graph: &EqualityGraph,
         register_input: bool,
         query: Option<MemoryQuery<'_>>,
     ) -> std::sync::Arc<PairedMemoryIndex> {
-        let source = source.for_resource_index();
-        let key = source.input_key();
-        let mut cache = self
+        let saved = self
             .memory_equalities
             .lock()
-            .expect("memory equality index");
-        if shape_points::payload_is_empty(&self.storage) {
-            // No address-keyed resource occurrences means no IDs to rebase.
-            // Capture the already closed source in constant work. Retain only
-            // the producer-selected caller boundary alongside the current one;
-            // a temporary opening context must not discard their common prefix.
-            // Refresh its empty resource payload, so old resource history does
-            // not accumulate behind a checkpoint with no memory occurrences.
-            let caller = cache
-                .empty_caller
-                .as_ref()
-                .filter(|caller| caller.graph.input_key().root() == key.root())
-                .map(|caller| self.empty_memory_index(caller.graph.clone()));
-            let mut inputs = PersistentMap::default();
-            if let Some(caller) = &caller {
-                inputs = inputs.with_inserted(caller.graph.input_key(), caller.clone());
-            }
-            cache.empty_caller = caller;
-            let root = self.empty_memory_index(source.input_root());
-            let paired = self.empty_memory_index(source);
-            cache.by_inputs = inputs
-                .with_inserted(key.root(), root)
-                .with_inserted(key, paired.clone());
-            // Empty memory input is trivially complete, even on a cold query.
-            cache.published = Some(paired.clone());
-            return paired;
-        }
-        // A cold view made before publication cannot shadow the completed
-        // registered root. Prefer complete ancestors once this lineage has one.
-        let require_complete = register_input
-            || cache
-                .by_inputs
-                .get(&key.root())
-                .is_some_and(|index| index.points_initialized);
-        let ancestor = cache
-            .by_inputs
-            .get(&key)
-            .filter(|index| !require_complete || index.points_initialized)
-            .cloned()
-            .or_else(|| {
-                cache
-                    .by_inputs
-                    .get(&key.root())
-                    .filter(|index| {
-                        index.points_initialized && shape_points::payload_is_empty(&index.resources)
-                    })
-                    .cloned()
-            })
-            .or_else(|| {
-                if cache.by_inputs.is_empty()
-                    || (require_complete
-                        && !cache
-                            .by_inputs
-                            .get(&key.root())
-                            .is_some_and(|index| index.points_initialized))
-                {
-                    return None;
-                }
-                source.input_checkpoints().find_map(|key| {
-                    cache
-                        .by_inputs
-                        .get(&key)
-                        .filter(|index| !require_complete || index.points_initialized)
-                        .cloned()
-                })
-            });
-        let incompatible_checkpoint = ancestor.is_some();
-        if let Some(mut paired) = ancestor
-            && std::sync::Arc::ptr_eq(&self.storage.origin, &paired.resources.origin)
-        {
-            let expected = paired.resources.history.as_ref();
-            let mut cursor = self.storage.history.as_ref();
-            let mut changed = Vec::new();
-            let mut descendant = true;
-            while !Self::history_tail_is(cursor, expected) {
-                let Some(change) = cursor else {
-                    descendant = false;
-                    break;
-                };
-                crate::instrumentation::record_deterministic_work(1);
-                if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
-                    changed.push(EntryUpdate::new(entry, inserted, &change.fact));
-                }
-                cursor = change.parent.as_ref();
-            }
-            if descendant {
-                let index = std::sync::Arc::make_mut(&mut paired);
-                // An empty payload has no namespace coupling. Adopt the
-                // source's closed state, including on a preexisting sibling,
-                // instead of walking or reapplying unrelated input history.
-                let adopt_source = shape_points::payload_is_empty(&index.resources);
-                let mut graph = if adopt_source {
-                    source.clone()
-                } else {
-                    index.graph.clone()
-                };
-                if !adopt_source {
-                    assert!(graph.append_inputs_from(&source), "input checkpoint prefix");
-                }
-                if let Some(query) = query {
-                    query.register(&graph);
-                }
-                // Removed suppliers may have acquired read definitions since
-                // insertion too. Finish registering the entire selected delta
-                // before moving payloads into their new classes.
-                if index.points_initialized {
-                    for update in changed.iter_mut().rev() {
-                        update.register(&graph, &mut index.symbolic);
-                    }
-                }
-                let merges = if adopt_source {
-                    Vec::new()
-                } else {
-                    for merge in graph
-                        .address_merges_since(&index.indexed_graph)
-                        .expect("address prefix")
-                    {
-                        index.points.merge(merge.moved, merge.kept);
-                        index.shapes.merge(merge.moved, merge.kept);
-                        index.symbolic.merge(merge.moved, merge.kept);
-                    }
-                    graph
-                        .pointer_merges_since(&index.indexed_graph)
-                        .expect("pointer prefix")
-                };
-                for update in changed.into_iter().rev() {
-                    let EntryUpdate {
-                        entry,
-                        insert,
-                        fact,
-                        ..
-                    } = update;
-                    update.apply(
-                        &graph,
-                        &mut index.points,
-                        &mut index.shapes,
-                        &mut index.symbolic,
-                    );
-                    let Some(range) = fact.memory_range() else {
-                        continue;
-                    };
-                    index.addresses.update_in_graph(
-                        range,
-                        fact.is_own(),
-                        entry,
-                        insert,
-                        if adopt_source {
-                            &graph
-                        } else {
-                            &index.indexed_graph
-                        },
-                        fact,
-                    );
-                }
-                for merge in merges {
-                    index.addresses.merge(merge);
-                }
-                index.resources = self.storage.clone();
-                index.indexed_graph = graph.clone();
-                index.graph = graph;
-                cache.by_inputs = cache.by_inputs.with_inserted(key, paired.clone());
-                if register_input {
-                    cache.published = Some(paired.clone());
-                }
-                return paired;
-            }
-        }
-        if incompatible_checkpoint {
-            // A cached view of another resource lineage or a non-ancestor
-            // frame cannot be reused. Drop this memo; never register the input
-            // on a read-only lookup or carry obsolete occurrence IDs forward.
-            cache.by_inputs = PersistentMap::default();
-            cache.published = None;
-            cache.empty_caller = None;
-        }
-        if register_input {
-            // Register both input boundaries directly. The current view shares
-            // the source's already closed graph; initial publication must not
-            // walk unrelated admitted inputs to reconstruct that state.
-            let root = self.registered_memory_index(source.input_root());
-            let paired = if root.graph.input_key() == key {
-                root.clone()
-            } else {
-                self.registered_memory_index(source)
-            };
-            cache.by_inputs = cache
-                .by_inputs
-                .with_inserted(key.root(), root)
-                .with_inserted(key, paired.clone());
-            cache.published = Some(paired.clone());
-            return paired;
-        }
-        let graph = source;
+            .expect("memory equality index")
+            .published
+            .clone();
         if let Some(query) = query {
-            query.register(&graph);
+            query.register(graph);
         }
-        let mut complete_addresses = true;
+        let prepared = saved
+            .as_ref()
+            .filter(|old| old.graph.input_key().root() == graph.input_key().root());
+        if register_input || prepared.is_some() {
+            let index = prepared
+                .and_then(|old| self.advance_caller_index(old, graph))
+                .unwrap_or_else(|| self.registered_memory_index(graph));
+            if register_input || query.is_none() {
+                self.memory_equalities
+                    .lock()
+                    .expect("memory equality index")
+                    .published = Some(std::sync::Arc::new(index.clone()));
+            }
+            return std::sync::Arc::new(index);
+        }
+        // A cold lookup can use raw address evidence but cannot publish
+        // additional authority.
         let addresses = if self.storage.facts.len() < graph.pointer_merge_count() {
             // A small, cold contract beside a large caller equality history:
             // index its actual occurrences in the already closed namespace.
@@ -2548,7 +2302,7 @@ impl ResourceContext {
             for (entry, fact) in self.storage.facts.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(range) = fact.memory_range() {
-                    addresses.update_in_graph(range, fact.is_own(), *entry, true, &graph, fact);
+                    addresses.update_in_graph(range, fact.is_own(), *entry, true, graph, fact);
                 }
             }
             addresses
@@ -2556,11 +2310,9 @@ impl ResourceContext {
             let mut addresses = self.storage.index.memory_addresses.clone();
             let merges = match query {
                 Some(MemoryQuery::Address(pointer)) => {
-                    complete_addresses = false;
                     graph.pointer_merges_for_block(&pointer.base)
                 }
                 Some(MemoryQuery::Footprint(range)) => {
-                    complete_addresses = false;
                     graph.pointer_merges_for_block(&range.base().base)
                 }
                 None => graph.pointer_merges(),
@@ -2570,61 +2322,67 @@ impl ResourceContext {
             }
             addresses
         };
-        let paired = std::sync::Arc::new(PairedMemoryIndex {
+        std::sync::Arc::new(PairedMemoryIndex {
             resources: self.storage.clone(),
-            indexed_graph: graph.clone(),
-            graph,
+            graph: graph.clone(),
             addresses,
             points: AddressPoints::default(),
             shapes: shape_points::ShapePoints::default(),
             symbolic: symbolic::RangeSupports::default(),
             points_initialized: false,
-        });
-        // A selected-class view is valid for this query only. Caching it by
-        // the whole graph key would make a later unrelated query miss aliases.
-        if complete_addresses {
-            cache.by_inputs = cache.by_inputs.with_inserted(key, paired.clone());
-        }
-        paired
-    }
-
-    fn empty_memory_index(&self, graph: EqualityGraph) -> std::sync::Arc<PairedMemoryIndex> {
-        std::sync::Arc::new(PairedMemoryIndex {
-            resources: self.storage.clone(),
-            indexed_graph: graph.clone(),
-            graph,
-            addresses: MemoryAddresses::default(),
-            points: AddressPoints::default(),
-            shapes: shape_points::ShapePoints::default(),
-            symbolic: symbolic::RangeSupports::default(),
-            points_initialized: true,
         })
     }
 
-    /// Full input registration belongs to publication or normalization, never
-    /// a simple lookup. Finish registration before assigning class payloads.
-    fn registered_memory_index(&self, graph: EqualityGraph) -> std::sync::Arc<PairedMemoryIndex> {
-        let mut symbolic = symbolic::RangeSupports::default();
-        let mut updates = Vec::with_capacity(self.storage.facts.len());
-        for (entry, fact) in self.storage.facts.iter() {
-            let mut update = EntryUpdate::new(*entry, true, fact);
-            update.register(&graph, &mut symbolic);
-            updates.push(update);
+    fn advance_caller_index(
+        &self,
+        old: &PairedMemoryIndex,
+        graph: &EqualityGraph,
+    ) -> Option<PairedMemoryIndex> {
+        if !std::sync::Arc::ptr_eq(&old.resources.origin, &self.storage.origin) {
+            return None;
         }
-        let mut points = AddressPoints::default();
-        let mut shapes = shape_points::ShapePoints::default();
-        let mut addresses = MemoryAddresses::default();
-        for update in updates {
-            let EntryUpdate { entry, fact, .. } = update;
-            update.apply(&graph, &mut points, &mut shapes, &mut symbolic);
+        let mut cursor = self.storage.history.as_ref();
+        let mut changed = Vec::new();
+        while !Self::history_tail_is(cursor, old.resources.history.as_ref()) {
+            let change = cursor?;
+            crate::instrumentation::record_deterministic_work(1);
+            if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
+                changed.push(EntryUpdate::new(entry, inserted, &change.fact));
+            }
+            cursor = change.parent.as_ref();
+        }
+        let mut symbolic = old.symbolic.clone();
+        for update in changed.iter_mut().rev() {
+            update.register(graph, &mut symbolic);
+        }
+        let merges = graph.address_merges_since(&old.graph)?;
+        let pointer_merges = graph.pointer_merges_since(&old.graph)?;
+        let mut points = old.points.clone();
+        let mut shapes = old.shapes.clone();
+        let mut addresses = old.addresses.clone();
+        for merge in merges {
+            points.merge(merge.moved, merge.kept);
+            shapes.merge(merge.moved, merge.kept);
+            symbolic.merge(merge.moved, merge.kept);
+        }
+        for update in changed.into_iter().rev() {
+            let EntryUpdate {
+                entry,
+                insert,
+                fact,
+                ..
+            } = update;
+            update.apply(graph, &mut points, &mut shapes, &mut symbolic);
             if let Some(range) = fact.memory_range() {
-                addresses.update_in_graph(range, fact.is_own(), entry, true, &graph, fact);
+                addresses.update_in_graph(range, fact.is_own(), entry, insert, &old.graph, fact);
             }
         }
-        std::sync::Arc::new(PairedMemoryIndex {
+        for merge in pointer_merges {
+            addresses.merge(merge);
+        }
+        Some(PairedMemoryIndex {
             resources: self.storage.clone(),
-            indexed_graph: graph.clone(),
-            graph,
+            graph: graph.clone(),
             addresses,
             points,
             shapes,
@@ -2633,38 +2391,42 @@ impl ResourceContext {
         })
     }
 
-    /// Normalization already visits its full resource input. Refresh the
-    /// registered root and the published view here, using their existing graph
-    /// states. Do not rescan equality history or defer registration to a query.
+    fn registered_memory_index(&self, graph: &EqualityGraph) -> PairedMemoryIndex {
+        let mut symbolic = symbolic::RangeSupports::default();
+        let mut updates = Vec::with_capacity(self.storage.facts.len());
+        for (entry, fact) in self.storage.facts.iter() {
+            let mut update = EntryUpdate::new(*entry, true, fact);
+            update.register(graph, &mut symbolic);
+            updates.push(update);
+        }
+        let mut points = AddressPoints::default();
+        let mut shapes = shape_points::ShapePoints::default();
+        let mut addresses = MemoryAddresses::default();
+        for update in updates {
+            let EntryUpdate { entry, fact, .. } = update;
+            update.apply(graph, &mut points, &mut shapes, &mut symbolic);
+            if let Some(range) = fact.memory_range() {
+                addresses.update_in_graph(range, fact.is_own(), entry, true, graph, fact);
+            }
+        }
+        PairedMemoryIndex {
+            resources: self.storage.clone(),
+            graph: graph.clone(),
+            addresses,
+            points,
+            shapes,
+            symbolic,
+            points_initialized: true,
+        }
+    }
+
+    // A replacement invalidates occurrence IDs. Drop the stale snapshot
+    // until the next explicit synchronization.
     pub(super) fn rebuild_paired_memory_entries(&self) {
-        let mut cache = self
-            .memory_equalities
+        self.memory_equalities
             .lock()
-            .expect("memory equality index");
-        let Some(published) = cache.published.clone() else {
-            // Even raw interval views can contain IDs renumbered by this
-            // replacement. A future cold lookup starts from the new raw index.
-            cache.by_inputs = PersistentMap::default();
-            return;
-        };
-        let key = published.graph.input_key();
-        let root = cache
-            .by_inputs
-            .get(&key.root())
-            .cloned()
-            .expect("published input root");
-        // Other views carry obsolete occurrence IDs. Refresh at most these two
-        // graph states, rather than every cached branch times the whole input.
-        let root = self.registered_memory_index(root.graph.clone());
-        let published = if key == key.root() {
-            root.clone()
-        } else {
-            self.registered_memory_index(published.graph.clone())
-        };
-        cache.by_inputs = PersistentMap::default()
-            .with_inserted(key.root(), root)
-            .with_inserted(key, published.clone());
-        cache.published = Some(published);
+            .expect("memory equality index")
+            .published = None;
     }
 
     /// Concrete interval coverage supports decisive hits and misses. Exact
@@ -2857,7 +2619,7 @@ impl ResourceContext {
         // Resolve a pointer's recorded read only when the ordinary index has
         // no supplier; otherwise its defining history is unrelated to selection.
         let direct = self.pair_memory_equalities_in_graph(
-            assumptions.equality_graph.clone(),
+            &assumptions.equality_graph,
             false,
             Some(MemoryQuery::Address(pointer)),
         );
@@ -3083,8 +2845,15 @@ impl ResourceContext {
         ) {
             graph.add_checked_read_equality(range.base(), &endpoint);
         }
-        let index =
-            self.pair_memory_equalities_in_graph(graph, false, Some(MemoryQuery::Footprint(range)));
+        let index = self.pair_memory_equalities_in_graph(
+            if graph.input_key() == assumptions.equality_graph.input_key() {
+                &assumptions.equality_graph
+            } else {
+                &graph
+            },
+            false,
+            Some(MemoryQuery::Footprint(range)),
+        );
         // A wide range is found by its footprint and addresses; it has no
         // 32-bit element coordinate.
         let bound_coordinates = (!range.has_wide_bounds())

@@ -643,17 +643,6 @@ pub(super) struct TermClasses {
     // `uint32` reads still to be related to their cell's `int32` read by σ
     // (R-mem at 32 bits).
     pending_unsigned_word_reads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
-    // Scalar reads, by node, whose version is a call the caller kept the
-    // cell across, to be united with the same read made before that call
-    // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
-    // the read's point and cell, its kind and width in bytes.
-    pending_call_kept_reads: Vec<(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::LoadKind,
-        u32,
-    )>,
     // An exact read of a program T and the read at the last change to
     // its object. Join them once their enclosing terms are registered.
     pending_parameter_reads: Vec<(u64, u64)>,
@@ -1903,20 +1892,6 @@ impl TermClasses {
                     self.narrow_cast_node(from, to, unsigned, false)
                 };
                 self.join(MergeRule::ReadTransport, (signed, cast));
-                continue;
-            }
-            // A read whose version is a call the caller kept the cell across
-            // is the same read made before that call: unconditional edge
-            // metadata, one indexed lookup, one read interned, one union.
-            if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
-                    &point, &pointer, kind, bytes,
-                ) else {
-                    continue;
-                };
-                let source = self.intern_selected_read(&source);
-                self.join(MergeRule::ReadTransport, (id, source));
                 continue;
             }
             if let Some(pair) = self.pending_parameter_reads.pop() {

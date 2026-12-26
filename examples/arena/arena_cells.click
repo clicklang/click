@@ -3531,6 +3531,19 @@ theorem arena_read_from_equal_array_addresses(p: int32*, q: int32*, capacity: in
 }
 
 
+resource saved_region(region: struct region*, owner: struct arena*) {
+    field start: int32;
+    field end: int32;
+    field data: int32*;
+    owns *region;
+    owns data[start..end];
+    fact region->arena == owner;
+    fact region->start == start;
+    fact region->end == end;
+    fact 0 <= start;
+    fact start < end;
+}
+
 int32 arena_pipeline(
     struct arena* arena,
     struct region* first,
@@ -3728,13 +3741,20 @@ int32 arena_pipeline(
     have separate(s0 * memory(*second), memory(*first)) by {
         apply(separation::separate_star(s0, memory(*second), memory(*first)));
     }
-    let r1 = fold(arena_region(first), { start: retained_first_start, end: retained_first_end, data: first->arena->data }) {
+    let r1 = fold(saved_region(first, arena), { start: retained_first_start, end: retained_first_end, data: first->arena->data }) {
         requires first->start == (retained_first_start as int32) by close();
         requires first->end == (retained_first_end as int32) by close();
         requires 0 <= (retained_first_start as int32) by close();
         requires (retained_first_start as int32) < (retained_first_end as int32) by close();
     };
     let { outcome: o2 } = step(arena_alloc, { st: s0 });
+    unfold(r1);
+    let r1 = fold(arena_region(first), { start: retained_first_start, end: retained_first_end, data: first->arena->data }) {
+        requires first->start == (retained_first_start as int32) by close();
+        requires first->end == (retained_first_end as int32) by close();
+        requires 0 <= (retained_first_start as int32) by close();
+        requires (retained_first_start as int32) < (retained_first_end as int32) by close();
+    };
     have first->arena == at(statement(9).entry, first->arena) by {
         close();
     }
@@ -5716,6 +5736,12 @@ int32 arena_pipeline(
 
 verifying "arena_reuse.c";
 
+resource saved_owner(region: struct region*) {
+    field owner: struct arena*;
+    owns *region;
+    fact region->arena == owner;
+}
+
 int32 arena_reuse(struct region* middle, struct region* reused) {
     consumes r: arena_region(middle);
     consumes st: arena_state(middle->arena);
@@ -5793,7 +5819,10 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
     have separate(after * memory(*reused), memory(*middle)) by {
         apply(separation::separate_star(after, memory(*reused), memory(*middle)));
     }
+    let saved = fold(saved_owner(middle), { owner: middle->arena });
+    observe(saved);
     let { outcome: outcome } = step(arena_alloc, { st: after });
+    unfold(saved);
     step();
     have at(statement(2).call(arena_alloc, 0).exit, middle->arena) == at(statement(2).call(arena_alloc, 0).entry, middle->arena) by {
         close();

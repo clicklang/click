@@ -236,8 +236,8 @@ contract int32 ComputeSize(struct sized_node* node, int32 exit) {
     views node->rb.rb_left;
     views node->rb.rb_right;
     owns parent: size_metadata(node as (uint8 *) as (struct rb_node *));
-    owns left: optional_size(node->rb.rb_left);
-    owns right: optional_size(node->rb.rb_right);
+    owns left: optional_size(old(node->rb.rb_left));
+    owns right: optional_size(old(node->rb.rb_right));
     requires node->rb.rb_left != 0 or left.value == 0;
     requires node->rb.rb_right != 0 or right.value == 0;
     requires node->rb.rb_left != node as (uint8 *) as (struct rb_node *);
@@ -250,6 +250,8 @@ contract int32 ComputeSize(struct sized_node* node, int32 exit) {
     requires 0 <= right.value;
     requires right.value <= 2147483646;
     requires left.value <= 2147483646 - right.value;
+    ensures node->rb.rb_left == old(node->rb.rb_left);
+    ensures node->rb.rb_right == old(node->rb.rb_right);
     ensures parent.value == 1 + old(left.value) + old(right.value);
     ensures left.value == old(left.value);
     ensures right.value == old(right.value);

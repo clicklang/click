@@ -5759,9 +5759,7 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// same read. Like the read-over-write authority this is term metadata,
 /// decided from the call edge alone: its recorded kept members and their
 /// placement premises, never the querying context's facts. One indexed
-/// member lookup; it never walks older states. Pointer and scalar reads ask
-/// this one question ([`call_kept_pointer_read_source`],
-/// [`call_kept_scalar_read_source`]).
+/// member lookup for [`call_kept_scalar_read_source`].
 fn call_kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
@@ -5817,18 +5815,6 @@ fn kept_call_edge_base(
     };
     kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
     Some(base.clone())
-}
-
-/// The same pointer read made just before the call its version names, when
-/// the caller kept owning the whole cell across that call
-/// ([`call_kept_read_source_point`]).
-pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
-    let before = call_kept_read_source_point(
-        &read.point,
-        &read.defining_address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?;
-    Some(Address::loaded_value_at(&before, &read.defining_address))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the

@@ -752,6 +752,13 @@ theorem erase_parent_word_matches_neither(word: uint64, first: uint64, second: u
     }
 }
 
+resource rotation_saved_color(p: struct rb_node*, up: struct rb_node*) {
+    field word: uint64;
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == word;
+    fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == up;
+}
+
 void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
 struct rb_root* root, int32 color) {
     consumes c: ctx_at(old, root);
@@ -807,7 +814,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old, new), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
@@ -866,7 +875,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old, new), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
@@ -925,7 +936,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old, new), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
@@ -1616,7 +1629,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             }
                                             have id->rb_left == sid by close();
                                             have id->rb_right == node by close();
+                                            fold(rb_child_links(id, sid, node));
                                             step(); // Recolor the sibling red, preserving its parent.
+                                            unfold(rb_child_links(id, sid, node));
                                             unfold(saved_parent_tag);
                                             have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
                                             have (parent->__rb_parent_color & 1) == color_bit(pc) by {
@@ -2096,6 +2111,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     let kept_far_tag = fold(rb_context_tag(sid, iid), { color: Color::Black });
                                                     match ir.model ensuring {
                                                         owns near: rb_at(tmp2);
+                                                        owns parent->rb_left;
+                                                        owns parent->rb_right;
                                                         owns iid->rb_left;
                                                         owns iid->rb_right;
                                                         fact near.model == rb_reparent(irm, parent);
@@ -2127,7 +2144,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(sid) });
                                                             let near_call_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(parent) });
                                                             let unchanged_parent_tag = fold(rb_context_tag(parent, above), { color: pc });
+                                                            fold(rb_child_links(parent, tmp2, node));
                                                             step(rb_set_parent);
+                                                            unfold(rb_child_links(parent, tmp2, node));
                                                             unfold(unchanged_parent_tag);
                                                             unfold(near_call_left);
                                                             unfold(near_call_right);
@@ -3065,6 +3084,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             let kept_far_tag = fold(rb_context_tag(zid, iid), { color: Color::Black });
                                                             match ir.model ensuring {
                                                                 owns near: rb_at(tmp2);
+                                                                owns parent->rb_left;
+                                                                owns parent->rb_right;
                                                                 owns iid->rb_left;
                                                                 owns iid->rb_right;
                                                                 fact near.model == rb_reparent(irm, parent);
@@ -3096,7 +3117,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(iid->rb_left) });
                                                                     let near_call_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(parent) });
                                                                     let unchanged_parent_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
+                                                                    fold(rb_child_links(parent, tmp2, node));
                                                                     step(rb_set_parent);
+                                                                    unfold(rb_child_links(parent, tmp2, node));
                                                                     unfold(unchanged_parent_tag);
                                                                     unfold(near_call_left);
                                                                     unfold(near_call_right);
@@ -3523,7 +3546,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             }
                                             have id->rb_right == sid by close();
                                             have id->rb_left == node by close();
+                                            fold(rb_child_links(id, node, sid));
                                             step(); // Recolor the sibling red, preserving its parent.
+                                            unfold(rb_child_links(id, node, sid));
                                             unfold(saved_parent_tag);
                                             have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
                                             have (parent->__rb_parent_color & 1) == color_bit(pc) by {
@@ -3987,6 +4012,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     let kept_far_tag = fold(rb_context_tag(sid, iid), { color: Color::Black });
                                                     match il.model ensuring {
                                                         owns near: rb_at(tmp2);
+                                                        owns parent->rb_left;
+                                                        owns parent->rb_right;
                                                         owns iid->rb_left;
                                                         owns iid->rb_right;
                                                         fact near.model == rb_reparent(ilm, parent);
@@ -4018,7 +4045,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(parent) });
                                                             let near_call_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(sid) });
                                                             let unchanged_parent_tag = fold(rb_context_tag(parent, above), { color: pc });
+                                                            fold(rb_child_links(parent, node, tmp2));
                                                             step(rb_set_parent);
+                                                            unfold(rb_child_links(parent, node, tmp2));
                                                             unfold(unchanged_parent_tag);
                                                             unfold(near_call_left);
                                                             unfold(near_call_right);
@@ -4953,6 +4982,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             let kept_far_tag = fold(rb_context_tag(zid, iid), { color: Color::Black });
                                                             match il.model ensuring {
                                                                 owns near: rb_at(tmp2);
+                                                                owns parent->rb_left;
+                                                                owns parent->rb_right;
                                                                 owns iid->rb_left;
                                                                 owns iid->rb_right;
                                                                 fact near.model == rb_reparent(ilm, parent);
@@ -4984,7 +5015,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(parent) });
                                                                     let near_call_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(iid->rb_right) });
                                                                     let unchanged_parent_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
+                                                                    fold(rb_child_links(parent, node, tmp2));
                                                                     step(rb_set_parent);
+                                                                    unfold(rb_child_links(parent, node, tmp2));
                                                                     unfold(unchanged_parent_tag);
                                                                     unfold(near_call_left);
                                                                     unfold(near_call_right);
