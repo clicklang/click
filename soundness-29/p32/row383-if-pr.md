@@ -1,38 +1,74 @@
-# Refuse a pointer a comparison found equal to a freed one
+# Refuse a freed pointer that a comparison found equal
 
-```text
-Design check
-- Part: the equality index behind the freed-pointer check (fast)
-- Why this part: every evaluated pointer use must be checked for undefined behavior
-- Fast: each freed block is filed once more, under its numeric address; a use makes one more
-  lookup for each of the few places the check already asks about
-- Slow: none
-- Fact-stable: adds no fact and changes no term; it only selects a refusal
-- Failure: `use of a pointer into a freed allocation: its value is indeterminate after the free`
+This closes part of a hole where a freed pointer stays usable. **It doesn't
+close the hole; the forms still accepted are listed below.**
+
+```c
+int f(int *p, int *q) {
+    if (q == p) {
+        free(p);
+        return q == 0;   /* use of a freed pointer: master accepts it */
+    }
+    ...
 ```
 
-## Problem
+## Cause
 
-`if (q != p) { free(p); return 7; } free(p);` leaves `q` dangling, but Click still allowed `q`.
-It then proved 7 for a program, caller included, that returns 1 at gcc -O3. `requires q == p` was
-refused already. A C comparison only says the two addresses are equal as numbers, and the check
-asked only for pointers known to be the same.
+A C comparison proves only that two addresses are the same number. The lookup
+for freed pointers asked for pointers known to be the same pointer, so it missed
+`q`.
 
 ## Change
 
-A freed block is also filed under its numeric address, and a pointer whose numeric address is
-known equal to it is refused. A pointer that provably cannot point into the freed block stays
-usable: it can only be at the end of another object. 14 lines added, 2 removed.
+A free now also files the block under its numeric address. A pointer whose
+address is known to equal that number is refused, unless
 
-## Still accepted
+- its block is proven distinct from the freed one;
+- pointer equality puts it in a live object: static storage, or an object the
+  function owns or views part of (the rule #8053 added);
+- it is known to be null, so the path can't happen.
 
-A `q` that may equal `p` when the program never compares them (the general form of row 383).
+## Still accepted, though false
 
-## Checked
+- **The pointer is read again after the free from an array at a symbolic index
+  or from a global**: `a[i]` or `g`. 8 of our 20 false test programs have this
+  form. They need the change that follows a pointer back across a free, which is
+  separate. The other 12 are refused.
+- **The comparison is kept in a variable** and tested later, before or after the
+  free: `int e = q == p; free(p); if (!e) return 0; return q == 0;`.
+- **The comparison is a subtraction**: `if (q - p != 0)`.
+- **The comparison is with a displaced pointer**, `if (q == p + 1)`, for a `q` the
+  function doesn't hold.
 
-- 20 false programs (a parameter, a field, an array element and a global, each compared in five
-  ways) were accepted and are refused. 14 correct ones still verify.
-- Clippy is clean. The gate has not run on this head yet.
+## Design check
+
+- Part: reading a pointer value (fast)
+- Why this part: every use of a pointer already asks whether it was freed
+- Fast: one more keyed lookup, the freed block by its numeric address. No new
+  scaling test: the existing ones for this lookup cover growing numbers of frees
+  and aliases
+- Slow: not touched
+- Fact-stable: facts only refuse the read; they never change its value
+- Failure: "use of a pointer into a freed allocation"
+
+## Tests
+
+Four new mdtests: one refused program, and three correct ones that must keep
+verifying.
+
+On master eb3275631c:
+
+- `scripts/check.sh` passes: 11,270 tests, then 5 more, including all mdtests
+- Clippy passes
+- the fact-stability audit finds nothing on the mdtests that use `free` or
+  `realloc`. The raise-lower audit lists 8 facts there that come back in another
+  form, as many as without this change
+- after that run, one new mdtest was cut down to a shorter program; it was
+  verified again on its own
+- on the previous base: cJSON passes 33 of 33 with 0.001% more work, and an
+  independent run of random programs lost none of 1,301 correct ones
+
+The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
