@@ -27,7 +27,14 @@ A callee can borrow part of a fully written value of unknown size, for example `
 
 ## What stops verifying
 
-True claims about individual bytes of a borrowed value whose size is known only from a `requires`, such as `viewable((p as (uint8 *))[1..2])` when `sizeof(Option<T>) == 2`. There is no remedy yet. Claims about `*p` still verify.
+A true `viewable(...)` claim about the bytes of a borrowed local or parameter, when only a `requires` gives the value's size and the claim is about the first eight bytes. With `requires sizeof(Option<T>) == 2`, that is `viewable((p as (uint8 *))[1..2])`, `[0..1]` and the whole `[0..sizeof(Option<T>)]`.
+
+In the function that declares the value there is no way round. The other uses verify as before:
+
+- A call that lends the value, or some of its bytes (`views (p as (uint8 *))[1..2]`), is accepted with the same `requires`.
+- The callee, holding `views *p`, can prove `viewable((p as (uint8 *))[0..sizeof(Option<T>)])`. It cannot prove `[1..2]`, and could not before this change.
+
+No proof in the gate, the examples or the Rust trials makes such a claim.
 
 ## Other languages
 
@@ -50,14 +57,20 @@ No existing test was changed.
 
 ## Checks
 
-On 4b038b5e5d, which includes 388d980d42 (`claude/soundness-05-returned-by-a-call`):
+On 135f846cf7, compared with its base 767dd17435 (`claude/soundness-04-with-number-10`):
 
-- Gate: all 11,133 tests passed. Scaling tests: all 2,367 passed.
-- Nightly `rust_import`: 584 of 590 passed. The six failures are not from this change, and later master commits repair five of them: three `Stack::pop` tests (#7969) and two `parity` tests (#7968). `charon_generic_trait_instances_refine_their_interfaces` still fails on master 0d2d2100b2.
-- 50 claims about the bytes of borrowed Rust values: 24 false ones that master 7cd2653e01 accepts are refused. Four true ones it accepts are refused, all of the kind under "What stops verifying".
-- Clippy refuses one line, in `src/surface/tests/expansion_tests.rs`, which this change does not touch. It stops that crate's lint there.
+- Gate, with Charon: 11,192 of 11,195 passed. The other three are not from this change:
+  - `mdtests`: two of the base's own tests fail in it, `bytes_written_again_are_returned_under_a_name_equal_at_one_offset` and `unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset`, on an assertion in `memory_reasoning.rs` about separations (#7985).
+  - `reading_storage_named_by_a_neighbour_visits_only_its_own_line` fails with the same numbers on the base.
+  - `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s; alone it passes in 12.1 s.
+- Clippy: clean.
+- 50 claims about the bytes of borrowed Rust values: the base accepts 24 false ones, and this change none. It refuses four true ones that the base accepts, all of the kind under "What stops verifying".
+- 277 sidecars under `examples` and `design/charon-trial`: the same verdict as on the base.
+- Fact-stability audit: the same `differs` (1) and `refused` (242) lines as the base.
+- Speed: no measurable difference. Functions that borrow 4 to 32 generic parameters: work −0.2%, 2.63 s to 2.57 s. 22 Rust examples and trials: work +158 of 8.6 million, 10.44 s to 10.65 s.
+- Nightly `rust_import`, on the earlier head 4b038b5e5d: 584 of 590 passed. The six failures are not from this change.
 
-Not run: the other nightly suites, the fact-stability audit on this head, and a speed comparison. An earlier head without the unwritten-bytes check had the same audit counts as its base, with 0 failing.
+Not run: the other nightly suites, and the nightly `rust_import` on this head.
 
 ## Design check
 
