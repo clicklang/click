@@ -210,6 +210,16 @@ fn representation_copy_initialization(
             bytes,
         }));
     }
+    // A borrower owes its caller that lost bytes are written again. It is not
+    // owed that a read of them at the destination's type is valid, so the
+    // destination still counts as unwritten here.
+    let lost = assumptions.equality_graph.storage_address(destination);
+    if let Some(size) = memory.bytes_dropped_at(&lost)
+        && bytes.is_some_and(|bytes| i64::from(size) <= bytes)
+        && every_value_is_written(memory, &state.memory_point(), source, size, assumptions)
+    {
+        return Ok(Some(CallInitialization::Rewritten(lost)));
+    }
     if !raw_source.raw {
         return Ok(None);
     }
@@ -654,7 +664,7 @@ pub fn borrowed_range_keeps_initialization(
         .objects_dropped_since(entry.memory())
         .into_iter()
         .filter(|(object, dropped)| {
-            !dropped_object_is_written_again(memory, &point, object, dropped.size, assumptions)
+            !every_value_is_written(memory, &point, object, dropped.size, assumptions)
         })
         // A call that took `p[0..k]` took nothing of `p[k..n]`.
         .filter(|(_, dropped)| {
@@ -680,9 +690,10 @@ pub fn borrowed_range_keeps_initialization(
     lost.next().is_none() || range_is_written(memory, &point, range, value_runs, assumptions, asked)
 }
 
-/// Whether the bytes a call handed back unwritten were all written since. A
-/// write that covers an object of unknown length takes it off the record.
-fn dropped_object_is_written_again(
+/// Whether `size` bytes at `object` were all written, value by value. Of bytes a
+/// call handed back unwritten it asks whether they were written since: a write
+/// that covers an object of unknown length takes it off the record.
+fn every_value_is_written(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     object: &Address,
@@ -722,13 +733,7 @@ pub(in crate::kernel) fn without_drops_written_again(
     let point = state.memory_point();
     let mut memory = None;
     for (object, dropped) in state.memory().objects_dropped_since(head.memory()) {
-        if dropped_object_is_written_again(
-            state.memory(),
-            &point,
-            &object,
-            dropped.size,
-            assumptions,
-        ) {
+        if every_value_is_written(state.memory(), &point, &object, dropped.size, assumptions) {
             let kept = memory.take().unwrap_or_else(|| state.memory().clone());
             memory = Some(kept.without_dropped_object(&object));
         }
@@ -748,13 +753,7 @@ pub(in crate::kernel) fn dropped_memory_is_written_again(
         .objects_dropped_since(head.memory())
         .into_iter()
         .all(|(object, dropped)| {
-            dropped_object_is_written_again(
-                end.memory(),
-                &point,
-                &object,
-                dropped.size,
-                assumptions,
-            )
+            every_value_is_written(end.memory(), &point, &object, dropped.size, assumptions)
         })
 }
 

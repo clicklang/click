@@ -5590,6 +5590,12 @@ impl SymbolicMemory {
         self.with_uninitialized_object(pointer, size)
     }
 
+    /// How many bytes a call lost at `pointer`, where that many is known.
+    pub(in crate::kernel) fn bytes_dropped_at(&self, pointer: &Address) -> Option<u32> {
+        let dropped = self.heap.dropped_objects.get(pointer)?;
+        dropped.range.is_none().then_some(dropped.size)
+    }
+
     /// What was dropped at `pointer` was written again.
     pub(in crate::kernel) fn without_dropped_object(mut self, pointer: &Address) -> Self {
         std::sync::Arc::make_mut(&mut self.heap)
@@ -7746,6 +7752,9 @@ impl SymbolicMemory {
                 std::sync::Arc::make_mut(&mut self.heap)
                     .initialized
                     .record(destination, *bytes);
+            }
+            Some(CallInitialization::Rewritten(object)) => {
+                self = self.without_dropped_object(object);
             }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
