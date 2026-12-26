@@ -919,6 +919,8 @@ pub struct LoopBackEdges {
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
+    /// The head's overwritten locals some pass leaves freed.
+    pub(super) freed_locals: std::collections::BTreeSet<BindingName>,
 }
 
 /// The loop rule joins these paths with its direct guard-false exit into the
@@ -1195,13 +1197,29 @@ impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to the
     /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
-    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
+    pub fn back_edges(
+        &self,
+        states: Vec<ExecutionState>,
+        freed_locals: std::collections::BTreeSet<BindingName>,
+        exits_at_head: bool,
+    ) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
             exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
+            freed_locals,
         }
+    }
+
+    /// The locals the loop always assigns before reading that a pass ending
+    /// in `state` leaves pointing into a freed allocation.
+    pub fn locals_left_freed(
+        &self,
+        state: &ExecutionState,
+        assumptions: &PureFactContext,
+    ) -> Vec<BindingName> {
+        super::loops::locals_left_freed(&self.head, state, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the
@@ -2271,6 +2289,10 @@ fn abstract_execution_state_for_join_across_with_policy(
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
+    let no_facts = PureFactContext::new();
+    for sibling in sibling_states {
+        abstract_state.keep_maybe_freed_of(sibling);
+    }
 
     // A local that some arm of an interface join left uninitialized is
     // uninitialized after the join: the path through that arm never gave it
@@ -2385,10 +2407,19 @@ fn abstract_execution_state_for_join_across_with_policy(
                 raw_byte = Some(ExecutionValue::from(byte));
                 ProgramValue::of_stored_bool(truth).into()
             } else {
-                program_type
+                let joined = program_type
                     .symbolic_binding(variable)
-                    .expect("array objects use LocalBinding::ArrayObject")
-                    .into()
+                    .expect("array objects use LocalBinding::ArrayObject");
+                // The joined value may be the one an arm holds freed.
+                if let ProgramValue::Pointer(pointer) = &joined
+                    && sibling_states
+                        .iter()
+                        .any(|arm| super::loops::local_may_be_freed(arm, name, &no_facts))
+                {
+                    let block = pointer.address().base.clone();
+                    abstract_state.maybe_freed.insert(block, ());
+                }
+                joined.into()
             }
         };
         preserved_blocks.insert(slot.base.clone());

@@ -426,6 +426,8 @@ fn exit_join_drops_forgotten_local_slot_and_intersects_initialized_bytes() {
         borrow_requirements: Vec::new(),
         effect_checks: Vec::new(),
         forgotten: None,
+        overwritten: Default::default(),
+        usable_blocks: Vec::new(),
     };
     let facts = ExecutionFacts::new();
     let mut requirements = Vec::new();
