@@ -2531,6 +2531,25 @@ pub enum ResourceClause {
     Iterated(Box<IteratedResourceClause>),
 }
 
+impl ResourceClause {
+    /// The clause a proof name is written on, or the clause itself. A name
+    /// changes how proofs refer to a resource, never what the clause promises.
+    pub(in crate::surface) fn without_name(&self) -> &Self {
+        match self {
+            Self::Named { resource, .. } => resource,
+            _ => self,
+        }
+    }
+
+    /// Whether this clause states memory directly.
+    pub(in crate::surface) fn names_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
+        )
+    }
+}
+
 struct AuthorityAnchor<'a> {
     clause: ResourceClause,
     schema: &'a crate::kernel::ResourceFieldSchema,
