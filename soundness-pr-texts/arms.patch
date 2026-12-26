@@ -1,0 +1,197 @@
+From 3459876e615db4eb328cf6e60aa656aba7904de6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 11:46:06 +0000
+Subject: [PATCH] Join branch arms whose calls write different memory
+
+Sibling arms number their calls from the same count, and the marker a call
+leaves in the memory carries a fingerprint of what it may write. An arm that
+called one thing first and an arm that called another therefore disagreed on
+the marker, and the branch was refused as if a memory block had two sizes.
+
+A marker is not storage, and the joined memory has a fresh marker of its own,
+so the join now keeps such a marker with no write set. Real storage must still
+agree.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43H6SfdfEPwCvJt1qa3
+---
+ ...arms_whose_calls_write_different_memory.md | 44 ++++++++++++++++++
+ ...ent_memory_keeps_no_value_one_arm_wrote.md | 37 +++++++++++++++
+ src/kernel/primitives/memory_blocks.rs        | 46 ++++++++++++++++++-
+ 3 files changed, 126 insertions(+), 1 deletion(-)
+ create mode 100644 mdtests/a_branch_joins_arms_whose_calls_write_different_memory.md
+ create mode 100644 mdtests/a_branch_whose_arms_write_different_memory_keeps_no_value_one_arm_wrote.md
+
+diff --git a/mdtests/a_branch_joins_arms_whose_calls_write_different_memory.md b/mdtests/a_branch_joins_arms_whose_calls_write_different_memory.md
+new file mode 100644
+index 0000000000..f66a898b7d
+--- /dev/null
++++ b/mdtests/a_branch_joins_arms_whose_calls_write_different_memory.md
+@@ -0,0 +1,44 @@
++# A branch joins arms whose calls write different memory
++
++Each arm calls `hide` on the two globals in its own order, so the first call of
++one arm may write `a` and the first call of the other may write `b`. The arms
++hold the same resources at the end, and the code after them runs once.
++
++```c filename=arms.c
++int a;
++int b;
++void hide(int *d);
++int f(int c) {
++    int r = 0;
++    if (c) { hide(&a); hide(&b); } else { hide(&b); hide(&a); }
++    r = r + 1;
++    return r;
++}
++```
++
++```click
++verifying "arms.c" as file;
++abstract resource stash(d: int32*);
++extern void hide(int32* d) { consumes *d; produces stash(d); }
++
++int32 f(int32 c) {
++    consumes file::a;
++    consumes file::b;
++    produces stash(&file::a);
++    produces stash(&file::b);
++    ensures result == 1;
++} by {
++    step();
++    step();
++    branch {
++        true => { step(); step(); }
++        false => { step(); step(); }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_branch_whose_arms_write_different_memory_keeps_no_value_one_arm_wrote.md b/mdtests/a_branch_whose_arms_write_different_memory_keeps_no_value_one_arm_wrote.md
+new file mode 100644
+index 0000000000..19bf86cae4
+--- /dev/null
++++ b/mdtests/a_branch_whose_arms_write_different_memory_keeps_no_value_one_arm_wrote.md
+@@ -0,0 +1,37 @@
++# A branch whose arms write different memory keeps no value one arm wrote
++
++One arm may change `a` and the other `b`, so after the join neither still has
++its entry value, though each arm keeps the other global.
++
++```c filename=arms.c
++int a;
++int b;
++void set(int *d);
++int f(int c) {
++    if (c) { set(&a); } else { set(&b); }
++    return a;
++}
++```
++
++```click
++verifying "arms.c" as file;
++extern void set(int32* d) { owns *d; }
++
++int32 f(int32 c) {
++    owns file::a;
++    owns file::b;
++    requires file::a == 5;
++    ensures result == 5;
++} by {
++    branch {
++        true => { step(); }
++        false => { step(); }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: result == 5
++```
+diff --git a/src/kernel/primitives/memory_blocks.rs b/src/kernel/primitives/memory_blocks.rs
+index 8d61adf8b8..557193d6fa 100644
+--- a/src/kernel/primitives/memory_blocks.rs
++++ b/src/kernel/primitives/memory_blocks.rs
+@@ -80,6 +80,12 @@ impl MemoryBlocks {
+             retained
+         });
+     }
++    /// The blocks of the arms a branch joins. Arms must agree on the size of
++    /// each block that is storage. A history marker is not storage: its size
++    /// is a fingerprint of what the call or loop it numbers may write, and
++    /// sibling arms number theirs from the same count. Arms that disagree on
++    /// one leave it with no write set. Nothing is confused with either arm by
++    /// that, since the joined state has its own fresh marker.
+     pub(crate) fn union_of_arms<'a>(
+         &self,
+         others: impl Iterator<Item = &'a Self>,
+@@ -89,13 +95,19 @@ impl MemoryBlocks {
+             for change in self.entries.diff(&other.entries) {
+                 match change {
+                     HashedOrdMapChange::Removed(_) => {}
++                    HashedOrdMapChange::Changed(key) if key.is_memory_history_marker() => {
++                        union.insert(key.clone(), MemoryBlock::new(0));
++                    }
+                     HashedOrdMapChange::Changed(key) => return Err(key.clone()),
+                     HashedOrdMapChange::Added(key) => {
+                         let value = other.get(key).expect("an added key is held").clone();
+                         if let Some(existing) = union.insert(key.clone(), value.clone())
+                             && existing != value
+                         {
+-                            return Err(key.clone());
++                            if !key.is_memory_history_marker() {
++                                return Err(key.clone());
++                            }
++                            union.insert(key.clone(), MemoryBlock::new(0));
+                         }
+                     }
+                 }
+@@ -145,6 +157,38 @@ mod tests {
+         assert_eq!(memory.blocks.scalar_blocks().count(), 1);
+     }
+ 
++    #[test]
++    fn arms_may_disagree_on_a_history_marker_but_not_on_storage() {
++        let base = SymbolicMemory::new();
++        let arm = |name: &str, size| base.clone().with_block(name, size);
++        for marker in ["call-havoc:7", "havoc:7"] {
++            let (first, second) = (arm(marker, 1), arm(marker, 2));
++            let key = AddressBase::from(marker);
++            for (left, right) in [(&first, &second), (&second, &first)] {
++                let joined = left
++                    .blocks
++                    .union_of_arms(std::iter::once(&*right.blocks))
++                    .unwrap();
++                assert_eq!(joined.get(&key), Some(&MemoryBlock::new(0)));
++            }
++            // An arm without the marker, and one more that disagrees.
++            let joined = base
++                .blocks
++                .union_of_arms(
++                    [&first, &second, &first]
++                        .map(|memory| &*memory.blocks)
++                        .into_iter(),
++                )
++                .unwrap();
++            assert_eq!(joined.get(&key), Some(&MemoryBlock::new(0)));
++        }
++        let (first, second) = (arm("global:a", 1), arm("global:a", 2));
++        assert_eq!(
++            first.blocks.union_of_arms(std::iter::once(&*second.blocks)),
++            Err(AddressBase::from("global:a"))
++        );
++    }
++
+     #[test]
+     fn scalar_index_survives_arm_union_and_selected_projection() {
+         let a = Address::symbolic(Variable(9_392_003)).base.clone();
+-- 
+2.43.0
+
