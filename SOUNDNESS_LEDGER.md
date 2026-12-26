@@ -3141,3 +3141,4 @@ generated in resource bodies. Speed not measured.
 - 14:36 (real, 12-26): 383 prototype: 4 routes open (if in loop, same(n) by address, block inside resource in a field x2), 7 hand + 6/773 true lost -> lane 3. 370 lane 19 clean.
 - 14:37 (real, 12-26): 6e108982a9 gate ok, pr-free-folded.md; lanes 19, 1 -> NEXT LIST. 386: nested with + consumes too; fix keeps the partition as before the scope; building.
 - 14:41 (real, 12-26): #8027 repair v2 4272b55c05 (+60/-6, gate running), lane 20 attacks; drop if lane 7's 385 covers it. Lane 29 order: 383-if, 372 lookup, 377, 380 (1080452d80), 381 (c130afcd35).
+- 14:43 (real, 12-26): 385 = SAME ROOT CAUSE AS #7710 (lane 14 ac1a453129, +1,795/-286; decision page received; losses: loops need owns r(0), 2-level fold at exit; 1,191->1,340 of 2,804 true, 25 false closed). Lanes 7 and 14 comparing; offer ONE to user.
