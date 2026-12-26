@@ -3208,3 +3208,4 @@ generated in resource bodies. Speed not measured.
 - 17:00 (real, 12-26): USER 'yes to all four': #8042 memmove (dc9b74a6d0), #8043 debug-cells/384-crash (bd6f19dcf0), #8044 surface-form (80e6ef52bd) opened, auto-merge; 319 approved incl. 3 losses, after lane 13 merges + rerun.
 - 17:02 (real, 12-26): row 395 added; ahead of 372 for lane 29. 80063f9aad still loses comparisons with globals/statics and `id(a+4)` of a held array -> not standing approval unless kept.
 - 17:03 (real, 12-26): lane 17 combined 386+389+379 on 2f7de7ae88 (3 commits), gate running; 0/362 false (master 35), 186 true (master 124) before last 2 edits; blocker false program refused; remaining losses: contains after call while block open. Then reruns, audits -> USER; then series, 360.
+- 17:07 (real, 12-26): cJSON baseline 1c8aa05937 33/33, +224,413 units (+0.13%, #8030) on same proofs, total -0.9%. Lane 1 -> #8041-#8044 combined on b0a62dfd03.
