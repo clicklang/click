@@ -13607,12 +13607,30 @@ pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
 /// [`wide_memory_range_respelled`] once each of its no-wrap conditions is
 /// decided: then every product is the mathematical value and the two ranges
 /// name the same bytes, so either may stand for the other in coverage and
-/// subtraction. One decision per symbolic endpoint; nothing is scanned.
+/// subtraction. An `Int32` range is first read in 64-bit bounds, where its
+/// endpoints are checked to keep their values: `p[0..1]` of a 16-byte struct
+/// is `p[0u64..16u64]` of bytes. A fixed number of decisions per symbolic
+/// endpoint; nothing is scanned.
 fn wide_memory_range_in_element_width(
     range: &MemoryRange,
     width: u32,
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
+    let widened;
+    let range = if range.has_wide_bounds() {
+        range
+    } else {
+        let (start, end) = shared_wide_range_bounds(range, assumptions)?;
+        widened = MemoryRange::from_bound_operands(
+            range.base().clone(),
+            stored_range_endpoint(MachineIntegerType::UInt64, &start),
+            stored_range_endpoint(MachineIntegerType::UInt64, &end),
+            range.element_width(),
+            RangeIndexKind::UInt64,
+        )
+        .with_carrier_of(range);
+        &widened
+    };
     let respelled = wide_memory_range_respelled(range, width)?;
     respelled
         .no_wrap
@@ -14219,13 +14237,13 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
     .then_some(wide)
 }
 
-/// Coverage where either range is wide, for two equal-width ranges at one
-/// base. Each range's bounds are read as unsigned 64-bit values: a wide
-/// range's are its own, and an `Int32` range's are taken only when both
-/// are checked to retain their complete nonnegative values. The
-/// required range is covered when `available.start <= required.start` and
-/// `required.end <= available.end` are decided as 64-bit comparisons. Any
-/// other pairing is not covered.
+/// Coverage where either range is wide, for two equal-width ranges. Each
+/// range's bounds are read as unsigned 64-bit values: a wide range's are its
+/// own, and an `Int32` range's are taken only when both are checked to retain
+/// their complete nonnegative values. At one base the required range is
+/// covered when `available.start <= required.start` and `required.end <=
+/// available.end` are decided as 64-bit comparisons; at another base, by
+/// [`wide_memory_range_covers_window`].
 pub(in crate::kernel) fn wide_memory_range_covers(
     available: &MemoryRange,
     required: &MemoryRange,
@@ -14245,10 +14263,9 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        if !available.has_wide_bounds() {
+        let Some((start, end)) = shared_wide_range_bounds(available, assumptions) else {
             return false;
-        }
-        let (start, end) = available.retained_bounds();
+        };
         return wide_memory_range_covers_window(
             available.base(),
             available.element_width(),
@@ -14379,14 +14396,18 @@ fn wide_memory_range_covers_window(
         .unwrap_or_else(|| selected.clone());
     // `(base + index)[first..last]` starts at `index + first`, a sum the end
     // check below keeps exact. Taking `[0..first]` of the same window leaves
-    // an owner that starts at this sum as written.
+    // an owner that starts at this sum, as written or as its constant value.
     let starts_where_window_does = |index: MachineOperandView<'_>| {
         matches!(
             start_view.binary(),
             Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b]))
                 if a.same_predicate_operand(index) && b.same_predicate_operand(first_view)
                     || b.same_predicate_operand(index) && a.same_predicate_operand(first_view)
-        )
+        ) || first_view.uint64_constant() != Some(0)
+            && holds(
+                start_view,
+                wide_index_binary(MachineBinaryOp::Add, index, first_view).operand_view(),
+            )
     };
     let covers_index = |index: SharedMachineIntegerTerm| {
         let index = index.operand_view();
