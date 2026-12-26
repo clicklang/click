@@ -12,6 +12,7 @@ const METHODS: &[(&str, &[&str])] = &[
     ("with_capacity", &["capacity"]),
     ("push", &["v", "x"]),
     ("pop", &["v"]),
+    ("remove", &["v", "index"]),
     ("len", &["v"]),
     ("index", &["v", "i"]),
     ("index_mut", &["v", "i"]),
