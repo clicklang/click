@@ -3048,3 +3048,4 @@ generated in resource bodies. Speed not measured.
 - 07:55 (real, 12-26): #8015 all checks clean (129th item from fa76aa1f31 on master). 372 now c19359d2b5 on 370=33c9f16d86 on 66dee714e9, gate running. #7710 own exit cost being fixed (14).
 - 07:56 (real, 12-26): #7992 B HELD for one more commit (budget error in nested ifs), told user. 326/332 10a612a2d local: 0/94 false, 86/104 correct kept. #8019 CI green on f7db449c20.
 - 07:59 (real, 12-26): EXPAND FIX (lane 21) 716f022fcd ~80 lines, 128 more of 1,023 expand, 0 lost; pr-expand-tail.md; lane 1 trying utf16 step -> NEXT USER LIST.
+- 08:00 (real, 12-26): 13's 7565cb92fc PASS lane 26 (0 of 5,234 false; loses 5 of 848 random correct: ownership after joins/loops). Lane 26 now attacks #8015 4fcf6b0826 then #8019 exit check.
