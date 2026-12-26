@@ -3144,3 +3144,4 @@ generated in resource bodies. Speed not measured.
 - 14:43 (real, 12-26): 385 = SAME ROOT CAUSE AS #7710 (lane 14 ac1a453129, +1,795/-286; decision page received; losses: loops need owns r(0), 2-level fold at exit; 1,191->1,340 of 2,804 true, 25 false closed). Lanes 7 and 14 comparing; offer ONE to user.
 - 14:43 (real, 12-26): 384 debug-crash fix saved (debug-cells.patch, pr-debug-cells.md), gate ok; cJSON lane 1 -> NEXT LIST.
 - 14:50 (real, 12-26): memmove.patch v2 gate ok; waits lane 26 rerun + lane 1 total.
+- 14:52 (real, 12-26): arms full cJSON +149 units clean; 6e108982 cJSON 33/33 (work pending).
