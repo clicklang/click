@@ -490,6 +490,7 @@ local libc++ copy, which is not included.
 | 384 | 13 | debug build crashes on a correct program: the debug check counted a cell's written/observed mark as a difference (`the runs' differing slots disagree with the logical diff`) | debug check | debug builds only | NOT A HOLE (lane 27: 0/1,435 false); tooling fix c42c1d682 local, needs user yes |
 | 385 | 20, 29 | every opening of a resource gives its hidden `let q` the same name, so `h->d == q` before and after an exchange proves old h->d == new h->d; complete proof, no extern, run returns 0 | shared hidden name | yes | OPEN: lane 7 designing fresh name per holding |
 | 386 | 12 | inside `with(R)` the open head stays listed beside its exposed body, so `have separate(cell(p), memory(*p))` closes and survives; complete proof, returns 1 where 0 is proved | proves_exact_partition_separation, proves_held_resources_separate | yes | OPEN: lane 12 fixing on plain master |
+| 387 | 26 | stack twin of 383: a pointer to a callee's dead local left in a caller's cell, compared with a fresh local (`q == &n`), is taken as different; with a comparison inside a callee, proves 7 where gcc -O1..-O3 gives 1 | stale pointer not known dead | yes | OPEN: lane 3 checks whether 383's rule covers it |
 
 ## Large findings
 
@@ -3137,3 +3138,4 @@ generated in resource bodies. Speed not measured.
 - 14:30 (real, 12-26): memmove.patch v2 saved (keeps master's base unless negative start); 985 false 0; +20/-2 of 1,600 random; gate running; lane 26 rerun 1,265, lane 1. 385 also proves a plain int unchanged.
 - 14:31 (real, 12-26): 385 prototype (lane 7): 33/34 let files unchanged, 1 lost (a_loop_may_lend_one_of_two_hidden_blocks); name lost across calls taking R, loops declaring R or declaring nothing + writing.
 - 14:32 (real, 12-26): viewed-parent child writes: nothing false found (lane 12). Row 386 found.
+- 14:36 (real, 12-26): 383 prototype: 4 routes open (if in loop, same(n) by address, block inside resource in a field x2), 7 hand + 6/773 true lost -> lane 3. 370 lane 19 clean.
