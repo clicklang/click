@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::kernel::test_terms::{
-    int32_literal, int32_subtract, int32_var, int32_variable, scale_int32, scaled_int32_root, stored,
+    int32_literal, int32_subtract, int32_var, int32_variable, scale_int32, scaled_int32_root,
+    stored,
 };
 
 #[test]
@@ -885,12 +886,11 @@ fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
             let query = argument(named.clone());
             for other in 0..count {
                 let alias = Address::symbolic(Variable(988_000 + other));
-                facts = bounded(facts, 990_000 + other).assume_proposition(
-                    Proposition::condition_is(
+                facts =
+                    bounded(facts, 990_000 + other).assume_proposition(Proposition::condition_is(
                         StoredConditionTerm::address_equal(&alias, &query),
                         true,
-                    ),
-                );
+                    ));
                 let block = Address::new(
                     AddressBase::Heap(989_000 + other),
                     AddressOffset::constant(0),
@@ -922,10 +922,7 @@ fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
                     Some(freed.clone())
                 );
                 assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(
-                        &alias.offset_by_bytes(28),
-                        &facts
-                    ),
+                    memory.deallocated_heap_allocation_equal_to(&alias.offset_by_bytes(28), &facts),
                     None
                 );
             });
