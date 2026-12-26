@@ -34,7 +34,9 @@ int32 f(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8* 
     owns out[0..1];
     owns pp[0..1];
     requires out[0] + 2 == d + 2;
-    owns uninitialized(a[1..5]);
+    consumes uninitialized(a[1..5]);
+    produces a[1..2];
+    produces uninitialized(a[2..5]);
     owns out[0][0..4];
     ensures result == 1;
 }

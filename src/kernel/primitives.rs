@@ -420,6 +420,9 @@ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(crate) use memory_state::placing_kept_range;
+pub(in crate::kernel) use memory_state::{
+    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
+};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
@@ -10115,6 +10118,11 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The bytes from the start of an object of `uninitialized_objects` that a
+    /// call handed back unwritten. The object may have been recorded first as
+    /// an input the function never wrote. Only grows: whether the bytes were
+    /// written since is asked of `initialized`.
+    pub(super) dropped_objects: HashedOrdMap<Address, DroppedBytes>,
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
@@ -10177,6 +10185,10 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.dropped_objects.is_empty() {
+            "dropped_objects".hash(state);
+            self.dropped_objects.hash(state);
+        }
         if !self.padded_objects.is_empty() {
             "padded_objects".hash(state);
             self.padded_objects.hash(state);
@@ -10196,6 +10208,7 @@ impl HeapMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            dropped_objects: _,
             padded_objects: _,
             initialized: _,
             zeroed_allocations: _,
@@ -10237,6 +10250,9 @@ impl HeapMemory {
             && self
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
+            && self
+                .dropped_objects
+                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
             && self
                 .padded_objects
                 .eq_relative_to(&other.padded_objects, &base.padded_objects)
