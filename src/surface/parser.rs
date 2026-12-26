@@ -1026,6 +1026,9 @@ pub(super) fn parse_file_items_for_module(
             .insert(definition.name().to_string(), definition.fields().to_vec());
         if let Some(body) = definition.composite_body() {
             parser.record_resource_outputs(definition.name(), body);
+            if !definition.sealed {
+                parser.record_child_projections(definition.name(), definition.parameters(), body);
+            }
         }
     }
     for definition in imported_algebraic_types {
@@ -1506,6 +1509,7 @@ struct Parser {
     /// `fold` may leave out a slot whose child is the in-scope resource of
     /// the same name.
     declared_resource_child_slots: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    child_projections: BTreeMap<String, BTreeMap<String, transfers::ChildProjection>>,
     declared_resource_witnesses: BTreeMap<String, BTreeSet<String>>,
     /// The language of the `verifying` sources. Rust admits a Rust
     /// signature (`fn name(a: T) -> T`).
@@ -2718,6 +2722,7 @@ impl Parser {
             declared_resource_fields: BTreeMap::new(),
             resource_field_indices: BTreeMap::new(),
             declared_resource_child_slots: BTreeMap::new(),
+            child_projections: BTreeMap::new(),
             declared_resource_witnesses: BTreeMap::new(),
             language,
             plain_char: None,
@@ -4605,6 +4610,9 @@ impl Parser {
             self.declared_resource_fields
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
+            if !is_abstract {
+                self.record_child_projections(&name, &parameters, body);
+            }
         }
         self.names.replace_parameters(previous_parameters);
         self.names.resource_bindings = previous_resource_bindings;

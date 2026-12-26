@@ -1324,6 +1324,23 @@ Missing guard inputs are reported as `Requires owns mutex_guard(...)`.
 
 ### Projecting a resource type
 
+An ordinary named child can declare an associated type. In
+`mdtests/type_of_child.md`, `package(id, ptr)` has an unconditional
+`owns element: cell(ptr)` clause. Projecting `wrapped.element` selects
+the family `cell` and the second input argument, here `s`.
+
+<!-- verified-example: mdtests/type_of_child.md -->
+```click
+    consumes wrapped: package(tag, s);
+    produces item: type_of(wrapped.element);
+```
+
+The helper still has to unfold the package or otherwise supply the cell.
+Only direct parameters of the parent declaration can supply child arguments.
+The order can change and unused parameters can drop out. Fields, witnesses,
+resource references and children specific to a match arm cannot determine
+the projected type. See `mdtests/type_of_observed_child.md`.
+
 A helper can name an input permission and project its payload type.
 `type_of(permission.payload)` takes the family and arguments of the protected
 resource. It gives the new instance its own fields and identity. A release can

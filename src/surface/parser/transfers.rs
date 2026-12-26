@@ -16,6 +16,37 @@ struct RuntimeInterface {
     binding: ThreadRuntimeBinding,
 }
 
+/// A child whose type is determined entirely by the parent's declared
+/// parameters. It neither exposes a folded field nor identifies a particular
+/// child occurrence. Argument positions are resolved at the definition.
+pub(super) struct ChildProjection {
+    family: String,
+    arguments: Box<[usize]>,
+}
+
+impl ChildProjection {
+    fn instantiate(&self, actuals: &[SyntaxTerm]) -> Option<ResourceClause> {
+        let arguments = self
+            .arguments
+            .iter()
+            .map(|index| {
+                crate::instrumentation::record_deterministic_work(1);
+                actuals.get(*index).cloned()
+            })
+            .collect::<Option<_>>()?;
+        Some(ResourceClause::Declared {
+            type_schema: None,
+            resource_type_arguments: Vec::new(),
+            resource_arguments: Vec::new(),
+            access: ResourceAccessMode::Own,
+            kind: ResourceKind::Token,
+            name: self.family.clone(),
+            arguments,
+            parameter_types: Vec::new(),
+        })
+    }
+}
+
 fn runtime_interface() -> Result<&'static RuntimeInterface, ClickError> {
     static INTERFACE: OnceLock<Result<RuntimeInterface, String>> = OnceLock::new();
     INTERFACE
@@ -176,35 +207,129 @@ impl Parser {
         Ok(())
     }
 
-    fn projection(&mut self) -> Result<(String, bool), ClickError> {
+    /// Index only unconditional children with direct parameter arguments.
+    /// A field, witness or variant can vary between two instances of the
+    /// same parent type, so none may choose an associated resource type.
+    pub(super) fn record_child_projections(
+        &mut self,
+        family: &str,
+        parameters: &[FunctionParameter],
+        body: &CompositeResourceBody,
+    ) {
+        if body.condition().is_some()
+            || self
+                .declared_resource_child_slots
+                .get(family)
+                .is_none_or(BTreeMap::is_empty)
+        {
+            return;
+        }
+        let indices = parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.name.as_str(), i))
+            .collect::<BTreeMap<_, _>>();
+        for clause in body.contains() {
+            let ResourceClause::Named { binding, resource } = clause else {
+                continue;
+            };
+            let ResourceClause::Declared {
+                name,
+                arguments,
+                resource_arguments,
+                resource_type_arguments,
+                access: ResourceAccessMode::Own,
+                ..
+            } = resource.as_ref()
+            else {
+                continue;
+            };
+            if binding.unnamed
+                || !resource_arguments.is_empty()
+                || !resource_type_arguments.is_empty()
+            {
+                continue;
+            }
+            let Some(arguments) = arguments
+                .iter()
+                .map(|arg| {
+                    let name = match arg {
+                        SyntaxTerm::Binding(n)
+                        | SyntaxTerm::ProgramBinding(n)
+                        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::BindingName::Named(n),
+                        )) => n,
+                        _ => return None,
+                    };
+                    indices.get(name.as_str()).copied()
+                })
+                .collect::<Option<Box<[_]>>>()
+            else {
+                continue;
+            };
+            self.child_projections
+                .entry(family.to_owned())
+                .or_default()
+                .insert(
+                    binding.name.clone(),
+                    ChildProjection {
+                        family: name.clone(),
+                        arguments,
+                    },
+                );
+        }
+    }
+
+    fn projection(&mut self) -> Result<(String, Option<String>), ClickError> {
         self.expect_ident_spelling("type_of")?;
         self.expect(Token::LParen)?;
         let input = self.expect_resource_binder("resource input")?;
-        let payload = self.peek() == Some(&Token::Dot);
-        if payload {
+        let association = if self.peek() == Some(&Token::Dot) {
             self.position += 1;
-            self.expect_ident_spelling("payload")?;
-        }
+            Some(self.expect_ident("associated resource type")?)
+        } else {
+            None
+        };
         self.expect(Token::RParen)?;
-        Ok((input, payload))
+        Ok((input, association))
+    }
+
+    fn associated_type(&self, resource: &ResourceClause, slot: &str) -> Option<ResourceClause> {
+        let ResourceClause::Declared {
+            name, arguments, ..
+        } = resource
+        else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        if slot == "payload"
+            && let Some(payload) = payload_type(resource)
+        {
+            return Some(payload.clone());
+        }
+        self.child_projections
+            .get(name)?
+            .get(slot)?
+            .instantiate(arguments)
     }
 
     /// A projected concrete clause takes the input's family and arguments.
     /// The outer declaration supplies an independent instance ID.
     pub(super) fn project_input_type(&mut self) -> Result<ResourceClause, ClickError> {
-        let (input, payload) = self.projection()?;
+        let (input, association) = self.projection()?;
         let Some(ResourceClause::Named { resource, .. }) = self.entry_resource_targets.get(&input)
         else {
             return Err(self.error(format!(
                 "type_of requires an earlier resource input `{input}`"
             )));
         };
-        let mut projected = if payload {
-            payload_type(resource).cloned().ok_or_else(|| {
-                self.error(format!(
-                    "resource input `{input}` does not declare a payload type"
-                ))
-            })?
+        let mut projected = if let Some(association) = association {
+            self.associated_type(resource, &association)
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "resource input `{input}` has no fixed associated type `{association}`"
+                    ))
+                })?
         } else {
             *resource.clone()
         };
@@ -324,7 +449,8 @@ impl Parser {
             }
             TransferSource::Supplied
         } else {
-            let (input, payload) = self.projection()?;
+            let (input, association) = self.projection()?;
+            let payload = association.as_deref() == Some("payload");
             if !self.deferred_types {
                 // Concrete types expand through the ordinary clause parser.
                 // Only a unary permission carries an abstract payload.
@@ -495,6 +621,11 @@ fn payload_type(resource: &ResourceClause) -> Option<&ResourceClause> {
         return None;
     };
     Some(payload)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/transfers.rs");
 }
 
 #[cfg(test)]

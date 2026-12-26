@@ -68,9 +68,12 @@ int pthread_mutex_unlock(pthread_mutex_t *mu) {
 The caller selects the permission. The associated type comes from its
 authenticated initialization. Inside a unary helper the type stays abstract.
 The helper can forward it with the guard. A helper that needs the fields
-declares a concrete `mutex_use(mu, counter_state(p))`. Only the built-in
-payload association is available today. User-defined associations such as
-`type_of(container.element)` would need a declaration for that association.
+declares a concrete `mutex_use(mu, counter_state(p))`. An ordinary resource
+can declare an association with an unconditional named child. The parser
+indexes its family and argument positions by parent family and slot name.
+`type_of(container.element)` reads only the selected parameters. The type
+is available while the parent is folded. Using the child still requires
+the proof to establish its ownership. See `mdtests/type_of_child.md`.
 
 Resolve the projection in two steps.
 
