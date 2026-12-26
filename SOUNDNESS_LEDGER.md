@@ -3183,3 +3183,4 @@ generated in resource bodies. Speed not measured.
 - 16:04 (real, 12-26): 379 HELD (lane 20): loses 1 shape (2 unfolds open at exit + have between folds); accepts 42 more false (head vs own body at exit) -> lane 17 rebuilds on lane 12's ec1d7abe9b, lands after 386/389 or with series. Three nested with + store: separate(two,cell) still accepted everywhere incl series; checking on ec1d.
 - 16:05 (real, 12-26): check-in: all lanes alive. 27: 326/332 applied on d335 (1b5f8282b), gates queued; range bound d[0..*n+1] in a resource ignores the resource's own facts -> draft +19 loops.rs, USER, after 351. #8036 CI clean. Next check-in ~17:20.
 - 16:13 (real, 12-26): MERGED #8030, #8035. In queue #8033 #8034 #8036 (and #8038, not ours).
+- 16:15 (real, 12-26): cJSON memmove+debug-cells+loop-in-with +32 clean. READY for user: memmove, debug-cells. Waiting: value-class (audits, 16), loop-in-with (19). Lane 1 -> ec1d, c3c5.
