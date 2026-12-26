@@ -487,6 +487,7 @@ local libc++ copy, which is not included.
 | 381 | 29 | a call that frees its block and returns another (`allocation(result, 4)`) leaves an alias `q == p` usable; clang -O2 returns 1, Click proves 7 (attacks/returned-block R_ne.md, R_may.md) | produced allocation treated as possibly the consumed one | yes | R_ne: lane 29 with 380; R_may: loses correct programs, count then USER |
 | 382 | 16 | Rust accepts a trusted `extern fn` contract for a function whose body is in the crate (C refuses): `one() -> 1` with `ensures result == 2` | no check in the Rust front end; output does list it as an assumption | yes | lane 16 drafting refusal; rule question -> USER |
 | 383 | 26 | SEVERE: after `free(p)` another pointer `q` that may equal p (nothing in the contract says so, or an `if (q != p) return` ties them) stays usable, also `b->p`, `a[i]`, a global; whole program incl. caller proves 7, gcc -O2 returns 1 | partly documented (undefined-behavior.md: untied pointer keeps ordinary meaning) | yes | `if` form: lane 29; general rule: measure options -> USER |
+| 384 | 13 | POSSIBLE: the fast memory comparison at a join misses a changed cell (debug assertion `the runs' differing slots disagree with the logical diff`, differing_cell_pointers); release builds skip the check | unknown | yes | lane 27 investigating whether it proves something false |
 
 ## Large findings
 
@@ -3113,3 +3114,4 @@ generated in resource bodies. Speed not measured.
 - 12:56 (real, 12-26): free-cost f0f957a2f1 lane 19 PASS (38/38 false refused, none lost); waits lane 1. Follow-ups to lane 12: free beside folded multi-part resource refused on master; frees inside with still quadratic.
 - 13:05 (real, 12-26): free-cost f0f957a2f1 READY (lane 1 -53 units) -> USER item 9 (pr-free-cost.md, first line '# title').
 - 13:08 (real, 12-26): memmove patch saved (memmove.patch on e3e13af0e9, pr-memmove.md); lanes 26, 1 to check -> NEXT LIST.
+- 13:10 (real, 12-26): 13: both holes fixed under a written invariant, gate running; 0/450 false random. Row 384 -> lane 27.
