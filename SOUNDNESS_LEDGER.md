@@ -3104,3 +3104,4 @@ generated in resource bodies. Speed not measured.
 - 12:22 (real, 12-26): free-cost fix DONE f0f957a2f1 (lane 12; N=16 363,621->31,645, N=24+ no longer refused; 0 verdict change), gate ok; lanes 19, 1 reviewing -> NEXT LIST. B: lane 1 33/33.
 - 12:26 (real, 12-26): #7710 now ac1a453129 local (gate 11,243 ok); losses for the user: loop calling lend with owns r(0) needs loop `owns r(0)`; two-level fold at exit needs explicit fold. Lane 12 fully free.
 - 12:28 (real, 12-26): B lane 1 DONE +0.13%; only lane 26 left.
+- 12:37 (real, 12-26): 383 options (lane 3): A refuses 8/21 small correct, misses 2 routes; B breaks 2/8,681 files, misses compares in callees; C weak; D (compare w/ pointer not shown live = unknown answer) promising, being counted, ~2h.
