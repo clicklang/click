@@ -1,0 +1,522 @@
+From ff0897a64bf744ac9236ee2873fec61b9ec83abd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 23:50:10 +0000
+Subject: [PATCH] Follow a part of a held resource across steps that leave it
+ alone
+
+A fact that a held resource contains a part of it named the part in the state
+the resource was first held in, so a claim about the part after any call was
+refused. The part is now looked up in the state the holder's body was last
+written in. A scope that writes a body and gives back the same pieces keeps the
+holder's first state, but moves that one: a pointer in the body can name
+another part.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...resource_contains_its_part_after_a_call.md |  42 +++++++
+ ...t_contain_a_part_it_no_longer_points_at.md |  34 +++++
+ ...moves_a_part_does_not_keep_it_contained.md |  36 ++++++
+ src/kernel/primitives/held_since.rs           | 118 +++++++++++++-----
+ src/kernel/proof/facts.rs                     |  36 ++++++
+ .../kernel/primitives/held_since.rs           |  46 ++++++-
+ .../proof/proof_object/step_application.rs    |   1 +
+ 7 files changed, 284 insertions(+), 29 deletions(-)
+ create mode 100644 mdtests/a_held_resource_contains_its_part_after_a_call.md
+ create mode 100644 mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md
+ create mode 100644 mdtests/a_scope_that_moves_a_part_does_not_keep_it_contained.md
+
+diff --git a/mdtests/a_held_resource_contains_its_part_after_a_call.md b/mdtests/a_held_resource_contains_its_part_after_a_call.md
+new file mode 100644
+index 0000000000..b30eaa9fd5
+--- /dev/null
++++ b/mdtests/a_held_resource_contains_its_part_after_a_call.md
+@@ -0,0 +1,42 @@
++# A held resource contains its part after a call
++
++`top(p, z)` is held across the call, so nothing wrote the cells that
++`buf(p)` is read from. It is still inside `top(p, z)`.
++
++```c filename=part.c
++struct s { int *d; int n; };
++void nop(void);
++void f(struct s *p, int *z) { nop(); }
++void g(struct s *p, int *z, int *q) { *q = 1; *q = 2; }
++```
++
++```click
++verifying "part.c";
++resource buf(p: struct s*) { owns *p; owns p->d[0..p->n]; }
++resource top(p: struct s*, z: int32*) { owns buf(p); owns *z; }
++extern void nop() { ensures 0 == 0; }
++
++void f(struct s* p, int32* z) {
++    owns top(p, z);
++} by {
++    step();
++    have contains(top(p, z), buf(p)) by { close(); }
++    step_until(function.exit);
++    close();
++}
++
++void g(struct s* p, int32* z, int32* q) {
++    owns top(p, z);
++    owns *q;
++} by {
++    step();
++    step();
++    have contains(top(p, z), buf(p)) by { close(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md b/mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md
+new file mode 100644
+index 0000000000..ba4e069fa9
+--- /dev/null
++++ b/mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md
+@@ -0,0 +1,34 @@
++# A resource does not contain a part it no longer points at
++
++`top(h)` owns the buffer `*h` points at. The write points `*h` at another
++buffer, so the first one is outside `top(h)` afterwards.
++
++```c filename=moved.c
++struct s { int *d; int n; };
++void f(struct s **h, struct s *p, struct s *q) { *h = q; }
++```
++
++```click
++verifying "moved.c";
++resource buf(p: struct s*) { owns *p; owns p->d[0..p->n]; }
++resource top(h: struct s**) { owns *h; owns buf(*h); }
++
++void f(struct s** h, struct s* p, struct s* q) {
++    owns top(h);
++    consumes buf(q);
++    produces buf(p);
++    requires p == *h;
++    requires contains(top(h), buf(p));
++} by {
++    unfold(top(h));
++    step();
++    fold(top(h));
++    have contains(top(h), buf(p)) by { close(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `contains(top(h), buf(p))`
++```
+diff --git a/mdtests/a_scope_that_moves_a_part_does_not_keep_it_contained.md b/mdtests/a_scope_that_moves_a_part_does_not_keep_it_contained.md
+new file mode 100644
+index 0000000000..d265310050
+--- /dev/null
++++ b/mdtests/a_scope_that_moves_a_part_does_not_keep_it_contained.md
+@@ -0,0 +1,36 @@
++# A scope that moves a part does not keep it contained
++
++The scope gives back exactly the memory it opened, so `top(p, a)` covers the
++same bytes. It moved `p->d`, so `buf(p)` now reaches `z[0]`, outside `top(p, a)`.
++
++```c filename=scope.c
++struct s { int *d; int n; };
++void nop(void);
++void f(struct s *p, int *a, int *z) { p->d = z; nop(); }
++```
++
++```click
++verifying "scope.c";
++resource buf(p: struct s*) { owns *p; owns p->d[0..1]; }
++resource top(p: struct s*, a: int32*) { owns *p; owns a[0..1]; }
++
++extern void nop() { ensures 0 == 0; }
++
++void f(struct s* p, int32* a, int32* z) {
++    owns top(p, a);
++    owns z[0..1];
++    requires contains(top(p, a), buf(p));
++} by {
++    with (top(p, a)) {
++        step();
++    }
++    step();
++    have contains(top(p, a), buf(p)) by { close(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `contains(top(p, a), buf(p))`
++```
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index b11c2d8188..c82f9d255d 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -32,13 +32,33 @@ use crate::kernel::population_access::PopulationAccess;
+ use crate::persistent::PersistentMap;
+ use std::sync::Arc;
+ 
++/// How long a resource has covered the same bytes.
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct Stretch {
++    /// The state it has covered them since, which descriptions name.
++    first: ResourceMoment,
++    /// The state its own body has not been written since. Later than `first`
++    /// when a `with` scope wrote the body and gave back the same pieces: a part
++    /// of the resource can have changed there, though the whole did not.
++    unwritten: ResourceMoment,
++}
++
++impl Stretch {
++    fn starting_at(now: &ResourceMoment) -> Self {
++        Self {
++            first: now.clone(),
++            unwritten: now.clone(),
++        }
++    }
++}
++
+ #[derive(Clone, Debug)]
+ pub(in crate::kernel) struct HeldSince {
+     /// The first state of every occurrence in `seen` that `produced` does not
+     /// list.
+-    base: ResourceMoment,
++    base: Stretch,
+     /// The first states of the occurrences folded or produced since.
+-    produced: PersistentMap<ResourceOccurrenceId, ResourceMoment>,
++    produced: PersistentMap<ResourceOccurrenceId, Stretch>,
+     /// What the state held when the record was last extended.
+     seen: ResourceContext,
+     /// The memory and point the record was last extended to. A proof-only view
+@@ -74,7 +94,7 @@ impl HeldSince {
+             open: PersistentMap::default(),
+             withheld: None,
+             opened: PersistentMap::default(),
+-            base: base.clone(),
++            base: Stretch::starting_at(&base),
+         };
+         started.see_scopes(&state.population_access, &base);
+         started
+@@ -93,19 +113,19 @@ impl HeldSince {
+     /// The first state of the stretch `resource` has been held for. A
+     /// constant number of indexed lookups per enclosing loop.
+     fn first_state(&self, resource: &Resource) -> Option<&ResourceMoment> {
+-        self.first_state_in(resource, &self.written)
++        Some(&self.stretch(resource)?.first)
++    }
++
++    fn stretch(&self, resource: &Resource) -> Option<&Stretch> {
++        self.stretch_in(resource, &self.written)
+     }
+ 
+-    /// As `first_state`, where memory is now `written`: a loop's body changes
++    /// As `stretch`, where memory is now `written`: a loop's body changes
+     /// it while the enclosing frame's record stays as it was.
+-    fn first_state_in(
+-        &self,
+-        resource: &Resource,
+-        written: &SharedMemory,
+-    ) -> Option<&ResourceMoment> {
++    fn stretch_in(&self, resource: &Resource, written: &SharedMemory) -> Option<&Stretch> {
+         crate::instrumentation::record_deterministic_work(1);
+         let Some(occurrence) = self.seen.holding_occurrence(resource) else {
+-            return self.withheld.as_ref()?.first_state_in(resource, written);
++            return self.withheld.as_ref()?.stretch_in(resource, written);
+         };
+         // The body of an open member can have been written. One opened from a
+         // view cannot.
+@@ -129,7 +149,7 @@ impl HeldSince {
+             if self.first_state(&member).is_none()
+                 && let Some(occurrence) = self.seen.holding_occurrence(&member)
+             {
+-                self.produced.insert(occurrence, now.clone());
++                self.produced.insert(occurrence, Stretch::starting_at(now));
+             }
+             self.open.remove(&member);
+         }
+@@ -180,16 +200,19 @@ impl HeldSince {
+             else {
+                 continue;
+             };
+-            let first = same_memory
+-                .then(|| self.first_state(resource).cloned())
++            let stretch = same_memory
++                .then(|| self.stretch(resource).cloned())
+                 .flatten();
+-            started.push((occurrence, first.unwrap_or_else(|| now.clone())));
++            started.push((
++                occurrence,
++                stretch.unwrap_or_else(|| Stretch::starting_at(now)),
++            ));
+         }
+         for occurrence in ended {
+             self.produced.remove(&occurrence);
+         }
+-        for (occurrence, first) in started {
+-            self.produced.insert(occurrence, first);
++        for (occurrence, stretch) in started {
++            self.produced.insert(occurrence, stretch);
+         }
+         self.seen = resources.clone();
+     }
+@@ -199,8 +222,8 @@ impl HeldSince {
+ #[derive(Clone)]
+ pub(in crate::kernel) struct ExposedBody {
+     head: Resource,
+-    /// The first state of the stretch the member was held folded for.
+-    first: ResourceMoment,
++    /// The stretch the member was held folded for.
++    stretch: Stretch,
+     /// Each exposed piece, with the first state of its own stretch.
+     pieces: Arc<[(ResourceOccurrenceId, Resource, Option<ResourceMoment>)]>,
+ }
+@@ -312,6 +335,30 @@ impl StateDescription {
+         }
+     }
+ 
++    /// `part`, described in this state, as the state `holder`'s body has not
++    /// been written since describes it. `None` when `holder` has not been held
++    /// folded since then, or when either reads its extent from a cell it does
++    /// not own.
++    pub(in crate::kernel) fn part_since_unwritten(
++        &self,
++        holder: &Resource,
++        part: &Resource,
++    ) -> Option<Resource> {
++        let described = holder.moment()?;
++        let now = part.moment()?;
++        let stretch = self.held.as_ref()?.stretch(&holder.undescribed())?;
++        (described.while_held
++            && now.while_held
++            && now.memory == self.current.memory
++            && described.memory == stretch.first.memory)
++            .then(|| {
++                part.with_moment(Some(ResourceMoment {
++                    while_held: true,
++                    ..stretch.unwritten.clone()
++                }))
++            })
++    }
++
+     /// Whether `resource`, described in `moment`, covers what it covers in
+     /// this state.
+     fn is_described_by(&self, resource: &Resource, moment: &ResourceMoment) -> bool {
+@@ -613,7 +660,7 @@ impl ExecutionState {
+             name: name.to_owned(),
+             arguments: arguments.clone(),
+         };
+-        let first = before.held_since_here().first_state(&head)?.clone();
++        let stretch = before.held_since_here().stretch(&head)?.clone();
+         let opened = self.held_since_here();
+         let pieces = before
+             .resources()
+@@ -628,7 +675,7 @@ impl ExecutionState {
+             .collect::<Option<Arc<[_]>>>()?;
+         Some(ExposedBody {
+             head,
+-            first,
++            stretch,
+             pieces,
+         })
+     }
+@@ -638,7 +685,8 @@ impl ExecutionState {
+     /// or a resource that owns every cell its footprint is read from and was
+     /// held folded throughout. So when exactly the exposed pieces went back,
+     /// the member covers what it did before the opening, whatever was written
+-    /// meanwhile, and its stretch goes on. The cost is the pieces.
++    /// meanwhile, and its stretch goes on. A part named through a cell written
++    /// there may have moved. The cost is the pieces.
+     pub(in crate::kernel) fn resume_held_since(
+         &mut self,
+         exposed: &ExposedBody,
+@@ -704,7 +752,12 @@ impl ExecutionState {
+         let Some(occurrence) = record.seen.holding_occurrence(&exposed.head) else {
+             return;
+         };
+-        record.produced.insert(occurrence, exposed.first.clone());
++        let mut stretch = exposed.stretch.clone();
++        // An open member has no first state once its body can have been written.
++        if held.first_state(&exposed.head).is_none() {
++            stretch.unwritten = record.here.clone();
++        }
++        record.produced.insert(occurrence, stretch);
+         self.held_since = Some(Arc::new(record));
+     }
+ 
+@@ -786,9 +839,18 @@ impl ExecutionState {
+                 let Some(resource) = first.seen.resource_of_occurrence(occurrence) else {
+                     continue;
+                 };
+-                if first.first_state(resource) != arm.first_state(resource) {
+-                    joined.produced.insert(occurrence, now.clone());
++                let held = joined.stretch(resource);
++                let arm = arm.stretch(resource);
++                if held == arm {
++                    continue;
++                }
++                let mut stretch = Stretch::starting_at(&now);
++                if let (Some(held), Some(arm)) = (held, arm)
++                    && held.first == arm.first
++                {
++                    stretch.first = held.first.clone();
+                 }
++                joined.produced.insert(occurrence, stretch);
+             }
+         }
+         // An interface join installs what this state holds later, so the next
+@@ -858,16 +920,16 @@ impl ExecutionState {
+ fn declared_first_states(
+     body: &ExecutionState,
+     record: &HeldSince,
+-) -> PersistentMap<ResourceOccurrenceId, ResourceMoment> {
++) -> PersistentMap<ResourceOccurrenceId, Stretch> {
+     let mut first = PersistentMap::default();
+     for fact in body.resources().facts() {
+         crate::instrumentation::record_deterministic_work(1);
+         if let ResourceFact::Own(resource @ (Resource::Composite { .. } | Resource::Instance(_)), _) =
+             fact
+             && let Some((occurrence, _)) = body.resources().unique_owned_occurrence_for_fact(fact)
+-            && let Some(moment) = record.first_state(resource)
++            && let Some(stretch) = record.stretch(resource)
+         {
+-            first.insert(occurrence, moment.clone());
++            first.insert(occurrence, stretch.clone());
+         }
+     }
+     first
+diff --git a/src/kernel/proof/facts.rs b/src/kernel/proof/facts.rs
+index a5822ccbfe..bcc6227a0d 100644
+--- a/src/kernel/proof/facts.rs
++++ b/src/kernel/proof/facts.rs
+@@ -1471,6 +1471,42 @@ impl PureFactStore {
+         facts
+     }
+ 
++    /// Carry a known containment in a held resource to each part `goal` names
++    /// as `state` has it.
++    ///
++    /// A part inside a held resource that owns every cell its extent is read
++    /// from covers what it did when the holder's body was last written. One
++    /// indexed lookup per leaf, of the part as that state has it.
++    pub fn with_containments_in_held_owners(
++        &self,
++        goal: &Proposition,
++        state: &crate::kernel::ExecutionState,
++    ) -> Self {
++        let described = state.description();
++        let mut facts = self.clone();
++        let mut pending = vec![goal];
++        while let Some(part) = pending.pop() {
++            match part {
++                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
++                Proposition::ResourceContains { parent, child }
++                    if !facts.contains(part)
++                        && described
++                            .part_since_unwritten(parent, child)
++                            .is_some_and(|child| {
++                                facts.contains(&Proposition::ResourceContains {
++                                    parent: parent.clone(),
++                                    child: Box::new(child),
++                                })
++                            }) =>
++                {
++                    facts = facts.with_fact(part.clone());
++                }
++                _ => {}
++            }
++        }
++        facts
++    }
++
+     /// Observes only the separation explicitly requested at this checked C
+     /// state. Unfolding independent instances exposes members of the same
+     /// live partition, even when their retained body compositions are separate.
+diff --git a/src/scaling_tests/kernel/primitives/held_since.rs b/src/scaling_tests/kernel/primitives/held_since.rs
+index 7e348dbc5a..ab2421cc50 100644
+--- a/src/scaling_tests/kernel/primitives/held_since.rs
++++ b/src/scaling_tests/kernel/primitives/held_since.rs
+@@ -3,12 +3,13 @@
+ // tests" in `docs/internals/testing.md`.
+ 
+ use super::*;
+-use crate::kernel::PureFactContext;
+ use crate::kernel::primitives::{
+     Address, AlgebraicValue, InstanceId, IntegerTerm, ResourceFieldSchema, ResourceFieldType,
+     ResourceInstance, SymbolicMemory, Variable,
+ };
++use crate::kernel::proof::PureFactStore;
+ use crate::kernel::test_terms as t;
++use crate::kernel::{Proposition, PureFactContext};
+ 
+ const SIZES: [u64; 4] = [16, 64, 256, 1024];
+ 
+@@ -402,3 +403,46 @@ fn closing_a_body_compares_its_own_pieces_only() {
+         "closing a body must be near linear in its pieces: {samples:?}"
+     );
+ }
++
++/// A held resource still contains a part of it after a write elsewhere, and
++/// not once its own body was written, even when it got the same pieces back.
++/// Neither answer visits another resource.
++#[test]
++fn a_part_of_a_held_resource_is_followed_until_its_body_is_written() {
++    let _session = crate::kernel::VerificationSession::enter();
++    let part = folded(900_000);
++    let contained = |state: &ExecutionState| {
++        let described = state.description();
++        let named =
++            |resource: &Resource| resource.with_moment(Some(described.moment_of(resource, true)));
++        Proposition::ResourceContains {
++            parent: Box::new(named(&folded(1))),
++            child: Box::new(named(&part)),
++        }
++    };
++    let own = ResourceFact::own_memory(t::int32_literal_range(
++        Address::symbolic(Variable(930_000)),
++        0,
++        1,
++    ));
++    let (mut kept, mut lost) = (Vec::new(), Vec::new());
++    for beside in SIZES {
++        let held = holding(folded, beside);
++        let facts = PureFactStore::default().with_fact(contained(&held));
++        let measure = |state: &ExecutionState, expected: bool| {
++            let goal = contained(state);
++            assert!(!facts.contains(&goal));
++            let (carried, work) = crate::instrumentation::measure_deterministic_work(|| {
++                facts.with_containments_in_held_owners(&goal, state)
++            });
++            assert_eq!(carried.contains(&goal), expected);
++            work
++        };
++        kept.push(measure(&write(&held, 0), true));
++        let pieces = std::slice::from_ref(&own);
++        let (reopened, _) = write_in_open_body(&held, pieces, pieces);
++        lost.push(measure(&reopened, false));
++    }
++    assert_logarithmic("following a part", &kept);
++    assert_logarithmic("refusing a part", &lost);
++}
+diff --git a/src/surface/proof/proof_object/step_application.rs b/src/surface/proof/proof_object/step_application.rs
+index 3592921b70..8f249e4903 100644
+--- a/src/surface/proof/proof_object/step_application.rs
++++ b/src/surface/proof/proof_object/step_application.rs
+@@ -862,6 +862,7 @@ impl<'a> Proof<'a> {
+         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
+             let facts = self.facts().with_exact_partition_separation(goal, held);
+             let facts = self.with_separations_of_recorded_owners(facts, goal);
++            let facts = facts.with_containments_in_held_owners(goal, held);
+             self.state
+                 .replace_focused_obligation_and_facts(
+                     self.focused_obligation()
+-- 
+2.43.0
+
