@@ -499,6 +499,7 @@ local libc++ copy, which is not included.
 | 393 | 19 | `while (n) { *p = -1; break; }` with `invariant *p == old(*p)`: the invariant about the cell is kept after the break that overwrote it; g proves 5, C returns -1. Common shape | exits by condition and by a writing `break` joined with the invariant's memory fact; not traced | accepted (1a66d52592, e3e13af0e9; 41c10c8810 being checked) | URGENT: lane 12 cause+fix, lane 19 bisect |
 | 394 | 21 | C++: a `throw` inside a loop skips the enclosing `catch` (treated as leaving the function); needs `throws int32` on the contract | loop exit vs handler, to be traced | open on 2f7de7ae88 | CONFIRMED (g++ returns 1 with *p == 5; `ensures *p == 1` accepted); lane 21 fixing |
 | 395 | 26 | pointer one past the end of a freed block, known only by contract/condition equality (`id(p + 1)`, `requires q == p + 1`, `*b == p + 1`), still usable after `free(p)` | equality with the block's end does not retire the pointer | open on e3e13af0e9 | CONFIRMED (proves 7, gcc/clang -O2 give 1); lane 29 fixing |
+| 396 | 21 | an uncaptured C++-named source (.cpp, .cc, .cxx, .hpp, .C) is silently read as C: `sizeof('a')` proved 4, g++ gives 1; also `#ifdef __cplusplus` | `SourceLanguage::of_source_path`, src/languages.rs:78 | open (to confirm on plain master) | CONFIRMED on lane 21's build; options for the user being prepared |
 
 ## Large findings
 
