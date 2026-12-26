@@ -3991,10 +3991,13 @@ fn units_still_to_fold(
         .ok()
     };
     let units = |fact: &crate::kernel::ResourceFact| fact.owned_quantity_stored()?.as_const();
-    let held = state
-        .resources()
-        .directly_supporting_fact(&lower(resource)?, current.facts().assumptions())
-        .and_then(units)?;
+    // Calls return units one at a time, so add up what is held.
+    let unit = lower(resource)?;
+    let facts = state.resources().facts().iter();
+    let held = facts
+        .filter(|fact| fact.is_own() && fact.resource() == unit.resource())
+        .try_fold(0_u32, |held, fact| held.checked_add(units(fact)?))
+        .filter(|held| *held > 0)?;
     let missing = units(&lower(claimed)?)?
         .checked_sub(held)
         .filter(|missing| *missing > 0)?;
