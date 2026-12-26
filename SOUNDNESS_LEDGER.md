@@ -2957,3 +2957,4 @@ generated in resource bodies. Speed not measured.
 - 01:07 (real, 12-26): #8002 = regression repair (draft). #7994 177befa8f1 lane 26: 0/1,011 false, 0/1,168 lost, but call-result gap when equality is written the other way (gcc wrong) -> lane 29 one more small commit or correct docs.
 - 01:09 (real, 12-26): #8002 Clippy ok; ready + auto-merge set (CI running).
 - 01:11 (real, 12-26): 373 head 404f060dd0 (third door shut, ~230 src lines), gate running, lane 20 replays.
+- 01:17 (real, 12-26): #7992 A: fact-stability 1 (same as master), raise-lower 123 (4 new from newer master, being confirmed), 616 .click files: none lost, 2 gained (unattributed). Owed: lane 1 cJSON, 19, 26.
