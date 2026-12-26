@@ -3853,6 +3853,27 @@ impl<'a> Proof<'a> {
         self.with_structural_raising(|site| site.machine_operand(operand))
     }
 
+    /// The goal `result == old(cell)` spelled by its cell, where a local
+    /// that holds the cell's entry value would otherwise name it.
+    pub(in crate::surface::proof) fn returned_entry_read_goal(
+        &self,
+        result: &SyntaxTerm,
+    ) -> Option<SyntaxProposition> {
+        let crate::kernel::KernelProposition::ConditionIs(condition, true) = self.goal()? else {
+            return None;
+        };
+        let (format, crate::kernel::CompareRelation::Equal, [_, saved]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        Some(SyntaxProposition::Comparison {
+            left: result.clone(),
+            operator: ComparisonOperator::Equal,
+            right: self.with_structural_raising(|site| site.entry_read(saved, format))?,
+        })
+    }
+
     /// Runs `raise` with the names, states and scopes that raise a kernel
     /// form at this proof's context.
     fn with_structural_raising<T>(
