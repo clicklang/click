@@ -3011,3 +3011,4 @@ generated in resource bodies. Speed not measured.
 - 04:24 (real, 12-26): #7992 merged, master 5ddde2e995. All 03:51 approvals in. User's #8011 in queue.
 - 04:31 (real, 12-26): memcpy follow-up ready 78de321289 (+49/-18), text pr-copy-refills.md; lane 3 checks overlap with lane 13 + audits before I ask user. cJSON expansion: 3 steps >90% (mixed:798, mixed:511, utf16 tail).
 - 04:41 (real, 12-26): row 376 new. 372: a[i] and globals closed (~70 lines), loop form = option A documented. Order 376, 370, 372 as separate small PRs.
+- 04:46 (real, 12-26): READY FOR USER: slow tests 0f9615933d (claude/soundness-07-two-slow-tests), #7942 repair 3a8c09e635 (claude/soundness-07-whole-store; audits pending), memcpy follow-up (overlap check). 376 narrowed to ~6 lines (folded form open, lane 29 later).
