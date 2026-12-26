@@ -1,4 +1,4 @@
-From f14a8fe2a2cc43d7ac43853d901159dfa0fc0b0f Mon Sep 17 00:00:00 2001
+From 70d2c9d5700c67767d7e0039ad2288becdf3ff09 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 06:56:58 +0000
 Subject: [PATCH 1/6] Name the state a separation of a resource with fields
@@ -18,7 +18,6 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  ...ed_instance_does_not_outlive_its_length.md | 34 +++++++++
  ...tance_stays_refused_after_a_later_write.md | 36 +++++++++
  ...ource_is_not_separate_from_another_view.md | 24 ++++++
- mdtests/cpp_record_pointers.md                |  2 +-
  src/kernel/assumptions/memory_reasoning.rs    | 10 ++-
  .../functions/instance_case_selection.rs      |  4 +-
  src/kernel/primitives.rs                      |  4 +-
@@ -28,7 +27,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  .../kernel/primitives/held_since.rs           | 43 +++++++++--
  src/surface/lowering/annotations.rs           | 32 +++++++-
  src/surface/proof/surface_synthesis.rs        | 75 +++++++++++++++++++
- 16 files changed, 391 insertions(+), 23 deletions(-)
+ 15 files changed, 390 insertions(+), 22 deletions(-)
  create mode 100644 mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
  create mode 100644 mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
  create mode 100644 mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
@@ -242,25 +241,11 @@ index 0000000000..94e061217f
 +```expect
 +fail: could not establish `separate(cell(p), memory(q[0..1]))`
 +```
-diff --git a/mdtests/cpp_record_pointers.md b/mdtests/cpp_record_pointers.md
-index fa8b9d5e79..56ca1644a5 100644
---- a/mdtests/cpp_record_pointers.md
-+++ b/mdtests/cpp_record_pointers.md
-@@ -124,8 +124,8 @@ int relink(Node* first, Node* second) {
-     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
-     step_until(call(first_or, 0).entry);
-     have first->next == second;
-+    have separate(memory(first->next), empty) by { close(); }
-     step_until(function.exit);
--    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
-     have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
-     have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
-     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
 diff --git a/src/kernel/assumptions/memory_reasoning.rs b/src/kernel/assumptions/memory_reasoning.rs
-index 8bd6b74d19..b8665ba978 100644
+index 1a8d746628..cd89f0d730 100644
 --- a/src/kernel/assumptions/memory_reasoning.rs
 +++ b/src/kernel/assumptions/memory_reasoning.rs
-@@ -3912,8 +3912,14 @@ impl PureFactContext {
+@@ -3940,8 +3940,14 @@ impl PureFactContext {
          // inside a memory member it also owns: they are two members. The
          // folded one can hide a string literal, which may share its storage
          // with another.
@@ -454,10 +439,10 @@ index b2889e8c24..3da2ced4b3 100644
                  && left.fields.len() == right.fields.len()
                  && left
 diff --git a/src/kernel/spec.rs b/src/kernel/spec.rs
-index 565ef17193..23e688596c 100644
+index 8c26c041b6..2408cce7f7 100644
 --- a/src/kernel/spec.rs
 +++ b/src/kernel/spec.rs
-@@ -5253,7 +5253,11 @@ fn evaluate_spec_resource_at_state_in(
+@@ -5345,7 +5345,11 @@ fn evaluate_spec_resource_at_state_in(
              })
              .collect());
          }
@@ -470,7 +455,7 @@ index 565ef17193..23e688596c 100644
              let state = if *at_entry {
                  scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
              } else {
-@@ -5262,7 +5266,8 @@ fn evaluate_spec_resource_at_state_in(
+@@ -5354,7 +5358,8 @@ fn evaluate_spec_resource_at_state_in(
              let instance = state
                  .resource_instance_at_path(*identity, &[])
                  .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
@@ -615,10 +600,10 @@ index e540a75d8b..eff763c1c4 100644
              })
          }
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index 17651507da..874579dccd 100644
+index 106460c9ff..3163c19f84 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
-@@ -10541,6 +10541,81 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10545,6 +10545,81 @@ pub(super) fn synthesize_surface_resource_subject(
      // consumed, produced or remade instance is another value of the binder.
      // Such an instance is spelled `at(P, b)`, with `P` the point its mint
      // recorded on it, when the state named there holds this very instance.
@@ -704,7 +689,7 @@ index 17651507da..874579dccd 100644
 2.43.0
 
 
-From 799eb0df205010ef5cb8284af8edb1f73e35a1a5 Mon Sep 17 00:00:00 2001
+From ec1657389007df7f53261b880db32a20959dec73 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
 Subject: [PATCH 2/6] Restart a resource's stretch when a with scope closes
@@ -1391,10 +1376,10 @@ index 0000000000..e78547c12e
 +fail: could not establish `separate(vec(n, d), memory(slot[0..1]))`
 +```
 diff --git a/src/kernel/assumptions/memory_reasoning.rs b/src/kernel/assumptions/memory_reasoning.rs
-index b8665ba978..4a763c1fb2 100644
+index cd89f0d730..fecf56e132 100644
 --- a/src/kernel/assumptions/memory_reasoning.rs
 +++ b/src/kernel/assumptions/memory_reasoning.rs
-@@ -3890,6 +3890,8 @@ impl PureFactContext {
+@@ -3918,6 +3918,8 @@ impl PureFactContext {
      ) -> bool {
          if left == right
              || left.is_string_literal() && right.is_string_literal()
@@ -1404,10 +1389,10 @@ index b8665ba978..4a763c1fb2 100644
          {
              return false;
 diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
-index ed103e0ec5..b7f6214bac 100644
+index b577f5fd5b..795eb5c26b 100644
 --- a/src/kernel/eval/statements.rs
 +++ b/src/kernel/eval/statements.rs
-@@ -2127,7 +2127,7 @@ fn current_store_owner(
+@@ -2160,7 +2160,7 @@ fn current_store_owner(
      assumptions: &PureFactContext,
  ) -> Option<ResourceContext> {
      state
@@ -1417,10 +1402,10 @@ index ed103e0ec5..b7f6214bac 100644
          .into_iter()
          .find_map(|fact| match fact {
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index 8a47540f23..c8b71a12e3 100644
+index 12ddaf04c2..07e0766d9d 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -7317,7 +7317,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7320,7 +7320,7 @@ fn prepare_verified_function_call<'a>(
              });
          if original_flat_partition {
              facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
@@ -1429,7 +1414,7 @@ index 8a47540f23..c8b71a12e3 100644
              )));
          }
      }
-@@ -18268,7 +18268,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18591,7 +18591,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          // composition alone cannot express separation from the outer frame.
          // Publish only after lowering the body: temporary body assumptions
          // must not prepare indexes over the unrelated caller frame.
@@ -2307,7 +2292,7 @@ index 96eadd4049..f219a05f0d 100644
 2.43.0
 
 
-From 1c3b6740e48bc5beb32cdfdc3f454c9c796d8edf Mon Sep 17 00:00:00 2001
+From 212efe1e86761d8bf1fbe1ad7603b764ab0dd672 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
 Subject: [PATCH 3/6] Keep a separation of a held list across writes to other
@@ -2326,12 +2311,12 @@ one that reads other cells is then unmarked, so recursion is not unrolled.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
 ---
- docs/reference/program-points.md              | 10 +-
- ...eld_list_survives_writes_to_other_cells.md | 63 ++++++++++++
- ...urce_does_not_outlive_a_length_it_views.md | 51 ++++++++++
- src/kernel/owned_footprint_reach.rs           | 98 ++++++++++++++-----
- .../kernel/owned_footprint_reach.rs           | 95 ++++++++++++++++++
- 5 files changed, 290 insertions(+), 27 deletions(-)
+ docs/reference/program-points.md              |  10 +-
+ ...eld_list_survives_writes_to_other_cells.md |  63 +++++++++++
+ ...urce_does_not_outlive_a_length_it_views.md |  51 +++++++++
+ src/kernel/owned_footprint_reach.rs           | 107 +++++++++++++-----
+ .../kernel/owned_footprint_reach.rs           |  95 ++++++++++++++++
+ 5 files changed, 297 insertions(+), 29 deletions(-)
  create mode 100644 mdtests/a_separation_of_a_held_list_survives_writes_to_other_cells.md
  create mode 100644 mdtests/a_separation_of_a_matched_resource_does_not_outlive_a_length_it_views.md
  create mode 100644 src/scaling_tests/kernel/owned_footprint_reach.rs
@@ -2491,20 +2476,20 @@ index 0000000000..dda6320170
 +fail: could not establish `separate(t, memory(slot[0..1]))`
 +```
 diff --git a/src/kernel/owned_footprint_reach.rs b/src/kernel/owned_footprint_reach.rs
-index 98c6f21b91..4078ec449d 100644
+index 1f66ac795b..a04fe8b0a0 100644
 --- a/src/kernel/owned_footprint_reach.rs
 +++ b/src/kernel/owned_footprint_reach.rs
 @@ -44,11 +44,15 @@ pub(super) fn propagate_footprint_reads(
  
- /// The cells a body owns whenever its clauses hold, by root pointer and
- /// constant byte offset, with the constant width owned there. Empty for a
+ /// The bytes a body owns whenever its clauses hold, by root pointer: the end
+ /// of each constant range, by its first byte offset. Empty for a
 -/// term that must be the same in every state.
 +/// term that must be the same in every state. An arm of a `match` also owns
 +/// the `outer` cells of the clauses outside it.
  #[derive(Default)]
--struct OwnedCells<'a>(HashMap<(&'a super::ProgramExpression, u64), u64>);
+-struct OwnedCells<'a>(HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>);
 +struct OwnedCells<'a, 'outer> {
-+    cells: HashMap<(&'a super::ProgramExpression, u64), u64>,
++    cells: HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>,
 +    outer: Option<&'outer OwnedCells<'a, 'outer>>,
 +}
  
@@ -2513,28 +2498,42 @@ index 98c6f21b91..4078ec449d 100644
      fn own(&mut self, segment: &'a super::MemorySegment) {
          let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
              return;
-@@ -56,14 +60,17 @@ impl<'a> OwnedCells<'a> {
+@@ -56,7 +60,7 @@ impl<'a> OwnedCells<'a> {
          let (root, offset) = root_and_offset(&segment.base);
          let width = u64::from(segment.element_width);
          if start < end {
 -            self.0
 +            self.cells
-                 .insert((root, offset + start * width), (end - start) * width);
-         }
+                 .entry(root)
+                 .or_default()
+                 .insert(offset + start * width, offset + end * width);
+@@ -64,13 +68,21 @@ impl<'a> OwnedCells<'a> {
      }
  
+     /// Whether one owned range holds the `width` bytes at `pointer`, such as a
+-    /// field of a struct owned whole. One ordered lookup.
++    /// field of a struct owned whole. One ordered lookup in each body.
      fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
--        self.0
--            .get(&root_and_offset(pointer))
 +        crate::instrumentation::record_deterministic_work(1);
-+        let cell = root_and_offset(pointer);
+         let (root, offset) = root_and_offset(pointer);
+-        self.0
++        self.holds(root, offset, offset + u64::from(width))
++            || self
++                .outer
++                .is_some_and(|outer| outer.holds(root, offset, offset + u64::from(width)))
++    }
++
++    fn holds(&self, root: &'a super::ProgramExpression, start: u64, end: u64) -> bool {
 +        self.cells
-+            .get(&cell)
-+            .or_else(|| self.outer?.cells.get(&cell))
-             .is_some_and(|owned| u64::from(width) <= *owned)
+             .get(root)
+-            .and_then(|ranges| ranges.range(..=offset).next_back())
+-            .is_some_and(|(_, owned_end)| offset + u64::from(width) <= *owned_end)
++            .and_then(|ranges| ranges.range(..=start).next_back())
++            .is_some_and(|(_, owned_end)| end <= *owned_end)
      }
  }
-@@ -102,7 +109,7 @@ fn root_and_offset(mut pointer: &super::ProgramExpression) -> (&super::ProgramEx
+ 
+@@ -108,7 +120,7 @@ fn root_and_offset(mut pointer: &super::ProgramExpression) -> (&super::ProgramEx
  
  /// Whether a program term of a definition reads only `owned` cells. Every
  /// form not listed counts as another read.
@@ -2543,7 +2542,7 @@ index 98c6f21b91..4078ec449d 100644
      use super::ProgramExpression as E;
      match expression {
          E::Value(_) | E::Variable(_) => true,
-@@ -129,7 +136,7 @@ fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCell
+@@ -135,7 +147,7 @@ fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCell
  }
  
  /// The same for a specification term.
@@ -2552,7 +2551,7 @@ index 98c6f21b91..4078ec449d 100644
      use super::SpecExpression as E;
      match expression {
          E::Value(_) => true,
-@@ -169,7 +176,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
+@@ -175,7 +187,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
  
  /// Whether the clause's own terms read only `owned` cells. A contained family
  /// is judged by its own definition.
@@ -2561,7 +2560,7 @@ index 98c6f21b91..4078ec449d 100644
      use super::{ResourceQuantity, ResourceTerm};
      (match spec.quantity() {
          ResourceQuantity::One => true,
-@@ -207,11 +214,14 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
+@@ -213,11 +225,14 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
  /// Whether every clause of the body is owned outright and reads only cells an
  /// earlier clause owns. Then no write can change what the instance covers
  /// while it is held folded: the first clause that would differ is read from
@@ -2581,7 +2580,7 @@ index 98c6f21b91..4078ec449d 100644
          || definition
              .condition
              .as_ref()
-@@ -220,11 +230,41 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
+@@ -226,11 +241,41 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
          return false;
      }
      let mut owned = OwnedCells::default();
@@ -2625,7 +2624,7 @@ index 98c6f21b91..4078ec449d 100644
              return false;
          }
          // A counted clause may own nothing.
-@@ -234,11 +274,20 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
+@@ -240,11 +285,20 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
              owned.own(segment);
          }
          true
@@ -2647,7 +2646,7 @@ index 98c6f21b91..4078ec449d 100644
  fn propagate_reads_of_owned_cells(
      definitions: &mut [CompositeResourceDefinition],
      dependents: &[Vec<usize>],
-@@ -248,19 +297,15 @@ fn propagate_reads_of_owned_cells(
+@@ -254,19 +308,15 @@ fn propagate_reads_of_owned_cells(
          .map(|definition| definition.name().to_owned())
          .collect();
      for definition in definitions.iter_mut() {
@@ -2670,7 +2669,7 @@ index 98c6f21b91..4078ec449d 100644
              if definitions[parent].footprint_reads_only_owned_cells {
                  definitions[parent].footprint_reads_only_owned_cells = false;
                  reaching.push_back(parent);
-@@ -378,3 +423,8 @@ pub fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+@@ -384,3 +434,8 @@ pub fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
      }
      components
  }
@@ -2784,178 +2783,10 @@ index 0000000000..9af07ff7b1
 2.43.0
 
 
-From c2b4a024e1d79a969e636a5213aa4abfc2a76aaf Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 17:09:04 +0000
-Subject: [PATCH 4/6] Count a field of a struct owned whole as owned when
- judging an extent
-
-A resource that owns `*p` and reads its extent from a later field of it was
-judged to read a cell it does not own, so any write ended its separations,
-even one proved of the resource as an earlier point held it. An owned range
-now covers every read inside it, not only one at its first byte.
-
-This restores master's version of cpp_record_pointers.md.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
----
- ...d_struct_survives_writes_to_other_cells.md | 33 +++++++++++++++++++
- ...oes_not_outlive_a_struct_field_it_views.md | 26 +++++++++++++++
- mdtests/cpp_record_pointers.md                |  2 +-
- src/kernel/owned_footprint_reach.rs           | 27 ++++++++++-----
- 4 files changed, 79 insertions(+), 9 deletions(-)
- create mode 100644 mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
- create mode 100644 mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
-
-diff --git a/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md b/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
-new file mode 100644
-index 0000000000..6928bf2e03
---- /dev/null
-+++ b/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
-@@ -0,0 +1,33 @@
-+# A separation of a held struct survives writes to other cells
-+
-+The resource owns its struct with one clause, `owns *p`, and reads its extent
-+from a later field of it. No store to another cell can change that field, so a
-+separation can also be proved of the resource as an earlier point held it.
-+
-+```c filename=a_separation_of_a_held_struct_survives_writes_to_other_cells.c
-+struct node { int value; struct node *next; };
-+void eat(struct node *n) { }
-+void f(struct node *n, int *q, int *z) { *q = 1; *q = 2; eat(n); }
-+```
-+
-+```click
-+verifying "a_separation_of_a_held_struct_survives_writes_to_other_cells.c";
-+resource pair(p: struct node*) { field tag: int32; owns *p; owns (p->next)[0..1]; }
-+void eat(struct node* n) { consumes v: pair(n); } by { step_until(function.exit); close(); }
-+void f(struct node* n, int32* q, int32* z) {
-+    consumes v: pair(n);
-+    owns *q;
-+    requires separate(v, memory(*z));
-+} by {
-+    step_until(call(eat, 0).entry);
-+    have separate(v, memory(*z)) by close();
-+    have separate(at(function.entry, v), memory(*q)) by close();
-+    step_until(function.exit);
-+    have separate(at(call(eat, 0).entry, v), memory(*q)) by close();
-+    close();
-+}
-+```
-+
-+```expect
-+pass
-+```
-diff --git a/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md b/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
-new file mode 100644
-index 0000000000..718c856b50
---- /dev/null
-+++ b/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
-@@ -0,0 +1,26 @@
-+# A separation of a resource does not outlive a struct field it views
-+
-+`v` covers `d[0..p->len]` but only views `*p`, which the caller owns through
-+`p->len`. After `bump` sets the length to 2, `v` covers `d[1]`.
-+
-+```c filename=a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.c
-+struct h { int cap; int len; };
-+void bump(struct h *p) { p->len = 2; }
-+void f(struct h *p, int *d) { bump(p); }
-+```
-+
-+```click
-+verifying "a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.c";
-+resource vec(p: struct h*, d: int32*) { field tag: int32; views *p; owns d[0..p->len]; }
-+void bump(struct h* p) { owns p->len; ensures p->len == 2; } by { step_until(function.exit); close(); }
-+void f(struct h* p, int32* d) {
-+    owns v: vec(p, d);
-+    owns p->len;
-+    requires separate(v, memory(d[1..2]));
-+    ensures separate(v, memory(d[1..2]));
-+} by { step_until(function.exit); close(); }
-+```
-+
-+```expect
-+fail: did not retain a complete proof
-+```
-diff --git a/mdtests/cpp_record_pointers.md b/mdtests/cpp_record_pointers.md
-index 56ca1644a5..fa8b9d5e79 100644
---- a/mdtests/cpp_record_pointers.md
-+++ b/mdtests/cpp_record_pointers.md
-@@ -124,8 +124,8 @@ int relink(Node* first, Node* second) {
-     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
-     step_until(call(first_or, 0).entry);
-     have first->next == second;
--    have separate(memory(first->next), empty) by { close(); }
-     step_until(function.exit);
-+    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
-     have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
-     have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
-     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
-diff --git a/src/kernel/owned_footprint_reach.rs b/src/kernel/owned_footprint_reach.rs
-index 4078ec449d..a04fe8b0a0 100644
---- a/src/kernel/owned_footprint_reach.rs
-+++ b/src/kernel/owned_footprint_reach.rs
-@@ -42,13 +42,13 @@ pub(super) fn propagate_footprint_reads(
-     }
- }
- 
--/// The cells a body owns whenever its clauses hold, by root pointer and
--/// constant byte offset, with the constant width owned there. Empty for a
-+/// The bytes a body owns whenever its clauses hold, by root pointer: the end
-+/// of each constant range, by its first byte offset. Empty for a
- /// term that must be the same in every state. An arm of a `match` also owns
- /// the `outer` cells of the clauses outside it.
- #[derive(Default)]
- struct OwnedCells<'a, 'outer> {
--    cells: HashMap<(&'a super::ProgramExpression, u64), u64>,
-+    cells: HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>,
-     outer: Option<&'outer OwnedCells<'a, 'outer>>,
- }
- 
-@@ -61,17 +61,28 @@ impl<'a> OwnedCells<'a, '_> {
-         let width = u64::from(segment.element_width);
-         if start < end {
-             self.cells
--                .insert((root, offset + start * width), (end - start) * width);
-+                .entry(root)
-+                .or_default()
-+                .insert(offset + start * width, offset + end * width);
-         }
-     }
- 
-+    /// Whether one owned range holds the `width` bytes at `pointer`, such as a
-+    /// field of a struct owned whole. One ordered lookup in each body.
-     fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
-         crate::instrumentation::record_deterministic_work(1);
--        let cell = root_and_offset(pointer);
-+        let (root, offset) = root_and_offset(pointer);
-+        self.holds(root, offset, offset + u64::from(width))
-+            || self
-+                .outer
-+                .is_some_and(|outer| outer.holds(root, offset, offset + u64::from(width)))
-+    }
-+
-+    fn holds(&self, root: &'a super::ProgramExpression, start: u64, end: u64) -> bool {
-         self.cells
--            .get(&cell)
--            .or_else(|| self.outer?.cells.get(&cell))
--            .is_some_and(|owned| u64::from(width) <= *owned)
-+            .get(root)
-+            .and_then(|ranges| ranges.range(..=start).next_back())
-+            .is_some_and(|(_, owned_end)| end <= *owned_end)
-     }
- }
- 
--- 
-2.43.0
-
-
-From 1548f26f3f18099780bcdbe298427026b4923dfe Mon Sep 17 00:00:00 2001
+From 3fecb89655dc77a748d22114d553384d58aaec1c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:38:06 +0000
-Subject: [PATCH 5/6] Read a separation of two owners from the state its claim
+Subject: [PATCH 4/6] Read a separation of two owners from the state its claim
  names
 
 A `separate` claim can describe a resource at an earlier point, such as
@@ -3266,10 +3097,10 @@ index a2709c48c0..cf6e29aede 100644
 2.43.0
 
 
-From c6058044c2cfa87ce8a88c4f08c99ec4585d2d2b Mon Sep 17 00:00:00 2001
+From b6bf6f2e78d168a5dd5a6e76730ffd3f369b509b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 19:45:12 +0000
-Subject: [PATCH 6/6] Keep a separation when an opened resource gives back the
+Subject: [PATCH 5/6] Keep a separation when an opened resource gives back the
  bytes it exposed
 
 A write made while a resource was open ended its `separate` and `contains`
@@ -3535,10 +3366,10 @@ index 0000000000..e1bec6b3f9
 +pass
 +```
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index c8b71a12e3..8d38179ffd 100644
+index 07e0766d9d..374160de82 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -18274,7 +18274,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18597,7 +18597,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
      }
      let mut seen = BTreeSet::new();
@@ -3547,7 +3378,7 @@ index c8b71a12e3..8d38179ffd 100644
          // These are consequences of the held instance, already justified by
          // this exchange. Deduplicate only the produced batch; ordinary fact
          // admission handles facts already held by the caller. Asking whether
-@@ -18445,6 +18445,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18768,6 +18768,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
          next.keep_memory_of(&named);
      }
@@ -4204,6 +4035,1218 @@ index f219a05f0d..3c19ab837a 100644
      Ok(CheckedResourceFold {
          selected: selections
              .pop()
+-- 
+2.43.0
+
+
+From b27f4931c400e422a65106333337199b748b6449 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 22:55:02 +0000
+Subject: [PATCH 6/6] Keep what a resource covers through loops, children and
+ block locals
+
+Opening a resource can rewrite memory into a view the proof reads. That
+writes nothing, but the record of what is held compared the views and
+stopped there, so a separation was lost in a loop whose body opens a
+resource, and where a child is opened inside its parent. The record now
+goes on through the rewrite and describes the view as the state it shows.
+
+A resource folded and opened again between two statements has no name a
+fact could use. Its opening is filed as unnamed: no fact is stated about
+it, and the body around it still compares by the record.
+
+The end of a block local's lifetime also keeps the record, as its other
+statements do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ docs/reference/program-points.md              |   4 +
+ ...vive_a_call_before_an_opening_in_a_loop.md |  57 +++++++
+ ...rvive_a_swap_after_an_opening_in_a_loop.md |  62 ++++++++
+ ..._survive_a_swap_in_a_child_opened_twice.md |  51 +++++++
+ ..._survive_a_swap_while_another_is_opened.md |  61 ++++++++
+ ...ration_survives_a_block_local_in_a_loop.md |  71 +++++++++
+ ...eparation_survives_an_opening_in_a_loop.md |  60 ++++++++
+ ...paration_survives_opening_a_child_twice.md |  52 +++++++
+ ...paration_survives_opening_a_named_child.md |  35 +++++
+ src/kernel/eval/statements.rs                 |   9 +-
+ src/kernel/functions/composite_expansion.rs   |   2 +-
+ src/kernel/primitives/held_since.rs           | 144 ++++++++++++++----
+ src/kernel/primitives/memory_state.rs         |   2 +-
+ src/kernel/primitives/opened_extent.rs        | 110 +++++++++++--
+ src/kernel/primitives/resource_fields.rs      |  18 ++-
+ .../kernel/primitives/opened_extent.rs        |   5 +-
+ src/surface.rs                                |  17 ++-
+ .../proof/proof_object/step_application.rs    |   2 +-
+ src/surface/proof/resources.rs                |   2 +-
+ src/surface/proof/surface_synthesis.rs        |  21 ++-
+ 20 files changed, 724 insertions(+), 61 deletions(-)
+ create mode 100644 mdtests/a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.md
+ create mode 100644 mdtests/a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.md
+ create mode 100644 mdtests/a_separation_does_not_survive_a_swap_in_a_child_opened_twice.md
+ create mode 100644 mdtests/a_separation_does_not_survive_a_swap_while_another_is_opened.md
+ create mode 100644 mdtests/a_separation_survives_a_block_local_in_a_loop.md
+ create mode 100644 mdtests/a_separation_survives_an_opening_in_a_loop.md
+ create mode 100644 mdtests/a_separation_survives_opening_a_child_twice.md
+ create mode 100644 mdtests/a_separation_survives_opening_a_named_child.md
+
+diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
+index 78aad8c65a..1148a2bf9f 100644
+--- a/docs/reference/program-points.md
++++ b/docs/reference/program-points.md
+@@ -69,6 +69,10 @@ recursive lists and trees included
+ A write made while the resource is open keeps the fact too, when the body
+ folded or closed again is proved to cover what the opening exposed, clause by
+ clause (`mdtests/a_separation_survives_a_write_while_its_resource_is_open.md`).
++That holds for an opening in a loop body
++(`mdtests/a_separation_survives_an_opening_in_a_loop.md`) and for a child
++opened inside its parent
++(`mdtests/a_separation_survives_opening_a_named_child.md`).
+ The fold then adds `contains(...)` facts between the resource before and the
+ resource now. A `separate(...)` fact needs only that the new body lies within
+ the old one. A resource whose body has a witness, is chosen by `match` in a
+diff --git a/mdtests/a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.md b/mdtests/a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.md
+new file mode 100644
+index 0000000000..1ba97ba737
+--- /dev/null
++++ b/mdtests/a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.md
+@@ -0,0 +1,57 @@
++# A separation does not survive a call before an opening in a loop
++
++`swp` exchanges the two buffers and promises nothing about where they are. The
++opening after it, and the one in the next iteration, start from what the call
++returned.
++
++```c filename=a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.c
++struct vec { int *data; int len; int cap; };
++void swp(struct vec *n, struct vec *m) { int *t = n->data; n->data = m->data; m->data = t; }
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int i = 0; while (i < 3) { swp(n, m); n->len = 1; i = i + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_does_not_survive_a_call_before_an_opening_in_a_loop.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void swp(struct vec* n, struct vec* m) { owns a: R(n); owns b: R(m); } by { unfold(a); unfold(b); step(); step(); step(); step(); fold(b); fold(a); step_until(function.exit); close(); }
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i;
++        invariant i <= 3;
++        invariant separate(l, memory(*z));
++        decreases 3 - i;
++        owns l: R(n);
++        owns l2: R(m);
++        owns *q;
++        maintain by {
++            step(swp, { a: l, b: l2 });
++            unfold(l);
++            step();
++            fold(l);
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `separate(l, memory(z[0..1]))` remained open
++```
+diff --git a/mdtests/a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.md b/mdtests/a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.md
+new file mode 100644
+index 0000000000..4eaf35d484
+--- /dev/null
++++ b/mdtests/a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.md
+@@ -0,0 +1,62 @@
++# A separation does not survive a swap after an opening in a loop
++
++Each iteration opens the first buffer and gives it back, then swaps the two
++buffers. `z` can point into the second, so the claim is false after one
++iteration.
++
++```c filename=a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int i = 0; while (i < 3) { n->len = 1; { int *t = n->data; n->data = m->data; m->data = t; } i = i + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_does_not_survive_a_swap_after_an_opening_in_a_loop.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i;
++        invariant i <= 3;
++        invariant separate(l, memory(*z));
++        decreases 3 - i;
++        owns l: R(n);
++        owns l2: R(m);
++        owns *q;
++        maintain by {
++            unfold(l);
++            step();
++            fold(l);
++            unfold(l);
++            unfold(l2);
++            step();
++            step();
++            step();
++            step();
++            fold(l2);
++            fold(l);
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `separate(l, memory(z[0..1]))` remained open
++```
+diff --git a/mdtests/a_separation_does_not_survive_a_swap_in_a_child_opened_twice.md b/mdtests/a_separation_does_not_survive_a_swap_in_a_child_opened_twice.md
+new file mode 100644
+index 0000000000..0ea6e015cb
+--- /dev/null
++++ b/mdtests/a_separation_does_not_survive_a_swap_in_a_child_opened_twice.md
+@@ -0,0 +1,51 @@
++# A separation does not survive a swap in a child opened twice
++
++The inner buffer trades its cells for `w` the second time it is opened inside
++one opening of the box.
++
++```c filename=a_separation_does_not_survive_a_swap_in_a_child_opened_twice.c
++struct vec { int *data; int len; int cap; };
++struct box { int tag; struct vec *v; };
++void f(struct box *n, int *q, int *z, int *w) {
++    n->v->len = 1; n->v->data = w;
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_does_not_survive_a_swap_in_a_child_opened_twice.c";
++resource C(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++resource B(p: struct box*) {
++    field size: int32;
++    owns *p;
++    owns inner: C(p->v);
++    fact inner.cap == size;
++}
++void f(struct box* n, int32* q, int32* z, int32* w) {
++    owns l: B(n);
++    owns *q;
++    consumes w[0..4];
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    let { inner: w1 } = unfold(l);
++    unfold(w1);
++    step();
++    fold(w1);
++    unfold(w1);
++    step();
++    fold(w1);
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: did not retain a complete proof
++```
+diff --git a/mdtests/a_separation_does_not_survive_a_swap_while_another_is_opened.md b/mdtests/a_separation_does_not_survive_a_swap_while_another_is_opened.md
+new file mode 100644
+index 0000000000..4638ca75a0
+--- /dev/null
++++ b/mdtests/a_separation_does_not_survive_a_swap_while_another_is_opened.md
+@@ -0,0 +1,61 @@
++# A separation does not survive a swap where another resource was opened
++
++The second buffer is opened and folded first. What that says is about the second
++buffer, and nothing about the first.
++
++```c filename=a_separation_does_not_survive_a_swap_while_another_is_opened.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int i = 0; while (i < 3) { m->len = 1; { int *t = n->data; n->data = m->data; m->data = t; } i = i + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_does_not_survive_a_swap_while_another_is_opened.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i;
++        invariant i <= 3;
++        invariant separate(l, memory(*z));
++        decreases 3 - i;
++        owns l: R(n);
++        owns l2: R(m);
++        owns *q;
++        maintain by {
++            unfold(l2);
++            step();
++            fold(l2);
++            unfold(l);
++            unfold(l2);
++            step();
++            step();
++            step();
++            step();
++            fold(l);
++            fold(l2);
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `separate(l, memory(z[0..1]))` remained open
++```
+diff --git a/mdtests/a_separation_survives_a_block_local_in_a_loop.md b/mdtests/a_separation_survives_a_block_local_in_a_loop.md
+new file mode 100644
+index 0000000000..0b95157d12
+--- /dev/null
++++ b/mdtests/a_separation_survives_a_block_local_in_a_loop.md
+@@ -0,0 +1,71 @@
++# A separation survives a block local in a loop
++
++A local declared in the body of a loop dies at the end of each iteration. Its
++storage is none of the buffer's.
++
++```c filename=a_separation_survives_a_block_local_in_a_loop.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int k = 0; while (k < 3) { int i = 0; while (i < 2) { { int t = i; *q = t; } i = i + 1; } *q = k; k = k + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_survives_a_block_local_in_a_loop.c";
++resource R(p: struct vec*) {
++    owns *p;
++    owns p->data[0..4];
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns R(n);
++    owns R(m);
++    owns *q;
++    requires separate(R(n), memory(*z));
++    ensures separate(R(n), memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= k;
++        invariant k <= 3;
++        invariant separate(R(n), memory(*z));
++        decreases 3 - k;
++        owns R(n);
++        owns R(m);
++        owns *q;
++        maintain by {
++            step();
++            step();
++            loop {
++                invariant 0 <= i;
++                invariant i <= 2;
++                invariant 0 <= k;
++                invariant k < 3;
++                invariant separate(R(n), memory(*z));
++                decreases 2 - i;
++                owns R(n);
++                owns R(m);
++                owns *q;
++                maintain by {
++                    unfold(R(n));
++                    step();
++                    step();
++                    step();
++                    fold(R(n));
++                    step();
++                    close();
++                }
++            }
++            step();
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_separation_survives_an_opening_in_a_loop.md b/mdtests/a_separation_survives_an_opening_in_a_loop.md
+new file mode 100644
+index 0000000000..5731836304
+--- /dev/null
++++ b/mdtests/a_separation_survives_an_opening_in_a_loop.md
+@@ -0,0 +1,60 @@
++# A separation survives an opening in a loop
++
++Each iteration opens the buffer, writes through it and folds it again. The
++opening rewrites memory into a view the proof reads, which writes nothing, so
++what the fold gives back still compares with what was opened.
++
++```c filename=a_separation_survives_an_opening_in_a_loop.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int i = 0; while (i < 3) { m->len = 2; n->len = 1; i = i + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_survives_an_opening_in_a_loop.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++    requires separate(l2, memory(*z));
++    ensures separate(l2, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i;
++        invariant i <= 3;
++        invariant separate(l, memory(*z));
++        invariant separate(l2, memory(*z));
++        decreases 3 - i;
++        owns l: R(n);
++        owns l2: R(m);
++        owns *q;
++        maintain by {
++            unfold(l2);
++            step();
++            fold(l2);
++            unfold(l);
++            step();
++            fold(l);
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_separation_survives_opening_a_child_twice.md b/mdtests/a_separation_survives_opening_a_child_twice.md
+new file mode 100644
+index 0000000000..7ca3c75e41
+--- /dev/null
++++ b/mdtests/a_separation_survives_opening_a_child_twice.md
+@@ -0,0 +1,52 @@
++# A separation survives opening a child twice
++
++The inner buffer is opened twice inside one opening of the box, and folded where
++no statement stands between. No program point names the buffer in the middle,
++but the box still covers what it covered.
++
++```c filename=a_separation_survives_opening_a_child_twice.c
++struct vec { int *data; int len; int cap; };
++struct box { int tag; struct vec *v; };
++void f(struct box *n, int *q, int *z, int *w) {
++    n->v->len = 1; *q = 1;
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_survives_opening_a_child_twice.c";
++resource C(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++resource B(p: struct box*) {
++    field size: int32;
++    owns *p;
++    owns inner: C(p->v);
++    fact inner.cap == size;
++}
++void f(struct box* n, int32* q, int32* z, int32* w) {
++    owns l: B(n);
++    owns *q;
++    owns w[0..4];
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    let { inner: w1 } = unfold(l);
++    unfold(w1);
++    step();
++    fold(w1);
++    unfold(w1);
++    step();
++    fold(w1);
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_separation_survives_opening_a_named_child.md b/mdtests/a_separation_survives_opening_a_named_child.md
+new file mode 100644
+index 0000000000..5a4c2d7bfa
+--- /dev/null
++++ b/mdtests/a_separation_survives_opening_a_named_child.md
+@@ -0,0 +1,35 @@
++# A separation survives opening a named child
++
++Nothing is written while the child is open, and the later write is to `*q`.
++
++```c filename=a_separation_survives_opening_a_named_child.c
++struct vec { int *data; int len; int cap; };
++struct box { int tag; struct vec *v; };
++void f(struct box *n, int *q, int *z, int k) {
++    *q = 1;
++}
++```
++
++```click
++import click::separation;
++verifying "a_separation_survives_opening_a_named_child.c";
++resource vecf(p: struct vec*) { field cap: int32; owns *p; owns p->data[0..p->cap]; fact p->cap == cap; fact 0 <= p->len; fact 1 <= p->cap; fact p->cap <= 1000; }
++resource boxf(p: struct box*) { field size: int32; owns *p; owns inner: vecf(p->v); fact inner.cap == size; }
++void f(struct box* n, int32* q, int32* z, int32 k) {
++owns l: boxf(n);
++owns *q;
++requires separate(l, memory(*z));
++ensures separate(l, memory(*z));
++} by {
++let { inner: w } = unfold(l);
++unfold(w);
++fold(w);
++fold(l);
++step_until(function.exit);
++close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
+index 795eb5c26b..fb6fbc3ee8 100644
+--- a/src/kernel/eval/statements.rs
++++ b/src/kernel/eval/statements.rs
+@@ -4547,9 +4547,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
+     declared: &[BindingName],
+     assumptions: &PureFactContext,
+ ) -> Result<ExecutionState, RuntimeError> {
+-    let mut state = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
+-    state.complete_staged_memory();
+-    Ok(state)
++    let mut ended = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
++    ended.complete_staged_memory();
++    // Only storage the scope owns raw is given up.
++    ended.continue_held_since(state);
++    Ok(ended)
+ }
+ 
+ /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
+@@ -4824,6 +4826,7 @@ fn continue_held_since(
+             | ProgramStatement::HeapFree { .. }
+             | ProgramStatement::Call { .. }
+             | ProgramStatement::CallResult { .. }
++            | ProgramStatement::EndAutomaticLifetimes { .. }
+             | ProgramStatement::Return(_)
+     );
+     let Some(exit) = path.outcome.state_mut() else {
+diff --git a/src/kernel/functions/composite_expansion.rs b/src/kernel/functions/composite_expansion.rs
+index 84fa2edfab..03a24b531f 100644
+--- a/src/kernel/functions/composite_expansion.rs
++++ b/src/kernel/functions/composite_expansion.rs
+@@ -1094,7 +1094,7 @@ pub fn composite_extents_kept_since_opened(
+     composite: &ResourceFact,
+     definitions: &[CompositeResourceDefinition],
+     before: &ExecutionState,
+-    after: &ExecutionState,
++    after: &mut ExecutionState,
+     assumptions: &PureFactContext,
+ ) -> Vec<Proposition> {
+     composite_extent(composite, definitions, before, assumptions).map_or_else(Vec::new, |body| {
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index 8da56ba62c..b5d69d15f2 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -39,8 +39,11 @@ pub(in crate::kernel) struct HeldSince {
+     produced: PersistentMap<ResourceOccurrenceId, ResourceMoment>,
+     /// What the state held when the record was last extended.
+     seen: ResourceContext,
+-    /// The memory and point the record was last extended to.
++    /// The memory and point the record was last extended to. A proof-only view
++    /// of that memory replaces it.
+     reached: (SharedMemory, Option<ProgramPointId>),
++    /// The state the record was last extended to, as a program point names it.
++    here: ResourceMoment,
+     /// The memory the last step to change what a resource can cover left.
+     /// `reached` can name a proof-only view of it, or one that differs in
+     /// locals whose address is never taken.
+@@ -61,6 +64,7 @@ impl HeldSince {
+         let base = ResourceMoment::current(state);
+         let mut started = Self {
+             reached: base.place(),
++            here: base.clone(),
+             written: base.memory.clone(),
+             produced: PersistentMap::default(),
+             seen: state.resources().clone(),
+@@ -81,6 +85,7 @@ impl HeldSince {
+             self.written = now.memory.clone();
+         }
+         self.reached = now.place();
++        self.here = now.clone();
+     }
+ 
+     /// The first state of the stretch `resource` has been held for. A
+@@ -245,6 +250,10 @@ pub struct StateDescription {
+ }
+ 
+ impl StateDescription {
++    pub(super) fn current_memory(&self) -> &SharedMemory {
++        &self.current.memory
++    }
++
+     /// The state at `point`, with no record of what is held there.
+     pub(in crate::kernel) fn at_point(point: &ProgramPoint) -> Self {
+         Self::with_record(point, None)
+@@ -252,16 +261,23 @@ impl StateDescription {
+ 
+     pub(in crate::kernel) fn with_record(point: &ProgramPoint, held: Option<&HeldRecord>) -> Self {
+         let memory = point.seen_memory();
+-        Self {
+-            held: held.and_then(|held| held.0.clone()).filter(|record| {
+-                point.id().is_some() && record.reached == (memory.clone(), point.id())
+-            }),
+-            current: ResourceMoment {
+-                memory,
+-                point: point.path_link().clone(),
+-                while_held: false,
+-            },
+-        }
++        let held = held.and_then(|held| held.0.clone()).filter(|record| {
++            point.id().is_some() && record.reached == (memory.clone(), point.id())
++        });
++        Self::reached_by(held, || ResourceMoment {
++            memory,
++            point: point.path_link().clone(),
++            while_held: false,
++        })
++    }
++
++    /// The state `held` reached, or `plain` where there is no record. A
++    /// proof-only view of a state is described as the state is.
++    fn reached_by(held: Option<Arc<HeldSince>>, plain: impl FnOnce() -> ResourceMoment) -> Self {
++        let current = held
++            .as_ref()
++            .map_or_else(plain, |record| record.here.clone());
++        Self { current, held }
+     }
+ 
+     /// The moment a description of `resource` made in this state names.
+@@ -461,10 +477,9 @@ impl Resource {
+ impl ExecutionState {
+     /// This state as descriptions of resources name it.
+     pub fn description(&self) -> StateDescription {
+-        StateDescription {
+-            current: ResourceMoment::current(self),
+-            held: self.live_held_since().cloned(),
+-        }
++        StateDescription::reached_by(self.live_held_since().cloned(), || {
++            ResourceMoment::current(self)
++        })
+     }
+ 
+     pub fn held_record(&self) -> HeldRecord {
+@@ -486,7 +501,7 @@ impl ExecutionState {
+         match self.live_held_since() {
+             Some(record) => {
+                 let mut record = (**record).clone();
+-                let now = ResourceMoment::current(self);
++                let now = record.here.clone();
+                 record.see(self.resources(), &now, true);
+                 record.see_scopes(&self.population_access, &now);
+                 record
+@@ -495,22 +510,59 @@ impl ExecutionState {
+         }
+     }
+ 
+-    /// File what opening a resource of `before` exposed. The record otherwise
+-    /// stays as it was extended.
+-    pub(super) fn file_opened_extent(
+-        &mut self,
+-        before: &Self,
+-        key: OpenedKey,
+-        extent: Arc<OpenedExtent>,
+-    ) {
+-        let mut record = match self.live_held_since() {
++    /// Take over the record of `before`, which this state is with a resource
++    /// opened or folded. That writes nothing, but can leave memory in another
++    /// form: a proof-only view of the state the record reached.
++    pub(super) fn keep_held_since_over_rewrite(&mut self, before: &Self) {
++        if self.live_held_since().is_some()
++            || self.has_staged_steps()
++            || self.program_point_id() != before.program_point_id()
++        {
++            return;
++        }
++        let mut record = match before.live_held_since() {
+             Some(record) => (**record).clone(),
+-            None => before.held_since_here(),
++            None => HeldSince::starting_at(before),
+         };
+-        record.opened.insert(key, extent);
++        record.reached.0 = intern_memory_ref(self.memory());
+         self.held_since = Some(Arc::new(record));
+     }
+ 
++    /// File what opening a resource exposed. One a proof step folded or closed
++    /// since the last statement and that is gone again is held at no program
++    /// point, so none names it.
++    pub(super) fn file_opened_extent(&mut self, key: OpenedKey, mut extent: OpenedExtent) {
++        let Some(record) = self.live_held_since() else {
++            return;
++        };
++        let earlier = record.opened.get(&key);
++        let resource = extent.resource.undescribed();
++        if self.resources().holding_occurrence(&resource).is_none() {
++            let seen = record.seen.holding_occurrence(&resource).is_some();
++            extent.named = match &resource {
++                Resource::Instance(instance) => {
++                    let minted = instance
++                        .introduction()
++                        .is_some_and(|made| made.minted_by.proof_step_callee().is_none());
++                    let opened_at = extent.resource.moment().and_then(|at| at.point.id());
++                    seen && record.open.get(&resource).is_none()
++                        && (minted || opened_at != self.program_point_id())
++                }
++                _ => seen || !earlier.is_some_and(|earlier| earlier.folded_as(&extent.resource)),
++            };
++        }
++        let filed = extent.filed_over(earlier);
++        self.put_opened_extent(key, filed);
++    }
++
++    pub(super) fn put_opened_extent(&mut self, key: OpenedKey, extent: Arc<OpenedExtent>) {
++        if self.live_held_since().is_some()
++            && let Some(record) = &mut self.held_since
++        {
++            Arc::make_mut(record).opened.insert(key, extent);
++        }
++    }
++
+     pub(super) fn opened_extent(&self, key: &OpenedKey) -> Option<&OpenedExtent> {
+         Some(self.live_held_since()?.opened.get(key)?)
+     }
+@@ -534,8 +586,18 @@ impl ExecutionState {
+         self.held_since = Some(Arc::new(record));
+     }
+ 
+-    /// The memory was replaced by a proof-only view of the same state.
++    /// A proof-only view of this state's memory is about to replace it. What
++    /// was described before the view was made is described as it was.
+     pub(super) fn keep_held_since_over(&mut self, source: &SharedMemory, view: &SharedMemory) {
++        if source == view {
++            return;
++        }
++        if self.live_held_since().is_none()
++            && !self.has_staged_steps()
++            && self.program_point_id().is_some()
++        {
++            self.held_since = Some(Arc::new(HeldSince::starting_at(self)));
++        }
+         if let Some(record) = &mut self.held_since
+             && record.reached.0 == *source
+         {
+@@ -683,3 +745,29 @@ fn declared_first_states(
+ mod scaling_tests {
+     include!("../../scaling_tests/kernel/primitives/held_since.rs");
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::kernel::Variable;
++    use crate::kernel::primitives::{Address, SymbolicMemory};
++
++    #[test]
++    fn a_view_of_a_state_without_a_record_is_described_as_the_state() {
++        let _session = crate::kernel::VerificationSession::enter();
++        let state = ExecutionState::new().with_memory(SymbolicMemory::new());
++        assert!(state.live_held_since().is_none());
++        let named = state.memory().clone().store(
++            Address::symbolic(Variable(910_000)),
++            crate::kernel::test_terms::int32_literal_value(1),
++        );
++        let view = state
++            .clone()
++            .with_materialized_memory_at_current_point(named);
++        assert_ne!(
++            intern_memory_ref(view.memory()),
++            intern_memory_ref(state.memory())
++        );
++        assert_eq!(view.description().current, state.description().current);
++    }
++}
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 692244242e..e11b256bf9 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -13088,9 +13088,9 @@ impl ExecutionState {
+             self.state_at().memory.pending_steps.is_none(),
+             "a proof-only view is installed at a settled point"
+         );
++        self.keep_held_since_over(&source, &view);
+         let point = std::mem::take(&mut self.state_at_mut().point);
+         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
+-        self.keep_held_since_over(&source, &view);
+         memory.pending_steps = None;
+         self.with_materialized_memory(memory)
+     }
+diff --git a/src/kernel/primitives/opened_extent.rs b/src/kernel/primitives/opened_extent.rs
+index b4e5c7f7e3..c4e63e35e4 100644
+--- a/src/kernel/primitives/opened_extent.rs
++++ b/src/kernel/primitives/opened_extent.rs
+@@ -18,11 +18,64 @@ use std::sync::Arc;
+ /// is folded.
+ pub(super) type OpenedKey = (String, ResourceArguments);
+ 
+-#[derive(Debug)]
++#[derive(Clone, Debug)]
+ pub(in crate::kernel) struct OpenedExtent {
+     /// The opened resource, described in the state it was opened in.
++    pub(super) resource: Resource,
++    clauses: Arc<[BodyClause]>,
++    /// Whether a program point can name `resource`. A fact is stated only
++    /// about one that can be written down; the body around an unnamed one
++    /// still compares by this record.
++    pub(super) named: bool,
++    folded: Option<FoldedExtent>,
++}
++
++/// The resource last folded where an opening was on file, and which of the two
++/// covers the other.
++#[derive(Clone, Debug)]
++struct FoldedExtent {
+     resource: Resource,
+-    clauses: Vec<BodyClause>,
++    within_opened: bool,
++    covers_opened: bool,
++}
++
++impl OpenedExtent {
++    /// This opening, on file where `earlier` was. An unnamed one that covers
++    /// what `earlier` did takes its place under its description, so what was
++    /// covered then still compares with what is folded next.
++    pub(super) fn filed_over(self, earlier: Option<&Arc<Self>>) -> Arc<Self> {
++        let Some(earlier) = earlier.filter(|_| !self.named) else {
++            return Arc::new(self);
++        };
++        let same = earlier.folded.as_ref().is_some_and(|folded| {
++            folded.within_opened && folded.covers_opened && folded.resource == self.resource
++        });
++        if same {
++            Arc::new(Self {
++                clauses: self.clauses,
++                folded: None,
++                ..(**earlier).clone()
++            })
++        } else if earlier.named {
++            earlier.clone()
++        } else {
++            Arc::new(self)
++        }
++    }
++
++    pub(super) fn folded_as(&self, resource: &Resource) -> bool {
++        self.folded
++            .as_ref()
++            .is_some_and(|folded| folded.resource == *resource)
++    }
++
++    /// Whether this record says `outer` covers `inner`.
++    fn relates(&self, outer: &Resource, inner: &Resource) -> bool {
++        self.folded.as_ref().is_some_and(|folded| {
++            (folded.within_opened && self.resource == *outer && folded.resource == *inner)
++                || (folded.covers_opened && folded.resource == *outer && self.resource == *inner)
++        })
++    }
+ }
+ 
+ /// One clause of a body: whether it is a view, and what it covers, described
+@@ -43,7 +96,7 @@ fn described_clauses<'a>(
+     body: impl IntoIterator<Item = &'a ResourceFact>,
+     definitions: &[CompositeResourceDefinition],
+     state: &StateDescription,
+-) -> Option<Vec<BodyClause>> {
++) -> Option<Arc<[BodyClause]>> {
+     body.into_iter()
+         .map(|clause| {
+             crate::instrumentation::record_deterministic_work(1);
+@@ -65,8 +118,14 @@ fn described_clauses<'a>(
+ }
+ 
+ /// Whether each clause of `inner` lies within the clause of `outer` in the
+-/// same place. One indexed question per clause.
+-fn clauses_within(outer: &[BodyClause], inner: &[BodyClause], facts: &PureFactContext) -> bool {
++/// same place, by `facts` or an opening `state` has on file. One indexed
++/// question per clause.
++fn clauses_within(
++    outer: &[BodyClause],
++    inner: &[BodyClause],
++    state: &ExecutionState,
++    facts: &PureFactContext,
++) -> bool {
+     outer.len() == inner.len()
+         && outer.iter().zip(inner).all(|(outer, inner)| {
+             crate::instrumentation::record_deterministic_work(1);
+@@ -76,7 +135,11 @@ fn clauses_within(outer: &[BodyClause], inner: &[BodyClause], facts: &PureFactCo
+                         crate::kernel::memory_range_covers(outer, inner, facts)
+                     }
+                     (outer, inner) => {
+-                        outer == inner || facts.contains_assumed_exact(&contains(outer, inner))
++                        outer == inner
++                            || opened_key(inner)
++                                .and_then(|key| state.opened_extent(&key))
++                                .is_some_and(|opened| opened.relates(outer, inner))
++                            || facts.contains_assumed_exact(&contains(outer, inner))
+                     }
+                 }
+         })
+@@ -99,6 +162,7 @@ impl ExecutionState {
+         body: impl IntoIterator<Item = &'a ResourceFact>,
+         definitions: &[CompositeResourceDefinition],
+     ) {
++        self.keep_held_since_over_rewrite(before);
+         let Some(key) = opened_key(resource) else {
+             return;
+         };
+@@ -110,12 +174,13 @@ impl ExecutionState {
+             return;
+         };
+         self.file_opened_extent(
+-            before,
+             key,
+-            Arc::new(OpenedExtent {
++            OpenedExtent {
+                 resource: described,
+                 clauses,
+-            }),
++                named: true,
++                folded: None,
++            },
+         );
+     }
+ 
+@@ -123,14 +188,20 @@ impl ExecutionState {
+     /// was last opened. `before` is the state the body is held in and this one
+     /// holds the folded resource. The cost is the body.
+     pub fn extents_kept_since_opened<'a>(
+-        &self,
++        &mut self,
+         before: &Self,
+         resource: &Resource,
+         body: impl IntoIterator<Item = &'a ResourceFact>,
+         definitions: &[CompositeResourceDefinition],
+         assumptions: &PureFactContext,
+     ) -> Vec<Proposition> {
+-        let Some(opened) = opened_key(resource).and_then(|key| before.opened_extent(&key)) else {
++        self.keep_held_since_over_rewrite(before);
++        let Some((key, opened)) = opened_key(resource).and_then(|key| {
++            before
++                .opened_extent(&key)
++                .cloned()
++                .map(|opened| (key, opened))
++        }) else {
+             return Vec::new();
+         };
+         let folded = resource.described_in(definitions, &self.description());
+@@ -140,13 +211,26 @@ impl ExecutionState {
+         let Some(clauses) = described_clauses(body, definitions, &before.description()) else {
+             return Vec::new();
+         };
++        let within_opened = clauses_within(&opened.clauses, &clauses, before, assumptions);
++        let covers_opened = clauses_within(&clauses, &opened.clauses, before, assumptions);
+         let mut kept = Vec::new();
+-        if clauses_within(&opened.clauses, &clauses, assumptions) {
++        if opened.named && within_opened {
+             kept.push(contains(&opened.resource, &folded));
+         }
+-        if clauses_within(&clauses, &opened.clauses, assumptions) {
++        if opened.named && covers_opened {
+             kept.push(contains(&folded, &opened.resource));
+         }
++        self.put_opened_extent(
++            key,
++            Arc::new(OpenedExtent {
++                folded: Some(FoldedExtent {
++                    resource: folded,
++                    within_opened,
++                    covers_opened,
++                }),
++                ..opened
++            }),
++        );
+         kept
+     }
+ }
+diff --git a/src/kernel/primitives/resource_fields.rs b/src/kernel/primitives/resource_fields.rs
+index eb4f6d2b32..9a77b04d2b 100644
+--- a/src/kernel/primitives/resource_fields.rs
++++ b/src/kernel/primitives/resource_fields.rs
+@@ -243,8 +243,8 @@ impl ResourceMoment {
+     fn key(&self) -> (&SharedMemory, bool) {
+         (&self.memory, self.while_held)
+     }
+-    pub fn is_of(&self, memory: &SymbolicMemory) -> bool {
+-        self.memory == intern_memory_ref(memory)
++    pub fn is_of(&self, state: &ExecutionState) -> bool {
++        self.memory == *state.description().current_memory()
+     }
+     pub fn memory(&self) -> &SymbolicMemory {
+         self.memory.memory()
+@@ -259,7 +259,16 @@ impl ResourceMoment {
+ #[derive(Clone)]
+ enum FieldStorage {
+     Input(NativeResourceArguments),
+-    Retained(Box<[StoredResourceField]>),
++    Retained(Arc<[StoredResourceField]>),
++}
++impl FieldStorage {
++    fn shares_with(&self, other: &Self) -> bool {
++        match (self, other) {
++            (Self::Input(left), Self::Input(right)) => Arc::ptr_eq(left, right),
++            (Self::Retained(left), Self::Retained(right)) => Arc::ptr_eq(left, right),
++            _ => false,
++        }
++    }
+ }
+ impl AsRef<ResourceFieldValues> for ResourceFieldValues {
+     fn as_ref(&self) -> &ResourceFieldValues {
+@@ -487,7 +496,7 @@ impl ResourceFieldValues {
+         self.0.moment.as_ref()
+     }
+ 
+-    /// The same arguments, described in `moment`. Copies the argument list.
++    /// The same arguments, described in `moment`. Shares the argument list.
+     pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
+         Self(Arc::new(FieldData {
+             values: self.0.values.clone(),
+@@ -511,6 +520,7 @@ impl ResourceFieldValues {
+ 
+     pub fn shares_storage_with(&self, other: &Self) -> bool {
+         Arc::ptr_eq(&self.0, &other.0)
++            || (self.0.values.shares_with(&other.0.values) && self.same_moment(other))
+     }
+ }
+ impl From<NativeResourceArguments> for ResourceFieldValues {
+diff --git a/src/scaling_tests/kernel/primitives/opened_extent.rs b/src/scaling_tests/kernel/primitives/opened_extent.rs
+index eeb8571bd7..1e26aced04 100644
+--- a/src/scaling_tests/kernel/primitives/opened_extent.rs
++++ b/src/scaling_tests/kernel/primitives/opened_extent.rs
+@@ -57,9 +57,9 @@ fn open_and_fold(clauses: u64, unrelated: u64, lengths: (u32, u32)) -> (usize, u
+         opened.remember_opened_extent(&before, &named(1), &exposed, &[])
+     });
+     let written = write(&opened, 0);
++    let mut folded = written.clone();
+     let given_back = body(clauses, lengths.1);
+     let (kept, folding) = crate::instrumentation::measure_deterministic_work(|| {
+-        let folded = &written;
+         folded.extents_kept_since_opened(&written, &named(1), &given_back, &[], &facts)
+     });
+     (opening, folding, kept.len())
+@@ -101,7 +101,8 @@ fn a_join_forgets_an_opening_only_one_arm_made() {
+     opened.remember_opened_extent(&before, &named(1), &body(2, 4), &[]);
+     let kept = |state: &ExecutionState| {
+         let later = write(state, 9);
+-        later.extents_kept_since_opened(&later, &named(1), &body(2, 4), &[], &facts)
++        let mut folded = later.clone();
++        folded.extents_kept_since_opened(&later, &named(1), &body(2, 4), &[], &facts)
+     };
+     assert_eq!(kept(&opened).len(), 2);
+     for arms in [[&opened, &before], [&before, &opened]] {
+diff --git a/src/surface.rs b/src/surface.rs
+index 807e9b2491..2d9e10664c 100644
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -6718,13 +6718,26 @@ impl RecordedStates {
+         moment
+             .point_id()
+             .and_then(|id| self.recorded_point_holding(id))
+-            .filter(|(_, state)| moment.is_of(state.memory()))
++            .filter(|(_, state)| moment.is_of(state))
+             .or_else(|| {
+                 self.point_holding_shared_memory(moment.shared_memory())
+-                    .filter(|(_, state)| moment.is_of(state.memory()))
++                    .filter(|(_, state)| moment.is_of(state))
+             })
+     }
+ 
++    /// As [`Self::point_describing`], at the point's oldest name: the state
++    /// the point was reached with, before a proof step there opened or folded
++    /// anything.
++    fn first_point_describing(
++        &self,
++        moment: &crate::kernel::ResourceMoment,
++    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
++        crate::instrumentation::record_deterministic_work(1);
++        let selector = self.point_names.get(&moment.point_id()?)?.oldest();
++        let state = self.get_exact(selector)?;
++        moment.is_of(state).then_some((selector, state))
++    }
++
+     /// The recorded point a memory first occurred at, when it has a name.
+     fn point_holding_shared_memory(
+         &self,
+diff --git a/src/surface/proof/proof_object/step_application.rs b/src/surface/proof/proof_object/step_application.rs
+index cf6e29aede..c7ef2d64e7 100644
+--- a/src/surface/proof/proof_object/step_application.rs
++++ b/src/surface/proof/proof_object/step_application.rs
+@@ -824,7 +824,7 @@ impl<'a> Proof<'a> {
+                         .into_iter()
+                         .flatten()
+                         .flat_map(|moment| {
+-                            let entry = entry.filter(|state| moment.is_of(state.memory()));
++                            let entry = entry.filter(|state| moment.is_of(state));
+                             entry
+                                 .into_iter()
+                                 .chain(records.point_describing(moment).map(|(_, state)| state))
+diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
+index 3c19ab837a..c1e57c05d5 100644
+--- a/src/surface/proof/resources.rs
++++ b/src/surface/proof/resources.rs
+@@ -4607,7 +4607,7 @@ fn fold_composite_resources_on_outcome_with_facts(
+                 spec_definitions,
+             )?,
+             current,
+-            &post_state,
++            &mut post_state,
+             pure_facts.assumptions(),
+         ));
+         selections.push(selected);
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index 3163c19f84..6ba38584ee 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -10455,7 +10455,7 @@ pub(super) fn synthesize_surface_resource_subject(
+                 return raised;
+             }
+             let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
+-            if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
++            if let Some(entry) = entry.filter(|entry| moment.is_of(entry)) {
+                 return raise_at(
+                     ProgramPointSelector::from(ProgramPointRef {
+                         region: CodeRegionRef::Function,
+@@ -10565,7 +10565,7 @@ pub(super) fn synthesize_surface_resource_subject(
+         }
+         let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
+         let recorded = entry
+-            .filter(|entry| moment.is_of(entry.memory()))
++            .filter(|entry| moment.is_of(entry))
+             .map(|entry| {
+                 (
+                     ProgramPointSelector::from(ProgramPointRef {
+@@ -10583,9 +10583,20 @@ pub(super) fn synthesize_surface_resource_subject(
+                         .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
+                 })
+             });
+-        if let Some((selector, recorded)) = recorded
+-            && let Some(held) = held_in(&recorded)
+-        {
++        let named = recorded.and_then(|(selector, recorded)| {
++            let held = held_in(&recorded)?;
++            Some((selector, recorded, held))
++        });
++        // One opened where the point was reached is held at the point's oldest
++        // name; a later name can record the state with it open.
++        let named = named.or_else(|| {
++            SYNTHESIS_RECORDED_POINTS.with(|slot| {
++                let points = slot.borrow();
++                let (selector, recorded) = points.as_ref()?.first_point_describing(moment)?;
++                Some((selector.clone(), recorded.clone(), held_in(recorded)?))
++            })
++        });
++        if let Some((selector, recorded, held)) = named {
+             return Some(ResourceSubject::At {
+                 selector,
+                 resource: Box::new(synthesize_surface_resource_subject(
 -- 
 2.43.0
 

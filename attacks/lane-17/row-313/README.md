@@ -38,7 +38,19 @@ the related scaling tests have been run on it, not the full checks.
 
 ## Complete series
 
-`series-on-master-758d79d459.patch` is six commits for master `758d79d459`, tree
-`920fae01c7`. It has the struct fix, claims about earlier points, and writes made
-while a resource is open. It replaces every patch above and
-`../shape-a/prototype.patch`. The full checks are still running.
+For master `0395733bd6`, replacing every patch above and
+`../shape-a/prototype.patch`:
+
+1. `series-on-master-0395733bd6.patch`: six commits; tree
+   `c605610e0c`. Closes rows 313, 346 and 348.
+2. `contains-chain-on-top.patch`: one optional commit on top, tree `96386c8fb9`.
+   It keeps `contains` claims about a resource that is opened and folded again.
+
+The struct fix is not in it: master has it from #7990. `pr-text.md` has the pull
+request text with the known limits.
+
+`generators/` holds `gen6.py` (swaps in loops, blocks, calls and branches),
+`gen7.py` (children and repeated openings) and `gen8.py` (`gen6` with `contains`).
+Names with `FALSE` must be refused. Run `python3 gen6.py`, then
+`python3 run.py <click binary> g6 out.tsv 4`. `open-scope/` holds lane 26's
+three lost shapes and their ways round.

@@ -1,0 +1,542 @@
+From a1894a8d58712fbe387b37419453f763dc3f3953 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:27:59 +0000
+Subject: [PATCH] Close a containment by following the contains facts a fold
+ gives
+
+`contains(l, x)` was lost when `l` was opened and folded again, although
+the fold says `l` contains what it was and the earlier fact says that
+contained `x`: `close()` never put two of them together. It now follows
+assumed `contains` facts from the goal's resource, reading at most 64, and
+expansion writes one `contains_trans` per link.
+
+This is a search. It runs only for a `contains` goal about a named
+resource that nothing before it closed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ build_support/proof_search_edges.tsv          |  3 +
+ build_support/proof_search_targets.txt        |  1 +
+ docs/reference/program-points.md              |  4 +-
+ ...oes_not_survive_a_swap_after_an_opening.md | 47 ++++++++++++
+ ...rvives_a_scope_that_writes_another_cell.md | 19 +++++
+ ...ntainment_survives_an_opening_in_a_loop.md | 56 ++++++++++++++
+ src/kernel/assumptions.rs                     | 53 +++++++++++++
+ src/kernel/search.rs                          | 17 +++++
+ .../kernel/search/contains_chain.rs           | 63 +++++++++++++++
+ src/surface/proof/smart_closures/search.rs    | 76 +++++++++++++++++++
+ src/surface/tests/expansion_tests.rs          | 39 ++++++++++
+ 11 files changed, 377 insertions(+), 1 deletion(-)
+ create mode 100644 mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
+ create mode 100644 mdtests/a_containment_survives_a_scope_that_writes_another_cell.md
+ create mode 100644 mdtests/a_containment_survives_an_opening_in_a_loop.md
+ create mode 100644 src/scaling_tests/kernel/search/contains_chain.rs
+
+diff --git a/build_support/proof_search_edges.tsv b/build_support/proof_search_edges.tsv
+index 3054b09936..ac25544c34 100644
+--- a/build_support/proof_search_edges.tsv
++++ b/build_support/proof_search_edges.tsv
+@@ -434,6 +434,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_projected_sta
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_pure_signed_arithmetic	try_indexed_signed_arithmetic	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_quantified_conjunct_projection_closure	driver	3
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_quantified_conjunct_projection_closure	resolve_solve_premises	1
++src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_contains_chain_closure	driver	1
++src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_contains_chain_closure	try_direct_logical_closure	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	driver	5
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	try_direct_logical_closure	2
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	try_solve_closure_with_surfaces	1
+@@ -484,6 +486,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_unch
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_smart_statement_step	try_statement_step_with_apply	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_smart_statement_step	try_statement_step_with_retries	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	select_arithmetic_bound	1
++src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_contains_chain_closure	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_separation_restriction_closure	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure	try_state_transport_closure_candidates	1
+ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	2
+diff --git a/build_support/proof_search_targets.txt b/build_support/proof_search_targets.txt
+index 330a280dd4..12d2e56560 100644
+--- a/build_support/proof_search_targets.txt
++++ b/build_support/proof_search_targets.txt
+@@ -220,6 +220,7 @@ execute_enum_match_group
+ establish_carried_arithmetic
+ try_resource_star_separation_closure
+ try_resource_separation_restriction_closure
++try_resource_contains_chain_closure
+ universal_candidates
+ try_resource_descriptor_rewrite_closure
+ recorded_entry_separation_sources
+diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
+index 1148a2bf9f..ac6a2f0dee 100644
+--- a/docs/reference/program-points.md
++++ b/docs/reference/program-points.md
+@@ -75,7 +75,9 @@ opened inside its parent
+ (`mdtests/a_separation_survives_opening_a_named_child.md`).
+ The fold then adds `contains(...)` facts between the resource before and the
+ resource now. A `separate(...)` fact needs only that the new body lies within
+-the old one. A resource whose body has a witness, is chosen by `match` in a
++the old one. `close()` follows a chain of assumed `contains` facts from a
++resource, reading at most 64 of them; `contains_trans` in `library/separation.click`
++is the written form (`mdtests/a_containment_survives_an_opening_in_a_loop.md`). A resource whose body has a witness, is chosen by `match` in a
+ resource without fields, or belongs to an authorized family is not compared.
+ 
+ The plain spelling stops proving it when:
+diff --git a/mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md b/mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
+new file mode 100644
+index 0000000000..908734d3ee
+--- /dev/null
++++ b/mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
+@@ -0,0 +1,47 @@
++# A containment does not survive a swap after an opening
++
++The first buffer is given back as it was, then trades places with the second.
++The chain of what each fold said stops at the trade.
++
++```c filename=a_containment_does_not_survive_a_swap_after_an_opening.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    n->len = 1; { int *t = n->data; n->data = m->data; m->data = t; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_containment_does_not_survive_a_swap_after_an_opening.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires contains(l, memory(*z));
++    ensures contains(l, memory(*z));
++} by {
++    unfold(l);
++    step();
++    fold(l);
++    unfold(l);
++    unfold(l2);
++    step();
++    step();
++    step();
++    step();
++    fold(l2);
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: did not retain a complete proof
++```
+diff --git a/mdtests/a_containment_survives_a_scope_that_writes_another_cell.md b/mdtests/a_containment_survives_a_scope_that_writes_another_cell.md
+new file mode 100644
+index 0000000000..49baea83e4
+--- /dev/null
++++ b/mdtests/a_containment_survives_a_scope_that_writes_another_cell.md
+@@ -0,0 +1,19 @@
++# A containment survives a scope that writes another cell
++
++`*q` is owned beside the buffer, so what `l` covers does not change.
++
++```c filename=a_containment_survives_a_scope_that_writes_another_cell.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, int *q, int *z) { *q = 1; }
++```
++
++```click
++import click::separation;
++verifying "a_containment_survives_a_scope_that_writes_another_cell.c";
++resource fixedf(p: struct vec*) { field cap: int32; owns *p; owns p->data[0..4]; fact p->cap == cap; }
++void f(struct vec* n, int32* q, int32* z) { owns l: fixedf(n); owns *q; requires contains(l, memory(*z)); ensures contains(l, memory(*z)); } by { with (l) { step(); } step_until(function.exit); close(); }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_containment_survives_an_opening_in_a_loop.md b/mdtests/a_containment_survives_an_opening_in_a_loop.md
+new file mode 100644
+index 0000000000..52245117c9
+--- /dev/null
++++ b/mdtests/a_containment_survives_an_opening_in_a_loop.md
+@@ -0,0 +1,56 @@
++# A containment survives an opening in a loop
++
++The fold says the buffer covers what it did at the head of the loop, which
++contains `z`. Closing the invariant follows the two.
++
++```c filename=a_containment_survives_an_opening_in_a_loop.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, struct vec *m, int *q, int *z) {
++    int i = 0; while (i < 3) { m->len = 2; n->len = 1; i = i + 1; }
++}
++```
++
++```click
++import click::separation;
++verifying "a_containment_survives_an_opening_in_a_loop.c";
++resource R(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++void f(struct vec* n, struct vec* m, int32* q, int32* z) {
++    owns l: R(n);
++    owns l2: R(m);
++    owns *q;
++    requires contains(l, memory(*z));
++    ensures contains(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i;
++        invariant i <= 3;
++        invariant contains(l, memory(*z));
++        decreases 3 - i;
++        owns l: R(n);
++        owns l2: R(m);
++        owns *q;
++        maintain by {
++            unfold(l2);
++            step();
++            fold(l2);
++            unfold(l);
++            step();
++            fold(l);
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
+index 8464239883..04a94c8091 100644
+--- a/src/kernel/assumptions.rs
++++ b/src/kernel/assumptions.rs
+@@ -1017,6 +1017,9 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
+     NumericWordKey::of_view(MachineOperandView::Shared(side))
+ }
+ 
++/// How many `contains` facts one search for a chain of them reads.
++const RESOURCE_CONTAINS_CHAIN_FACTS: usize = 64;
++
+ #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+ pub(in crate::kernel) enum ResourceContainsKey {
+     Block(AddressBase),
+@@ -6388,6 +6391,56 @@ impl PureFactContext {
+             .collect()
+     }
+ 
++    /// A shortest chain of assumed `contains` facts from `parent` to `child`.
++    /// Reads at most `RESOURCE_CONTAINS_CHAIN_FACTS` facts, each filed under a
++    /// resource the chain has reached.
++    pub(crate) fn resource_contains_chain(
++        &self,
++        _permission: crate::SearchPermission,
++        parent: &Resource,
++        child: &Resource,
++    ) -> Option<Vec<Proposition>> {
++        // Each fact followed, with the place of the one that led to it.
++        let mut followed: Vec<(&Proposition, Option<usize>)> = Vec::new();
++        let mut seen = BTreeSet::from([parent]);
++        let mut facts_left = RESOURCE_CONTAINS_CHAIN_FACTS;
++        let (mut current, mut led_here, mut next) = (parent, None, 0);
++        loop {
++            let key = ResourceContainsKey::of(current);
++            for fact in self
++                .resource_contains_facts
++                .get(&key)
++                .into_iter()
++                .flat_map(crate::persistent::PersistentSet::iter)
++            {
++                facts_left = facts_left.checked_sub(1)?;
++                crate::instrumentation::record_deterministic_work(1);
++                let Proposition::ResourceContains { parent, child: to } = fact else {
++                    continue;
++                };
++                if parent.as_ref() != current || !seen.insert(to) {
++                    continue;
++                }
++                followed.push((fact, led_here));
++                if to.as_ref() == child {
++                    let mut link = Some(followed.len() - 1);
++                    let mut chain = Vec::new();
++                    while let Some(at) = link {
++                        chain.push(followed[at].0.clone());
++                        link = followed[at].1;
++                    }
++                    chain.reverse();
++                    return Some(chain);
++                }
++            }
++            let Proposition::ResourceContains { child, .. } = followed.get(next)?.0 else {
++                return None;
++            };
++            (current, led_here) = (child, Some(next));
++            next += 1;
++        }
++    }
++
+     fn adjust_memory_separation_fact(&mut self, proposition: &Proposition) {
+         let Some(pair) = Self::proposition_memory_separation(proposition) else {
+             return;
+diff --git a/src/kernel/search.rs b/src/kernel/search.rs
+index 991023db55..6e23f37590 100644
+--- a/src/kernel/search.rs
++++ b/src/kernel/search.rs
+@@ -57,6 +57,18 @@ pub fn implication_candidates(
+     facts.implication_sources_for_search(goal, SearchPermission::new())
+ }
+ 
++/// Assumed `contains` facts leading from `parent` to `child`, for planning to
++/// cite one link at a time.
++pub fn resource_contains_chain(
++    context: &crate::kernel::PureFactContext,
++    parent: &crate::kernel::Resource,
++    child: &crate::kernel::Resource,
++) -> Option<Vec<crate::kernel::Proposition>> {
++    #[cfg(any(test, feature = "test-support"))]
++    record_discovery("resource_contains_chain");
++    context.resource_contains_chain(SearchPermission::new(), parent, child)
++}
++
+ /// Project only disjunctions connected to the requested fact. Search, rather
+ /// than the simple checker, owns enumeration of a potentially growing bucket.
+ pub fn connected_disjunction_candidates(
+@@ -101,3 +113,8 @@ pub fn load_equality_candidates(
+         Vec::new()
+     }
+ }
++
++#[cfg(test)]
++mod contains_chain_scaling_tests {
++    include!("../scaling_tests/kernel/search/contains_chain.rs");
++}
+diff --git a/src/scaling_tests/kernel/search/contains_chain.rs b/src/scaling_tests/kernel/search/contains_chain.rs
+new file mode 100644
+index 0000000000..35e45b366c
+--- /dev/null
++++ b/src/scaling_tests/kernel/search/contains_chain.rs
+@@ -0,0 +1,63 @@
++// Scaling tests of `resource_contains_chain` in `src/kernel/search.rs`: deterministic work measured at
++// several input sizes. Included into its `contains_chain_scaling_tests` module; see "Scaling tests" in
++// `docs/internals/testing.md`.
++
++use super::*;
++use crate::kernel::{Proposition, PureFactContext, Resource};
++
++fn named(family: &str, index: usize) -> Resource {
++    Resource::Composite {
++        name: format!("{family}_{index:05}"),
++        arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
++    }
++}
++
++fn contains(parent: Resource, child: Resource) -> Proposition {
++    Proposition::ResourceContains {
++        parent: Box::new(parent),
++        child: Box::new(child),
++    }
++}
++
++/// The links found over a chain of `links`, beside `unrelated` other facts and
++/// `siblings` more children of its first resource, and the work to find them.
++fn follow(links: usize, unrelated: usize, siblings: usize) -> (Option<usize>, usize) {
++    let mut context = PureFactContext::new();
++    let chain = (0..links).map(|i| contains(named("chain", i), named("chain", i + 1)));
++    let other = (0..unrelated).map(|i| contains(named("other", i), named("other", i + 1)));
++    let more = (0..siblings).map(|i| contains(named("chain", 0), named("sibling", i)));
++    for fact in chain.chain(other).chain(more) {
++        context = context.assume_proposition(fact);
++    }
++    let (from, to) = (named("chain", 0), named("chain", links));
++    let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
++        resource_contains_chain(&context, &from, &to)
++    });
++    (found.map(|chain| chain.len()), work)
++}
++
++#[test]
++fn following_containments_reads_the_chain_alone() {
++    let _session = crate::kernel::VerificationSession::enter();
++    let by_unrelated = [16, 64, 256].map(|unrelated| follow(4, unrelated, 0));
++    assert_eq!(by_unrelated[0], by_unrelated[1]);
++    assert_eq!(by_unrelated[0], by_unrelated[2]);
++    let by_length = [4, 8, 16].map(|links| {
++        let (found, work) = follow(links, 16, 0);
++        assert_eq!(found, Some(links));
++        work
++    });
++    assert!(by_length[2] <= 4 * by_length[0], "{by_length:?}");
++}
++
++#[test]
++fn following_containments_gives_up_at_its_bound() {
++    let _session = crate::kernel::VerificationSession::enter();
++    let (found, near) = follow(100, 0, 0);
++    assert_eq!(found, None);
++    for siblings in [100, 400] {
++        let (found, work) = follow(2, 0, siblings);
++        assert_eq!(found, None);
++        assert!(work <= near + 8, "{work} against {near}");
++    }
++}
+diff --git a/src/surface/proof/smart_closures/search.rs b/src/surface/proof/smart_closures/search.rs
+index 829f94a09c..1f94aa5ca0 100644
+--- a/src/surface/proof/smart_closures/search.rs
++++ b/src/surface/proof/smart_closures/search.rs
+@@ -5920,6 +5920,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
+         {
+             return Ok(Some(proof));
+         }
++        if let Some(surface_goal) = goal_spelling.as_ref()
++            && let Some(proof) =
++                Self::try_resource_contains_chain_closure(search_input, surface_goal)?
++        {
++            return Ok(Some(proof));
++        }
+         if let Some(proof) = Self::try_ordinary_viewability_restriction_closure(search_input, None)
+         {
+             return Ok(Some(proof));
+@@ -10409,6 +10415,76 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
+         Ok(None)
+     }
+ 
++    /// Follow assumed `contains` facts from a named resource to what the goal
++    /// says it contains, as after a fold said the resource still covers what
++    /// it did when it was opened. Expansion writes one `contains_trans` per
++    /// link, and replay searches for none.
++    fn try_resource_contains_chain_closure(
++        search_input: &Proof<'a>,
++        surface_goal: &SyntaxProposition,
++    ) -> Result<Option<Proof<'a>>, ClickError> {
++        #[cfg(test)]
++        crate::kernel::search::record_discovery("try_resource_contains_chain_closure");
++        let SyntaxProposition::Contains { parent, .. } = surface_goal else {
++            return Ok(None);
++        };
++        let Some(mut kernel_goal) = search_input.goal() else {
++            return Ok(None);
++        };
++        while let Proposition::And(stated, _) = kernel_goal {
++            kernel_goal = stated;
++        }
++        let Proposition::ResourceContains {
++            parent: goal_parent,
++            child: goal_child,
++        } = kernel_goal
++        else {
++            return Ok(None);
++        };
++        // One range contains another by their bounds, which other steps prove.
++        if matches!(goal_parent.as_ref(), Resource::Memory(_)) {
++            return Ok(None);
++        }
++        let Some(chain) = crate::kernel::search::resource_contains_chain(
++            search_input.facts().assumptions(),
++            goal_parent,
++            goal_child,
++        ) else {
++            return Ok(None);
++        };
++        let mut proof = search_input.clone();
++        let mut reached = None;
++        for fact in &chain {
++            let Some(link @ SyntaxProposition::Contains { child: next, .. }) =
++                &search_input.unsigned_surface_fact(fact)
++            else {
++                return Err(search_input
++                    .step_error("a containment this goal follows from has no Surface form"));
++            };
++            if let Some(reached) = &reached {
++                let so_far = SyntaxProposition::Contains {
++                    parent: parent.clone(),
++                    child: Clone::clone(reached),
++                };
++                proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
++                    application: TheoremApplication {
++                        name: "click::separation::contains_trans".into(),
++                        arguments: [parent, reached, next]
++                            .map(|resource| SyntaxTerm::Resource(Box::new(resource.clone())))
++                            .to_vec()
++                            .into(),
++                    },
++                    premises: vec![so_far, link.clone()],
++                })?;
++            }
++            reached = Some(next.clone());
++        }
++        if proof.is_complete() || proof.goal() != search_input.goal() {
++            return Ok(Some(proof));
++        }
++        Self::try_direct_logical_closure(&proof)
++    }
++
+     /// Expand separation from a conjunction through the existing library laws.
+     /// Only search recurses over the descriptor; replay applies each law once.
+     pub(in crate::surface::proof) fn try_resource_star_separation_closure(
+diff --git a/src/surface/tests/expansion_tests.rs b/src/surface/tests/expansion_tests.rs
+index 8b6decbf51..c954704aa0 100644
+--- a/src/surface/tests/expansion_tests.rs
++++ b/src/surface/tests/expansion_tests.rs
+@@ -13122,6 +13122,45 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
+         .expect_err("the unchanged prefix must exclude the overwritten element");
+ }
+ 
++/// Closing a containment a refolded resource keeps writes the chain it
++/// followed, one library step per link, and replay searches for none.
++#[test]
++fn a_containment_chain_expands_to_one_step_per_link() {
++    let c_source = "struct s { int *data; }; void f(struct s *n, int *q) { *q = 1; }";
++    let click_source = r#"
++        import click::separation;
++        verifying "chain.c";
++        resource buf(p: struct s*) { owns *p; owns p->data[0..4]; }
++        void f(struct s* n, int32* q, int32* z) {
++            owns buf(n);
++            owns *q;
++            requires contains(buf(n), memory(*z));
++            ensures contains(buf(n), memory(*z));
++        } by {
++            unfold(buf(n));
++            step();
++            fold(buf(n));
++            step_until(function.exit);
++            close();
++        }
++    "#;
++    let c_source = &c_source.replace("int *q)", "int *q, int *z)");
++    let files = [("chain.c", c_source.as_str())];
++    let label = crate::surface::claim_labels::claim(click_source, &files, "unfold(buf(n));");
++    let expanded = expand_c_claim_source_by_label(click_source, &files, &label).unwrap();
++    assert_eq!(expanded.matches("contains_trans(").count(), 1, "{expanded}");
++    without_implicit_solve_for_claim(
++        &crate::surface::claim_labels::claim_after_expansion(
++            click_source,
++            &expanded,
++            &files,
++            &label,
++        ),
++        || verify_c_sources(&expanded, &files).map_err(|error| error.report()),
++    )
++    .expect("the written chain should replay without implicit solve");
++}
++
+ #[test]
+ #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_44")]
+ fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {
+-- 
+2.43.0
+
