@@ -179,12 +179,12 @@ fn a_step_inside_an_open_body_publishes_its_change_only() {
                 .fold(facts.clone(), |facts, fact| facts.assume_proposition(fact))
         };
         let published = publish(&state, assumptions.clone());
-        assert!(!published.proves_resource_separate(
-            member(0).resource(),
-            member(1).resource()
-        ));
+        assert!(!published.proves_resource_separate(member(0).resource(), member(1).resource()));
         assert!(published.proves_resource_separate(member(1).resource(), member(2).resource()));
-        let changed = state.resources().clone().unchecked_with_fact(member(size + 1));
+        let changed = state
+            .resources()
+            .clone()
+            .unchecked_with_fact(member(size + 1));
         let next = state.clone().with_resource_context(changed);
         let ((_, persistent), work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::persistent::measure_persistent_work(|| publish(&next, published.clone()))
