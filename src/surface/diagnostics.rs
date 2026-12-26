@@ -7167,6 +7167,7 @@ pub(in crate::surface) fn describe_callback_source(expression: &syntax::CExpress
 thread_local! {
     static REFERENCE_RESULT_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROOF_LITERAL_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WRITTEN_PROOF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Spell null pointers and narrow integers as typed, parseable proof source.
@@ -7181,6 +7182,24 @@ impl ProofLiteralSourceScope {
 impl Drop for ProofLiteralSourceScope {
     fn drop(&mut self) {
         PROOF_LITERAL_SOURCE.with(|slot| slot.set(self.0));
+    }
+}
+
+/// Print proof text for a file: an operand's parentheses are left out where
+/// the parser needs none. A pair at every operator doubles the nesting of the
+/// source it stands for, which can pass the parser's limit. Messages keep the
+/// pairs, which nobody reparses and a reader is helped by.
+pub(super) struct WrittenProofScope(bool);
+
+impl WrittenProofScope {
+    pub(super) fn enter() -> Self {
+        Self(WRITTEN_PROOF.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for WrittenProofScope {
+    fn drop(&mut self) {
+        WRITTEN_PROOF.with(|slot| slot.set(self.0));
     }
 }
 
@@ -8232,11 +8251,86 @@ pub(super) fn describe_binary_program_expression(
     operator: &str,
     right: &ProgramExpression,
 ) -> String {
+    let operand = |operand, minimum| {
+        ungroup_operand(
+            describe_program_expression(operand),
+            program_operator_level(operand),
+            minimum,
+        )
+    };
+    let level = operator_level(operator);
     format!(
         "({} {operator} {})",
-        describe_program_expression(left),
-        describe_program_expression(right)
+        operand(left, level),
+        operand(right, level.map(|level| level + 1))
     )
+}
+
+/// How tightly the parser binds `operator`, or `None` for a comparison or a
+/// connective, whose operands stay grouped: C ranks `&` below `==`.
+fn operator_level(operator: &str) -> Option<usize> {
+    Some(match operator {
+        "|" => 1,
+        "^" => 2,
+        "&" => 3,
+        "<<" | ">>" => 4,
+        "+" | "-" => 5,
+        "*" | "/" | "%" => 6,
+        _ => return None,
+    })
+}
+
+fn program_operator_level(expression: &ProgramExpression) -> Option<usize> {
+    operator_level(match expression {
+        ProgramExpression::BitwiseOr(..) => "|",
+        ProgramExpression::BitwiseXor(..) => "^",
+        ProgramExpression::BitwiseAnd(..) => "&",
+        ProgramExpression::ShiftLeft(..) | ProgramExpression::RustShiftLeft(..) => "<<",
+        ProgramExpression::ShiftRight(..) | ProgramExpression::RustShiftRight(..) => ">>",
+        ProgramExpression::Add(..) | ProgramExpression::Subtract(..) => "+",
+        ProgramExpression::Multiply(..)
+        | ProgramExpression::Divide(..)
+        | ProgramExpression::Remainder(..) => "*",
+        _ => return None,
+    })
+}
+
+fn term_operator_level(expression: &SyntaxTerm) -> Option<usize> {
+    operator_level(match expression {
+        SyntaxTerm::ProgramExpression(expression) => return program_operator_level(expression),
+        SyntaxTerm::BitwiseOr(..) => "|",
+        SyntaxTerm::BitwiseXor(..) => "^",
+        SyntaxTerm::BitwiseAnd(..) => "&",
+        SyntaxTerm::ShiftLeft(..) | SyntaxTerm::RustShiftLeft(..) => "<<",
+        SyntaxTerm::ShiftRight(..) | SyntaxTerm::RustShiftRight(..) => ">>",
+        SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) => "+",
+        SyntaxTerm::Multiply(..) | SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..) => "*",
+        _ => return None,
+    })
+}
+
+/// `text`, an operation of `level` in its own parentheses, without them in
+/// written proof text where an operand binding at least as tightly as
+/// `minimum` needs none.
+fn ungroup_operand(text: String, level: Option<usize>, minimum: Option<usize>) -> String {
+    match (level, minimum) {
+        (Some(level), Some(minimum))
+            if level >= minimum && WRITTEN_PROOF.with(std::cell::Cell::get) =>
+        {
+            ungrouped(text)
+        }
+        _ => text,
+    }
+}
+
+fn ungrouped(text: String) -> String {
+    match text
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    {
+        Some(inner) => inner.to_string(),
+        None => text,
+    }
 }
 
 /// How much of one statement's own C spelling a diagnostic may carry.
@@ -9193,20 +9287,15 @@ fn describe_expression_in_context(
 
 /// Products and casts bind more tightly than addition and subtraction.
 /// Grouping each product again can exceed the parser's depth limit when
-/// expanding a decimal recurrence. Its operands still keep their own
-/// grouping, including casts to the left of a `*` and nested quotients.
+/// expanding a decimal recurrence.
 fn describe_additive_operand(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
-    let (left, op, right, context) = match expression {
-        SyntaxTerm::Multiply(left, right) => (left, "*", right, context),
-        SyntaxTerm::Divide(left, right) => (left, "/", right, None),
-        SyntaxTerm::Remainder(left, right) => (left, "%", right, None),
-        _ => return describe_expression_in_context(expression, false, context),
-    };
-    format!(
-        "{} {op} {}",
-        describe_expression_in_context(left, true, context),
-        describe_expression_in_context(right, true, context)
-    )
+    let text = describe_expression_in_context(expression, false, context);
+    match expression {
+        SyntaxTerm::Multiply(..) | SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..) => {
+            ungrouped(text)
+        }
+        _ => ungroup_operand(text, term_operator_level(expression), operator_level("*")),
+    }
 }
 
 fn describe_additive_contract_expression(
@@ -9298,10 +9387,18 @@ fn describe_binary_in_context(
     right: &SyntaxTerm,
     context: Option<InterfaceType>,
 ) -> String {
+    let operand = |operand, minimum| {
+        ungroup_operand(
+            describe_expression_in_context(operand, true, context),
+            term_operator_level(operand),
+            minimum,
+        )
+    };
+    let level = operator_level(operator);
     format!(
         "({} {operator} {})",
-        describe_expression_in_context(left, true, context),
-        describe_expression_in_context(right, true, context)
+        operand(left, level),
+        operand(right, level.map(|level| level + 1))
     )
 }
 
