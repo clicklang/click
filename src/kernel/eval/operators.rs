@@ -7524,10 +7524,10 @@ fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
 }
 
 /// Whether a program compares a new allocation with a pointer nothing shows
-/// to be to a live object, and the facts do not decide the answer. The two are
-/// equal only if the pointer was kept from a block since freed, whose value is
-/// indeterminate (C11 6.2.4p2): GCC takes them to differ whatever the
-/// addresses are. The freed block may have ended in a caller or a callee, so
+/// to be to a live object, and the facts do not decide the answer. If the two
+/// are equal, the pointer may have been kept from a block since freed. Its value
+/// is then indeterminate (C11 6.2.4p2), and GCC takes them to differ whatever
+/// the addresses are. The freed block may have ended in a caller or a callee, so
 /// this does not ask whether anything was freed here. Facts only allow the
 /// comparison; they do not choose its term.
 fn compares_with_possibly_stale_pointer(

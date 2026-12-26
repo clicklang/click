@@ -8269,8 +8269,8 @@ impl UndefinedBehavior {
                  indeterminate after the free"
                 .to_string(),
             Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
-                 is not shown to point to a live object: if they are equal, the pointer was kept \
-                 from a freed block and its value is indeterminate; own or view its object, show \
+                 is not shown to point to a live object: if they are equal, it may have been kept \
+                 from a freed block, and its value is then indeterminate; own or view its object, show \
                  it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
