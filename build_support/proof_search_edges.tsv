@@ -734,7 +734,7 @@ src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_uint
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	driver	19
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	try_integer_composition_using	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_conditional_bridge_using	1
-src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	driver	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	driver	4
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	known_bridge_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	try_integer_composition_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	try_product_bound_using	2
@@ -1044,3 +1044,9 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separa
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_footprint_observation	close_from_separated_range	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_single_theorem_using	apply_discovered_theorem	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	apply_discovered_theorem	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::state_selected_arm	driver	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::state_selected_arms	state_selected_arm	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	state_selected_arms	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_premises	state_selected_arms	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_premises	try_solve_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_conditional_premises	1

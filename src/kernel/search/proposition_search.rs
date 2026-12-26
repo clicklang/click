@@ -2539,6 +2539,53 @@ pub fn arithmetic_connected_premises(
     )
 }
 
+/// The facts connected to `goal` that read an `if` through a conversion:
+/// one with a converted arm, `if c { y as int64 } else { x }`, or converted
+/// itself. The other routes read a plain `if` already.
+pub fn connected_premises_with_converted_conditionals(
+    context: &PureFactContext,
+    goal: &Proposition,
+) -> Vec<Proposition> {
+    let mut premises = arithmetic_connected_premises(context, goal).unwrap_or_default();
+    premises.retain(reads_converted_conditional);
+    premises
+}
+
+/// Whether `premise` compares a term that reads an `if` through a conversion.
+pub fn reads_converted_conditional(premise: &Proposition) -> bool {
+    use crate::kernel::KernelTermNode as Node;
+    let Proposition::ConditionIs(condition, _) = premise else {
+        return false;
+    };
+    let mut visited = BTreeSet::new();
+    let mut pending = condition.root().into_iter().collect::<Vec<_>>();
+    while let Some(term) = pending.pop() {
+        // A comparison can hold its operand as an observation of it.
+        let term = term.written_machine_producer();
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let converted = match term.node() {
+            Node::If { arguments } => arguments[1..].iter().any(|arm| {
+                matches!(
+                    arm.written_machine_producer().node(),
+                    Node::MachineCast { .. }
+                )
+            }),
+            Node::MachineCast { operand, .. } => {
+                matches!(operand.written_machine_producer().node(), Node::If { .. })
+            }
+            _ => false,
+        };
+        if converted {
+            return true;
+        }
+        pending.extend(term.children());
+    }
+    false
+}
+
 fn connected_atomic_premises(
     context: &PureFactContext,
     goal: &Proposition,

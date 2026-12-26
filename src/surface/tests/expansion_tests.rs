@@ -32973,6 +32973,92 @@ fn a_variable_equal_to_a_conditional_with_a_converted_arm_expands_to_a_checked_p
     }
 }
 
+/// A premise read through a decided `if` expands to the `have` that states
+/// it with the selected arm, and the expanded proof verifies.
+#[test]
+fn a_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
+    for (parameters, premises, claim) in [
+        (
+            "y: int32, x: int64, c: int32",
+            "requires c == 1; requires to_integer(if c == 1 { y } else { x }) == 5;",
+            "y == 5",
+        ),
+        (
+            "y: uint32, x: uint64",
+            "requires to_integer(if 1 == 1 { y } else { x }) == 5;",
+            "y == 5u32",
+        ),
+    ] {
+        let source = format!(
+            "theorem c({parameters}) {{\n{premises}\nensures {claim} by {{\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// `deduce` reads a listed premise through a decided `if` the same way, and
+/// expands to a checked proof.
+#[test]
+fn a_listed_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
+    let source = "theorem c(y: int32, x: int64, c: int32) {\nrequires c == 1;\n\
+                  requires to_integer(if c == 1 { y } else { x }) < 5;\n\
+                  ensures to_integer(y) < 5 by {\n\
+                  deduce(to_integer(if c == 1 { y } else { x }) < 5, c == 1);\n}\n}\n";
+    let position =
+        expansion::position_at_offset(source, source.find("deduce(").expect("the tactic"));
+    let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(!expanded.contains("deduce(to_integer(if"), "{expanded}");
+    verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+}
+
+/// Two conversions of equal values are proved equal at the values' own type,
+/// and the expansion states that equality.
+#[test]
+fn a_decided_conditional_beside_equal_arms_expands_to_a_checked_proof() {
+    for (wide, narrow) in [
+        ("int64", "int32"),
+        ("uint64", "uint32"),
+        ("uint32", "int32"),
+    ] {
+        let source = format!(
+            "theorem c(y: {narrow}, w: {wide}, g: int32) {{\n\
+             ensures (if 1 == 1 {{ y }} else {{ w }}) == (if g == 1 {{ y }} else {{ y }}) by {{\n\
+             close();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// A `uint32` literal rewritten into an arm is the one `9u32` lowers to, so
+/// the expanded `have` and `rewrite` name the arm the goal holds.
+#[test]
+fn a_uint32_literal_rewritten_into_a_conditional_arm_expands_to_a_checked_proof() {
+    for (requirement, other) in [("x == 9u32", "3u32"), ("x == 9u32 and z == 3u32", "z")] {
+        let source = format!(
+            "theorem c(x: uint32, y: uint32, z: uint32, k: int32) {{\nrequires {requirement};\n\
+             ensures to_integer(k) + to_integer(if y == 8u32 {{ x }} else {{ {other} }}) <= \
+             to_integer(k) + 9 by {{\nrewrite(x, 9u32);\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
 /// `defined` of a fold whose step owes a condition on its accumulator is
 /// refused as the contract's error, in a requirement and in a claim.
 #[test]

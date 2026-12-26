@@ -485,6 +485,17 @@ width and format to `have j != 0` (written the same way, proved by a nested
 `apply(click::separation::distinct_elements(q, j, 0))`, the explicit law
 expansion writes, after proving that law's span premises where the index format
 does not already.
+The last strategy, `try_conditional_premises`, takes at most 16 connected
+facts that read an `if` through a conversion (a converted arm, or a converted
+`if`) and whose guard is decided, states each with the selected
+arm in its place, and closes the goal from those, unless each still reads an
+undecided converted `if`: from
+`(if c == 1 { y as int64 } else { x }) == 5i64` and `c == 1` it states
+`have (y as int64) == 5i64`, whose body proves `if == arm` and rewrites with
+it. `deduce` does the same for its listed premises, with only the listed facts
+deciding a guard. Expansion writes the `have`s. Regressions:
+`a_conditional_premise_is_stated_beside_unrelated_conditionals` and
+`a_miss_restates_a_bounded_number_of_connected_conditionals`.
 
 Automatic store byte-gap eligibility reads an exact stated endpoint order;
 it does not follow recorded order chains or invoke general condition decision.

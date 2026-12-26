@@ -122,7 +122,7 @@ fn rewrite_stored_word(
         .expect("rewritten machine word")
 }
 
-pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
+pub(in crate::kernel) use shared::{clear as clear_shared_exact_rewrite_cache, replacement_word};
 
 /// Rebuild the top-level goal in the same form as specification lowering.
 /// For example, substituting `mid == 0` in `mid <= len` can leave an
