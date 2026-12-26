@@ -478,6 +478,7 @@ local libc++ copy, which is not included.
 | 372 | 29 | SEVERE leftover of 363/370: a freed pointer read back after `free` from `a[i]` with symbolic `i`, from a global, or from an owned cell after a loop whose invariants don't state its value, is not known to be freed; gcc -O2 differs from the proof | cells at symbolic index and globals aren't carried across `free`/loops as values | after #7994 and 370 | OPEN, no fix yet |
 | 373 | 16 | SEVERE, reaches 0 == 1 in one step with an assumed contract (lane 21): `separate(box(c), memory(a))` stated before `a` moves into an abstract owner, plus `ensures contains(box(c), memory(a[0..1]))`, gives `separate(memory(a), memory(a))`; a store `*a = 7` then "leaves *a unchanged" and the function that returns 7 proves result == 5 | `contains`/`separate` about an abstract resource record no program point | on master 0f40be8a74; notification caae13b4 | OPEN, lane 21 |
 | 374 | 23 | Rust enums: bytes the current variant does not write (and enum padding) count as written: `*p = None` then `consumes *p; produces (p as (uint8*))[0..8]` verifies for Option<u32>, Result, own enums; no observable program yet | OPEN (lane 23: make observable, design) |
+| 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
 
 ## Large findings
 
@@ -2999,3 +3000,4 @@ generated in resource bodies. Speed not measured.
 - 03:49 (real, 12-26): 354 confirmed refused on daa0c4393e (16/16 false).
 - 03:50 (real, 12-26): #8009 merged, master 26c96f1b80. All four of the 01:07 approvals are in. No PR of ours in flight.
 - 03:51 (real, 12-26): USER YES TO ALL: #7992, #7994, 373 (PR #8010), lane 27 push of 350 branch. #7994 + #8010 auto-merge on. #7992 HELD only for lane 1 cJSON on merge with master 26c96f1b80 (parse-string-mixed:798 near budget).
+- 03:54 (real, 12-26): row 375 new (374->375 found). #7994 enqueued. Lane 13 merged with a78fc3c50e, pushed (tip of its branch), full suite starting; loan-through-resource closed there (+15 lines, one small loss).
