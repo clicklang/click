@@ -200,6 +200,9 @@ anything
 allowed when the facts show that the addresses differ or that the two are one
 pointer, and when the older pointer is:
 
+- at a stated displacement in the same live block, such as the end of a buffer
+  under `ensures result == a + n`
+  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`);
 - to an object the function owns or views
   (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
 - known to be null
@@ -217,8 +220,9 @@ two are one pointer (`mdtests/a_pool_may_return_the_block_it_was_given.md`),
 because the pool may have freed it
 (`mdtests/two_returned_blocks_are_not_compared_after_one_is_given_away.md`). A
 `viewable` pointer, or one only known not to be null, is not shown to point to
-a live object. Knowing that the two addresses are equal does not allow the
-comparison either
+a live object. The addresses differ when `(q as uint64) != (n as uint64)` is
+known; `q != n` does not say that. Knowing that the two addresses are equal
+does not allow the comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
 Known unsound gaps remain, where the verifier does not see that one side is a

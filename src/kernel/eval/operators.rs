@@ -7590,12 +7590,15 @@ fn compares_with_possibly_stale_pointer(
     assumptions: &PureFactContext,
 ) -> bool {
     // A resource may own the block under another name than the compared value.
-    let is_new = |pointer: &Address| {
-        state.memory().is_new_heap_object(pointer)
-            || state
-                .resources()
-                .owned_spelling(pointer, assumptions)
-                .is_some_and(|owned| state.memory().is_new_heap_object(&owned))
+    let as_new = |pointer: &Address| {
+        let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
+        if is_new(pointer) {
+            return Some(pointer.clone());
+        }
+        state
+            .resources()
+            .owned_spelling(pointer, assumptions)
+            .filter(is_new)
     };
     // A new block may itself have been given to a call that freed it, so being
     // new does not show that a pointer is still good.
@@ -7603,11 +7606,27 @@ fn compares_with_possibly_stale_pointer(
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
     };
-    (is_new(left) && !is_shown(right) || is_new(right) && !is_shown(left))
+    let may_be_stale = |new: Option<Address>, other: &Address| {
+        new.is_some_and(|new| {
+            !is_shown(other) && !(is_shown(&new) && is_in_block_of(other, &new, assumptions))
+        })
+    };
+    (may_be_stale(as_new(left), right) || may_be_stale(as_new(right), left))
         && ![left, right]
             .into_iter()
             .any(|pointer| is_known_null(pointer, assumptions))
         && !answer_does_not_use_equality(left, right, assumptions)
+}
+
+/// Whether a stated equality of pointers places `pointer` at a displacement
+/// from the new block `new`, such as the end a call returned. Pointers that
+/// callers passed in share one block, so a block tied to them shows nothing.
+fn is_in_block_of(pointer: &Address, new: &Address, assumptions: &PureFactContext) -> bool {
+    let start = Address::new(new.base.clone(), AddressOffset::constant(0));
+    assumptions
+        .pointer_in_block(&start, &AddressBase::ExternalArgument)
+        .is_none()
+        && assumptions.pointer_in_block(pointer, &new.base).is_some()
 }
 
 /// Whether the facts show that two compared pointers have different addresses,
