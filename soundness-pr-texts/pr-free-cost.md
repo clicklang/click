@@ -48,6 +48,8 @@ On master 1a66d52592:
 - Both new scaling tests fail with the new check switched off.
 - Verdicts compared with master on 14,273 generated programs and two sets of struct-copy programs: no difference. On all 8,991 mdtests, the only difference is the new `a_free_beside_many_held_resources.md`, which exhausted its budget on master.
 - `cargo clippy --all-targets -- -D warnings` fails on `src/surface/proof/driver/claims.rs:4001` (useless `u32::try_from`), a line already on master and not changed here. With that lint allowed it passes.
+- An independent review: 38 of 38 programs where a free must be refused stay refused, and nothing that verified before is refused.
+- cJSON: 33 of 33 verify, with the same work (-53 units of 170 million).
 
 Not run: the nightly suite, and the combination with #8027, which merged later (no textual conflict).
 
