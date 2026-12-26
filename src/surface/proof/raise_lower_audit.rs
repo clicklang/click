@@ -5575,7 +5575,7 @@ int32 keep(int32* p) {
     }
 
     /// A pure theorem's array names an index added to a pointer that
-    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
     #[test]
     fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
@@ -5600,7 +5600,7 @@ int32 keep(int32* p) {
              ```\n\
              ```expect\npass\n```\n",
         );
-        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+        for spelling in ["(bytes + prefix + suffix)", "(xs + first(xs)"] {
             assert!(
                 lines
                     .iter()

@@ -129,6 +129,10 @@ impl ResourceContext {
         let Some(range) = fact.memory_own_range() else {
             return Clear;
         };
+        // An empty range has no cell to share, wherever it starts.
+        if super::super::resource_algebra::memory_range_is_proven_empty(range, assumptions) {
+            return Clear;
+        }
         if self.flat_owned_memory_ranges().is_empty() {
             return Clear;
         }

@@ -191,7 +191,7 @@ Without an import a file sees the implicit modules: `click::nat`,
 [verifier primitives](../reference/language/index.md#verifier-primitives),
 declared in `click::primitives`. The verified program can bring additional
 contracts into scope. When the verified C declares or calls
-`memcpy`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
+`memcpy`, `memmove`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
 prototype, the file sees the C string contracts and proof declarations in
 `click::c::string`, along with the shared `click::bytes` predicates used by
 the contracts

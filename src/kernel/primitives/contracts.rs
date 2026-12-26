@@ -1046,6 +1046,7 @@ impl FunctionContractInterface {
         };
         let mut views = BTreeMap::new();
         let mut destination = None;
+        let mut has_raw_view = false;
         for (index, input) in self.resource_requires.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             let segment = input.memory_segment()?;
@@ -1078,6 +1079,7 @@ impl FunctionContractInterface {
                 ))
             };
             if input.is_view() {
+                has_raw_view |= segment.is_uninitialized();
                 if let Some(key) = range() {
                     views
                         .entry(key)
@@ -1099,13 +1101,23 @@ impl FunctionContractInterface {
             {
                 return None;
             }
-            let (source_input, raw) = (*views.get(&(src, len))?)?;
+            // The equality describes the source at entry, so it holds whatever
+            // clause lends those bytes. Without one view of them all, they
+            // count as written only by the caller's own evidence.
+            let source = match views.get(&(src, len)) {
+                Some(&view) => match view? {
+                    (index, true) => RepresentationCopySource::RawView(index),
+                    (_, false) => RepresentationCopySource::Initialized,
+                },
+                None if has_raw_view => RepresentationCopySource::RawInParts,
+                None => return None,
+            };
             Some(RepresentationCopyEffect {
                 destination_input,
                 destination_argument: dst,
                 source_argument: src,
                 bytes_argument: len,
-                raw_source_input: raw.then_some(source_input),
+                source,
             })
         })
     }

@@ -169,15 +169,11 @@ fn representation_copy_initialization(
     }
     // Asked first: a clause opened since may have left padding unwritten that
     // the initialization record still holds.
+    let viewed = raw_copy_source(effect, Some(source), inputs);
     let raw_source = RawCopySource {
         // A plain view already has an input initialization obligation.
-        raw: effect.raw_source_input.is_some(),
-        view: effect.raw_source_input.and_then(|index| {
-            inputs
-                .get(index)
-                .filter(|input| input.section_index == Some(index) && input.fact.is_view())
-                .and_then(|input| input.fact.memory_range())
-        }),
+        raw: effect.source != RepresentationCopySource::Initialized,
+        view: viewed.as_deref(),
     };
     if let Some(copied) = copied_padding(state, destination, source, raw_source, bytes, assumptions)
     {
@@ -264,23 +260,50 @@ fn representation_copy_initialization(
     })))
 }
 
+/// The range a copy reads through clauses that let its bytes be unwritten.
+fn raw_copy_source<'a>(
+    effect: RepresentationCopyEffect,
+    source: Option<&Address>,
+    inputs: &'a [CheckedResourceFact],
+) -> Option<std::borrow::Cow<'a, MemoryRange>> {
+    use std::borrow::Cow;
+    let input = |index: usize| {
+        let input = inputs.get(index)?;
+        (input.section_index == Some(index)).then_some(&input.fact)
+    };
+    match effect.source {
+        RepresentationCopySource::Initialized => None,
+        RepresentationCopySource::RawView(index) => input(index)
+            .filter(|fact| fact.is_view())
+            .and_then(ResourceFact::memory_range)
+            .map(Cow::Borrowed),
+        // The destination's own clause has the source's length.
+        RepresentationCopySource::RawInParts => input(effect.destination_input)
+            .and_then(ResourceFact::memory_own_range)
+            .and_then(|range| Some(Cow::Owned(range.with_base(source?.clone())))),
+    }
+}
+
 /// The destination of a copy whose `caller` shows every source byte written.
 /// The copy's own clause says only `uninitialized(...)`, since it may move
 /// unwritten bytes too. A copy loop between plain clauses claims the same.
 pub(super) fn copied_range_written(
     caller: &ExecutionState,
     interface: &FunctionContractInterface,
+    values: Option<&[ProgramValue]>,
     inputs: &[CheckedResourceFact],
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
     let effect = interface.representation_copy?;
-    let input = |index: usize| {
-        inputs
-            .get(index)
-            .filter(|input| input.section_index == Some(index))
-    };
-    let source = input(effect.raw_source_input?)?.fact.memory_range()?;
-    let destination = input(effect.destination_input)?.fact.memory_own_range()?;
+    let source = values
+        .and_then(|values| representation_copy_arguments(values, effect))
+        .map(|(_, source, _)| source);
+    let source = &*raw_copy_source(effect, source, inputs)?;
+    let destination = inputs
+        .get(effect.destination_input)
+        .filter(|input| input.section_index == Some(effect.destination_input))?
+        .fact
+        .memory_own_range()?;
     let (memory, point) = (caller.memory(), caller.memory_point());
     let shown = held_range_is_written(caller, source, assumptions)
         || source.constant_byte_count().is_some_and(|bytes| {

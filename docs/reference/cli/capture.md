@@ -657,7 +657,7 @@ file defines, calls or names as a value, and `restrict` anywhere but in a
 prototype. GCC 13 acts on `const` and `noreturn` even at `-O0`, and a file read
 without an import records no level at all. One of these attributes is accepted
 on a library function whose Click contract implies it: `nonnull` on `memcpy`,
-`memset`, `memcmp`, `strcmp` and `strlen`, `const` on `fabs`, `fabsf` and
+`memmove`, `memset`, `memcmp`, `strcmp` and `strlen`, `const` on `fabs`, `fabsf` and
 `__errno_location`, and `noreturn` on `__builtin_abort`. So system headers can
 be included there
 ([`mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md),

@@ -1127,13 +1127,14 @@ fn loop_state_components_match_at_back_edge_inner(
     // memory, `owns d[0..*n]` would be returned by the old cells after a store
     // to `*n`.
     let back_edge = next_state.program_point();
-    if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
+    if !crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
         composite_resource_definitions,
         &back_edge,
         &top_resources,
         &back_edge,
         &next_resources,
         assumptions,
+        true,
     ) {
         changed.push("resource ownership");
     }

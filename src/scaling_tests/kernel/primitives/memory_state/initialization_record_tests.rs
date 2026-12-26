@@ -212,3 +212,31 @@ fn a_value_of_unknown_size_reads_only_its_own_unwritten_objects() {
         "{samples:?}"
     );
 }
+
+/// A call that hands a value of unknown size back written reads the unwritten
+/// objects of that value's block and no others.
+#[test]
+fn a_value_handed_back_whole_reads_only_its_own_unwritten_objects() {
+    let samples = [4_u32, 32, 256].map(|count| {
+        let (start, mut memory, value) = unknown_size_value("whole");
+        let extent = crate::kernel::AccessExtent::of_type(value.program_type());
+        let whole = MemoryRange::of_access(&start, extent);
+        for index in 0..count {
+            let other = SymbolicMemory::local_pointer(format!("other{index}"));
+            memory = memory.with_uninitialized_object(other, 8);
+        }
+        let taken = memory
+            .with_uninitialized_object(start.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+        assert!(!taken.holds_whole_value(&start));
+        let (filled, work) = crate::instrumentation::measure_deterministic_work(|| {
+            taken.with_whole_value_written(&start, &whole)
+        });
+        assert!(filled.holds_whole_value(&start));
+        assert!(filled.may_read_uninitialized_object(&SymbolicMemory::local_pointer("other0"), 1));
+        work
+    });
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}

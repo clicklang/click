@@ -237,6 +237,8 @@ The external catalog symbols `memcmp` and `strlen` are verified in
 [`strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md`](strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md),
 `memcpy` in
 [`byte_representation_scalar_copy.md`](byte_representation_scalar_copy.md),
+`memmove` in
+[`memmove_moves_a_symbolic_range_within_one_buffer.md`](memmove_moves_a_symbolic_range_within_one_buffer.md),
 and `memset`'s fill conversion is checked at a call in
 [`c_builtin_memset_header_checks_its_contract.md`](c_builtin_memset_header_checks_its_contract.md).
 

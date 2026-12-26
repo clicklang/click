@@ -3204,6 +3204,10 @@ id = "library.extern.memcpy"
 path = "reference/library/index.md#memcpy"
 
 [[item]]
+id = "library.extern.memmove"
+path = "reference/library/index.md#memmove"
+
+[[item]]
 id = "library.extern.memcmp"
 path = "reference/library/index.md#memcmp"
 
