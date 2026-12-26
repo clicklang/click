@@ -1,4 +1,4 @@
-//! Generic resources in standalone Click, Rust and C++ sidecars. Each
+//! Generic resources in standalone Click and C, Rust and C++ sidecars. Each
 //! frontend resolves its own arguments. All share the instance worklist.
 //!
 //! A generic resource, `resource cell<T: Copy>(c: *mut cells::Cell<T>) {
@@ -28,10 +28,9 @@ struct Block {
     parameters: (usize, usize),
     /// Its type parameters' names.
     names: Vec<String>,
-    /// Only standalone Click distinguishes a type from a same-named
-    /// value during this substitution. Imported instances have their
-    /// source language's spelling rules.
-    standalone: bool,
+    /// Click and C use Click's type syntax. Imported Rust and C++
+    /// instances follow their source language's spelling rules.
+    click_syntax: bool,
 }
 
 /// The generated definition and its uses share the resource's source name.
@@ -276,7 +275,7 @@ fn expand(
                 if index > 0 && is_ident(source.get(index - 1), "abstract") {
                     block.start = index - 1;
                 }
-                block.standalone = click.is_some();
+                block.click_syntax = click.is_some();
                 blocks.insert(name.clone(), block).is_some()
             }
         {
@@ -533,7 +532,7 @@ fn block_at(
             end,
             parameters: (open, close),
             names,
-            standalone: false,
+            click_syntax: false,
         },
     )))
 }
@@ -761,7 +760,7 @@ fn instance(
         match &source[index] {
             (Token::Ident(word), position)
                 if replacements.contains_key(word)
-                    && (!block.standalone || click_type_position(source, index)) =>
+                    && (!block.click_syntax || click_type_position(source, index)) =>
             {
                 tokens.extend(
                     replacements[word]

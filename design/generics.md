@@ -192,9 +192,15 @@ Dynamic dispatch and associated types need their own selection rules.
    generic resources by explicit Click type arguments. Its option model
    distinguishes an empty slot from one holding an empty option. The
    [shared resource expansion](../src/surface/parser/generic_resources.rs)
-   carries the payload permission through the selected instance. Next exercise
-   the same equations in C and C++ sidecars. Preserve explicit C ownership
-   choices and reject mismatched callback contracts.
+   carries the payload permission through the selected instance. The
+   [C sidecar](../mdtests/c_generic_resources_optional_pointer.md) uses one
+   `buffer<T>` for borrowed and owned pointers. Null denotes an empty slot,
+   so this representation cannot distinguish a stored null from absence.
+   The [C++ sidecar](../mdtests/cpp_generic_slot_optional_pointer.md)
+   checks the same policy in two class templates. Moving a cell with
+   `take` and `insert` clears the source before both destructors run.
+   A borrowing slot can go out of scope while the caller still owns the
+   cell. Checking mismatched callback contracts remains separate work.
 3. [Owned options](charon-trial/owned-options/slot.click) now use program
    enums, variant-derived resources and drop, and the ordinary
    [`Option::take<T>` contract](../library/rust/core.interface.click).
