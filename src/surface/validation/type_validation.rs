@@ -2979,8 +2979,7 @@ fn infer_spec_value_type(
                 }
                 (SpecValueType::Scalar(a), SpecValueType::Scalar(b)) => {
                     Ok(SpecValueType::Scalar(match (a, b) {
-                        (Some(a), Some(b)) if click_types_compatible(a, b) => Some(a),
-                        (Some(_), Some(_)) => None,
+                        (Some(a), Some(b)) => conditional_scalar_type(a, b),
                         (Some(ty), None) | (None, Some(ty)) => Some(ty),
                         (None, None) => None,
                     }))
@@ -4087,12 +4086,7 @@ pub(super) fn infer_contract_expression_type(
             let else_type =
                 infer_contract_expression_type(else_branch, variables, click_functions, context)?;
             Ok(match (then_type, else_type) {
-                (Some(then_type), Some(else_type))
-                    if click_types_compatible(then_type, else_type) =>
-                {
-                    Some(then_type)
-                }
-                (Some(_), Some(_)) => None,
+                (Some(then_type), Some(else_type)) => conditional_scalar_type(then_type, else_type),
                 (Some(interface_type), None) | (None, Some(interface_type)) => Some(interface_type),
                 (None, None) => None,
             })
@@ -4747,6 +4741,20 @@ pub(in crate::surface) fn binary_result_type(
             contract_shift_result_type(left, right, true)
         }
         _ => arithmetic_result_type(left, right),
+    }
+}
+
+/// The type of an `if` with branches of these types. Two integer types take
+/// the one C's usual arithmetic conversions give them (C11 6.5.15p5), which
+/// is the type lowering converts each branch to.
+fn conditional_scalar_type(left: InterfaceType, right: InterfaceType) -> Option<InterfaceType> {
+    let integer = |ty: InterfaceType| {
+        crate::kernel::MachineIntegerType::from_program_type(ty.to_kernel_type()).is_some()
+    };
+    if left != right && integer(left) && integer(right) {
+        arithmetic_result_type(Some(left), Some(right))
+    } else {
+        click_types_compatible(left, right).then_some(left)
     }
 }
 

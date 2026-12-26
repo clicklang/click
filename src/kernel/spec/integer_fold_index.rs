@@ -9,6 +9,21 @@ pub(super) struct IntegerFoldIndexResult {
 }
 
 impl IntegerFoldIndexResult {
+    /// `start < end` of an int32 range: some iteration runs.
+    pub(super) fn int32_runs(&self) -> Proposition {
+        use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+        use crate::kernel::{CompareRelation, MachineOperandView::Shared};
+        let [start, end] = &self.bounds;
+        Proposition::condition_is(
+            condition_for_operand_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [Shared(start), Shared(end)],
+            ),
+            true,
+        )
+    }
+
     pub(super) fn item_domain(&self, item: Variable) -> (Sort, Proposition) {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         use crate::kernel::{CompareRelation as R, MachineOperandView as V};

@@ -6660,6 +6660,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         for raised in [
             "(if flag == true { x } else { 3u64 }) == x",
             "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if flag == true { x } else { (y & 1u64) }) == x",
+            "(if flag == true { x } else { ((y as int32) as uint64) }) == x",
+            "(if flag == true { x } else { ~y }) == x",
             "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
         ] {
             assert!(

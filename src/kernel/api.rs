@@ -1208,11 +1208,12 @@ impl LoopPreservationContext {
     /// head's abstraction still holds at its loop-entry value.
     pub fn unabstracted_write(
         &self,
+        function: &FunctionContractInterface,
         state: &ExecutionState,
         definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) -> Option<String> {
-        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
+        super::loops::unabstracted_loop_write(&self.head, function, state, definitions, assumptions)
     }
 
     pub fn restored_exit(
