@@ -768,12 +768,6 @@ pub(super) fn lower(
                             layout,
                         );
                         program_seq(call, copy)
-                    } else if let Some(&value_type) = cx.memory_values.get(destination) {
-                        let (call, result) = cx.call_value(function, arguments_values);
-                        let address = cx.address(&E::Local {
-                            name: destination.clone(),
-                        })?;
-                        program_seq(call, program_typed_store(address, result, value_type))
                     } else {
                         cx.call_then_assign(destination, function, arguments_values)?
                     }

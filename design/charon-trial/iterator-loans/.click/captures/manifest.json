@@ -18,22 +18,22 @@
             "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
-          "source": "6fc731af9194f1abadf3be61def2fad525ed04d3b81760e24919091b682d2984"
+          "source": "021c544257c82ce256e20ef763c511f4cf98f0063b3814ab08f96b8da9b43f8f"
         },
         "sources": {
           "slots.rs": {
             "artifact": {
-              "bytes": 721441,
+              "bytes": 733557,
               "path": ".click/captures/loans/slots.rs.ullbc",
-              "sha256": "a46b8df7286c7c7931647c325b7465aad91e11cad4177676f138b8f4640faf1c"
+              "sha256": "72f3e3a73c452ffb7a05c8e0b4bd27016b0d637b55c65feddd8e0a2662cc62c1"
             },
-            "identity": "b08200fea218ae2c030db769422ef43712ae106441b86ad03aaac8ef983bf6fb",
+            "identity": "71160f01e14ef0b0227090f35ade349d12ef27f2a1367b9467faa0f01fee469e",
             "inputs": {
-              "slots.rs": "4615a1b0f1f1edf8515b9ac9a1763e2398655a5d1a94e16baa66718e90623db9"
+              "slots.rs": "3b07ebc6591944cb7770d7a7d1f47bc066bd6c152b4431d288769be274f74a7a"
             }
           }
         },
-        "unit": "f0e24db925e2abb690c9d225b39f3fd91f7d9b95cbad46c86c34423b266cb4cd"
+        "unit": "3cb75ea68f7f3ce10001cabc9b64e7e4421e4b5df02117246b5d78b767645516"
       }
     }
   }

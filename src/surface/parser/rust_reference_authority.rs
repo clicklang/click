@@ -940,7 +940,14 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
 fn imported_value(tokens: &[Spanned], types: Types<'_>) -> bool {
     super::rust_type_resources::signature_type(tokens)
         .and_then(|name| types.enums.get(&name))
-        .is_some_and(|ty| ty.is_enum() || ty.primitive_instance().is_some())
+        // A borrowed handle is a primitive value too. Its backing loan
+        // supplies the authority, and the handle has no owner of its own.
+        .is_some_and(|ty| {
+            ty.is_enum()
+                || ty
+                    .primitive_instance()
+                    .is_some_and(|app| declares_type_resource(app.name()))
+        })
 }
 
 /// A value that moves its type resource into or out of the function.

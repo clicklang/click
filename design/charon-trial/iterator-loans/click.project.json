@@ -11,6 +11,8 @@
         "features": [],
         "roots": [
           "loans::wrapped",
+          "loans::items",
+          "loans::items_mut",
           "loans::occupied",
           "loans::shared",
           "loans::exclusive",

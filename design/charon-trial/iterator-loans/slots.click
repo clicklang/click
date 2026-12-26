@@ -18,6 +18,19 @@ fn loans::exclusive<T>(v: &mut Vec<Option<Box<T>>>) -> bool {
     ensures 0u64 < old(v.len()) implies result == true;
 }
 
+fn loans::items<T>(v: &Vec<T>) -> Iter<T> {
+    ensures vec::source(result) == old(*v);
+    ensures vec::remaining(result) == old(v.len());
+    ensures vec::position(result) == 0u64;
+} by { step_until(function.exit); }
+
+fn loans::items_mut<T>(v: &mut Vec<T>) -> IterMut<T> {
+    ensures *v == old(*v);
+    ensures vec::source_mut(result) == old(*v);
+    ensures vec::remaining_mut(result) == old(v.len());
+    ensures vec::position_mut(result) == 0u64;
+} by { step_until(function.exit); }
+
 fn loans::exchange<T>(v: &mut Vec<Option<Box<T>>>) {
     ensures old(v.len()) <= 1u64 implies *v == old(*v);
     ensures 1u64 < old(v.len()) implies *v == vec::set(vec::set(old(*v), 1u64, old(v[0u64])), 0u64, old(v[1u64]));
@@ -49,7 +62,7 @@ fn loans::exchange<T>(v: &mut Vec<Option<Box<T>>>) {
                     have old(v.len()) == 1u64;
                     have separate(memory(*v), memory(*x));
                     // Expire the empty second result while the first slot is open.
-                    step_until(region(77).entry);
+                    step_until(statement(1).statement(0).call(1).entry);
                     step();
                     have *v == old(*v);
                     have *x == old(v[0u64]);
