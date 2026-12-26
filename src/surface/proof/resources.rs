@@ -1132,10 +1132,7 @@ fn append_state_resource_context_observable_facts_with_store<F: ResourcePureFact
 ) {
     // Entry admission and subsequent proof operations construct the partition.
     // Observe its retained composition, without admitting the held owners again.
-    for fact in state
-        .resources()
-        .observable_facts_assuming_valid(available_pure_facts.assumptions())
-    {
+    for fact in state.observable_facts_assuming_valid(available_pure_facts.assumptions()) {
         available_pure_facts.insert(fact);
     }
 }
@@ -2271,6 +2268,24 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     Ok(())
 }
 
+/// That `parent` contains each owner in `body`, its body at `state`.
+fn body_containment_facts(
+    parent: &Resource,
+    body: &[ResourceFact],
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+) -> Vec<Proposition> {
+    let state = state.description();
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
+    body.iter()
+        .filter_map(ResourceFact::owned_resource)
+        .map(|child| Proposition::ResourceContains {
+            parent: described(parent),
+            child: described(child),
+        })
+        .collect()
+}
+
 fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     parent_resource: &Resource,
     contained_resources: &ResourceContext,
@@ -2279,27 +2294,27 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
 ) {
-    let state = state.description();
-    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
-    let owned_children = contained_resources
-        .facts()
-        .iter()
-        .filter_map(ResourceFact::owned_resource)
-        .cloned()
-        .collect::<Vec<_>>();
     if let Some(observation) = observation {
         for containment in observation.containment_facts() {
             propositions.insert(containment.clone());
         }
     } else {
-        for child in &owned_children {
-            propositions.insert(Proposition::ResourceContains {
-                parent: described(parent_resource),
-                child: described(child),
-            });
+        for containment in body_containment_facts(
+            parent_resource,
+            contained_resources.facts(),
+            definitions,
+            state,
+        ) {
+            propositions.insert(containment);
         }
     }
-    if owned_children.len() >= 2 {
+    if contained_resources
+        .facts()
+        .iter()
+        .filter(|fact| fact.is_own())
+        .nth(1)
+        .is_some()
+    {
         // Keep ownership-derived separation lazy. The compact carrier is
         // checked by the kernel when a particular member pair is requested;
         // publishing every pair here makes one composite unfold quadratic.
@@ -2683,6 +2698,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
+    let folded_state = state.clone();
     let definition = composite_resource_law_definition(
         resource_environment,
         resource,
@@ -3500,17 +3516,24 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &state,
     );
 
-    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
-
     // `unfold` changes the proof representation of the final visible unit;
     // it does not itself perform the function contract's logical consumption.
     // Keep the population identity/count so execution certification and the
     // eventual resource effect can check that transition exactly.
     if access == ResourceBodyAccess::Open {
         state = state
-            .open_population_body(population_name, population_arguments)
+            .open_population_body(
+                population_name,
+                population_arguments,
+                &folded_state,
+                available_pure_facts.assumptions(),
+            )
             .map_err(ClickError::new)?;
     }
+
+    // Published once the body counts as open, so that its head is not observed
+    // as a member beside it.
+    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
 
     Ok(UnfoldedCompositeResource {
         witnesses,
@@ -3539,6 +3562,7 @@ fn fold_composite_resources_on_outcome_with_facts(
 ) -> Result<FoldedOutcome, ClickError> {
     let mut selections = Vec::with_capacity(resource_folds.len());
     let mut borrow_holds = Vec::new();
+    let mut contained = Vec::new();
     for resource in resource_folds {
         let definition = composite_resource_law_definition(
             resource_environment,
@@ -4628,6 +4652,18 @@ fn fold_composite_resources_on_outcome_with_facts(
                         .map_err(ClickError::new)?,
                 );
             }
+            // A step in the scope can end what its opening published.
+            if !selected.is_view() {
+                contained.extend(body_containment_facts(
+                    selected.resource(),
+                    &lowered_contained,
+                    crate::surface::verification::compiled_composite_resource_definitions(
+                        resource_environment,
+                        spec_definitions,
+                    )?,
+                    &post_state,
+                ));
+            }
         }
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source
@@ -4643,7 +4679,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         *current = post_state;
     }
 
-    Ok((outcome, selections, borrow_holds))
+    Ok((outcome, selections, borrow_holds, contained))
 }
 
 pub(super) struct CheckedResourceFold {
@@ -4655,12 +4691,13 @@ pub(super) struct CheckedResourceFold {
     pub(super) borrow_holds: Vec<crate::kernel::CheckedBorrowTransition>,
 }
 
-/// A folded outcome, the resources it selected, and the borrow holds its
-/// borrowing folds placed.
+/// A folded outcome, the resources it selected, the borrow holds its
+/// borrowing folds placed, and what the resources of closed scopes contain.
 type FoldedOutcome = (
     FunctionOutcome,
     Vec<ResourceFact>,
     Vec<crate::kernel::CheckedBorrowTransition>,
+    Vec<Proposition>,
 );
 
 pub(super) struct CheckedOutcomeResourceFold {
@@ -4724,7 +4761,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
     let mut facts = ProofResourcePureFacts::new(facts);
     // A return fold's ledger change, if any, is not presented to the kernel
     // as a hold: the return rewrite check keeps refusing it.
-    let (outcome, mut selections, _) = fold_composite_resources_on_outcome_with_facts(
+    let (outcome, mut selections, _, contained) = fold_composite_resources_on_outcome_with_facts(
         resource_environment,
         std::slice::from_ref(resource),
         None,
@@ -4742,6 +4779,9 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
     let selected = selections
         .pop()
         .expect("one fold has one selected resource");
+    for fact in contained {
+        facts.insert(fact);
+    }
     // A scope close exposes only its restored composite's observations.
     // Unrelated resources and their observation laws are unchanged; do not
     // scan/reproject the whole outcome for each closed scope.
@@ -4829,29 +4869,33 @@ fn fold_composite_resource_for_proof_with_closure(
     closure: ResourceBodyClosure,
     family_reaches_population: bool,
 ) -> Result<CheckedResourceFold, ClickError> {
-    let facts = ProofResourcePureFacts::new(facts);
+    let mut facts = ProofResourcePureFacts::new(facts);
     let outcome = FunctionOutcome::Return {
         value: crate::kernel::int32(0).into(),
         state: Box::new(state),
     };
-    let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(
-        resource_environment,
-        std::slice::from_ref(resource),
-        Some(source_resource),
-        claim_label,
-        tactic_index,
-        &[],
-        &facts,
-        parameter_binding,
-        pre_state,
-        outcome,
-        spec_definitions,
-        closure,
-        family_reaches_population,
-    )?;
+    let (outcome, mut selections, borrow_holds, contained) =
+        fold_composite_resources_on_outcome_with_facts(
+            resource_environment,
+            std::slice::from_ref(resource),
+            Some(source_resource),
+            claim_label,
+            tactic_index,
+            &[],
+            &facts,
+            parameter_binding,
+            pre_state,
+            outcome,
+            spec_definitions,
+            closure,
+            family_reaches_population,
+        )?;
     let FunctionOutcome::Return { state, .. } = outcome else {
         unreachable!("folding a synthetic return outcome preserves its outcome kind")
     };
+    for fact in contained {
+        facts.insert(fact);
+    }
     Ok(CheckedResourceFold {
         selected: selections
             .pop()

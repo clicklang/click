@@ -5512,51 +5512,55 @@ impl ResourceContext {
             let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
-            // A seeded run is the stores it stands for, each judged as one.
-            let seeded = derivation.seeded_stores();
-            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
-                (MemoryDerivation::Store { pointer, value, .. }, _) => {
-                    vec![(pointer, value.native())]
-                }
-                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
-                    .iter()
-                    .map(|(pointer, value)| (pointer, value))
-                    .collect(),
-                _ => Vec::new(),
+            // Whether a store that did not pass the store rule keeps the fact:
+            // only when it provably misses the guard cells.
+            let keeps = |fact: &ResourceFact, pointer: &Address, width: u32| {
+                let Resource::Iterated(iterated) = fact.resource() else {
+                    return true;
+                };
+                let guard = iterated.guard();
+                pointer.base.proven_distinct(&guard.base.base)
+                    || (pointer.base == guard.base.base
+                        && width == guard.cell_width
+                        && pointer
+                            .shared_element_index_from_base_with_width(
+                                &guard.base,
+                                guard.cell_width,
+                            )
+                            .is_some_and(|index| {
+                                iterated.holes().iter().any(|hole| {
+                                    hole.operand_view().retain(MachineIntegerType::Int32) == index
+                                })
+                            }))
             };
             match &*derivation {
                 MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
                     if stores_checked => {}
-                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
-                    for (pointer, value) in stores {
-                        if unchanged_cell(pointer) {
-                            continue;
+                MemoryDerivation::Store { pointer, value, .. } => {
+                    if !unchanged_cell(pointer) {
+                        let width = value.native().byte_width();
+                        dropped.extend(
+                            self.iterated_facts_possibly_in_block(&pointer.base)
+                                .into_iter()
+                                .filter(|fact| !keeps(fact, pointer, width)),
+                        );
+                    }
+                }
+                MemoryDerivation::CellsSeeded { run, .. } => {
+                    // A seeded run is the stores it stands for, each judged as
+                    // one. They lie in one block, and a fact one of them drops
+                    // needs no other, so the run is read only while a fact is
+                    // left to judge.
+                    let mut facts = self.iterated_facts_possibly_in_block(&run.base().base);
+                    for index in run.live_indexes() {
+                        if facts.is_empty() {
+                            break;
                         }
-                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
-                            let Resource::Iterated(iterated) = fact.resource() else {
-                                continue;
-                            };
-                            let guard = iterated.guard();
-                            // A store that did not pass the store rule keeps the
-                            // fact only when it provably misses the guard cells.
-                            let keeps = pointer.base.proven_distinct(&guard.base.base)
-                                || (pointer.base == guard.base.base
-                                    && value.byte_width() == guard.cell_width
-                                    && pointer
-                                        .shared_element_index_from_base_with_width(
-                                            &guard.base,
-                                            guard.cell_width,
-                                        )
-                                        .is_some_and(|index| {
-                                            iterated.holes().iter().any(|hole| {
-                                                hole.operand_view()
-                                                    .retain(MachineIntegerType::Int32)
-                                                    == index
-                                            })
-                                        }));
-                            if !keeps {
-                                dropped.push(fact);
-                            }
+                        let pointer = run.slot_pointer(index);
+                        if !unchanged_cell(&pointer) {
+                            let width = run.value(index).byte_width();
+                            dropped
+                                .extend(facts.extract_if(.., |fact| !keeps(fact, &pointer, width)));
                         }
                     }
                 }

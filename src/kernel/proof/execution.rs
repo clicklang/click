@@ -1345,7 +1345,12 @@ impl PreparedResourceOpening {
             let Resource::Composite { name, arguments } = self.selected.resource() else {
                 unreachable!()
             };
-            next = next.open_population_body(name.clone(), arguments.clone())?;
+            next = next.open_population_body(
+                name.clone(),
+                arguments.clone(),
+                &self.before,
+                before_facts.assumptions(),
+            )?;
         }
         CheckedResourceRewrite::check_with_children_recording(
             function,
@@ -7069,10 +7074,7 @@ fn retain_return_context(
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
         let published = context.published_state()?;
-        for fact in published
-            .resources()
-            .observable_facts_assuming_valid(executed_under)
-        {
+        for fact in published.observable_facts_assuming_valid(executed_under) {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
         }
         // Relations describe the definition's footprint, not an
