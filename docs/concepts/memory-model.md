@@ -470,6 +470,13 @@ over its bytes needs `defined` evidence for each of them. This is so for every
 variant: `Some(7)` in an `Option<u32>` writes all eight bytes, and Click does
 not say so.
 
+A call that produces such bytes as written, as `memset` and `memcpy` do, makes
+them known when their offset and length are constants. A clause over them then
+needs no `defined` evidence. They stay known until such a value may be stored
+over them: a store, a clause at the value's own type or a copy. One in any other
+object ends it too, since the two may be the same storage by another name. A
+loop starts with none known, and a join keeps those every path knows.
+
 A contract with a raw view and a raw writable borrow can move unwritten
 bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
 such as the one in `memcpy`, each destination byte inherits the initialization

@@ -342,9 +342,7 @@ impl PaddedObjects {
     }
 
     fn written_over(&self, start: i64, end: i64) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
-        let at = self.written.partition_point(|&(_, stop)| stop < end);
-        self.written.get(at).is_some_and(|&(from, _)| from <= start)
+        holds_interval(&self.written, start, end)
     }
 
     /// The parts of `offset..offset + width` that are gaps, clipped to it.
@@ -371,28 +369,14 @@ impl PaddedObjects {
     }
 
     fn write(&mut self, offset: i64, width: u32) {
-        let (mut start, mut end) = (offset, offset + i64::from(width));
-        let first = self.written.partition_point(|&(_, stop)| stop < start);
-        let last = self.written.partition_point(|&(from, _)| from <= end);
-        crate::instrumentation::record_deterministic_work(self.written.len() + 1);
-        for &(from, stop) in &self.written[first..last] {
-            start = start.min(from);
-            end = end.max(stop);
-        }
-        let mut written = self.written[..first].to_vec();
-        written.push((start, end));
-        written.extend_from_slice(&self.written[last..]);
+        let mut written = self.written.to_vec();
+        add_interval(&mut written, offset, offset + i64::from(width));
         self.written = written.into();
     }
 
     fn unwrite(&mut self, start: i64, end: i64) {
         crate::instrumentation::record_deterministic_work(self.written.len() + 1);
-        self.written = self
-            .written
-            .iter()
-            .flat_map(|&(from, to)| [(from, to.min(start)), (from.max(end), to)])
-            .filter(|(from, to)| from < to)
-            .collect();
+        self.written = without_interval(&self.written, start, end);
     }
 
     /// The gaps these objects may have at each place an index in their start
@@ -461,6 +445,33 @@ impl PaddedObjects {
     fn names_the_objects_of(&self, other: &Self) -> bool {
         self.start == other.start && self.count == other.count && self.padding == other.padding
     }
+}
+
+/// Whether one of the ascending `intervals` holds `start..end`.
+fn holds_interval(intervals: &[(i64, i64)], start: i64, end: i64) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let at = intervals.partition_point(|&(_, stop)| stop < end);
+    intervals.get(at).is_some_and(|&(from, _)| from <= start)
+}
+
+/// Adds `start..end`, joined with the intervals it meets or touches.
+fn add_interval(intervals: &mut Vec<(i64, i64)>, mut start: i64, mut end: i64) {
+    crate::instrumentation::record_deterministic_work(intervals.len() + 1);
+    let first = intervals.partition_point(|&(_, stop)| stop < start);
+    let last = intervals.partition_point(|&(from, _)| from <= end);
+    for &(from, stop) in &intervals[first..last] {
+        start = start.min(from);
+        end = end.max(stop);
+    }
+    intervals.splice(first..last, [(start, end)]);
+}
+
+fn without_interval(intervals: &[(i64, i64)], start: i64, end: i64) -> Arc<[(i64, i64)]> {
+    intervals
+        .iter()
+        .flat_map(|&(from, to)| [(from, to.min(start)), (from.max(end), to)])
+        .filter(|(from, to)| from < to)
+        .collect()
 }
 
 /// The least and greatest byte offsets one scaled index gives, up to whole
@@ -775,6 +786,28 @@ pub(in crate::kernel) fn join_padded_objects<'a>(
     joined
 }
 
+/// The bytes of values Click does not know that a call left written, by the
+/// object they are in: ascending, disjoint, non-adjacent intervals from it.
+/// Whatever puts another such value there takes them out.
+pub(in crate::kernel) type KnownByteMap = HashedOrdMap<Address, Arc<[(i64, i64)]>>;
+
+/// The bytes every arm of a join knows. Visits only what differs.
+pub(in crate::kernel) fn join_known_bytes<'a>(
+    first: &KnownByteMap,
+    others: impl Iterator<Item = &'a KnownByteMap>,
+) -> KnownByteMap {
+    let mut joined = first.clone();
+    for other in others {
+        for change in first.diff(other) {
+            crate::instrumentation::record_deterministic_work(1);
+            let held = |known: &KnownByteMap| known.get(change.key()).cloned().unwrap_or_default();
+            let common = intersection(&held(&joined), &held(other));
+            joined.insert(change.key().clone(), common);
+        }
+    }
+    joined
+}
+
 fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> {
     let (mut i, mut j) = (0, 0);
     let mut common = Vec::new();
@@ -868,6 +901,11 @@ impl SymbolicMemory {
             written: Arc::from([]),
         };
         let mut changed = false;
+        if !padding.opaque.is_empty() {
+            changed = !self.heap.known_bytes.is_empty();
+            let bytes = count.and_then(|count| count.checked_mul(padding.stride));
+            self.forget_known_bytes(start, bytes);
+        }
         let own_block = start.base.is_local_block() || matches!(start.base, AddressBase::Heap(_));
         let constant = start.offset.as_const();
         if constant.is_some() || own_block {
@@ -978,6 +1016,65 @@ impl SymbolicMemory {
         true
     }
 
+    /// Records that a call wrote each of the `bytes` bytes at `start`, where
+    /// they may be of a value Click does not know. A clause over them says so.
+    pub(in crate::kernel) fn with_known_bytes(
+        mut self,
+        start: &Address,
+        bytes: u32,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        if !self.has_padded_objects() {
+            return self;
+        }
+        for name in crate::kernel::functions::padded_object_spellings(&self, start, assumptions) {
+            let object = name.object_base();
+            let Some(offset) = name.offset_from_base(&object).and_then(|at| at.as_const()) else {
+                continue;
+            };
+            if !self.may_meet_opaque_value(&name, bytes, assumptions) {
+                continue;
+            }
+            let base = intern_derivation_base(&mut self);
+            let known = &mut Arc::make_mut(&mut self.heap).known_bytes;
+            let mut record = known
+                .get(&object)
+                .map_or_else(Vec::new, |held| held.to_vec());
+            add_interval(&mut record, offset, offset + i64::from(bytes));
+            known.insert(object, record.into());
+            record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
+        }
+        self
+    }
+
+    /// Another value may be in the `bytes` bytes at `start`, or in all from
+    /// there on. Any other object may be the same storage by another name, so
+    /// this keeps nothing of one.
+    pub(in crate::kernel) fn forget_known_bytes(&mut self, start: &Address, bytes: Option<u32>) {
+        if self.heap.known_bytes.is_empty() {
+            return;
+        }
+        let object = start.object_base();
+        let from = start.offset_from_base(&object).and_then(|at| at.as_const());
+        let mut kept = KnownByteMap::default();
+        if let (Some(from), Some(held)) = (from, self.heap.known_bytes.get(&object)) {
+            crate::instrumentation::record_deterministic_work(held.len() + 1);
+            let end = bytes.map_or(i64::MAX, |bytes| from.saturating_add(i64::from(bytes)));
+            kept.insert(object, without_interval(held, from, end));
+        }
+        Arc::make_mut(&mut self.heap).known_bytes = kept;
+    }
+
+    /// This memory with no byte of a value Click does not know as known.
+    pub(in crate::kernel) fn without_known_bytes(mut self) -> Self {
+        if !self.heap.known_bytes.is_empty() {
+            let base = intern_derivation_base(&mut self);
+            Arc::make_mut(&mut self.heap).known_bytes = Default::default();
+            record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
+        }
+        self
+    }
+
     pub(in crate::kernel) fn has_padded_objects(&self) -> bool {
         !self.heap.padded_objects.is_empty()
     }
@@ -1025,6 +1122,8 @@ impl SymbolicMemory {
         let ProgramType::Parameter(parameter) = ty else {
             return;
         };
+        let bytes = (!parameter.has_abstract_size()).then(|| ty.byte_width());
+        self.forget_known_bytes(pointer, bytes);
         let padding = if parameter.has_abstract_size() {
             Some(ObjectPadding::opaque_of_unknown_size())
         } else {
@@ -1114,8 +1213,14 @@ impl SymbolicMemory {
     ) -> bool {
         let object = at.object_base();
         let objects = &self.heap.padded_objects;
+        let offset = at.offset_from_base(&object).and_then(|at| at.as_const());
+        if let (Some(offset), Some(known)) = (offset, self.heap.known_bytes.get(&object))
+            && holds_interval(known, offset, offset.saturating_add(i64::from(width)))
+        {
+            return false;
+        }
         // An address not at a constant offset may be any value of the object.
-        let meets_stored_value = match at.offset_from_base(&object).and_then(|at| at.as_const()) {
+        let meets_stored_value = match offset {
             Some(offset) => stored_value_meets(objects, &object, offset, width),
             None => nearest_stored_value(objects, &object, i64::MIN, true).is_some(),
         };

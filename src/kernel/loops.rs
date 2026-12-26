@@ -8849,7 +8849,8 @@ pub(super) fn havoc_loop_modified_locals(
     } else {
         state.memory().clone()
     };
-    state.set_loop_head_memory(memory);
+    // A pass may store a value over bytes known at entry.
+    state.set_loop_head_memory(memory.without_known_bytes());
     Ok(state)
 }
 

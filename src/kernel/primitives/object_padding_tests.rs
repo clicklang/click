@@ -291,3 +291,66 @@ mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/primitives/object_padding.rs");
 }
+
+fn known(memory: SymbolicMemory, start: &Address, bytes: u32) -> SymbolicMemory {
+    memory.with_known_bytes(start, bytes, &PureFactContext::new())
+}
+
+#[test]
+fn bytes_a_call_wrote_are_known_until_another_value_is_there() {
+    let start = parameter(71_030);
+    let at = |offset| start.offset_by_bytes(offset);
+    let value = stored(&SymbolicMemory::new(), &start, 4, 8);
+    let written = known(value.clone(), &at(4), 8);
+    assert!(unknown(&value, &at(4), 1));
+    assert!(!unknown(&written, &at(4), 8));
+    // Part of the value leaves the rest, and parts add up.
+    let part = known(value.clone(), &at(4), 5);
+    assert!(!unknown(&part, &at(8), 1));
+    assert!(unknown(&part, &at(8), 2));
+    assert!(!unknown(&known(part.clone(), &at(9), 3), &at(4), 8));
+    // The same value again, a clause over it, or one of unknown size before it.
+    assert!(unknown(&stored(&written, &start, 4, 8), &at(4), 1));
+    let clause = |objects: &ObjectPadding, start: &Address| {
+        written.clone().with_object_padding(start, None, objects)
+    };
+    assert!(unknown(&clause(&holder(), &start), &at(4), 1));
+    let endless = ObjectPadding::opaque_of_unknown_size();
+    assert!(unknown(&clause(&endless, &start), &at(4), 1));
+    // A value beside it leaves it known.
+    assert!(!unknown(&stored(&written, &start, 12, 2), &at(4), 8));
+    // Any other object may be this one by another name.
+    assert!(unknown(
+        &stored(&written, &parameter(71_031), 40, 8),
+        &at(4),
+        1
+    ));
+    assert!(unknown(&written.without_known_bytes(), &at(4), 1));
+}
+
+#[test]
+fn a_join_knows_the_bytes_every_arm_knows() {
+    let start = parameter(71_032);
+    let value = stored(&SymbolicMemory::new(), &start, 0, 8);
+    let first = known(value.clone(), &start, 6);
+    let second = known(value.clone(), &start.offset_by_bytes(2), 6);
+    let joined = |arms: &[&SymbolicMemory]| {
+        let mut memory = value.clone();
+        Arc::make_mut(&mut memory.heap).known_bytes = join_known_bytes(
+            &arms[0].heap.known_bytes,
+            arms[1..].iter().map(|arm| &arm.heap.known_bytes),
+        );
+        memory
+    };
+    for arms in [[&first, &second], [&second, &first]] {
+        let both = joined(&arms);
+        for byte in 0..8 {
+            let at = start.offset_by_bytes(byte);
+            assert_eq!(unknown(&both, &at, 1), !(2..6).contains(&byte), "{byte}");
+        }
+    }
+    for arms in [[&first, &value], [&value, &first]] {
+        assert!(unknown(&joined(&arms), &start, 1));
+    }
+    assert!(unknown(&joined(&[&first, &second, &value]), &start, 1));
+}

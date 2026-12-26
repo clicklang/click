@@ -1,0 +1,1055 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:box.cpp@336@F@use#&$@S@Box>#I#&I#*c#@b",
+                "name": "b",
+                "span": {
+                  "end_column": 6,
+                  "end_line": 17,
+                  "file": "box.cpp",
+                  "start_column": 5,
+                  "start_line": 17
+                }
+              }
+            },
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:box.cpp@349@F@use#&$@S@Box>#I#&I#*c#@v",
+                "name": "v",
+                "span": {
+                  "end_column": 12,
+                  "end_line": 17,
+                  "file": "box.cpp",
+                  "start_column": 11,
+                  "start_line": 17
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:box.cpp@357@F@use#&$@S@Box>#I#&I#*c#@raw",
+                  "name": "raw",
+                  "span": {
+                    "end_column": 17,
+                    "end_line": 17,
+                    "file": "box.cpp",
+                    "start_column": 14,
+                    "start_line": 17
+                  }
+                },
+                "span": {
+                  "end_column": 17,
+                  "end_line": 17,
+                  "file": "box.cpp",
+                  "start_column": 14,
+                  "start_line": 17
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "bits": 8,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": false,
+                    "source_aliases": []
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Box>#I@F@run#&I#*c#",
+            "name": "Box__int_run",
+            "span": {
+              "end_column": 10,
+              "end_line": 17,
+              "file": "box.cpp",
+              "start_column": 5,
+              "start_line": 17
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 18,
+            "end_line": 17,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 17
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 13,
+            "end_line": 18,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 18
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 13,
+              "end_line": 18,
+              "file": "box.cpp",
+              "start_column": 12,
+              "start_line": 18
+            },
+            "value": "1",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@use#&$@S@Box>#I#&I#*c#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z3useR3BoxIiERiPh",
+      "name": "use",
+      "parameter_type_spellings": [
+        "Box<int> &",
+        "int &",
+        "unsigned char *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:box.cpp@336@F@use#&$@S@Box>#I#&I#*c#@b",
+          "name": "b",
+          "span": {
+            "end_column": 20,
+            "end_line": 16,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 16
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Box>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Box__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@349@F@use#&$@S@Box>#I#&I#*c#@v",
+          "name": "v",
+          "span": {
+            "end_column": 28,
+            "end_line": 16,
+            "file": "box.cpp",
+            "start_column": 22,
+            "start_line": 16
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@357@F@use#&$@S@Box>#I#&I#*c#@raw",
+          "name": "raw",
+          "span": {
+            "end_column": 48,
+            "end_line": 16,
+            "file": "box.cpp",
+            "start_column": 30,
+            "start_line": 16
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "integer",
+              "signed": false,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "use"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 19,
+        "file": "box.cpp",
+        "start_column": 1,
+        "start_line": 16
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "box.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/box.cpp",
+      "canonical_path": "$unit/box.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "box.cpp",
+      "-o",
+      "box.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "box.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [],
+      "declaration_id": "c:@S@Box>#I@F@run#&I#*c#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Box>#I",
+        "record_name": "Box__int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Box>#$@S@__click_T@F@run#&S0_#*c#",
+        "name": "Box__param_T_run",
+        "span": {
+          "end_column": 6,
+          "end_line": 13,
+          "file": "box.cpp",
+          "start_column": 5,
+          "start_line": 7
+        }
+      },
+      "link_symbol": "_ZN3BoxIiE3runERiPh",
+      "name": "Box__int_run",
+      "parameter_type_spellings": [
+        "int &",
+        "unsigned char *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Box>#I@F@run#&I#*c#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 10,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Box>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Box__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@181@S@Box>#I@F@run#&I#*c#@v",
+          "name": "v",
+          "span": {
+            "end_column": 18,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 14,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@187@S@Box>#I@F@run#&I#*c#@raw",
+          "name": "raw",
+          "span": {
+            "end_column": 38,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 20,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "integer",
+              "signed": false,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "Box<int>",
+        "run"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 6,
+        "end_line": 13,
+        "file": "box.cpp",
+        "start_column": 5,
+        "start_line": 7
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "assign",
+          "span": {
+            "end_column": 18,
+            "end_line": 8,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 8
+          },
+          "target": {
+            "declaration_id": "c:box.cpp@181@S@Box>#$@S@__click_T@F@run#&S0_#*c#@v",
+            "name": "v",
+            "span": {
+              "end_column": 10,
+              "end_line": 8,
+              "file": "box.cpp",
+              "start_column": 9,
+              "start_line": 8
+            }
+          },
+          "value": {
+            "field": {
+              "declaration_id": "c:@S@Box>#$@S@__click_T@FI@value",
+              "name": "value",
+              "record_declaration_id": "c:@S@Box>#$@S@__click_T",
+              "span": {
+                "end_column": 18,
+                "end_line": 8,
+                "file": "box.cpp",
+                "start_column": 13,
+                "start_line": 8
+              }
+            },
+            "kind": "member_load",
+            "object": {
+              "declaration_id": "c:@S@Box>#$@S@__click_T@F@run#&S0_#*c#@this",
+              "name": "self",
+              "span": {
+                "end_column": 13,
+                "end_line": 7,
+                "file": "box.cpp",
+                "start_column": 10,
+                "start_line": 7
+              }
+            },
+            "span": {
+              "end_column": 18,
+              "end_line": 8,
+              "file": "box.cpp",
+              "start_column": 13,
+              "start_line": 8
+            },
+            "value_type": {
+              "is_const": false,
+              "kind": "parameter",
+              "name": "T"
+            }
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "kind": "void_pointer_cast",
+                "span": {
+                  "end_column": 19,
+                  "end_line": 9,
+                  "file": "box.cpp",
+                  "start_column": 16,
+                  "start_line": 9
+                },
+                "value": {
+                  "kind": "load",
+                  "place": {
+                    "declaration_id": "c:box.cpp@187@S@Box>#$@S@__click_T@F@run#&S0_#*c#@raw",
+                    "name": "raw",
+                    "span": {
+                      "end_column": 19,
+                      "end_line": 9,
+                      "file": "box.cpp",
+                      "start_column": 16,
+                      "start_line": 9
+                    }
+                  },
+                  "span": {
+                    "end_column": 19,
+                    "end_line": 9,
+                    "file": "box.cpp",
+                    "start_column": 16,
+                    "start_line": 9
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "bits": 8,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": false,
+                      "source_aliases": []
+                    }
+                  }
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "kind": "void"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "integer_literal",
+                "span": {
+                  "end_column": 22,
+                  "end_line": 9,
+                  "file": "box.cpp",
+                  "start_column": 21,
+                  "start_line": 9
+                },
+                "value": "0",
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "integral_cast",
+                "span": {
+                  "end_column": 25,
+                  "end_line": 9,
+                  "file": "box.cpp",
+                  "start_column": 24,
+                  "start_line": 9
+                },
+                "value": {
+                  "kind": "integer_literal",
+                  "span": {
+                    "end_column": 25,
+                    "end_line": 9,
+                    "file": "box.cpp",
+                    "start_column": 24,
+                    "start_line": 9
+                  },
+                  "value": "4",
+                  "value_type": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                },
+                "value_type": {
+                  "bits": 64,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": false,
+                  "source_aliases": []
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@memset",
+            "name": "memset",
+            "span": {
+              "end_column": 15,
+              "end_line": 9,
+              "file": "box.cpp",
+              "start_column": 9,
+              "start_line": 9
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 26,
+            "end_line": 9,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 9
+          }
+        },
+        {
+          "kind": "assign",
+          "span": {
+            "end_column": 18,
+            "end_line": 10,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 10
+          },
+          "target": {
+            "declaration_id": "c:box.cpp@181@S@Box>#$@S@__click_T@F@run#&S0_#*c#@v",
+            "name": "v",
+            "span": {
+              "end_column": 10,
+              "end_line": 10,
+              "file": "box.cpp",
+              "start_column": 9,
+              "start_line": 10
+            }
+          },
+          "value": {
+            "field": {
+              "declaration_id": "c:@S@Box>#$@S@__click_T@FI@value",
+              "name": "value",
+              "record_declaration_id": "c:@S@Box>#$@S@__click_T",
+              "span": {
+                "end_column": 18,
+                "end_line": 10,
+                "file": "box.cpp",
+                "start_column": 13,
+                "start_line": 10
+              }
+            },
+            "kind": "member_load",
+            "object": {
+              "declaration_id": "c:@S@Box>#$@S@__click_T@F@run#&S0_#*c#@this",
+              "name": "self",
+              "span": {
+                "end_column": 13,
+                "end_line": 7,
+                "file": "box.cpp",
+                "start_column": 10,
+                "start_line": 7
+              }
+            },
+            "span": {
+              "end_column": 18,
+              "end_line": 10,
+              "file": "box.cpp",
+              "start_column": 13,
+              "start_line": 10
+            },
+            "value_type": {
+              "is_const": false,
+              "kind": "parameter",
+              "name": "T"
+            }
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "kind": "pointer_qualification",
+                "span": {
+                  "end_column": 17,
+                  "end_line": 11,
+                  "file": "box.cpp",
+                  "start_column": 14,
+                  "start_line": 11
+                },
+                "value": {
+                  "kind": "load",
+                  "place": {
+                    "declaration_id": "c:box.cpp@187@S@Box>#$@S@__click_T@F@run#&S0_#*c#@raw",
+                    "name": "raw",
+                    "span": {
+                      "end_column": 17,
+                      "end_line": 11,
+                      "file": "box.cpp",
+                      "start_column": 14,
+                      "start_line": 11
+                    }
+                  },
+                  "span": {
+                    "end_column": 17,
+                    "end_line": 11,
+                    "file": "box.cpp",
+                    "start_column": 14,
+                    "start_line": 11
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "bits": 8,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": false,
+                      "source_aliases": []
+                    }
+                  }
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "bits": 8,
+                    "is_const": true,
+                    "kind": "integer",
+                    "signed": false,
+                    "source_aliases": []
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@look#*1c#",
+            "name": "look",
+            "span": {
+              "end_column": 13,
+              "end_line": 11,
+              "file": "box.cpp",
+              "start_column": 9,
+              "start_line": 11
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 18,
+            "end_line": 11,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 11
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return_void",
+          "span": {
+            "end_column": 15,
+            "end_line": 12,
+            "file": "box.cpp",
+            "start_column": 9,
+            "start_line": 12
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Box>#$@S@__click_T@F@run#&S0_#*c#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Box>#$@S@__click_T",
+        "record_name": "Box__param_T"
+      },
+      "link_symbol": "_ZN3BoxI9__click_TE3runERS0_Ph",
+      "name": "Box__param_T_run",
+      "parameter_type_spellings": [
+        "T &",
+        "unsigned char *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Box>#$@S@__click_T@F@run#&S0_#*c#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 10,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Box>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Box__param_T"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@181@S@Box>#$@S@__click_T@F@run#&S0_#*c#@v",
+          "name": "v",
+          "span": {
+            "end_column": 18,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 14,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "is_const": false,
+              "kind": "parameter",
+              "name": "T"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@187@S@Box>#$@S@__click_T@F@run#&S0_#*c#@raw",
+          "name": "raw",
+          "span": {
+            "end_column": 38,
+            "end_line": 7,
+            "file": "box.cpp",
+            "start_column": 20,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "integer",
+              "signed": false,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "Box<T>",
+        "run"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 6,
+        "end_line": 13,
+        "file": "box.cpp",
+        "start_column": 5,
+        "start_line": 7
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@F@memset",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "memset",
+      "name": "memset",
+      "parameter_type_spellings": [
+        "void *",
+        "int",
+        "unsigned long"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:box.cpp@24@F@memset@p",
+          "name": "p",
+          "span": {
+            "end_column": 32,
+            "end_line": 1,
+            "file": "box.cpp",
+            "start_column": 25,
+            "start_line": 1
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "kind": "void"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@33@F@memset@c",
+          "name": "c",
+          "span": {
+            "end_column": 39,
+            "end_line": 1,
+            "file": "box.cpp",
+            "start_column": 34,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:box.cpp@40@F@memset@n",
+          "name": "n",
+          "span": {
+            "end_column": 56,
+            "end_line": 1,
+            "file": "box.cpp",
+            "start_column": 41,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 64,
+            "is_const": false,
+            "kind": "integer",
+            "signed": false,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "memset"
+      ],
+      "return_type": {
+        "kind": "pointer",
+        "pointee": {
+          "kind": "void"
+        }
+      },
+      "span": {
+        "end_column": 66,
+        "end_line": 1,
+        "file": "box.cpp",
+        "start_column": 12,
+        "start_line": 1
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@F@look#*1c#",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4lookPKh",
+      "name": "look",
+      "parameter_type_spellings": [
+        "const unsigned char *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:box.cpp@76@F@look#*1c#@p",
+          "name": "p",
+          "span": {
+            "end_column": 32,
+            "end_line": 2,
+            "file": "box.cpp",
+            "start_column": 10,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 8,
+              "is_const": true,
+              "kind": "integer",
+              "signed": false,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "look"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 42,
+        "end_line": 2,
+        "file": "box.cpp",
+        "start_column": 1,
+        "start_line": 2
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Box>#I",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Box>#I@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 12,
+            "end_line": 5,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:@S@Box>#I@FI@other",
+          "name": "other",
+          "offset_bytes": 4,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 12,
+            "end_line": 6,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 6
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Box__int",
+      "path": [
+        "Box<int>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 14,
+        "file": "box.cpp",
+        "start_column": 1,
+        "start_line": 4
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Box>#$@S@__click_T",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Box>#$@S@__click_T@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 12,
+            "end_line": 5,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 5
+          },
+          "value_type": {
+            "is_const": false,
+            "kind": "parameter",
+            "name": "T"
+          }
+        },
+        {
+          "declaration_id": "c:@S@Box>#$@S@__click_T@FI@other",
+          "name": "other",
+          "offset_bytes": 8,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 12,
+            "end_line": 6,
+            "file": "box.cpp",
+            "start_column": 5,
+            "start_line": 6
+          },
+          "value_type": {
+            "is_const": false,
+            "kind": "parameter",
+            "name": "T"
+          }
+        }
+      ],
+      "name": "Box__param_T",
+      "path": [
+        "Box<T>"
+      ],
+      "size_bytes": 16,
+      "span": {
+        "end_column": 2,
+        "end_line": 14,
+        "file": "box.cpp",
+        "start_column": 1,
+        "start_line": 4
+      }
+    }
+  ],
+  "schema": 62
+}

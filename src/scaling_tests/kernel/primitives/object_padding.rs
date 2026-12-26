@@ -225,3 +225,32 @@ fn a_store_does_not_walk_the_values_stored_beside_it() {
         assert!(work(fields) <= few + few / 2, "{fields}");
     }
 }
+
+#[test]
+fn a_store_reads_the_known_bytes_of_its_own_object_alone() {
+    let work = |objects: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let of = |object: u32| parameter(81_000 + u64::from(object));
+        let mut memory = SymbolicMemory::new();
+        for object in 0..objects {
+            memory = stored(&memory, &of(object), 0, 8);
+        }
+        for object in 0..objects {
+            memory = memory.with_known_bytes(&of(object), 8, &facts);
+        }
+        assert_eq!(memory.heap.known_bytes.len(), objects as usize);
+        crate::instrumentation::measure_deterministic_work(|| {
+            let last = of(objects - 1);
+            let written = memory.clone().with_known_bytes(&last, 8, &facts);
+            assert!(!written.may_meet_opaque_value(&last, 8, &facts));
+            let replaced = stored(&written, &last, 0, 8);
+            assert!(replaced.may_meet_opaque_value(&last, 1, &facts));
+        })
+        .1
+    };
+    let few = work(8);
+    for objects in [64, 512, 4096] {
+        assert!(work(objects) <= few + few / 2, "{objects}");
+    }
+}

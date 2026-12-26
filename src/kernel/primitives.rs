@@ -402,7 +402,7 @@ pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
 pub use object_padding::ObjectPadding;
 pub(in crate::kernel) use object_padding::{
-    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+    KnownByteMap, PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
@@ -10160,6 +10160,8 @@ pub(super) struct HeapMemory {
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
+    /// Which of the bytes those objects leave unknown a call has written.
+    pub(super) known_bytes: KnownByteMap,
     /// Some byte copy may have replaced written bytes by unwritten ones, so
     /// no held clause is evidence that its bytes are still written.
     pub(super) holds_copied_unwritten: bool,
@@ -10230,6 +10232,10 @@ impl std::hash::Hash for HeapMemory {
             "padded_objects".hash(state);
             self.padded_objects.hash(state);
         }
+        if !self.known_bytes.is_empty() {
+            "known_bytes".hash(state);
+            self.known_bytes.hash(state);
+        }
     }
 }
 
@@ -10247,6 +10253,7 @@ impl HeapMemory {
             uninitialized_objects,
             dropped_objects: _,
             padded_objects: _,
+            known_bytes: _,
             initialized: _,
             zeroed_allocations: _,
             zeroed_prefix_allocations: _,
@@ -10294,6 +10301,9 @@ impl HeapMemory {
             && self
                 .padded_objects
                 .eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && self
+                .known_bytes
+                .eq_relative_to(&other.known_bytes, &base.known_bytes)
             && self
                 .initialized
                 .eq_relative_to(&other.initialized, &base.initialized)
