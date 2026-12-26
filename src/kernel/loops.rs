@@ -1771,6 +1771,7 @@ fn join_loop_exits(
     if !differing_cells.is_empty() {
         exit_state = with_differing_exit_cells_written(
             exit_state,
+            &head.top,
             &source_exits,
             differing_cells,
             invariant_propositions,
@@ -1833,12 +1834,19 @@ fn join_loop_exits(
 /// Costs the invariants' terms, and one store per exit and differing cell.
 fn with_differing_exit_cells_written(
     state: ExecutionState,
+    head: &ExecutionState,
     exits: &[(ExecutionState, ExecutionFacts)],
     differing_cells: Vec<(Address, ProgramValue)>,
     invariants: &crate::kernel::proof::PersistentSequence<Proposition>,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
-    let point = state.program_point();
+    // While the joined memory is still the head's, its cells are the ones the
+    // invariants read. Name them at the head, as the invariants do.
+    let point = if state.memory().eq_relative_to(head.memory(), head.memory()) {
+        head.program_point()
+    } else {
+        state.program_point()
+    };
     let mut observed = invariants
         .iter()
         .flat_map(crate::kernel::resource_tracker::scalar_cells_read_by)

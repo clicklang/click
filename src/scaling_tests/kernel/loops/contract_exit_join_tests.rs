@@ -167,7 +167,8 @@ fn writing_a_differing_exit_cell_does_not_visit_unrelated_cells() {
         let kept_value = read(&state, &kept);
         let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
             with_differing_exit_cells_written(
-                state,
+                state.clone(),
+                &state,
                 &exits,
                 vec![(written.clone(), int32(9))],
                 &invariants,
