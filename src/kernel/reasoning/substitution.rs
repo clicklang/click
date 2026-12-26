@@ -1089,6 +1089,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
         program_entry: function.program_entry,
         name: function.name.clone(),
         inline_body: function.inline_body,
+        forwarded_invocation: function.forwarded_invocation.clone(),
         body: walk_execution_statement(function.body(), s),
         source_body: walk_execution_statement(function.source_body(), s),
         control_targets: std::sync::Arc::new(
