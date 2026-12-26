@@ -2998,3 +2998,4 @@ generated in resource bodies. Speed not measured.
 - 03:44 (real, 12-26): 322 head 665a4b7967 (full run going; not final). CORRECTION for user: generic loss NOT common; 13/14 generic functions verify with no line; still four proof lines in two slots.click files; later option: close() search 60-100 lines removes them. 313 series 6-commit cJSON 33/33.
 - 03:49 (real, 12-26): 354 confirmed refused on daa0c4393e (16/16 false).
 - 03:50 (real, 12-26): #8009 merged, master 26c96f1b80. All four of the 01:07 approvals are in. No PR of ours in flight.
+- 03:51 (real, 12-26): USER YES TO ALL: #7992, #7994, 373 (PR #8010), lane 27 push of 350 branch. #7994 + #8010 auto-merge on. #7992 HELD only for lane 1 cJSON on merge with master 26c96f1b80 (parse-string-mixed:798 near budget).
