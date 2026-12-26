@@ -1168,7 +1168,7 @@ theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64)
 }
 
 theorem representation_from(a: uint8[], k: uint64, n: uint64) {
-    requires k <= k + n;
+    requires to_integer(k) <= to_integer(k + n);
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {
         apply(bytes::representation_shift(a, k, n));
         close();
