@@ -3322,3 +3322,4 @@ generated in resource bodies. Speed not measured.
 - 21:24 (real, 12-26): #8060 quality failed on rustfmt of a scaling test; pushed 03bb983707.
 - 21:24 (real, 12-26): MASTER REGRESSION (lane 16): linux-rbtree rbtree_erase_color.click 3332:108 out of budget on 38480096d4, was 48/48 on eb3275631c; suspect #8046; lane 19 confirms+bisects. Clippy on master: 10 errors in click-kernel (dead code from #8046?) + collapsible_if.
 - 21:27 (real, 12-26): lane 7 drafts Clippy repair for master (dead code of #8046 + collapsible_if) -> USER with rbtree repair. Lend repair 5cacb8b66f: lane 20 0 new false, +14/63 true, 0 lost; lane 26 pending.
+- 21:29 (real, 12-26): 396 opened as PR #8063 (6fe698a19c, auto-merge). Nightly on master: 7 pinned_bitcoin_read32_* fail (std callee has no body in termination proof) -> lane 21 bisects.
