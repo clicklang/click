@@ -104,15 +104,16 @@ None.
 
 ## Testing
 
-On the previous base, master `d2345f4857` (the gate on `1682ba26c5` is still to come):
+On master `1682ba26c5`, with Charon and the C++ exporter present:
 
-- With the last commit: 11,199 unit tests with the gate feature, with Charon and the C++ exporter present, all mdtests and the example projects pass, and Clippy is clean.
-- Without the last commit: the same checks pass, with 11,196 unit tests.
+- With the last commit: the full gate passes (11,236 unit tests, the mdtests and the example projects), and Clippy is clean.
+- Without the last commit: all mdtests and the example projects pass, and Clippy is clean. Of 11,233 unit tests 11,231 pass and 2 reached their 30-second limit on a slow machine: `rewriting_a_widened_word_keeps_the_replacements_signedness_conversion` and `standard_library_theorems_are_proved_by_their_own_entry_point_3`. Both pass alone, in the same time as on plain master.
 
 - Fact-stability audit: no new failures. Raise-lower audit: 7 new `differs` lines, all in four must-fail tests (`a_separation_does_not_hold_in_an_open_resource_a_loop_writes`, `a_separation_does_not_outlive_a_write_in_an_open_resource` and its C++ twin, `a_separation_does_not_outlive_a_write_to_an_open_local`). They are goals these tests expect to be refused.
 - Generated programs, compared with master `758d79d459`: 0 of 690 false ones accepted, where master accepts 343 (24 of the 690 are also refused with the claim left out, so they show nothing). Of 4,077 true ones, 710 that master refuses now verify and 156 that it accepts are now refused: 77 `separate` and 77 `contains` claims about both of two swapped buffers, and 2 of the named-child shape.
 - Repeated openings: 0 of 250 false programs accepted (master accepts all 162 of those compared with it), and all 218 true ones verify.
-- Three independent sets, run on an earlier version, before the fix for repeated openings and the fact about a grown resource, accepted no false claim either.
+- A second, independent set on this base: 0 of 3,962 false claims accepted, where master accepts 168. 53 true claims that master verifies are lost and 506 are gained.
+- Two more independent sets accepted no false claim, on earlier versions of the series.
 - A set that swaps and grows buffers far more often: 0 of 179 false claims accepted (master accepts 52), and 63 of 82 true claims that master verifies still verify. The 19 lost are nearly all of the kinds listed above.
 - Nightly tests were not run.
 
