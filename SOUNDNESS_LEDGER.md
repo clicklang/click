@@ -503,7 +503,7 @@ local libc++ copy, which is not included.
 | 397 | 13 | a memory clause with a proof name (`consumes a: *p; produces b: *p`) skips the exit checks: unwritten bytes come back as written; a borrowed place is read at exit instead of entry | exit check matches clauses by shape and misses the name (new with #8051) | open on 072c195e39 | FIXED, PR #8066 merged |
 | 398 | 20 | Rust: `mem::swap(&mut a, &mut b)` on two `iter_mut()` cursors, then a write through `a`: Click proves `*w == old(*w)` though w is written; also through a helper returning `a` | loan analysis (rust/lowering/moves/loans.rs) ties a local to its first loan; a call given `&mut a` can replace it | open on 9dd102bbc4 | fix: lane 14 |
 | 399 | 3/20 | a pointer into a freed block learned from a comparison (`if (a == p + 1) { free(p); return a == 0; }`, or a stored test `q == p`) is still usable after the free | the branch records only integer equality of the addresses | open on 38480096d4 | fix: lane 29 fc85278213, gate running |
-| 400 | A resource opened by `with` still counts as held after its body was given to a call: `separate(link(r,s), cell(s))` proves `*r` and `*s` separate while r == s; run() proved 0, returns 1 (no extern, no free, terminating). Also counts as a live allocation after drop(s). | lane 20 | OPEN, lane 17 (with 360) |
+| 400 | 20 | after a call takes the body of a resource opened by `with`, `separate(link(r, s), cell(s))` proves `*r` and `*s` separate although r == s; also a freed `s` still counts as live there | the opened resource stays listed as held | a full program proves run() == 0 and returns 1 (no extern, no free) | open, lane 17 with 360 |
 
 ## Large findings
 
