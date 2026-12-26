@@ -34,7 +34,8 @@ Checked:
 - Clippy: one error, already on `master` (a needless `u32::try_from` at `claims.rs:4001`, not touched here); clean with that lint allowed.
 - 687 nightly expansion, raise-lower and diagnostic tests.
 - The 1,023 script-closing braces in `mdtests/`: the split fix makes 128 more expand, the `have` fix 2 more, and none stopped. The parentheses change alters one output, which still verifies.
-- Not run: the rest of the nightly suite, and the cJSON proofs, which need `cJSON.c`.
+- cJSON: all 33 functions verify. The two expansions of `cjson-utf16-literal-to-utf8.click` that failed before now succeed, and each written file verifies.
+- Not run: the rest of the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

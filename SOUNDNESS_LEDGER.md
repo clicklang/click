@@ -3107,3 +3107,4 @@ generated in resource bodies. Speed not measured.
 - 12:37 (real, 12-26): 383 options (lane 3): A refuses 8/21 small correct, misses 2 routes; B breaks 2/8,681 files, misses compares in callees; C weak; D (compare w/ pointer not shown live = unknown answer) promising, being counted, ~2h.
 - 12:39 (real, 12-26): 377 READY 009127ad56 (390 lines -> USER; 0/2,543 lost; to 20, 19, 26). 383 if form 5dc23d3c0e (+14/-2; 20/20 false refused, 14/14 kept), asked for it on plain master (standing approval). 380 call part works.
 - 12:42 (real, 12-26): 383: option D REJECTED (stored comparison still false); widened B being recounted (2/8,681 provisional).
+- 12:52 (real, 12-26): expand fix 53ac3944c1 READY (lane 1: 33/33, both expansions verify) -> USER item 8. 379 first fix failed gate; corrected one gating.
