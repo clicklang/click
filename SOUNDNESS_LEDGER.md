@@ -3308,3 +3308,4 @@ generated in resource bodies. Speed not measured.
 - 20:59 (real, 12-26): #8057 (394) merged. Master 38480096d4.
 - 20:59 (real, 12-26): MASTER 38480096d4: user's #8046 (caller e-graph, memory index rewrite) + #8056 (Vec iterators, for loops). Conflicts: 391, 397, 322, 46/95; told lanes 13 23 16 29 12 7; lane 20 attacks #8046 after lend repair; lane 23 #8052+#8056 after 391. FIXED count 339.
 - 21:00 (real, 12-26): lane 1 read 397 patch: no missed soundness place; 9 named false programs on master confirmed; patched run in ~20 min. Later list: struct-pointer parameter accepts any scalar object (may_designate, effective_type.rs), short buffer read through struct of ints; UB only, -fno-strict-aliasing advised; ask whether documented.
+- 21:02 (real, 12-26): 391: lost programs fixed locally (0/192); building offset union-find on 38480096d4, head ~23:00, gate ~00:30. Open leftover: x == b+1; owns (x+2)[0..2] still allows x == 0 after free(b) (on master too).
