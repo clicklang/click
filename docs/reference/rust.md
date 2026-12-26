@@ -3022,6 +3022,11 @@ must end before the next pass. The range loan survives until loop exit.
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot.
+A mutable reference to an `IterMut` or to an optional mutable reference
+cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
+`std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
+reference and swaps of the yielded elements are supported, and so is
+swapping two `Iter` cursors.
 Integer slice loops use the separate slice iterator support.
 
 ### Returning an optional vector element

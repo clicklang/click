@@ -196,6 +196,13 @@ impl Type {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
     }
 
+    /// Whether this is `Option<&T>`, which can hold no mutable loan.
+    pub(crate) fn is_optional_shared_reference(&self) -> bool {
+        self.optional_loan_element().is_some()
+            && matches!(self, Self::Enum { name }
+                if !super::names::split_type_arguments(name).1[0].starts_with("&mut "))
+    }
+
     /// Borrowed Option instances keep the reference spelling in their
     /// importer identity, even when the lowered pointer looks like a box.
     pub(crate) fn optional_loan_element(&self) -> Option<String> {

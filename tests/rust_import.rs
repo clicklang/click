@@ -5023,6 +5023,84 @@ fn charon_returned_vector_loans_require_a_single_live_origin() {
     }
 }
 
+/// A cursor behind a mutable reference may not come to hold another
+/// vector's loan: writes through it would be charged to the first vector.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon for exchanged iterator loans"]
+fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
+    const HELPERS: &str = "use std::slice::{Iter, IterMut};
+        pub fn step<T>(it: &mut IterMut<'_, Option<Box<T>>>, n: &mut u32) { *n = 1; }
+        pub fn count<T>(v: &mut Vec<Option<Box<T>>>, n: &mut usize) { *n = v.len(); }
+    ";
+    let import = |source: &str| {
+        let p = Project::isolated(source);
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::f", "borrow::step", "borrow::count"],
+                    "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        p.refresh()
+    };
+    let both = "let mut a = v.iter_mut(); let mut b = w.iter_mut();";
+    let caller = |body: &str| {
+        format!(
+            "{HELPERS} pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body} if let Some(s) = a.next() {{ std::mem::swap(s, x); }}
+             }}"
+        )
+    };
+    for source in [
+        caller(&format!("{both} std::mem::swap(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let r = &mut a; *r = w.iter_mut();"),
+        caller(
+            "let mut a = v.iter_mut(); let o = Some(&mut a);
+             if let Some(r) = o { *r = w.iter_mut(); }",
+        ),
+        // A function that exchanges its caller's loans, or returns the wrong one.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 std::mem::swap(a, b);
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: IterMut<'a, Option<Box<T>>>) {{ *a = b; }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) {{
+                 *a = w.iter_mut();
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) -> IterMut<'a, Option<Box<T>>> {{
+                 {both} std::mem::swap(&mut a, &mut b); a
+             }}"
+        ),
+    ] {
+        let error = import(&source).unwrap_err();
+        assert!(
+            error.contains("ambiguous loan through a reference assignment"),
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        caller(both),
+        caller("let mut a = v.iter_mut(); let mut n = 0; step(&mut a, &mut n);"),
+        // Rust freezes both vectors until the last shared cursor ends.
+        format!(
+            "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
+                 let mut a = v.iter(); let mut b = w.iter(); std::mem::swap(&mut a, &mut b);
+                 match a.next() {{ Some(_) => true, None => false }}
+             }}"
+        ),
+    ] {
+        import(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust returned element loans and negative contracts"]
