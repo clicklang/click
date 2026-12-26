@@ -125,24 +125,27 @@ In the generated sets the pair refuses 42 correct programs that master verifies,
 ## Still open
 
 - `owns uninitialized(o[k][0..1])` stops with an internal error. It is refused, so not unsound.
-- `owns uninitialized(a)` promises that a function takes no initialization away. A function that calls an extern which hands `a` back unwritten keeps that promise unchecked, so its caller can read an unwritten byte. This needs an assumed contract and is open on master too. One program of this kind, which master refuses, is accepted by part 2 alone; it has not been run on this branch. A separate fix follows.
+- `owns uninitialized(a)` promises that a function takes no initialization away. A function that calls an extern which hands `a` back unwritten keeps that promise unchecked, so its caller can read an unwritten byte. This needs an assumed contract and is open on master too. One such program is accepted here and refused by master, because it refills a variable-length buffer in a loop; without the loop master accepts it as well. A separate fix follows.
 
 ## Checked
 
 Size against master: +1,092/−162 lines of source, the rest tests (74 new mdtests).
 
-On cf74babc7, which includes master 0395733bd:
-- the full gate, Rust imports included: 11,187 unit tests and 5 of 5 fixture suites
+On 29cdcb2a5, which includes master 395ee5a2f and so #8001's joins at a symbolic offset:
+- the full gate, Rust imports included: 11,194 unit tests and 5 of 5 fixture suites
 - Clippy
+- 988 generated programs: no false one accepted
+- 100 programs that join or split ranges at a symbolic offset: none of 60 false ones accepted, and 20 correct ones verify that did not before
 
-On 767dd1743, the same code but for the lookup repaired in `separation_side_blocks`:
+On cf74babc7, the same code before that merge:
+- cJSON: 33 of 33 functions verify on master and here, 0.29% more work in total
+
+On 767dd1743, the same code but for the lookup #8002 repaired:
 - 7,114 false programs from one generator, 1,434 of them aimed at the function where the two parts meet, and about 4,900 from another: none accepted
 - `audit.sh fact-stability`: 0 of 26,437 checks fail
 
-After those, one test was made smaller. cJSON has been measured for part 1 alone: 0.31% more work, every function verifies.
-
-Not run: the nightly suite, and cJSON on the whole branch. `audit.sh raise-lower`: still running on this branch and on master.
+Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
-https://claude.ai/code/session_011RV43LNUtoB9NnVu7s3e5U
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
