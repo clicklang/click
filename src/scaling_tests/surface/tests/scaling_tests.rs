@@ -13898,3 +13898,25 @@ fn representation_prefix_step() {
         );
     }
 }
+
+#[test]
+fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
+    use crate::instrumentation::measure_deterministic_work;
+    let program =
+        "void touch(int32* q); int32 caller(int32* p) { int32 r = p[1]; touch(p); return 1; }";
+    // The first size only warms what the session keeps.
+    let samples = [2u32, 16, 1_024, 1 << 20].map(|size| {
+        let source = format!(
+            "verifying \"range.c\"; extern void touch(int32* q) {{ owns q[0..{size}]; }} \
+             int32 caller(int32* p) {{ owns p[0..{size}]; ensures result == 1; }}"
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("range.c", program)]));
+        result.expect("the caller keeps nothing it needs");
+        work
+    });
+    assert!(
+        samples[2..].iter().all(|work| *work <= samples[1] + 64),
+        "{samples:?}"
+    );
+}

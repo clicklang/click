@@ -1500,6 +1500,51 @@ fn repeated_outcome_folds_keep_the_checked_cell() {
     }
 }
 
+/// Padded objects are filed under their names once for a proof, not again by
+/// each statement that reads or stores beside them.
+#[test]
+fn a_statement_does_not_file_the_padded_objects_again() {
+    let work = |objects: usize| {
+        let parameters = |star: &str| {
+            (0..objects)
+                .map(|i| format!("struct s{star}p{i}, "))
+                .collect::<String>()
+        };
+        let owned: String = (0..objects).map(|i| format!("owns p{i}[0..1]; ")).collect();
+        let c = format!(
+            "struct s {{ char a; int b; }};\n\
+             void f({}struct s *z) {{ int t; {} }}",
+            parameters(" *"),
+            "t = z->b; ".repeat(3)
+        );
+        let click = format!(
+            "verifying \"p.c\";\nvoid f({}struct s* z) {{ requires z == p0; {owned} }}",
+            parameters("* ")
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&click, &[("p.c", &c)]));
+        result.unwrap_or_else(|error| panic!("{objects}: {error}"));
+        let work: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name, work, ..
+                } if name == "verification statement: assign" => Some(*work),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(work.len(), 3, "{work:?}");
+        work
+    };
+    let few = work(2);
+    for objects in [5, 10] {
+        let many = work(objects);
+        for (few, many) in few.iter().zip(&many) {
+            assert!(*many <= few + 12, "{objects}: {few} then {many}");
+        }
+    }
+}
+
 /// The work of one call that writes `written` beside `views` viewed structs. A
 /// call asks of each cell whether it may write it. A cell some view holds is
 /// told apart by the fact about that view, not by a walk of all the facts,

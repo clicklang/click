@@ -870,7 +870,8 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
 /// (`consumes list(node->next); produces list(node->next);`) can name another
 /// object at exit; that pair is a real transformation and stays. A pair whose
 /// instances carry different names, or whose produced resource is guarded,
-/// also stays.
+/// also stays. So does a pair of `uninitialized(...)` memory: `owns` promises
+/// the caller that what it wrote there survives, and the pair does not.
 fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<(), ClickError> {
     let mut borrowed = function
         .ensures()
@@ -901,7 +902,10 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
         let Ensure::Resource(produced) = clause.ensure() else {
             continue;
         };
-        if !resource_names_one_place_at_entry_and_exit(produced) || !consumed.contains(&produced) {
+        if !resource_names_one_place_at_entry_and_exit(produced)
+            || resource_is_unwritten_memory(produced)
+            || !consumed.contains(&produced)
+        {
             continue;
         }
         let target = crate::surface::printing::format_resource_target(produced);
@@ -917,6 +921,17 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
         .with_kind(ClickErrorKind::Type));
     }
     Ok(())
+}
+
+/// Whether a resource clause names memory as `uninitialized(...)`.
+fn resource_is_unwritten_memory(resource: &ResourceClause) -> bool {
+    match resource {
+        ResourceClause::OwnMemory(segment) => segment.is_uninitialized(),
+        ResourceClause::MemoryAggregate { segments, .. } => {
+            segments.iter().any(ContractSegment::is_uninitialized)
+        }
+        _ => false,
+    }
 }
 
 /// Whether an unconditional resource clause names the same resource read at
