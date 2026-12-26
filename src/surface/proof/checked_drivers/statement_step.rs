@@ -29,6 +29,8 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     let state = &*incoming_state;
     execution.core.materialize_original_entry();
     let assumptions = requirement_pure_facts.assumptions();
+    // Before the step extends a clone of it, so the next step finds it done.
+    assumptions.file_padded_objects(state);
     // A bare `step()` executes in the whole proof context: prerequisites
     // are proved from it, and nothing is transported per step because the
     // kernel keeps cell names it can prove unwritten from that context.

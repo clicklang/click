@@ -314,6 +314,26 @@ refuses. The headers carry no contracts: a call is checked against Click's
 contract for the function's name, whichever declaration the compiler selected,
 and that declaration must be compatible with the library's, as above.
 
+## Generic resources
+
+A Click sidecar can declare `resource buffer<T>(p: T*)` and use it with
+several C pointer types. Write the type argument explicitly at each use.
+For example, `buffer<int32>(p)` expects an `int32*`. In the resource body,
+`sizeof(T)` and `alignof(T)` use the layout of the selected type.
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_optional_pointer.md)
+uses null for an empty slot. For a non-null pointer, the resource owns the
+allocation and the value it points to. The slot and the pointee have
+separate permissions. Both versions of insert own the slot through
+`owns *s`.
+
+- An owning insert consumes `buffer<int32>(p)` and produces
+  `buffer<int32>(*s)`. Taking the pointer transfers the resource to the
+  result. Destroying a populated slot frees the allocation.
+- A borrowing insert uses `views buffer<int32>(p)`. The caller retains
+  ownership. Clearing the slot leaves the caller responsible for freeing
+  the allocation. Click rejects [freeing through a view](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_borrow_free.md).
+
 ## Program-entry static ownership
 
 A definition of parameterless `main` in the selected C sources is verified
@@ -436,6 +456,10 @@ through two calls to a pointer-taking helper without resetting the state.
   including pointers produced by casts that drop `const`.
 <!-- verified-example: mdtests/c_const_automatic_array.md -->
 <!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
+- `const` on a pointed-to struct: `const struct h *h` makes every member of
+  `*h` read-only, including struct members and the elements of array members,
+  but not what a pointer member points to, so `*(h->q) = r` is accepted.
+<!-- verified-example: mdtests/a_struct_is_assigned_through_a_pointer_in_a_const_struct.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.
@@ -1846,6 +1870,28 @@ A summarized call write may span adjacent owned fields: its complete footprint
 must be covered by the union of the caller's owned ranges. It need not fit one
 individual field clause. Views do not contribute to this write footprint.
 <!-- verified-example: mdtests/whole_object_call_effect_combines_global_fields.md -->
+
+A function may read a global its contract does not mention. Once a call has
+consumed bytes of the global, under any name or address the facts at the call
+state equal to its own, the caller must own or view the bytes it reads there,
+because the call may have left them unwritten
+(`mdtests/a_global_a_call_took_is_not_read_without_an_owner.md`,
+`mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`,
+`mdtests/a_global_a_call_took_at_a_compared_address_is_not_read.md`). A call
+that gives the global back is enough
+(`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
+back in the only arm that took it
+(`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+A global handed back in a named resource on a pointer inside a returned struct
+needs that resource unfolded before the read.
+The caller is not asked for
+an owner when the read is in a function it calls, or when the call took the
+global inside a list or through a pointer not known, at that call, to be its
+address. A pointer that a consumed resource chooses with `let` can be such a
+pointer, even where the resource states its address. A comparison counts as known only when it is tested directly, as in
+`if (p == &s)`: not when its result was first stored in a variable
+(`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
+`>=` or from integer arithmetic on addresses.
 
 A file-scope `static int32 counter = 0;` is a separate object in each source
 file that defines it. The owning source file's functions can name it in

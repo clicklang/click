@@ -1947,7 +1947,8 @@ fn splice_source_with_span(
     span: &Range<usize>,
     replacement: &str,
 ) -> Result<(String, Range<usize>), ClickError> {
-    let replacement = printing::spell_source_names(source, replacement);
+    let replacement = crate::languages::rust::names::display_parameter_names(replacement);
+    let replacement = printing::spell_source_names(source, &replacement);
     let replacement = replacement.as_str();
     let mut open_blocks = Vec::new();
     let mut enclosing: Option<Range<usize>> = None;

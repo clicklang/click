@@ -144,6 +144,7 @@ documentation inventory keep the following accepted words synchronized.
 | `diverges` | Signature and `loop`-head marker declaring that the function or loop may not return. It follows the parameter list, after `throws` when a signature carries both, and excludes a `decreases` clause on the same function or loop. |
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
+| `projects` | An assumed interface can [lend a read-only part of an opaque resource](index.md#read-and-write-resources) with `projects R(...) from input;`. |
 | `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
 | `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
@@ -248,7 +249,9 @@ parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
 function-declaration  := "function" identifier generic-parameters? parameters
                          ("->" type)? decreases-clause? expression-block
-resource-declaration  := "resource" identifier parameters resource-body
+resource-declaration  := "resource" identifier resource-parameters? parameters resource-body
+                       | "abstract" "resource" identifier resource-parameters? parameters (";" | resource-body)
+resource-parameters   := "<" identifier ("," identifier)* ">"
 theorem-declaration   := "theorem" identifier generic-parameters? parameters executes-clause? theorem-body
 executes-clause      := "executes" executed-function "(" c-parameters ")"
 executed-function    := callback-parameter-name | c-function-name
@@ -542,6 +545,33 @@ generic theorem requiring that same instance.
 
 See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
 and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
+
+## Generic resources in standalone Click and C sidecars
+
+In standalone proofs and [C sidecars](c.md#generic-resources), a resource
+can bind distinct, unbounded type parameters. Supply the full
+type list at each use, including in `fold` and `unfold`. A type argument
+selects a resource even when no value argument mentions the type.
+`payload<Integer>()` and `payload<Option<Integer>>()` grant different
+permissions.
+
+The [checked example](https://github.com/clicklang/click/blob/master/mdtests/generic_option_resource.click)
+declares `abstract resource payload<T>();`. It defines `resource slot<A>()`
+with a field `model: Option<A>`. The `Some` arm owns `payload<A>()`.
+The `None` arm owns nothing. Opening a `slot<Option<Integer>>` whose
+model is `Some(None)` supplies
+one `payload<Option<Integer>>()`. The callback consumes it. The proof
+folds a slot with model `None` and needs no payload to do so. The pure
+theorem about the outer tag holds for every element type. The callback
+proof uses a particular instance and needs no program source.
+
+Click checks the generic declaration with abstract parameters and checks
+each instance at its requested types. A generic resource body may pass
+its parameters directly to another resource. Write nested applications
+such as `Option<Integer>` at the use outside the generic body. This keeps
+recursive resource declarations from generating successively larger types.
+Use algebraic types in model fields. The ordinary restrictions on resource
+value parameters still apply.
 
 ## Generic calls
 

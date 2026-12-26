@@ -1546,13 +1546,18 @@ fn memory_footprint_for_fact(fact: &ResourceFact) -> ResourceMemoryFootprint {
             &mut uncertain,
             &mut source_memory_state,
         );
-        let (start, end) = range.retained_bounds();
-        collect_memory_load_work(
-            [start, end].map(|bound| MemoryLoadFootprintWork::Shared(bound.operand_root(), 0)),
-            &mut ranges,
-            &mut uncertain,
-            &mut source_memory_state,
-        );
+        // A whole abstract object has the fixed bounds 0 and sizeof(T).
+        // The latter is a layout query with no arguments. Only the base
+        // can depend on a load. Keep other written calls opaque.
+        if range.parameter_object().is_none() {
+            let (start, end) = range.retained_bounds();
+            collect_memory_load_work(
+                [start, end].map(|bound| MemoryLoadFootprintWork::Shared(bound.operand_root(), 0)),
+                &mut ranges,
+                &mut uncertain,
+                &mut source_memory_state,
+            );
+        }
         if uncertain {
             return ResourceMemoryFootprint::Unknown;
         }
@@ -1810,6 +1815,10 @@ fn memory_load_cell_footprint(
         return None;
     };
     *source_memory_state = Some(retained_state);
+    let extent = kind.access_extent(width);
+    if extent.bytes().is_none() {
+        return Some(MemoryRange::of_access(address, extent));
+    }
     Some(MemoryRange::from_bound_operands(
         address.clone(),
         0u32.into(),
@@ -1855,6 +1864,11 @@ impl ReadAuthority<'_> {
         }
     }
 
+    /// Whether one held entry permits it.
+    pub(in crate::kernel) fn is_supplied(&self) -> bool {
+        self.supplier.is_some()
+    }
+
     /// Whether the permitting entry holds none of the `size` bytes at `object`.
     pub(in crate::kernel) fn is_apart_from(
         self,
@@ -1868,6 +1882,9 @@ impl ReadAuthority<'_> {
             })
     }
 }
+
+/// The clauses written from an unwritten object's pointer.
+type UnwrittenClauses<'a> = Vec<(ResourceEntryId, &'a MemoryRange)>;
 
 /// The owners that together supply a range.
 pub(in crate::kernel) struct RangeOwners<'a> {
@@ -4386,6 +4403,40 @@ impl ResourceContext {
         Some((self.occurrence(entry), self.fact(entry)))
     }
 
+    /// A read-only lend of a borrowing head temporarily removes its published
+    /// observations along with the head. The live hold protects them through
+    /// the call. Reattach just those observations to the recovered occurrence,
+    /// with their original identities and memory dependencies.
+    pub(in crate::kernel) fn with_recovered_held_views(
+        mut self,
+        caller: &Self,
+        support: ResourceOccurrenceId,
+    ) -> Self {
+        if let Some(views) = caller
+            .storage
+            .projections_by_support_occurrence
+            .get(&support)
+        {
+            for &entry in views.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                let owner = caller
+                    .storage
+                    .supported_by
+                    .get(&entry)
+                    .expect("supported view");
+                let view = caller.supported_projection_pair(entry, owner);
+                self.insert_fact_with_support_occurrence_and_metadata_at(
+                    view.projection,
+                    Some(view.support),
+                    Some(support),
+                    view.metadata,
+                    Some(view.occurrence),
+                );
+            }
+        }
+        self
+    }
+
     /// The occurrence that holds `resource` as a whole: its one owner, or a
     /// view of it no owner here publishes. This state cannot write the cells
     /// of either while it holds it.
@@ -5148,6 +5199,24 @@ impl ResourceContext {
                 let fact = self.fact(*entry);
                 (fact.is_view() && resource_fact_entails(fact, required, assumptions))
                     .then_some(self.occurrence(*entry))
+            })
+            .collect()
+    }
+
+    /// Select the body's already published views once, by the exact head.
+    /// Looking up each view by value could visit many equal sibling loans.
+    pub(in crate::kernel) fn projected_views_of(
+        &self,
+        support: ResourceOccurrenceId,
+    ) -> BTreeSet<&ResourceFact> {
+        self.storage
+            .projections_by_support_occurrence
+            .get(&support)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                self.fact(*entry)
             })
             .collect()
     }
@@ -8417,10 +8486,177 @@ impl ResourceContext {
         }
     }
 
+    /// The held entry that covers all of a range lent to a call, whatever its
+    /// length. Only the entries the indexes nominate are checked.
+    pub(in crate::kernel) fn designated_input(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
+        let lent = ResourceFact::view_memory(range.clone());
+        // An owner beside a view of it, as a call leaves them, is two entries,
+        // which nominate none. An owner alone supplies its bytes.
+        let supplier = [false, true].into_iter().find_map(|owned| {
+            let candidates = self.memory_fact_candidates(range, owned, assumptions);
+            candidates.entries.iter().find(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                candidates
+                    .requirement(*entry, &lent)
+                    .is_some_and(|aligned| {
+                        resource_fact_entails(self.fact(*entry), &aligned, assumptions)
+                    })
+            })
+        });
+        ReadAuthority {
+            supplier: supplier.map(|entry| (self, entry)),
+            ..true.into()
+        }
+    }
+
     /// Records what the enclosing frame keeps while a loop body runs.
     pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
         std::sync::Arc::make_mut(&mut self.storage).withheld = Some(std::sync::Arc::new(withheld));
         self
+    }
+
+    /// The records of unwritten objects, which clones share.
+    pub(in crate::kernel) fn held_when_unwritten(&self) -> UnwrittenHoldings {
+        let past = self.past_holdings.as_ref();
+        past.map(|past| past.held_when_unwritten.clone())
+            .unwrap_or_default()
+    }
+
+    /// What is held now, as the record of an unwritten object keeps it.
+    fn unwritten_holdings(&self) -> std::sync::Arc<Self> {
+        let mut held = self.clone();
+        if held.past_holdings.is_some() {
+            let past = held.past_holdings_mut();
+            past.held_when_unwritten = PersistentMap::default();
+            past.held_at_entry = None;
+        }
+        std::sync::Arc::new(held)
+    }
+
+    /// Records what is held as clauses leave objects of unknown length
+    /// unwritten, before any of it is split or given up.
+    pub(in crate::kernel) fn recording_unwritten_holdings(mut self, starts: Vec<Address>) -> Self {
+        let held = self.unwritten_holdings();
+        let recorded = &mut self.past_holdings_mut().held_when_unwritten;
+        for start in starts {
+            let again = recorded.contains_key(&start);
+            recorded.insert(start, (!again).then(|| held.clone()));
+        }
+        self
+    }
+
+    /// Records what is held now as what the function held at its entry.
+    pub(in crate::kernel) fn recording_entry_holdings(mut self) -> Self {
+        let held = self.unwritten_holdings();
+        self.past_holdings_mut().held_at_entry = Some(held);
+        self
+    }
+
+    /// The clauses recorded for an unwritten object, with what was held then.
+    fn unwritten_clauses(&self, object: &Address) -> Option<(&Self, UnwrittenClauses<'_>)> {
+        let past = self.past_holdings.as_ref()?;
+        let held = past.held_when_unwritten.get(object)?.as_deref()?;
+        Some((held, held.owners_written_from(object)?))
+    }
+
+    /// Whether they supplied all of `range`.
+    pub(in crate::kernel) fn unwritten_clause_supplies(
+        &self,
+        object: &Address,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.unwritten_clauses(object)
+            .is_some_and(|(held, clauses)| {
+                let supplier = held.designated_input(range, assumptions).supplier;
+                supplier.is_some_and(|(_, supplier)| {
+                    let source = held.source_entry(supplier);
+                    clauses.iter().any(|(clause, _)| Some(*clause) == source)
+                })
+            })
+    }
+
+    /// Whether `range` is all they left unwritten: one clause, held apart or
+    /// merged with the bytes before it.
+    pub(in crate::kernel) fn is_unwritten_clause(
+        &self,
+        object: &Address,
+        range: &MemoryRange,
+    ) -> bool {
+        let Some((_, clauses)) = self.unwritten_clauses(object) else {
+            return false;
+        };
+        // One that ends where the object starts has none of its bytes.
+        let mut clauses = clauses
+            .iter()
+            .filter(|(_, clause)| clause.end_pointer() != *object);
+        let (Some((_, clause)), None) = (clauses.next(), clauses.next()) else {
+            return false;
+        };
+        // From two equal pointers, both have to start at them.
+        let same_line = clause.base() == range.base()
+            || (clause.starts_at_base() && range.starts_at_base() && clause.base() == object);
+        *clause == range
+            || (same_line
+                && clause.kind() == range.kind()
+                && clause.element_width() == range.element_width()
+                && clause.retained_bounds().1 == range.retained_bounds().1
+                && (range.start_pointer() == *object || range.starts_at_base()))
+    }
+
+    /// Records, for each object a call left unwritten, what its caller holds as
+    /// the call returns. `after` is the call's own state, where they were noted.
+    pub(in crate::kernel) fn retake_unwritten_holdings(&mut self, before: &Self, after: &Self) {
+        let (before, after) = (before.held_when_unwritten(), after.held_when_unwritten());
+        let mut held = None;
+        for (start, _, noted) in before.changed_entries(&after) {
+            let Some(noted) = noted else { continue };
+            let held = held.get_or_insert_with(|| self.unwritten_holdings());
+            let held = noted.is_some().then(|| held.clone());
+            let recorded = &mut self.past_holdings_mut().held_when_unwritten;
+            recorded.insert(start.clone(), held);
+        }
+    }
+
+    /// That record is of the past: it stays however a state's resources are
+    /// rebuilt since.
+    pub(in crate::kernel) fn keeping_unwritten_holdings_of(mut self, before: &Self) -> Self {
+        let recorded = before.held_when_unwritten();
+        if self.held_when_unwritten().is_empty() && !recorded.is_empty() {
+            self.past_holdings_mut().held_when_unwritten = recorded;
+        }
+        let at_entry = |held: &Self| held.past_holdings.as_ref()?.held_at_entry.clone();
+        if at_entry(&self).is_none()
+            && let Some(entry) = at_entry(before)
+        {
+            self.past_holdings_mut().held_at_entry = Some(entry);
+        }
+        self
+    }
+
+    /// Adds what another arm of a join recorded. An object only one arm left
+    /// unwritten is unwritten on that arm's path alone, which its record is of.
+    pub(in crate::kernel) fn join_unwritten_holdings(&mut self, arm: &Self) {
+        let ours = self.held_when_unwritten();
+        let mut joined = ours.clone();
+        for (start, ours, theirs) in ours.changed_entries(&arm.held_when_unwritten()) {
+            let Some(theirs) = theirs else { continue };
+            let held = match (ours, theirs) {
+                (None, _) => theirs.clone(),
+                (Some(Some(ours)), Some(theirs)) if std::sync::Arc::ptr_eq(ours, theirs) => {
+                    continue;
+                }
+                _ => None,
+            };
+            joined.insert(start.clone(), held);
+        }
+        if !joined.shares_root_with(&ours) {
+            self.past_holdings_mut().held_when_unwritten = joined;
+        }
     }
 
     /// The independent entry an entry's bytes come from. What an owner lets
@@ -8459,6 +8695,101 @@ impl ResourceContext {
         })
     }
 
+    /// Every independent owner written from an object's own pointer: two index
+    /// lookups. Few clauses share a base, and a longer list is left undecided.
+    fn owners_written_from(
+        &self,
+        object: &Address,
+    ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let root = object.object_base();
+        let mut owners = Vec::new();
+        for base in std::iter::once(object).chain((root != *object).then_some(&root)) {
+            let Some(entries) = self.storage.index.memory_by_base.get(base) else {
+                continue;
+            };
+            if entries.len() > 4 {
+                return None;
+            }
+            for entry in entries.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(range) = self.fact(*entry).memory_own_range() {
+                    owners.push((self.source_entry(*entry).filter(|own| own == entry)?, range));
+                }
+            }
+        }
+        Some(owners)
+    }
+
+    /// The same for an allocation of unknown length, if they hold it from its
+    /// start on with no gap. A missing piece may be held under another name.
+    fn owners_from_object(&self, object: &Address) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let owners = self.owners_written_from(object)?;
+        let starting_at = |at: &Address| {
+            let starts = |(_, range): &&(_, &MemoryRange)| range.start_pointer() == *at;
+            owners.iter().find(starts).map(|(_, range)| *range)
+        };
+        let mut last = starting_at(object)?;
+        for _ in 1..owners.len() {
+            let Some(next) = starting_at(&last.end_pointer()) else {
+                break;
+            };
+            last = next;
+        }
+        (!last.ends_at_a_constant()).then_some(owners)
+    }
+
+    /// Whether an entry holds none of an object that a clause of unknown length
+    /// left unwritten. No piece held later shows where that clause ended, so
+    /// what was held then decides: another clause supplied this entry, or it
+    /// came later and the clause is still held whole.
+    fn is_apart_from_unwritten_clause(
+        &self,
+        source: ResourceEntryId,
+        object: &Address,
+        assumptions: &PureFactContext,
+        may_share: impl Fn(&MemoryRange) -> bool,
+    ) -> Option<bool> {
+        let (entry, owners) = self.unwritten_clauses(object)?;
+        // The clause that left the object unwritten has to be one of them. A
+        // written prefix and the unwritten rest may be one owner.
+        owners.iter().find(|(_, range)| {
+            range.start_pointer() == *object
+                || range.base() == object
+                || range.is_known_around(object, assumptions)
+        })?;
+        let held = self.fact(source);
+        let range = held.memory_range().or_else(|| held.memory_view_range());
+        let exact = |frame: &Self, fact: &ResourceFact| {
+            frame.storage.index.exact.get(fact)?.iter().next().copied()
+        };
+        let supplier = exact(entry, held)
+            .or_else(|| Some(entry.designated_input(range?, assumptions).supplier?.1));
+        if let Some(supplier) = supplier {
+            let supplier = entry.source_entry(supplier)?;
+            return Some(owners.iter().all(|(owner, _)| *owner != supplier));
+        }
+        let mut frame = Some(self);
+        while let Some(held) = frame {
+            let whole = |(_, owned): &(_, &MemoryRange)| {
+                exact(held, &ResourceFact::own_memory((*owned).clone()))
+            };
+            if let Some(whole) = owners.iter().map(whole).collect::<Option<Vec<_>>>() {
+                // The frame around a loop may keep the owner of a copied scalar.
+                let kept =
+                    range.and_then(|range| exact(held, &ResourceFact::own_memory(range.clone())));
+                return Some(whole.iter().zip(&owners).all(|(whole, (_, owned))| {
+                    held.source_entry(*whole) == Some(*whole)
+                        && match kept {
+                            Some(kept) => held.source_entry(kept).is_some_and(|own| own != *whole),
+                            None => !may_share(owned),
+                        }
+                }));
+            }
+            frame = held.storage.withheld.as_deref();
+        }
+        None
+    }
+
     /// The independent owners that together hold the `size` bytes at
     /// `object`. A call can hand an object back in consecutive pieces, so
     /// there may be several; the cost is one lookup for each.
@@ -8468,11 +8799,27 @@ impl ResourceContext {
         size: u32,
         assumptions: &PureFactContext,
     ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let whole = (size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+            .then(|| self.owner_written_at_object(object, size, assumptions))
+            .flatten();
+        self.owners_of_object_from(whole, object, size, assumptions)
+    }
+
+    /// The same, where the one written from the object's pointer was looked up.
+    fn owners_of_object_from<'a>(
+        &'a self,
+        written_at: Option<(ResourceEntryId, &'a MemoryRange)>,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<(ResourceEntryId, &'a MemoryRange)>> {
         let independent = |(owner, range): (ResourceEntryId, _)| {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
-        let whole = self
-            .owner_written_at_object(object, size, assumptions)
+        if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            return self.owners_from_object(object);
+        }
+        let whole = written_at
             .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));
         if let Some(whole) = whole {
             return Some(vec![independent(whole)?]);
@@ -8511,7 +8858,11 @@ impl ResourceContext {
                 .collect(),
             None => {
                 let own = ResourceFact::own_memory(range.clone());
-                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                let exact = self.storage.index.exact.get(&own);
+                let entry = match exact.and_then(|entries| entries.iter().next()) {
+                    Some(entry) => *entry,
+                    None => self.designated_input(range, assumptions).supplier?.1,
+                };
                 vec![(entry, self.fact(entry).memory_own_range()?)]
             }
         };
@@ -8557,7 +8908,20 @@ impl ResourceContext {
         // body, such a view may be of what the enclosing frame kept.
         let lent = self.borrow_dependency(self.occurrence(source)).is_some();
         let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
-        if let Some(owners) = self.owners_of_object(object, size, assumptions) {
+        if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+            && object.base == AddressBase::ExternalArgument
+        {
+            let may_share = |owned: &_| !(read.is_own() || borrowed || stated(owned));
+            return self.is_apart_from_unwritten_clause(source, object, assumptions, may_share)
+                == Some(true);
+        }
+        // The object's owner was given up or split since. What was held beside
+        // it at the function's entry is apart from it all the same.
+        let whole = self.owner_written_at_object(object, size, assumptions);
+        if whole.is_none() && self.were_apart_at_entry(read, object, size, assumptions) {
+            return true;
+        }
+        if let Some(owners) = self.owners_of_object_from(whole, object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
             });
@@ -8580,6 +8944,30 @@ impl ResourceContext {
             withheld = frame.storage.withheld.as_deref();
         }
         false
+    }
+
+    /// Whether what `held` holds was, at the function's entry, held beside the
+    /// `size` bytes at `object`.
+    fn were_apart_at_entry(
+        &self,
+        held: &ResourceFact,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let past = self.past_holdings.as_ref();
+        let Some(entry) = past.and_then(|past| past.held_at_entry.as_deref()) else {
+            return false;
+        };
+        let exact = entry.storage.index.exact.get(held);
+        let supplier = match exact.and_then(|entries| entries.iter().next()) {
+            Some(supplier) => Some(*supplier),
+            None => held
+                .memory_range()
+                .or_else(|| held.memory_view_range())
+                .and_then(|range| Some(entry.designated_input(range, assumptions).supplier?.1)),
+        };
+        supplier.is_some_and(|held| entry.supplier_is_apart(held, object, size, assumptions))
     }
 
     /// Bounds evidence for a position, including the one-past endpoint.
@@ -8903,6 +9291,15 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> bool {
         let pointer = required.base();
+        // A contract's evaluation frame can hold several views at p
+        // alongside the returned owner while reading T(*p). For a read,
+        // exact membership suffices. No occurrence is transferred.
+        if !write
+            && (self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
+                || self.contains_exact_representation(&ResourceFact::own_memory(required.clone())))
+        {
+            return true;
+        }
         // A field of abstract type inside an object of symbolic layout is
         // held by the whole object, found at the object's own base.
         if self
@@ -13812,6 +14209,29 @@ fn wide_memory_range_covers_window(
     let [start_view, end_view] = available_bounds;
     let first_view = first.operand_view();
     let last_view = last.operand_view();
+    if !holds(first_view, last_view) {
+        return false;
+    }
+    // `(base + index)[first..last]` ends at `index + last`. When that is the
+    // available end as written and is at least `index`, the sum is exact and
+    // both ranges count the same elements from the same base, whatever their
+    // byte span. Two ranges joined at `index` have such an end.
+    if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b])) = end_view.binary()
+        && let Some(index) = assumptions.shared_wide_element_index_of_access(
+            required.base(),
+            available_base,
+            available_width,
+        )
+    {
+        let index = index.operand_view();
+        if (a.same_predicate_operand(index) && b.same_predicate_operand(last_view)
+            || b.same_predicate_operand(index) && a.same_predicate_operand(last_view))
+            && holds(index, end_view)
+            && (start_view.uint64_constant() == Some(0) || holds(start_view, index))
+        {
+            return true;
+        }
+    }
     // Native translated windows require a non-wrapping byte span. Keep
     // the existing constant-int32 window path unchanged.
     if required.has_wide_bounds()
@@ -13822,9 +14242,6 @@ fn wide_memory_range_covers_window(
             )),
         )
     {
-        return false;
-    }
-    if !holds(first_view, last_view) {
         return false;
     }
     let mut selected = required.base().clone();
@@ -15987,6 +16404,21 @@ mod support_removal_tests {
     }
 
     #[test]
+    fn a_whole_type_parameter_has_no_memory_dependent_bounds() {
+        use crate::kernel::{ProgramType, TypeParameterName};
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = MemoryRange::access(
+            Address::symbolic(Variable(1_081_404)),
+            ProgramType::Parameter(TypeParameterName::intern("T")),
+        );
+        let fact = ResourceFact::view_memory(object.clone());
+        let ResourceMemoryFootprint::Exact(ranges) = memory_footprint_for_fact(&fact) else {
+            panic!("sizeof(T) reads no memory");
+        };
+        assert_eq!(&*ranges, &[object]);
+    }
+
+    #[test]
     fn observed_bounds_keep_the_selected_load_and_refuse_opaque_call_footprints() {
         use crate::kernel::{KernelTermExport, test_terms as t};
         let _session = crate::kernel::VerificationSession::enter();
@@ -16573,6 +17005,44 @@ mod shared_wide_bound_tests {
             Some(whole)
         );
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
+    }
+
+    /// `s[0..n]` and `(s + n)[0..m]` join into `s[0..n + m]`. Both pieces come
+    /// back out only when the lengths' bounds keep `n + m` exact.
+    #[test]
+    fn ranges_joined_at_a_symbolic_offset_split_again() {
+        use crate::kernel::test_terms::root_condition::uint64_less_equal;
+        use crate::kernel::test_terms::{binary_root, scale_int64_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("joined_at_offset".into(), AddressOffset::constant(0));
+        let zero = || uint64_literal_root(0);
+        let first = uint64_var(Variable(1018611));
+        let second = uint64_var(Variable(1018612));
+        let limit = |facts: PureFactContext, term: &KernelTerm, bound: u64| {
+            facts.assume_condition_field(
+                uint64_less_equal(term.clone(), uint64_literal_root(bound)),
+                true,
+            )
+        };
+        for width in [1u32, 4] {
+            let left = uint64_range(base.clone(), zero(), first.clone(), width);
+            let offset = base.with_offset(scale_int64_root(first.clone(), i64::from(width), true));
+            let right = uint64_range(offset, zero(), second.clone(), width);
+            let half = i64::MAX as u64 / u64::from(width);
+            let one = limit(PureFactContext::new(), &first, half);
+            let both = limit(one.clone(), &second, half);
+            let sum = binary_root!(UInt64, Add, first.clone(), second.clone());
+            let whole = uint64_range(base.clone(), zero(), sum.clone(), width);
+            assert_eq!(split_memory_range(&whole, &left, &one), None);
+            let residue = split_memory_range(&whole, &left, &both).expect("the first piece");
+            assert_eq!(residue.len(), 1);
+            // The rest is `s[n..n + m]`, the same bytes as `(s + n)[0..m]`.
+            assert_eq!(
+                split_memory_range(&residue[0], &right, &both),
+                Some(Vec::new())
+            );
+            assert_eq!(split_memory_range(&residue[0], &right, &one), None);
+        }
     }
 
     /// `n` four-byte elements and the bytes after them are one range again

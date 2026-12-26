@@ -729,18 +729,47 @@ impl AnnotationLowerer<'_> {
         proposition: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
+        let denied = self.denied;
+        let lowered = self.lower_signed_surface_proposition(proposition, environment);
+        self.denied = denied;
+        lowered
+    }
+
+    /// Lower a condition, whose falsehood selects a branch as its truth does.
+    fn lower_surface_condition(
+        &mut self,
+        condition: &SurfaceProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        let denied = std::mem::replace(&mut self.denied, true);
+        let lowered = self.lower_surface_proposition(condition, environment);
+        self.denied = denied;
+        lowered
+    }
+
+    /// Lower `proposition`, which the clause it is part of denies when
+    /// `self.denied` is set. Leaves it set to the last part's sign.
+    fn lower_signed_surface_proposition(
+        &mut self,
+        proposition: &SurfaceProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
         enum Frame<'p> {
-            Visit(&'p SurfaceProposition),
+            /// A part, and whether the clause denies it.
+            Visit(&'p SurfaceProposition, bool),
             BuildAnd,
             BuildOr,
             BuildImplies,
             BuildNot,
         }
-        let mut frames = vec![Frame::Visit(proposition)];
+        let mut frames = vec![Frame::Visit(proposition, self.denied)];
         let mut lowered = Vec::new();
         while let Some(frame) = frames.pop() {
             let visit = match frame {
-                Frame::Visit(visit) => visit,
+                Frame::Visit(visit, denied) => {
+                    self.denied = denied;
+                    visit
+                }
                 Frame::BuildNot => {
                     let body = lowered.pop().expect("lowered negation body");
                     lowered.push(SpecProposition::Not(Box::new(body)));
@@ -762,16 +791,28 @@ impl AnnotationLowerer<'_> {
             super::tests::PROPOSITION_VISITS.with(|visits| visits.set(visits.get() + 1));
             match visit {
                 SurfaceProposition::And(left, right) => {
-                    frames.extend([Frame::BuildAnd, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildAnd,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, self.denied),
+                    ]);
                 }
                 SurfaceProposition::Or(left, right) => {
-                    frames.extend([Frame::BuildOr, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildOr,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, self.denied),
+                    ]);
                 }
                 SurfaceProposition::Implies(left, right) => {
-                    frames.extend([Frame::BuildImplies, Frame::Visit(right), Frame::Visit(left)]);
+                    frames.extend([
+                        Frame::BuildImplies,
+                        Frame::Visit(right, self.denied),
+                        Frame::Visit(left, !self.denied),
+                    ]);
                 }
                 SurfaceProposition::Not(body) => {
-                    frames.extend([Frame::BuildNot, Frame::Visit(body)]);
+                    frames.extend([Frame::BuildNot, Frame::Visit(body, !self.denied)]);
                 }
                 // Elaboration refused the clause: report its reason.
                 SurfaceProposition::Refused { message } => return Err(message.clone()),
@@ -914,16 +955,18 @@ impl AnnotationLowerer<'_> {
                 }
                 // Reads resource propositions.
                 SurfaceProposition::Separate { left, right } => {
-                    lowered.push(SpecProposition::ResourceSeparate {
-                        left: self.lower_surface_resource(left, environment)?,
-                        right: self.lower_surface_resource(right, environment)?,
-                    })
+                    let left = self.lower_surface_resource(left, environment)?;
+                    let right = self.lower_surface_resource(right, environment)?;
+                    if self.denied {
+                        self.refuse_denied_separation(&left, &right)?;
+                    }
+                    lowered.push(SpecProposition::ResourceSeparate { left, right })
                 }
                 SurfaceProposition::Contains { parent, child } => {
-                    lowered.push(SpecProposition::ResourceContains {
-                        parent: self.lower_surface_resource(parent, environment)?,
-                        child: self.lower_surface_resource(child, environment)?,
-                    })
+                    let parent = self.lower_surface_resource(parent, environment)?;
+                    let child = self.lower_surface_resource(child, environment)?;
+                    self.refuse_containment_in_abstract(&parent, &child)?;
+                    lowered.push(SpecProposition::ResourceContains { parent, child })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
                     environment.refuse_unplaced_read(None)?;
@@ -991,7 +1034,7 @@ impl AnnotationLowerer<'_> {
                     lowered.push(self.lower_range_binder(
                         *quantifier == crate::surface::typed_surface::Quantifier::All,
                         item,
-                        *item_type == ProgramType::UInt64,
+                        *item_type,
                         start,
                         end,
                         body,
@@ -1122,7 +1165,15 @@ impl AnnotationLowerer<'_> {
                     if stride != 1 {
                         term = SpecExpression::Multiply(
                             Box::new(term),
-                            Box::new(SpecExpression::int32_literal(stride)),
+                            Box::new(if i32::try_from(stride).is_ok() {
+                                SpecExpression::int32_literal(stride)
+                            } else {
+                                SpecExpression::ProgramExpression(
+                                    crate::kernel::program_expression::int64_literal(i64::from(
+                                        stride,
+                                    )),
+                                )
+                            }),
                         );
                     }
                     offset = Some(match offset {
@@ -1153,7 +1204,7 @@ impl AnnotationLowerer<'_> {
                 then_branch,
                 else_branch,
             } => Ok(SpecExpression::If {
-                condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                condition: Box::new(self.lower_surface_condition(condition, environment)?),
                 then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
                 else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
             }),
@@ -1784,7 +1835,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 check_integer_lowering_work(1)?;
                 Ok(SpecIntegerExpression::If {
-                    condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                    condition: Box::new(self.lower_surface_condition(condition, environment)?),
                     then_branch: Box::new(self.lower_surface_integer(then_branch, environment)?),
                     else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
                 })
@@ -2140,7 +2191,7 @@ impl AnnotationLowerer<'_> {
             else_branch,
         } = term
         {
-            let condition = self.lower_surface_proposition(condition, environment)?;
+            let condition = self.lower_surface_condition(condition, environment)?;
             let then_branch = self.lower_surface_algebraic(then_branch, environment)?;
             let else_branch = self.lower_surface_algebraic(else_branch, environment)?;
             if then_branch.algebraic_type != else_branch.algebraic_type {
@@ -2494,6 +2545,88 @@ impl AnnotationLowerer<'_> {
                 fields,
             },
         ))
+    }
+
+    /// An abstract resource names no memory and holds nothing, so
+    /// `contains(token(x), memory(p[0..1]))` is false however the token was
+    /// produced. A contract that says it would contradict the separation the
+    /// token always has from `p[0..1]`.
+    fn refuse_containment_in_abstract(
+        &self,
+        parent: &SpecResource,
+        child: &SpecResource,
+    ) -> Result<(), String> {
+        let parents = star_leaves(parent);
+        let token = parents.iter().find_map(|parent| match parent {
+            SpecResource::Token { name, .. } => Some(name),
+            _ => None,
+        });
+        // A defined resource holds the tokens of its body, but no memory.
+        let nameless = self.first_name_without_memory(parent);
+        let holder = star_leaves(child)
+            .into_iter()
+            .filter(|child| !parents.contains(child))
+            .find_map(|child| match child {
+                SpecResource::Memory { .. } | SpecResource::Iterated { .. } => token.or(nameless),
+                SpecResource::Composite { name, .. }
+                    if self.spec_definitions.resources.is_some() && !self.names_no_memory(name) =>
+                {
+                    token.or(nameless)
+                }
+                SpecResource::Composite { .. } | SpecResource::Token { .. } => token,
+                _ => None,
+            });
+        match holder {
+            Some(name) => Err(format!(
+                "`{name}` names no memory, so it cannot contain this resource. To keep memory in \
+                 an abstract resource, give it a field and write `owns p[0..1];` after it"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Resources held side by side are separate, two of the same abstract one
+    /// included, and one that names no memory is separate from every range. So
+    /// its separation can always be had, and a clause that relies on that
+    /// failing, as `not separate(token(x), memory(p[0..1]))` does, would
+    /// contradict it.
+    fn refuse_denied_separation(
+        &self,
+        left: &SpecResource,
+        right: &SpecResource,
+    ) -> Result<(), String> {
+        match self
+            .first_name_without_memory(left)
+            .or_else(|| self.first_name_without_memory(right))
+        {
+            Some(name) => Err(format!(
+                "`{name}` names no memory, so it is separate from every resource held beside it, \
+                 and a clause cannot rely on the opposite. To keep memory in an abstract \
+                 resource, give it a field and write `owns p[0..1];` after it"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The first resource of a conjunction that names no memory, when none of
+    /// them does.
+    fn first_name_without_memory<'r>(&self, resource: &'r SpecResource) -> Option<&'r String> {
+        star_leaves(resource)
+            .into_iter()
+            .map(|leaf| match leaf {
+                SpecResource::Token { name, .. } => Some(name),
+                SpecResource::Composite { name, .. } if self.names_no_memory(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|names| names.first().copied())
+    }
+
+    /// Whether `name` is a declared resource whose body names no memory.
+    fn names_no_memory(&self, name: &str) -> bool {
+        self.spec_definitions
+            .resources
+            .is_some_and(|resources| resources.names_no_memory(name))
     }
 
     /// Lower an elaborated resource subject.
@@ -3608,6 +3741,87 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A native conditional, with its static type. Integer branches of two
+    /// types are each converted to the type `type_of` gives the conditional,
+    /// the one C's usual arithmetic conversions give (C11 6.5.15p5), so the
+    /// value does not depend on whether the guard is closed. A nested
+    /// conditional reports its own type, so a chain is typed once.
+    fn native_conditional(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> (SurfaceTerm, Option<InterfaceType>) {
+        let SyntaxTerm::If {
+            condition,
+            then_branch,
+            else_branch,
+        } = term
+        else {
+            let ty = match self.infer_value_type(&term, typing) {
+                Ok(Some(ClickType::Program(ty))) => Some(ty),
+                _ => None,
+            };
+            return (self.native_surface_term(term, typing), ty);
+        };
+        let condition = Box::new(self.elaborate_clause(&condition, typing));
+        let (then_branch, then_type) = self.native_conditional(*then_branch, typing);
+        let (else_branch, else_type) = self.native_conditional(*else_branch, typing);
+        let integer = |ty: Option<InterfaceType>| {
+            ty.map(InterfaceType::to_kernel_type)
+                .filter(|ty| crate::kernel::MachineIntegerType::from_program_type(*ty).is_some())
+        };
+        let describe = |ty: Option<InterfaceType>| {
+            crate::surface::validation::describe_click_type(&ClickType::Program(
+                ty.expect("an integer branch has a type"),
+            ))
+        };
+        let (then_branch, else_branch, ty) = match (integer(then_type), integer(else_type)) {
+            (Some(left), Some(right)) if left != right => {
+                let Some(common) =
+                    crate::surface::validation::arithmetic_result_type(then_type, else_type)
+                else {
+                    return (
+                        SurfaceTerm::Refused {
+                            message: format!(
+                                "`if` branches have types {} and {}, which have no common type; \
+                                 convert one to the other's type",
+                                describe(then_type),
+                                describe(else_type),
+                            ),
+                        },
+                        None,
+                    );
+                };
+                let target_type = common.to_kernel_type();
+                let convert = |branch: SurfaceTerm, ty: ProgramType| {
+                    if ty == target_type {
+                        branch
+                    } else {
+                        SurfaceTerm::Cast {
+                            operand: Box::new(branch),
+                            target_type,
+                            integer_mode: crate::kernel::IntegerCastMode::CConversion,
+                        }
+                    }
+                };
+                (
+                    convert(then_branch, left),
+                    convert(else_branch, right),
+                    Some(common),
+                )
+            }
+            _ => (then_branch, else_branch, then_type.or(else_type)),
+        };
+        (
+            SurfaceTerm::NativeIf {
+                condition,
+                then_branch: Box::new(then_branch),
+                else_branch: Box::new(else_branch),
+            },
+            ty,
+        )
+    }
+
     pub(super) fn native_surface_term(
         &self,
         term: SyntaxTerm,
@@ -4222,16 +4436,8 @@ impl Elaborator<'_> {
                 }
             }
             // A native conditional: its condition a clause, its branches
-            // native terms.
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => SurfaceTerm::NativeIf {
-                condition: Box::new(self.elaborate_clause(&condition, typing)),
-                then_branch: boxed_native(*then_branch),
-                else_branch: boxed_native(*else_branch),
-            },
+            // native terms at one type.
+            term @ SyntaxTerm::If { .. } => self.native_conditional(term, typing).0,
             // The negation of a C value; lowering refuses an Integer's.
             SyntaxTerm::Negate(operand)
                 if !self.contract_expression_is_integer(&operand, typing) =>
@@ -5928,7 +6134,7 @@ impl Elaborator<'_> {
             },
             ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
                 element_width: self
-                    .contract_pointer_element_width(base, typing)
+                    .saved_memory_element_width(base, typing)
                     .ok()?
                     .or_else(|| {
                         self.definitions
@@ -6613,39 +6819,29 @@ impl Elaborator<'_> {
         }
         // A state reference's operand is typed where it is read, in that
         // point's scope, or in this one where the point has none here.
-        if let SyntaxTerm::Old(_) = &term {
-            let SyntaxTerm::Old(operand) = term else {
-                unreachable!("matched above");
-            };
-            let entry = typing.at_entry(&self.point_inputs()).ok();
-            let operand = match &entry {
-                Some(entry) => self.algebraic_surface_term(*operand, &typing.over(&**entry)),
-                None => self.algebraic_surface_term(*operand, typing),
-            };
-            return SurfaceTerm::Old {
-                operand: Box::new(operand),
-            };
+        if let SyntaxTerm::Old(operand)
+        | SyntaxTerm::At {
+            selector:
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                }),
+            expression: operand,
+        } = term
+        {
+            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
         }
-        if let SyntaxTerm::At { .. } = &term {
-            let SyntaxTerm::At {
-                selector,
-                expression,
-            } = term
-            else {
-                unreachable!("matched above");
-            };
-            let scope = typing
-                .at_point(&selector, &self.point_inputs())
-                .ok()
-                .flatten();
-            let operand = match &scope {
-                Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
-                None => self.algebraic_surface_term(*expression, &typing.at_call(&selector)),
-            };
-            return SurfaceTerm::At {
-                selector,
-                operand: Box::new(operand),
-            };
+        if let SyntaxTerm::At {
+            selector,
+            expression,
+        } = term
+        {
+            return self.state_surface_term(
+                Some(selector),
+                *expression,
+                typing,
+                Self::algebraic_surface_term,
+            );
         }
         // `to_nat` of one operand converts an Integer.
         if let SyntaxTerm::Call { name, arguments } = &term
@@ -7194,4 +7390,17 @@ pub(in crate::surface) enum ContractLetKind {
     Algebraic(ClickType),
     /// A native value, at its declared or inferred type when known.
     Native(Option<ClickType>),
+}
+
+/// The resources a conjunction is written of.
+fn star_leaves(resource: &SpecResource) -> Vec<&SpecResource> {
+    let mut leaves = Vec::new();
+    let mut pending = vec![resource];
+    while let Some(resource) = pending.pop() {
+        match resource {
+            SpecResource::Star(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+            leaf => leaves.push(leaf),
+        }
+    }
+    leaves
 }

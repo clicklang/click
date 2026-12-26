@@ -329,6 +329,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "predicate",
     "prop",
     "produces",
+    "projects",
     "read",
     "read_event",
     "requires",
@@ -778,12 +779,12 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/permutation.click"),
     ),
     (
-        "library/bytes.click",
-        include_str!("../library/bytes.click"),
-    ),
-    (
         "library/integer.click",
         include_str!("../library/integer.click"),
+    ),
+    (
+        "library/bytes.click",
+        include_str!("../library/bytes.click"),
     ),
     (
         "library/range.click",
@@ -1992,10 +1993,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
-    /// Source clauses of an assumed interface that transfer a resource
-    /// intact. Indices precede expansion, as for the diagnostic positions.
+    /// Source clauses that transfer a resource intact. Indices precede
+    /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
-    moves_out: BTreeSet<usize>,
+    moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -2111,6 +2112,10 @@ pub struct FunctionSignature {
     rust_spelling: RustSignatureSpelling,
 }
 
+/// Source names of imported applications, indexed once for the sidecar.
+/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
+type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.
 #[derive(Clone, Debug, Default)]
@@ -2119,15 +2124,18 @@ pub(crate) struct RustSignatureSpelling {
     loop_iterators: std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
     /// Rust ownership information used when printing an equality.
     declared_values: std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+    layout_names: RustLayoutNames,
 }
 
 impl RustSignatureSpelling {
     pub(in crate::surface) fn rust(
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
+        layout_names: RustLayoutNames,
     ) -> Self {
         Self {
             rust: true,
             declared_values: declared_values.into(),
+            layout_names,
             ..Self::default()
         }
     }
@@ -2329,7 +2337,7 @@ pub struct EnsureClause {
     /// was lent, so the clause is evaluated at entry, not at exit.
     borrowed: bool,
     /// Source requirement index (before aggregate expansion) selected by `from`.
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
     /// A resource ensure nested in a contract `if`. The condition is a
     /// pre-state proposition; the clause is present in the post-state only
     /// when that proposition is established at the call boundary.
@@ -11333,6 +11341,8 @@ pub(super) struct ResourceEnvironment {
     /// The same definitions prepared once for every function of the file.
     prepared_definitions:
         std::sync::Arc<std::sync::OnceLock<crate::kernel::PreparedCompositeResourceDefinitions>>,
+    /// The defined resources whose bodies name memory, worked out once.
+    naming_memory: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -11365,6 +11375,7 @@ impl ResourceEnvironment {
             fold_sources: Default::default(),
             compiled_definitions: Default::default(),
             prepared_definitions: Default::default(),
+            naming_memory: Default::default(),
             iterated_projections: std::sync::Arc::new(
                 definitions
                     .iter()
@@ -11402,6 +11413,17 @@ impl ResourceEnvironment {
         self.definitions.get(name)
     }
 
+    /// Whether the resource `name` has a body that names no memory in any
+    /// case, itself or through a resource it holds. Read from the
+    /// declarations, so it is known while the bodies are lowered.
+    fn names_no_memory(&self, name: &str) -> bool {
+        self.definitions.contains_key(name)
+            && !self
+                .naming_memory
+                .get_or_init(|| resources_naming_memory(&self.definitions))
+                .contains(name)
+    }
+
     fn fold_source(&self, name: &str) -> Result<&ResourceFoldSource, ClickError> {
         self.fold_sources
             .get()
@@ -11412,6 +11434,62 @@ impl ResourceEnvironment {
     fn struct_layouts(&self) -> &BTreeMap<String, crate::languages::interface::RecordLayout> {
         &self.struct_layouts
     }
+}
+
+/// The resources whose bodies name memory, directly or through a resource they
+/// hold. One that `definitions` lacks may name some; an abstract one names
+/// none. Linear in the bodies.
+fn resources_naming_memory(definitions: &BTreeMap<String, ResourceDefinition>) -> BTreeSet<String> {
+    let mut naming = BTreeSet::new();
+    let mut pending = Vec::new();
+    let mut holders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for definition in definitions.values() {
+        let mut bodies: Vec<_> = definition.composite_body().into_iter().collect();
+        let mut names_memory = false;
+        while let Some(body) = bodies.pop() {
+            bodies.extend(
+                body.matched
+                    .iter()
+                    .flat_map(|body| &body.arms)
+                    .map(|arm| &arm.body),
+            );
+            let mut held: Vec<&str> = body.children.iter().map(|c| c.resource.as_str()).collect();
+            for mut clause in &body.contains {
+                while let ResourceClause::Conditional { resource, .. }
+                | ResourceClause::Named { resource, .. }
+                | ResourceClause::Quantified { resource, .. } = clause
+                {
+                    clause = resource;
+                }
+                match clause {
+                    ResourceClause::Declared {
+                        kind: ResourceKind::Token,
+                        ..
+                    } => {}
+                    ResourceClause::Declared { name, .. } => held.push(name),
+                    _ => names_memory = true,
+                }
+            }
+            for name in held {
+                crate::instrumentation::record_deterministic_work(1);
+                names_memory |= !definitions.contains_key(name);
+                holders.entry(name).or_default().push(definition.name());
+            }
+        }
+        if names_memory {
+            naming.insert(definition.name().to_owned());
+            pending.push(definition.name());
+        }
+    }
+    while let Some(name) = pending.pop() {
+        for holder in holders.get(name).into_iter().flatten() {
+            crate::instrumentation::record_deterministic_work(1);
+            if naming.insert((*holder).to_owned()) {
+                pending.push(holder);
+            }
+        }
+    }
+    naming
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12522,6 +12600,38 @@ impl TheoremExecution {
 }
 
 impl ContractDefinition {
+    /// Reads each ensured `p and q` as the two clauses `p` and `q`, which a
+    /// refinement check decides one at a time.
+    fn split_ensured_conjunctions(&mut self) {
+        let block = &mut self.function_block;
+        let mut sources = Vec::with_capacity(block.ensures.len());
+        let mut ensures = Vec::with_capacity(block.ensures.len());
+        for (index, clause) in std::mem::take(&mut block.ensures).into_iter().enumerate() {
+            let source = block.ensure_source_clauses.get(index).copied();
+            let mut pending = vec![clause];
+            while let Some(mut clause) = pending.pop() {
+                match clause.ensure {
+                    Ensure::Proposition(SyntaxProposition::And(left, right))
+                        if clause.condition.is_none() =>
+                    {
+                        clause.proof_goal = None;
+                        clause.ensure = Ensure::Proposition(*right);
+                        pending.push(clause.clone());
+                        clause.ensure = Ensure::Proposition(*left);
+                        pending.push(clause);
+                    }
+                    ensure => {
+                        clause.ensure = ensure;
+                        sources.push(source.unwrap_or(index));
+                        ensures.push(clause);
+                    }
+                }
+            }
+        }
+        block.ensures = ensures;
+        block.ensure_source_clauses = sources;
+    }
+
     fn from_block(function_block: FunctionBlock, value_parameters: Vec<String>) -> Self {
         // A named `owns` or `consumes` clause declares one of the contract's
         // resource handles. In declaration order they are the contract's
@@ -15216,6 +15326,14 @@ impl Eq for ClickError {}
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod resource_memory_tests {
+    use super::*;
+    mod scaling_tests {
+        include!("scaling_tests/surface/resource_memory.rs");
+    }
+}
 
 #[cfg(test)]
 mod retained_frame_tests {

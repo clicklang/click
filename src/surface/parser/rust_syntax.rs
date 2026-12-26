@@ -378,9 +378,11 @@ impl Parser {
                 declared_loadable_bytes: Vec::new(),
                 rust_spelling: super::RustSignatureSpelling::rust(
                     self.rust_declared_values.clone(),
+                    self.rust_layout_names.clone(),
                 ),
             },
             reference_params: BTreeSet::new(),
+            rust_shared_result: parsed_return_type.pointee_constant,
         })
     }
 
@@ -1112,6 +1114,8 @@ impl Parser {
         if let Some(copy) = self.rust_copy_parameters.get(name)
             && let Some(parameter) = self.rust_copy_bounds.difference(copy).next()
         {
+            let parameter = crate::languages::rust::names::scoped_parameter_source(parameter)
+                .unwrap_or(parameter);
             return Err(self.error(format!(
                 "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
                  parameter with the bounds the source gives it",
@@ -2297,15 +2301,21 @@ impl Parser {
                     reference: false,
                 }));
             }
-            // A raw pointer to a crate struct, `*const crate::S`, as a
-            // `fn` signature reads its references to one.
+            // A raw pointer in a resource uses the same carrier as a
+            // reference in a signature, including Option<Box<T>>.
             if self
                 .peek_ident()
                 .is_some_and(|word| rust_scalar_type(word).is_none())
             {
                 let spelling = self.expect_rust_type_name("pointee type")?;
+                let pointee = self
+                    .rust_enum_types
+                    .get(&spelling)
+                    .copied()
+                    .map(InterfaceType::Parameter)
+                    .unwrap_or_else(|| InterfaceType::struct_type(&spelling));
                 return Ok(Some(ParsedType {
-                    interface_type: InterfaceType::struct_type(&spelling).ptr(),
+                    interface_type: pointee.ptr(),
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2313,7 +2323,9 @@ impl Parser {
             }
             let spelling = self.expect_ident("pointee type")?;
             let Some(interface_type) = rust_scalar_type(&spelling)
-                .filter(|pointee| *pointee != InterfaceType::Bool)
+                // A resource can cover the cell of any scalar, including
+                // a bool. Pure functions retain their binder restrictions.
+                .filter(|pointee| self.in_resource_definition || *pointee != InterfaceType::Bool)
                 .map(InterfaceType::ptr)
             else {
                 return Err(self.error(format!(

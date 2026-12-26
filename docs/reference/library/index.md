@@ -61,7 +61,7 @@ how far it is trusted:
 | [`click::rust::vec`](#clickrustvec) | `import click::rust::vec;` | specification, with trusted axioms |
 | [`click::rust::slice`](#clickrustslice) | `import click::rust::slice;` | specification |
 | [`click::rust::str`](#clickruststr) | `import click::rust::str;`, or with a Rust sidecar's `&str` value | specification |
-| [Rust core interfaces](#rust-core-interfaces), `library/rust/core.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
+| [Rust core interfaces](#rust-core-interfaces), `library/rust/core.interface.click` and `library/rust/index.interface.click` | when a Rust import calls one of its methods | Rust library interface |
 | [Rust integer methods](#rust-integer-methods), `library/rust/integers.interface.click` | when a Rust import calls one of its methods | Rust library interface |
 | [Rust string slice methods](#rust-string-slice-methods), `library/rust/str.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
 | [`click::separation`](#clickseparation) | `import click::separation;` | specification |
@@ -6599,6 +6599,89 @@ Two adjacent intervals with equal representations give equality on their union. 
 
 **Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
+### `bytes::representation_shift`
+
+```click
+axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
+    requires to_integer(k) <= to_integer(k + n);
+    ensures representation(a + k, 0u64, n) == representation(a, k, k + n);
+}
+```
+
+A range that starts at `k` is the range from 0 of the array shifted by `k`. The requirement says that `k + n` does not wrap. Writing `k <= k + n` would not: that comparison is over exact integers, so it always holds ([refused without the bound](https://github.com/clicklang/click/blob/master/mdtests/representation_shift_with_a_wrapping_end_is_refused.md)). Use it to relate a struct's bytes to those of a member after the first. This is a trusted law of snapshots.
+
+**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md) and [a copy in two parts](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_a_copy_made_in_two_parts.md), of [any size](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_two_parts_of_symbolic_size.md).
+
+### `bytes::decode`
+
+```click
+function decode<T>(r: Representation) -> T;
+```
+
+The value of type `T` that a snapshot stores. The three laws below describe it for integers and for pointers to pointers. At any other type nothing constrains it.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_signed`
+
+```click
+axiom decode_signed<T: intn>(p: T*) {
+    ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+}
+```
+
+A read through a pointer to a signed integer decodes the bytes there. To carry a value across a copy, apply the law to the source before the copy and to the destination after it: equal snapshots decode to equal values. It gives no permission to access storage, and `close()` does not apply it. This is a trusted law of snapshots.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_unsigned`
+
+```click
+axiom decode_unsigned<T: uintn>(p: T*) {
+    ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+}
+```
+
+The same law for an unsigned integer.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_pointer`
+
+```click
+axiom decode_pointer<T>(p: T**) {
+    ensures p[0] == bytes::decode<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
+}
+```
+
+The same law for a stored pointer. The decoded pointer can be [dereferenced](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) wherever the original could. `T` is a type with a size, so the law does not apply to `void **`.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::representation_byte`
+
+```click
+theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires lo <= i;
+    requires i < hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures a[i] == b[i] by {
+        have i <= i + 1u64;
+        have i + 1u64 <= hi;
+        apply(bytes::representation_slice(a, b, lo, hi, i, i + 1u64));
+        apply(bytes::representation_shift(a, i, 1u64));
+        apply(bytes::representation_shift(b, i, 1u64));
+        apply(bytes::decode_unsigned(a + i));
+        apply(bytes::decode_unsigned(b + i));
+        close();
+    }
+}
+```
+
+Equal snapshots hold equal bytes. A function that promises only an equal snapshot can give its callers each byte this way, and so [`bytes::equal`](#bytesequal). The converse does not hold: equal numbers do not show equal pointer origins. This is a theorem proved from the laws above.
+
+**Verified use:** [A wrapper's callers](https://github.com/clicklang/click/blob/master/mdtests/representation_byte_gives_a_callers_bytes.md).
+
 ### `bytes::equal`
 
 ```click
@@ -11450,8 +11533,8 @@ any whitespace between two non-whitespace bytes.
 
 ## Rust core interfaces
 
-Source: `library/rust/core.interface.click`. This file is not a module: the Rust
-importer appends it to a sidecar when an import calls one of its methods,
+The Rust importer appends `library/rust/core.interface.click` or
+`library/rust/index.interface.click` when an import calls one of its methods,
 and writes each generic `extern fn` block out at each element type a call
 names, `Vec::push<u32>`. A block no call names is dropped. The integer
 core-method contracts are in [Rust integer methods](#rust-integer-methods).
@@ -11497,11 +11580,43 @@ fn Vec::len<T>(v: &Vec<T>) -> usize {
     views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
-fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
+resource element_view<Vector, Element>(slot: *const Element, before: Vector) {
+    views *slot;
+    views Element(*slot);
+    views Vector(before);
+}
+fn Vec::index<T>(v: &Vec<T>, i: usize) -> &T {
     views *v;
-    views Vec<T>(*v);
+    views Vec<T>(*v) as backing;
     requires i < click::rust::vec::len(*v);
-    ensures result == click::rust::vec::get(old(*v), i);
+    projects element_view<Vec<T>, T>(result, old(*v)) from backing;
+    ensures *result == click::rust::vec::get(old(*v), i);
+}
+fn Vec::index::on_expiry<T>(v: &Vec<T>, i: usize, slot: &T) {
+    views *v;
+    consumes element_view<Vec<T>, T>(slot, *v);
+}
+abstract resource element_loan<Vector, Element>(owner: *mut Vector, i: usize, slot: *mut Element, before: Vector);
+fn Vec::index_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires i < click::rust::vec::len(*v);
+    produces element_loan<Vec<T>, T>(v, i, result, old(*v));
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::vec::get(old(*v), i);
+}
+fn Vec::index_mut::on_expiry<T>(v: &mut Vec<T>, i: usize, slot: &mut T, before: Vec<T>) {
+    consumes element_loan<Vec<T>, T>(v, i, slot, before);
+    consumes *slot;
+    moves_in T(*slot);
+    owns *v;
+    produces Vec<T>(*v);
+    ensures *v == click::rust::vec::set(before, i, old(*slot));
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures click::rust::vec::get(*v, i) == old(*slot);
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) and k != i implies click::rust::vec::get(*v, k) == click::rust::vec::get(before, k) };
 }
 ```
 
@@ -11512,7 +11627,16 @@ A push moves in the new element's resource. A pop moves the last
 element's resource through `Some` and leaves the shorter vector with the
 caller. Popping an empty vector returns `None`. Drop consumes the remaining
 vector, including any elements still in it. Shared borrows grant a view.
-An index read requires an in-bounds index and a supported scalar element.
+Both index operations require an in-bounds index. A shared loan projects
+read access to the element cell and its value's type resource. It also
+keeps a view of the vector so other readers can borrow a slot while the
+buffer owner is suspended. The last reader releases the backing. An
+exclusive loan gives the caller the cell and moves out its type resource.
+The caller keeps the header. The loan token identifies the vector,
+index, slot and original sequence. Expiry consumes this token, the cell
+and its current payload, then restores the buffer owner with exactly
+that element replaced.
+The caller can reuse the vector after the loan.
 The [intact transfers](../language/index.md#read-and-write-resources) on
 push and pop preserve an element's owned cells and their allocations.
 The vector can reallocate its own storage independently.
@@ -11525,8 +11649,15 @@ normal return and requires room below `u64::MAX` before a push.
 check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
 in `charon_vec_values_read_as_the_library_vec` and
 [generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
-in `charon_vectors_transfer_each_element_once`. They reject an unchecked
-index, a mutation with only slot ownership and duplicate element transfers.
+in `charon_vectors_transfer_each_element_once`. The
+[element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.rs)
+uses both shared and mutable indexing, including reads, writes and moves
+through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
+mutation with only header ownership and duplicate element transfers.
+The [returned element fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+checks [getters](../rust.md#returning-a-borrowed-element) that pass either
+loan to their caller. The same expiry contracts apply at the last use
+in the caller.
 
 ### `Box<T>`
 

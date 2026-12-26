@@ -188,7 +188,7 @@ pub(in crate::surface) struct ClaimProofResult {
 #[derive(Clone, Default)]
 struct ReturnFrame {
     depth: usize,
-    scope: Option<PersistentBinderMap<SyntaxTerm>>,
+    scope: Option<LexicalScope>,
 }
 
 type ReturnSequence<'a> = SequenceStack<
@@ -220,8 +220,7 @@ enum ArmLocals<'a> {
         bindings_before_arm: usize,
     },
     Match {
-        outer_scope: PersistentBinderMap<SyntaxTerm>,
-        outer_integers: Option<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
+        outer_scope: LexicalScope,
         source_index: usize,
         assertions: Option<&'a [ProofAssertion]>,
     },
@@ -286,8 +285,8 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
 /// Value binders checked during finalization survive until their source block ends.
 #[derive(Default)]
 struct DeferredOutcomeLocals {
-    source: Option<PersistentBinderMap<SyntaxTerm>>,
-    bindings: PersistentBinderMap<SyntaxTerm>,
+    source: Option<LexicalScope>,
+    bindings: LexicalScope,
     ends: BTreeMap<usize, Vec<String>>,
     checked_bindings: usize,
 }
@@ -317,7 +316,7 @@ impl DeferredOutcomeLocals {
         &mut self,
         proof: &mut Option<Proof<'a>>,
         source_index: usize,
-        scope: Option<&PersistentBinderMap<SyntaxTerm>>,
+        scope: Option<&LexicalScope>,
     ) {
         let Some(root) = proof.as_ref() else { return };
         let mut expired = Vec::new();
@@ -329,14 +328,16 @@ impl DeferredOutcomeLocals {
             {
                 let (_, names) = self.ends.pop_first().expect("scope end was just inspected");
                 for name in &names {
-                    self.bindings.remove(name);
+                    self.bindings.values.remove(name);
+                    self.bindings.integers.remove(name);
+                    self.bindings.algebraics.remove(name);
                 }
                 expired.extend(names);
             }
         }
         if self.ends.is_empty() && expired.is_empty() {
             if let Some(scope) = scope {
-                *proof = Some(root.with_surface_local_scope(scope));
+                *proof = Some(root.with_lexical_scope(scope.clone()));
             }
         } else {
             *proof = Some(root.update_deferred_outcome_locals(
@@ -359,12 +360,18 @@ impl DeferredOutcomeLocals {
         end: usize,
     ) {
         if self.source.is_none() {
-            self.source = Some(before.surface_local_scope());
+            self.source = Some(before.lexical_scope());
         }
         let ending = self.ends.entry(end).or_default();
         for name in names {
             if let Some(value) = after.local_binding(name) {
-                self.bindings.insert(name.clone(), value.clone());
+                self.bindings.values.insert(name.clone(), value.clone());
+            }
+            if let Some(value) = after.local_integer_values().get(name) {
+                self.bindings.integers.insert(name.clone(), value.clone());
+            }
+            if let Some(value) = after.local_algebraic_values().get(name) {
+                self.bindings.algebraics.insert(name.clone(), value.clone());
             }
             ending.push(name.clone());
         }
@@ -790,7 +797,7 @@ fn interpret_return_arm<'a>(
                     (Arc::clone(resource), restoration.clone()),
                 );
                 scopes.push((
-                    state.surface_local_scope(),
+                    state.lexical_scope(),
                     restoration.clone(),
                     slots,
                     restorations.replace(opened_scopes),
@@ -836,7 +843,7 @@ fn interpret_return_arm<'a>(
                     path.evidence.end_scope(slot, false);
                 }
                 return Ok(ArmResult::continuing(
-                    (closed.with_surface_local_scope(&locals), prefix, finishing),
+                    (closed.with_lexical_scope(locals), prefix, finishing),
                     (),
                 ));
             }
@@ -1418,14 +1425,10 @@ impl<'a, 'p>
             } => locals.checked_bindings != bindings_before_arm,
             ArmLocals::Match {
                 outer_scope,
-                outer_integers,
                 source_index,
                 assertions,
             } => {
                 locals.enter(proof, usize::MAX, Some(&outer_scope));
-                if let Some(integers) = outer_integers {
-                    *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
-                }
                 if exit == ScopeCompletion::Rejoin
                     && let Some(assertions) = assertions
                 {
@@ -1502,17 +1505,10 @@ impl<'a, 'p>
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
             let outer_scope;
-            let mut restore_integers = None;
             let (arm, bindings) =
                 if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
-                    outer_scope = enclosing
-                        .cloned()
-                        .unwrap_or_else(|| root.surface_local_scope());
-                    if !selected.integers.is_empty() {
-                        restore_integers = Some(root.integer_local_scope());
-                        *proof = Some(root.with_integer_local_scope(selected.integers));
-                    }
-                    (selected.written, selected.values)
+                    outer_scope = enclosing.cloned().unwrap_or_else(|| root.lexical_scope());
+                    (selected.written, selected.scope)
                 } else {
                     // An unpartitioned match checks the state reached by
                     // its preceding proof tactics.
@@ -1520,8 +1516,7 @@ impl<'a, 'p>
                     let root = required_outcome(proof)?
                         .clone()
                         .at_source_tactic(deferred.source_index);
-                    outer_scope = root.surface_local_scope();
-                    restore_integers = Some(root.integer_local_scope());
+                    outer_scope = root.lexical_scope();
                     let (entered, arm, bindings) =
                         root.enter_decided_outcome_match(source).map_err(|error| {
                             error.with_context(format!("post-execution path {path_index}"))
@@ -1539,7 +1534,6 @@ impl<'a, 'p>
                 choice: choices.len(),
                 locals: ArmLocals::Match {
                     outer_scope,
-                    outer_integers: restore_integers,
                     source_index: deferred.source_index,
                     assertions: source.ensuring.as_deref(),
                 },
@@ -1606,7 +1600,7 @@ impl<'a, 'p>
                     .clone()
                     .at_source_tactic(deferred.source_index);
                 if !has_bindings && let Some(bindings) = &scope {
-                    scoped = scoped.with_surface_local_scope(bindings);
+                    scoped = scoped.with_lexical_scope(bindings.clone());
                 }
                 let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
                     PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
