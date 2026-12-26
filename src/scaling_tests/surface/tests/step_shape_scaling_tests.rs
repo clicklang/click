@@ -3350,6 +3350,46 @@ fn an_abstract_owner_call_ignores_kept_cells_and_views() {
     }
 }
 
+/// The closing search looks a read up again at each call it steps back over,
+/// and each lookup walks the calls before that point, so its work is quadratic
+/// in the calls. Placing the cell is done once per call: done at every step of
+/// every walk, it exhausts the search after five calls.
+#[test]
+fn a_read_past_a_run_of_calls_places_its_cell_once_per_call() {
+    let work = [4, 8, 16].map(|calls| {
+        let c = format!(
+            "void look(int k, int *x);\nint f(int *p, int *r, int i) {{ {}int z = r[i]; return z; }}",
+            "look(1, p); ".repeat(calls)
+        );
+        let click = format!(
+            "verifying \"hunt.c\";
+abstract resource held(k: int32);
+extern void look(int32 k, int32* x) {{ owns held(k); views x[0..2]; }}
+int32 f(int32* p, int32* r, int32 i) {{
+    owns p[0..2];
+    owns r[0..2];
+    owns held(1);
+    requires 0 <= i and i < 2;
+    ensures result == old(r[i]);
+}} by {{ {}step_until(function.exit); close(); }}",
+            "step(); ".repeat(calls)
+        );
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{calls} calls: {}", error.report()));
+        tactics
+            .iter()
+            .rfind(|sample| sample.tactic.tactic_name == "close")
+            .expect("the closing search is measured")
+            .work
+    });
+    assert!(
+        work.windows(2).all(|pair| pair[1] <= 4 * pair[0]),
+        "work after 4, 8 and 16 calls: {work:?}"
+    );
+}
+
 /// The tactic work of an exit that returns `clauses` for each of `returned`
 /// resources, beside `unrelated` tokens and `cells` boxes it only holds.
 fn exit_work_beside(
@@ -3442,5 +3482,40 @@ fn an_exit_folds_a_missing_unit_without_working_over_unrelated_resources() {
             .windows(2)
             .all(|pair| 2 * pair[1] <= 5 * pair[0]),
         "eight folds beside 4 to 16 boxes: {beside_memory:?}"
+    );
+}
+
+/// Every read of `a[i]` after a call asks whether the caller kept that cell
+/// across it. The call's record places a cell once, not once for each read.
+#[test]
+fn reads_of_a_cell_after_a_call_cost_about_what_they_cost_before_it() {
+    let work = |rounds: usize, call_first: bool| {
+        let body = lines(rounds, |_| "    r = a[i] == q;".to_string());
+        let (first, last) = if call_first {
+            ("look(q);", "")
+        } else {
+            ("", "look(q);")
+        };
+        let c = format!(
+            "extern void look(int *q);
+void f(int *q, int **a, int n, int i) {{ int r = 0; {first}
+{body}
+{last} }}"
+        );
+        let click = "verifying \"a.c\";
+extern void look(int32* q) { owns *q; }
+void f(int32* q, int32** a, int32 n, int32 i) {
+    owns *q; views a[0..n]; requires 0 <= i and i < n; requires n <= 1000;
+} by { step_until(function.exit); close(); }";
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(click, &[("a.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{rounds} reads: {}", error.report()));
+        tactics.iter().map(|sample| sample.work).sum::<usize>()
+    };
+    let costs = [8, 16, 32].map(|rounds| (work(rounds, true), work(rounds, false)));
+    assert!(
+        costs.iter().all(|(after, before)| *after <= 2 * before),
+        "work after and before the call: {costs:?}"
     );
 }

@@ -2456,8 +2456,11 @@ fn refuse_overlapping_returned_places(
         if clause.condition().is_some() {
             continue;
         }
-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
-        else {
+        let Ensure::Resource(resource) = clause.ensure() else {
+            continue;
+        };
+        let resource = resource.without_name();
+        let ResourceClause::OwnMemory(segment) = resource else {
             continue;
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]
