@@ -57,12 +57,13 @@ No existing test was changed.
 
 ## Checks
 
-On 135f846cf7, compared with its base 767dd17435 (`claude/soundness-04-with-number-10`):
+On 88986c6660, which is this change on `claude/soundness-04-with-number-10` at cf74babc7d:
 
-- Gate, with Charon: 11,192 of 11,195 passed. The other three are not from this change:
-  - `mdtests`: two of the base's own tests fail in it, `bytes_written_again_are_returned_under_a_name_equal_at_one_offset` and `unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset`, on an assertion in `memory_reasoning.rs` about separations (#7985).
-  - `reading_storage_named_by_a_neighbour_visits_only_its_own_line` fails with the same numbers on the base.
-  - `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s; alone it passes in 12.1 s.
+- Gate, with Charon: 11,196 of 11,197 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s with the machine busy; alone, on the head below, it passes in 12.1 s.
+- Claims about the bytes of borrowed Rust values: the same verdicts as below.
+
+On 135f846cf7, the same change one step earlier, compared with its base 767dd17435:
+
 - Clippy: clean.
 - 50 claims about the bytes of borrowed Rust values: the base accepts 24 false ones, and this change none. It refuses four true ones that the base accepts, all of the kind under "What stops verifying".
 - 277 sidecars under `examples` and `design/charon-trial`: the same verdict as on the base.
