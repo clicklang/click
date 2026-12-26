@@ -11684,18 +11684,18 @@ function position_mut<T>(it: IterMut<T>) -> uint64;
 abstract resource range_read<T>();
 abstract resource range_write<T>();
 
-resource range_hold<T>(s: SliceRef<T>) { views range_read<T>(); }
+resource range_hold<T>(v: *const Vec<T>) { views range_read<T>(); }
 
 fn Vec::deref<T>(v: &Vec<T>) -> SliceRef<T> {
     views *v;
     views Vec<T>(*v) as backing;
-    projects range_hold<T>(result) from backing;
+    projects range_hold<T>(v) from backing;
     ensures click::rust::vec::read_elements(result) == old(*v);
 }
 
-fn Vec::deref::on_expiry<T>(v: &Vec<T>, slot: SliceRef<T>) {
+fn Vec::deref::on_expiry<T>(v: &Vec<T>) {
     views *v;
-    consumes range_hold<T>(slot);
+    consumes range_hold<T>(v);
 }
 
 fn Vec::deref_mut<T>(v: &mut Vec<T>) -> SliceMut<T> {
@@ -11706,7 +11706,7 @@ fn Vec::deref_mut<T>(v: &mut Vec<T>) -> SliceMut<T> {
     ensures click::rust::vec::write_elements(result) == old(*v);
 }
 
-fn Vec::deref_mut::on_expiry<T>(v: &mut Vec<T>, slot: SliceMut<T>, before: Vec<T>) {
+fn Vec::deref_mut::on_expiry<T>(v: &mut Vec<T>, before: Vec<T>) {
     owns *v;
     consumes range_write<T>();
     produces Vec<T>(*v);

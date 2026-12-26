@@ -633,8 +633,8 @@ fn core_declaration<'a>(
     }
 }
 
-/// An expiry takes the evaluated arguments, the loaned pointer, and,
-/// for a mutable receiver, the value saved before the original call.
+/// An expiry takes the saved inputs and, for an element loan, the
+/// returned slot. A mutable receiver can also supply its entry value.
 pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out::Function {
     let inputs = function
         .parameters
@@ -651,7 +651,10 @@ pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out:
         Type::Unit,
         inputs
             .chain(super::standard_library::expiry_backing(function).map(|ty| ("v", ty)))
-            .chain([("slot", function.return_type.clone())])
+            .chain(
+                super::standard_library::expiry_uses_slot(function)
+                    .then(|| ("slot", function.return_type.clone())),
+            )
             .chain(
                 super::standard_library::expiry_snapshot(function).map(|ty| ("before", ty.clone())),
             ),
