@@ -3401,3 +3401,4 @@ generated in resource bodies. Speed not measured.
 - 23:44 (real, 12-26): 383 fdd3104758 lane 26 PASS: 0/67 new false; 73 false still open same as master (mostly loops); asked USER as 4th item; work figure ~00:00, projects lane 19 pending.
 - 23:49 (real, 12-26): NEW ROW 400 severe (lane 20) -> lane 17 with 360. 360 patch loses 2 true (repeat observe in scope) -> ask USER unless kept. Lane 20: next 399 verdict, then siblings of 400, then 391.
 - 23:49 (real, 12-26): shared_log.click: #8046 confirmed (lane 3), one-line repair tested; goes in lane 21's repair PR with the two Charon tests -> USER.
+- 23:53 (real, 12-26): 322 HEAD 206b95bc1a (gate 11,298/11,299, waits for #8073 c3befd99fc; C 332/2,241 true lost, 0/642 false vs 286; Rust 0/160) -> lanes 1, 19, 26; page when nightly+audits in. User opened #8075 (Vec first_mut/last_mut).
