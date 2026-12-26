@@ -10,6 +10,7 @@ pub(in crate::kernel) use memory_loads::{
     shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
 mod operators;
+pub(in crate::kernel) use operators::points_into_live_object;
 pub(in crate::kernel) mod pointer_tags;
 mod statements;
 pub(in crate::kernel) mod typed_reads;
@@ -149,6 +150,7 @@ pub use memory_loads::duplicate_read_names;
 pub(super) use memory_loads::evaluate_logical_memory_load_paths;
 #[cfg(test)]
 pub(super) use memory_loads::evaluate_memory_load_paths;
+pub(in crate::kernel) use memory_loads::holds_boolean_byte;
 pub use memory_loads::is_load_variable;
 pub use memory_loads::is_load_variable_defining_fact;
 #[cfg(any(test, feature = "test-support"))]

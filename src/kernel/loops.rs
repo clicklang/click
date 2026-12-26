@@ -1064,7 +1064,7 @@ fn loop_state_components_match_at_back_edge_inner(
         preserves_mutex_protocols: _,
         mutex_input_reservations: _,
         opaque_mutex_acquisitions: _,
-        named_mutex_authorities: _,
+        named_authorities: _,
         pending_thread_create: _,
         population_access: _,
         observed_population_families: _,
@@ -1200,10 +1200,8 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.opaque_mutex_acquisitions != next_state.opaque_mutex_acquisitions {
         changed.push("opaque mutex acquisitions");
     }
-    let same_named_authorities = match (
-        &top_state.named_mutex_authorities,
-        &next_state.named_mutex_authorities,
-    ) {
+    let same_named_authorities = match (&top_state.named_authorities, &next_state.named_authorities)
+    {
         (None, None) => true,
         (Some(top), Some(next)) => top.same_logical_bindings(next),
         _ => false,
@@ -1211,7 +1209,7 @@ fn loop_state_components_match_at_back_edge_inner(
     // Checked preserving calls may refresh occurrence indexes. The raw
     // resource/protocol checks still require the same authority at the edge.
     if !same_named_authorities {
-        changed.push("named mutex authority bindings");
+        changed.push("named memory and mutex authority bindings");
     }
     if top_state.mutex_input_reservations != next_state.mutex_input_reservations {
         changed.push("mutex input storage reservations");
@@ -3648,7 +3646,7 @@ fn loop_exit_state_difference(
         preserves_mutex_protocols,
         mutex_input_reservations,
         opaque_mutex_acquisitions,
-        named_mutex_authorities,
+        named_authorities,
         pending_thread_create,
         population_access,
         observed_population_families,
@@ -3739,7 +3737,10 @@ fn loop_exit_state_difference(
     );
     component!(mutex_input_reservations, "mutex input reservations");
     component!(opaque_mutex_acquisitions, "opaque mutex acquisitions");
-    component!(named_mutex_authorities, "named mutex authority bindings");
+    component!(
+        named_authorities,
+        "named memory and mutex authority bindings"
+    );
     component!(pending_thread_create, "pending thread creation");
     component!(population_access, "population access");
     component!(observed_population_families, "observed population families");
@@ -7246,6 +7247,7 @@ pub(super) fn unabstracted_loop_write(
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let entry_locals = &head.entry.locals;
+    let points = std::cell::LazyCell::new(|| (head.body.program_point(), state.program_point()));
     for name in head.body.locals.differing_names(&state.locals) {
         // A pass may initialize a local the head reads as uninitialized: a
         // read there is refused, so no stale value is used.
@@ -7262,6 +7264,20 @@ pub(super) fn unabstracted_loop_write(
         {
             return Some(format!(
                 "the loop body writes the local `{name}` through a pointer the loop head does not know points to it"
+            ));
+        }
+        // The head's reads of a `_Bool` rest on every pass leaving 0 or 1.
+        if let LocalBinding::Object {
+            program_type: ProgramType::Bool,
+            slot,
+            ..
+        } = at_head
+            && crate::kernel::primitives::local_byte_can_be_written(slot)
+            && points.0.stores_boolean(slot)
+            && !crate::kernel::eval::holds_boolean_byte(&points.1, slot, assumptions)
+        {
+            return Some(format!(
+                "the loop body may leave the `_Bool` local `{name}` holding a byte other than 0 or 1; state `(&{name} as (uint8*))[0] <= 1u8` as a loop invariant"
             ));
         }
     }
@@ -8638,6 +8654,7 @@ pub(super) fn havoc_loop_modified_locals(
         names.extend(escaped.iter().cloned());
     }
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
+    let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
@@ -8661,7 +8678,7 @@ pub(super) fn havoc_loop_modified_locals(
     } else {
         state.memory().clone()
     };
-    state.set_loop_head_memory(memory);
+    state.set_loop_head_memory(memory, &booleans);
     Ok(state)
 }
 

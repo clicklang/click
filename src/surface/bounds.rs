@@ -53,6 +53,7 @@ pub(super) struct ResourceBounds {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ResourceUse {
+    pub kind: &'static str,
     pub site: InstanceSite,
     pub family: String,
     pub parameter: String,
@@ -282,7 +283,7 @@ pub(super) fn check_parents(
                 .as_ref()
                 .map(|pos| format!("{pos}: "))
                 .unwrap_or_default();
-            declaration_error(format!("{site}resource `{}`: {error}", usage.family))
+            declaration_error(format!("{site}{} `{}`: {error}", usage.kind, usage.family))
         })?;
     }
     if local.bounds.instances.is_empty() {
@@ -547,6 +548,16 @@ mod tests {
             let error = project(declarations, &source).unwrap_err();
             assert!(error.message().contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn nested_resource_bounds_use_the_enclosing_parameter() {
+        let entry = "spec enum T { One, Two }
+            abstract resource leaf<A: Packable>();
+            resource wrapper<T: Packable>() { owns leaf<Option<T>>(); }";
+        project("", entry).unwrap();
+        let error = project("", &entry.replace("T: Packable", "T")).unwrap_err();
+        assert!(error.message().contains("T: Packable"), "{error}");
     }
 
     #[test]

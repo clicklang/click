@@ -61,6 +61,18 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
 
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
@@ -212,4 +224,13 @@ fn mem::drop<T>(x: T) {
 fn Box::drop<T>(b: Box<T>) {
     consumes allocation(b, sizeof(T));
     consumes uninitialized(*b);
+}
+
+// Exchange the two initialized places without copying or dropping either
+// value. Ownership of each payload follows its value to the other place.
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
 }

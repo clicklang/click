@@ -497,7 +497,16 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
+    "Vec",
+    "SliceRef",
+    "SliceMut",
+    "Iter",
+    "IterMut",
+    "type",
+    "any",
+    "Representation",
+];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -1966,6 +1975,8 @@ impl ClickFunctionParameterType {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FunctionBlock {
+    /// Input-dependent resource types that remain abstract at declaration.
+    dependent_transfers: Vec<crate::kernel::DependentTransfer>,
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
@@ -4013,6 +4024,9 @@ struct RecordedRegionPoints {
 
 #[derive(Default)]
 struct EntrySeparationSources {
+    /// The checked memory input for each name, installed after the
+    /// canonical entry partition has established occurrence identities.
+    named_ranges: Vec<(crate::kernel::AuthorityId, MemoryRange)>,
     facts: Vec<Proposition>,
     ranges: BTreeMap<MemoryRange, ContractSegment>,
 }

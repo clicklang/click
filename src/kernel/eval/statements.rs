@@ -3638,7 +3638,7 @@ fn execute_program_realloc_result_paths(
                 }
             };
             if let Some(error) = heap_retirement_refusal(
-                &state.held_partition(&effective_assumptions),
+                state,
                 &resources,
                 &old_pointer,
                 &old_bytes,
@@ -4024,7 +4024,7 @@ fn execute_program_heap_free_paths(
             }
         }
         if let Some(error) = heap_retirement_refusal(
-            &state.held_partition(&effective_assumptions),
+            state,
             &resources,
             pointer.address(),
             &bytes,

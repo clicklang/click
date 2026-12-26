@@ -3394,6 +3394,7 @@ pub(super) fn call_steps(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
+    returns_loan: impl Fn(&str) -> bool,
 ) {
     let mut reads = BTreeMap::<MirLocalId, (usize, usize)>::new();
     let mut named = BTreeSet::<MirLocalId>::new();
@@ -3476,6 +3477,13 @@ pub(super) fn call_steps(
         else {
             continue;
         };
+        // A companion needs the original local even if the source tests
+        // and projects the result immediately. Loan analysis saves it.
+        if let MirCallee::Direct(name) = function
+            && returns_loan(name)
+        {
+            continue;
+        }
         let (function, destination, target, through_pointer) = (
             function.clone(),
             destination.clone(),
@@ -5257,7 +5265,7 @@ mod tests {
                 },
             ];
             let temporaries = BTreeSet::from(["t1".into()]);
-            super::call_steps(&mut locals, &mut blocks, &temporaries);
+            super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
             assert!(locals.iter().all(|local| local.name != "t1"));
             assert!(matches!(
                 blocks[0].terminator,
@@ -5334,7 +5342,7 @@ mod tests {
         let temporaries = BTreeSet::from(["t1".into(), "t2".into()]);
         let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
         let mut blocks = body(Vec::new());
-        super::call_steps(&mut locals, &mut blocks, &temporaries);
+        super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
         assert!(
             locals
                 .iter()
@@ -5363,7 +5371,7 @@ mod tests {
         // the call's result initializes.
         let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
         let mut blocks = body(vec![assign("c", local("t2"))]);
-        super::call_steps(&mut locals, &mut blocks, &temporaries);
+        super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
         assert!(locals.iter().any(|local| local.name == "t2"));
         assert!(matches!(
             blocks[1].statements.as_slice(),
@@ -5851,7 +5859,12 @@ mod tests {
                     T::Return,
                 ),
             ];
-            super::call_steps(&mut locals, &mut blocks, &BTreeSet::from(["t1".into()]));
+            super::call_steps(
+                &mut locals,
+                &mut blocks,
+                &BTreeSet::from(["t1".into()]),
+                |_| false,
+            );
             let discarded = !pointer_call && !other_write;
             assert_eq!(locals.is_empty(), discarded);
             for (block, expected) in blocks[1..3].iter().zip(["f", "g"]) {

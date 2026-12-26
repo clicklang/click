@@ -1,0 +1,25 @@
+{
+  "units": {
+    "loans": {
+      "language": "rust",
+      "sources": {
+        "slots.rs": {}
+      },
+      "crate": {
+        "name": "loans",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "loans::wrapped",
+          "loans::occupied",
+          "loans::shared",
+          "loans::exclusive",
+          "loans::exchange"
+        ],
+        "files": [
+          "slots.rs"
+        ]
+      }
+    }
+  }
+}

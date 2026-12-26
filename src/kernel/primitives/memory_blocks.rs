@@ -80,6 +80,12 @@ impl MemoryBlocks {
             retained
         });
     }
+    /// The blocks of the arms a branch joins. Arms must agree on the size of
+    /// each block that is storage. A history marker is not storage: its size
+    /// is a fingerprint of what the call or loop it numbers may write, and
+    /// sibling arms number theirs from the same count. Arms that disagree on
+    /// one leave it with no write set. Nothing is confused with either arm by
+    /// that, since the joined state has its own fresh marker.
     pub(crate) fn union_of_arms<'a>(
         &self,
         others: impl Iterator<Item = &'a Self>,
@@ -89,13 +95,19 @@ impl MemoryBlocks {
             for change in self.entries.diff(&other.entries) {
                 match change {
                     HashedOrdMapChange::Removed(_) => {}
+                    HashedOrdMapChange::Changed(key) if key.is_memory_history_marker() => {
+                        union.insert(key.clone(), MemoryBlock::new(0));
+                    }
                     HashedOrdMapChange::Changed(key) => return Err(key.clone()),
                     HashedOrdMapChange::Added(key) => {
                         let value = other.get(key).expect("an added key is held").clone();
                         if let Some(existing) = union.insert(key.clone(), value.clone())
                             && existing != value
                         {
-                            return Err(key.clone());
+                            if !key.is_memory_history_marker() {
+                                return Err(key.clone());
+                            }
+                            union.insert(key.clone(), MemoryBlock::new(0));
                         }
                     }
                 }
@@ -143,6 +155,38 @@ mod tests {
         assert_eq!(branch.scalar_blocks().count(), 0);
         assert!(branch.contains_key(&heap));
         assert_eq!(memory.blocks.scalar_blocks().count(), 1);
+    }
+
+    #[test]
+    fn arms_may_disagree_on_a_history_marker_but_not_on_storage() {
+        let base = SymbolicMemory::new();
+        let arm = |name: &str, size| base.clone().with_block(name, size);
+        for marker in ["call-havoc:7", "havoc:7"] {
+            let (first, second) = (arm(marker, 1), arm(marker, 2));
+            let key = AddressBase::from(marker);
+            for (left, right) in [(&first, &second), (&second, &first)] {
+                let joined = left
+                    .blocks
+                    .union_of_arms(std::iter::once(&*right.blocks))
+                    .unwrap();
+                assert_eq!(joined.get(&key), Some(&MemoryBlock::new(0)));
+            }
+            // An arm without the marker, and one more that disagrees.
+            let joined = base
+                .blocks
+                .union_of_arms(
+                    [&first, &second, &first]
+                        .map(|memory| &*memory.blocks)
+                        .into_iter(),
+                )
+                .unwrap();
+            assert_eq!(joined.get(&key), Some(&MemoryBlock::new(0)));
+        }
+        let (first, second) = (arm("global:a", 1), arm("global:a", 2));
+        assert_eq!(
+            first.blocks.union_of_arms(std::iter::once(&*second.blocks)),
+            Err(AddressBase::from("global:a"))
+        );
     }
 
     #[test]

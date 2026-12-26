@@ -34,3 +34,46 @@ fn forwarding_uses_resolved_origins_at_each_call() {
         assert_eq!(lookup, 1);
     }
 }
+
+#[test]
+fn borrowed_payloads_flow_outward_without_confusing_boxes_and_references() {
+    use crate::languages::rust::schema::{Enum, Variant};
+    for count in [16, 64, 256] {
+        let mut export = crate::languages::rust::test_support::return_call_fixture("x");
+        let mut field = Type::Reference {
+            mutable: true,
+            pointee: Box::new(Type::U32),
+        };
+        for i in 0..count {
+            for (name, payload) in [
+                (format!("borrow{i}"), field.clone()),
+                (
+                    format!("owner{i}"),
+                    Type::Box {
+                        pointee: Box::new(Type::U32),
+                    },
+                ),
+            ] {
+                export.enums.push(Enum {
+                    name,
+                    generic: None,
+                    arguments: vec![],
+                    variants: vec![Variant {
+                        name: "Full".into(),
+                        fields: vec![payload],
+                        field_names: vec![],
+                    }],
+                });
+            }
+            field = Type::Enum {
+                name: format!("borrow{i}"),
+            };
+        }
+        export.enums.reverse();
+        let (names, work) =
+            crate::instrumentation::measure_deterministic_work(|| carriers(&export));
+        assert_eq!(names.len(), count);
+        assert!(names.iter().all(|name| name.starts_with("borrow")));
+        assert_eq!(work, 3 * count);
+    }
+}

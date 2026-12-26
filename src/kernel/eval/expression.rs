@@ -1240,6 +1240,15 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
             state
                 .memory()
                 .deallocated_heap_allocation_equal_to(&address, assumptions)
+                // A live object, or its end, can have the address of the
+                // freed block's end, or a new block that of its start. A null
+                // pointer is on a path where the two are not equal.
+                .filter(|_| {
+                    let null = super::operators::pointer_is_null_condition(address.clone());
+                    !super::points_into_live_object(state, &address, assumptions)
+                        && decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null)
+                            != Some(true)
+                })
         })?;
     Some(UndefinedBehavior::FreedPointerUse)
 }
@@ -1750,7 +1759,7 @@ pub(super) fn evaluate_native_expression_paths(
                             path.facts,
                             path.obligations,
                             assumptions,
-                            state.resources(),
+                            state,
                         )
                     }
                     ExpressionOutcome::Value(_) => vec![ExpressionPath {
@@ -4228,11 +4237,27 @@ fn read_retained_lvalue_paths_without_ranges(
                         value.clone(),
                     )?);
                 }
-                vec![ExecutionValuePath {
+                let mut path = ExecutionValuePath {
                     outcome,
                     facts,
                     obligations,
-                }]
+                };
+                // A byte write through the local's address may leave any byte.
+                // Only `_Bool` stores reach a local whose address is not taken.
+                if lvalue.value_type == ProgramType::Bool
+                    && !SpecificationAccessScope::is_active()
+                    && let Some(pointer) = state.locals.slot(name)
+                    && crate::kernel::primitives::local_byte_can_be_written(pointer)
+                {
+                    let point = state.program_point();
+                    super::memory_loads::owe_local_boolean_byte(
+                        &point,
+                        pointer,
+                        &mut path,
+                        assumptions,
+                    );
+                }
+                vec![path]
             }
             LValueStorage::Memory { pointer } => {
                 if state.memory().is_in_reallocating_block(pointer) {
