@@ -3255,3 +3255,4 @@ generated in resource bodies. Speed not measured.
 - 18:36 (real, 12-26): MASTER 072c195e39: user's #8047 (design/soundness.md, Proposed; says keep fixing false acceptances), #8049 nested resource args, #8050 memmove adjacent typed, #8051 mutex lifecycle/type_of. #7710 draft now conflicts (substitution.rs) -> lane 14 folds into its next merge. Lane 20 attacks #8049/#8051; lane 27 merges onto it.
 - 18:41 (real, 12-26): 395 ready b1f53454b4 (+103/-20; gate 11,258+5, Clippy, audits ok, no losses); text pr395.md; waits only for lane 1 cJSON (77aafd7a3a covers it). 383-if = d5fa3f74fe on top, gate running.
 - 18:44 (real, 12-26): 395 opened as PR #8053 (standing approval; cJSON 33/33 on 77aafd7a3a). 393 new version building (skip per-exit checks when no cell differs).
+- 18:46 (real, 12-26): combined 386+389+379 gate 11,259/11,261 (2 known-slow 30 s timeouts), mdtests/examples/Clippy ok; timings, sets, audits, page in 1-2 h.
