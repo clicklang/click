@@ -791,6 +791,43 @@ fn machine_match_with_literal<'a>(
     None
 }
 
+/// The address comparison whose stored result a condition tests, with the truth
+/// the condition gives it: `int e = q == p; if (e)`. Every reader of address
+/// equalities then sees the one the test established, as for `if (q == p)`.
+fn stored_address_test(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<(StoredConditionTerm, bool)> {
+    let (_, CompareRelation::Equal, [left, right]) = condition.comparison()? else {
+        return None;
+    };
+    let ((_, test), literal) = match (left.boolean_conversion(), right.boolean_conversion()) {
+        (Some(test), None) => (test, right.word32_constant()?),
+        (None, Some(test)) => (test, left.word32_constant()?),
+        _ => return None,
+    };
+    let mut holds = match literal {
+        0 => !value,
+        1 => value,
+        _ => return None,
+    };
+    // `q != p` keeps the equality, negated.
+    let test = match test.producer_view().conditional() {
+        Some([equal, yes, no]) if yes.constant() == Some(false) && no.constant() == Some(true) => {
+            holds = !holds;
+            equal.stored_field()
+        }
+        _ => test,
+    };
+    let (_, CompareRelation::Equal, addresses) = test.producer_view().comparison()? else {
+        return None;
+    };
+    addresses
+        .iter()
+        .all(|side| side.written_integer_address().is_some())
+        .then_some((test, holds))
+}
+
 fn is_opaque_machine_match_comparison(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -8221,6 +8258,9 @@ impl PureFactContext {
             );
         }
         next = next.file_signedness_readings(view, value, sign_bit_equivalents, sign_cast_division);
+        if let Some((test, holds)) = stored_address_test(view, value) {
+            next = next.assume_stored_condition(test, holds, None);
+        }
         if let Some((condition, value, selected)) = decided {
             next = next.assume_decided_algebraic_if(condition, value, selected);
         }
