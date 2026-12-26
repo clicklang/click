@@ -1,4 +1,4 @@
-# Modeled pthread create/join, mutex, and publication specification, version 12
+# Modeled pthread create/join, mutex, and publication specification, version 13
 
 This trusted specification is an explicit assumption of a conditional Click
 client proof. It does not certify an operating system's pthread implementation.
@@ -111,7 +111,18 @@ before its status test, and a checked join after the status selects success.
 Other intervening operations and additional pending creates are refused until
 their guarded authority can be represented and checked.
 
-The selected `library/c/pthread.interface.click` declares the mutex contracts.
+The selected `library/c/pthread.interface.click` declares the six contracts.
+A completion name denotes the one right already owned by the parent. It
+becomes available only on the zero-status path of creation. Joining with a
+name checks the same invocation as joining by handle. Either form consumes
+the right. A failed creation leaves every earlier right unchanged. Preserving
+a right frames its outstanding loans, including across a loop.
+
+A forwarding helper must prove the declared invocation with its exact worker,
+argument, slot or handle and return the call's status unchanged. Its caller
+supplies the actual resources and receives the actual effects of the selected
+transition once. Only the worker's verified summary can supply its outputs.
+
 The ordinary call map selects a named owned occurrence. An explicit `storage`
 input must own the entire mutex segment. At initialization an optional `state`
 deposits a folded instance and determines the protected type of `lifetime`.

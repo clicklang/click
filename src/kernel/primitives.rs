@@ -6856,6 +6856,9 @@ pub struct ProgramFunction {
     /// Click contract. Calls to them execute that body at the call site
     /// instead of requiring an opaque verified-function rule.
     pub(super) inline_body: bool,
+    /// Checked forwarding identity belongs to this body. The public
+    /// contract describes the invocation without naming a body step.
+    pub(super) forwarded_invocation: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     pub(super) body: ProgramStatement,
     pub(super) source_body: ProgramStatement,
     pub(super) control_targets: std::sync::Arc<BTreeMap<ControlTargetId, ControlTarget>>,
@@ -7595,6 +7598,7 @@ impl Eq for ExecutionEnvironment {}
 /// `let { after: name } = step(f, { before: name })` would.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct FunctionInstanceBinders {
+    pub(super) forward: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     /// The `consumes` binders: required at entry and not returned.
     pub(crate) consumed: BTreeSet<InstanceId>,
     /// The `produces` binders, returned and not required, each with the
@@ -14278,15 +14282,38 @@ impl ResourceBinder {
 /// Where a contract obtains the type of a transferred resource. A supplied
 /// instance determines its own type. A projection reads the type carried
 /// by the indicated input. Neither operation grants ownership.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum TransferSource {
     Supplied,
     Payload(ResourceBinder),
+    /// On a zero return, offer a right to the checked invocation.
+    Suspend {
+        slot: usize,
+        worker: DeferredWorker,
+        argument: usize,
+    },
+    /// An existing right identified by the handle argument. Its role
+    /// says whether the contract preserves it or collects its outputs.
+    Completion {
+        handle: usize,
+    },
+}
+
+impl TransferSource {
+    pub fn is_invocation(&self) -> bool {
+        matches!(self, Self::Suspend { .. } | Self::Completion { .. })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum DeferredWorker {
+    Parameter(usize),
+    Direct(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct DependentTransfer {
-    pub identity: InstanceId,
+    pub identity: ResourceBinder,
     pub name: String,
     pub source: TransferSource,
     pub role: ResourceTransferRole,
@@ -14325,7 +14352,7 @@ impl ResourceBindings {
         self.body
     }
 
-    /// The caller authority a authority binder names.
+    /// The caller authority that an authority binder names.
     pub fn authority(&self, binder: AuthorityId) -> Option<AuthorityId> {
         self.authorities.get(&binder).copied()
     }
@@ -14353,7 +14380,7 @@ impl ResourceBindings {
         self.instances.insert(binder, actual)
     }
 
-    /// Binds a authority binder; returns the authority it already named.
+    /// Binds an authority binder and returns the authority it already named.
     pub fn insert_authority(
         &mut self,
         binder: AuthorityId,

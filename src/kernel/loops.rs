@@ -227,22 +227,33 @@ pub(super) fn execute_program_call_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
-    if let Some(operation) = execution_context
-        .environment
-        .thread_runtime
-        .as_ref()
-        .and_then(|binding| binding.thread_operation(function_name))
-    {
-        return super::pthread::execute_paths(
-            operation,
-            function_name,
-            state,
-            result_call,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
+    let environment = execution_context.environment;
+    if let Some(runtime) = environment.thread_runtime.as_ref() {
+        // A checked forwarding body has the same effect as the selected
+        // declaration, with its own public binders and call arguments.
+        let declaration = runtime
+            .thread_operation(function_name)
+            .map(|op| (op, runtime.interface(function_name)))
+            .or_else(|| {
+                let function = &environment
+                    .get_verified_function_rule(function_name)?
+                    .function;
+                let forward = function.forwarded_invocation.as_ref()?;
+                Some((forward.operation, Some(function.contract_interface())))
+            });
+        if let Some((operation, interface)) = declaration {
+            return super::pthread::execute_paths(
+                operation,
+                interface,
+                function_name,
+                state,
+                result_call,
+                arguments,
+                assumptions,
+                environment,
+                budget,
+            );
+        }
     }
     if !matches!(
         state.locals.object_type(function_name),

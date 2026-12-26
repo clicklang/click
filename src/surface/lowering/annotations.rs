@@ -2079,8 +2079,6 @@ fn annotate_function(
         .with_callee_static_storage(parsed_kernel_function.callee_static_storage().to_vec())
         .with_string_literals(parsed_kernel_function.string_literals().to_vec())
         .with_resource_summary(resource_requires, resource_ensures)
-        .with_dependent_transfers(&function_block.dependent_transfers)
-        .map_err(ClickError::new)?
         .with_fresh_result_allocation(function_block.allocates_result())
         .with_resource_constructors(resource_constructors)
         .with_prepared_composite_resource_definitions(
@@ -2098,6 +2096,13 @@ fn annotate_function(
             contract_claims,
             opaque_contract_supported,
         )
+        .with_dependent_transfers(
+            &function_block.dependent_transfers,
+            crate::surface::parser::transfers::transfer_runtime(
+                &function_block.dependent_transfers,
+            )?,
+        )
+        .map_err(ClickError::new)?
         .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor

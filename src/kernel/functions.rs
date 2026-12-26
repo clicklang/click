@@ -2879,8 +2879,17 @@ fn instantiate_dependent_transfers(
         [transfer] => transfer,
         _ => return Err("unsupported dependent transfer combination"),
     };
+    if matches!(transfer.source, super::TransferSource::Completion { .. })
+        && transfer.role == ResourceTransferRole::Borrow
+    {
+        return Ok(None);
+    }
     let super::TransferSource::Payload(input) = transfer.source else {
-        return Err("a deposit requires its declaring runtime");
+        return Err(if transfer.source.is_invocation() {
+            "a completion transfer requires a checked invocation"
+        } else {
+            "a deposit requires its declaring runtime"
+        });
     };
     let bindings = &environment
         .selected_call_binders
@@ -2901,12 +2910,12 @@ fn instantiate_dependent_transfers(
         _ => return Err("the selected authority carries no protected type"),
     };
     let Some(description) = description else {
-        if bindings.instance(transfer.identity).is_some() {
+        if bindings.get(transfer.identity).is_some() {
             return Err("an opaque or empty permission has no separately named state");
         }
         return Ok(None);
     };
-    if bindings.instance(transfer.identity).is_none() {
+    if bindings.get(transfer.identity).is_none() {
         return Err("the selected permission requires a named state transfer");
     }
     if !description.resource_arguments().is_empty() {
@@ -2943,7 +2952,10 @@ fn instantiate_dependent_transfers(
         }
     }
     let spec = ResourceSpec::instance(
-        transfer.identity,
+        transfer
+            .identity
+            .instance()
+            .ok_or("expected an instance transfer")?,
         transfer.name.clone(),
         description.schema().clone(),
         resource,
@@ -3025,8 +3037,8 @@ fn execute_verified_function_rule(
     )
 }
 
-/// Prepare one worker summary with its ownership still withheld. Only the
-/// internal thread transition calls this; pthread declarations are not wired.
+/// Prepare one worker summary for a deferred invocation. The completion
+/// holds its outputs until the caller collects that exact invocation.
 pub(super) fn suspend_verified_worker(
     caller_state: &ExecutionState,
     rule: &VerifiedFunctionRule,
@@ -3401,7 +3413,11 @@ pub(crate) fn function_instance_binders(
             Some((family.to_owned(), arity, identity))
         })
         .collect::<Vec<_>>();
-    crate::kernel::primitives::FunctionInstanceBinders { consumed, produced }
+    crate::kernel::primitives::FunctionInstanceBinders {
+        consumed,
+        produced,
+        forward: function.forwarded_invocation.clone(),
+    }
 }
 
 /// A function exit at which a `produces` binder is held under no name takes
@@ -5826,7 +5842,7 @@ fn execute_verified_function_applications_with_suspension(
                 Some(super::threads::WorkerCreation {
                     parent_after_create: after.return_to(parent),
                     worker: worker.clone(),
-                    definitions: interface.composite_resource_definitions().to_vec(),
+                    definitions: interface.composite_resource_definitions.clone(),
                     deferred: deferred_exchange.clone(),
                 })
             };
@@ -7076,6 +7092,30 @@ fn prepare_verified_function_call<'a>(
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
+    for transfer in contract_interface.dependent_transfers() {
+        let super::TransferSource::Completion { handle } = transfer.source else {
+            continue;
+        };
+        // No loan leaves the parent at a preserving call. Authenticate the
+        // already evaluated argument and the selected proof name together.
+        let selected = resource_application
+            .and_then(|call| call.bindings.get(transfer.identity))
+            .and_then(ResourceBinder::authority);
+        let invocation = arguments_path
+            .values
+            .get(handle)
+            .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
+        let (ResourceTransferRole::Borrow, Some(handle), Some(ledger)) =
+            (transfer.role, invocation, &caller_state.thread_ledger)
+        else {
+            return Ok(Err(resource_call_failure(
+                "no live completion right for this handle",
+            )));
+        };
+        if let Err(reason) = ledger.selected_right(handle, selected) {
+            return Ok(Err(resource_call_failure(reason)));
+        }
+    }
     if let Some(application) = resource_application {
         entry_state.resource_bindings = Some(application.bindings.clone());
         // The bound instances are clauses of one contract, so they are
@@ -8670,7 +8710,7 @@ impl FunctionContractInterface {
         });
         let dependent = self.dependent_transfers().iter().map(|t| {
             (
-                ResourceBinder::Instance(t.identity),
+                t.identity,
                 t.role,
                 t.optional || matches!(t.source, super::TransferSource::Payload(_)),
             )
@@ -14215,9 +14255,13 @@ fn prepare_contract_resource_transfer_unexplained(
             BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Plan),
         ))));
     }
-    // In particular, preparing several pure callback interfaces must not
-    // repeatedly enumerate the caller's unrelated resource frame.
-    if interface.resource_requires().is_empty() && !preserve_explicit_representation {
+    // Ordinary calls without inputs can skip planning. A deferred call
+    // still needs a participant and a checked partition, even when its
+    // footprint is empty. The planner visits only the declared inputs.
+    if purpose != ResourceTransitionPurpose::SuspendedWorker
+        && interface.resource_requires().is_empty()
+        && !preserve_explicit_representation
+    {
         return Ok(Ok(FunctionResourceTransfer {
             helper_call: None,
             borrowed_inputs: Vec::new(),
