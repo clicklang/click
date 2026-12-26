@@ -2959,3 +2959,4 @@ generated in resource bodies. Speed not measured.
 - 01:11 (real, 12-26): 373 head 404f060dd0 (third door shut, ~230 src lines), gate running, lane 20 replays.
 - 01:17 (real, 12-26): #7992 A: fact-stability 1 (same as master), raise-lower 123 (4 new from newer master, being confirmed), 616 .click files: none lost, 2 gained (unattributed). Owed: lane 1 cJSON, 19, 26.
 - 01:18 (real, 12-26): #7992 A 165bfab92c lane 26 PASS: 0/607 + 0/242 false (master 2, 11), correct 442/501 vs master 269, 6 lost. Owed: lane 1 cJSON, lane 19.
+- 01:21 (real, 12-26): 335 on pair: gate 11,191 + Clippy ok; no lost shape in cJSON/json-c/Bitcoin proofs; memcpy cure (~23 lines) = separate follow-up for the user. #8002 in queue.
