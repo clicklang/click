@@ -6560,6 +6560,14 @@ impl SymbolicMemory {
         }
     }
 
+    /// Whether `base` is the name of a hidden block and one of that name was
+    /// freed. Every block that `b(0)` hides behind a `let` has one name, so
+    /// this does not say that a block held under the name now is freed.
+    pub(in crate::kernel) fn freed_a_hidden_block_named(&self, base: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(base)
+            && resource_witness_pointer(base).is_some()
+    }
+
     /// States the size of a live block as `bytes`, another form of the size
     /// its claim recorded. No byte changes.
     pub(in crate::kernel) fn with_restated_heap_allocation_claim(

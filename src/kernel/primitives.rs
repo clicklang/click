@@ -13334,7 +13334,8 @@ struct InstanceConsumptions {
     witnesses: PersistentMap<Variable, crate::persistent::PersistentSet<(InstanceId, String)>>,
 }
 
-fn resource_witness_pointer(address: &Address) -> Option<Variable> {
+/// The variable naming a block that a resource hides behind a `let`.
+pub(in crate::kernel) fn resource_witness_pointer(address: &Address) -> Option<Variable> {
     let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&address.base, address.offset.view())
     else {

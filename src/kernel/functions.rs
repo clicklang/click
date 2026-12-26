@@ -12287,8 +12287,9 @@ fn apply_verified_heap_allocation_delta(
         // and provenance but dropping any narrower pointer bounds.
         retired_allocations
             .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
-        if continuity_is_undecided {
-            // An undecided return admits a free, but does not assert one.
+        // An undecided return admits a free, but does not assert one. The free
+        // of a second hidden block under one name is recorded already.
+        if continuity_is_undecided || memory.freed_a_hidden_block_named(&base) {
             memory = memory.retire_contract_heap_allocation_claim(
                 &base,
                 &bytes,
@@ -12335,6 +12336,12 @@ fn apply_verified_heap_allocation_delta(
             {
                 memory = memory.with_restated_heap_allocation_claim(base, bytes);
             }
+            continue;
+        }
+        // Another hidden block of this name was freed. The record stays, so a
+        // pointer known to equal that block stays refused; this one is held
+        // without a claim, which only its distinctness from others needed.
+        if memory.freed_a_hidden_block_named(base) {
             continue;
         }
         memory = memory
