@@ -493,6 +493,8 @@ local libc++ copy, which is not included.
 | 387 | 26 | stack twin of 383: a pointer to a callee's dead local left in a caller's cell, compared with a fresh local (`q == &n`), is taken as different; with a comparison inside a callee, proves 7 where gcc -O1..-O3 gives 1 | stale pointer not known dead | yes | OPEN: lane 3 checks whether 383's rule covers it |
 | 388 | 20, 29 | (split from 377) a loop pass leaves a freed pointer in a field, element, global or heap cell; later comparisons of it are trusted | loop head/exit unknown cells carry no freed mark | yes | OPEN: plan 150-250 lines (lane 29), after 383-if, 372, 377 |
 | 389 | 12 | an old `separate(R, x)` fact outlives a store inside `with(R)` that grows R (vec(n,d) d[0..*n]) | facts naming a resource are kept over a write to memory its footprint reads | accepted (u11) | lane 12 lifts lane 17's held_since part |
+| 390 | 14 | `gc(x); ec(x); c = x == 0;`: a call frees a block held under a hidden pointer equal to x (received by a call, or one resource further in); x still usable | the call records the free under the hidden name and ignores the resource's `q == x` | accepted | lane 14 (in #7710's next head; asked for standalone patch) |
+| 391 | 14 | a call consumes `allocation(x - 1, 8)`; `x == 0` accepted afterwards | a pointer into the middle of a freed block is not recognised | accepted | lane 14 (same) |
 
 ## Large findings
 
@@ -3167,3 +3169,4 @@ generated in resource bodies. Speed not measured.
 - 15:40 (real, 12-26): lane 26: changing footprints outside with: CLEAN (0/1,947 + 0/38). Defect 1 (call viewing one(p) beside raw owner refused; 1,710 of 1,850 lost) -> lane 7. Defect 2 (pending goal has no Surface form: memory range end bound unspelled; owns d[0..(*n & 1)]) -> later list.
 - 15:42 (real, 12-26): loop in with (27): loop-in-with.patch + pr-loop-in-with.md, +25 src, gate 11,238; needs lane 1 cJSON, random attack (26/20) -> USER next list. Lane 27 -> no-Surface-form defect, then 326/332 after #8028.
 - 15:44 (real, 12-26): 379: timings overlap master, 9 generated sets same; audits + lanes 20, 1 left. 389: ~155 lines from 17's series, loses some true, no fields -> USER.
+- 15:45 (real, 12-26): lane 14 fixed #7710's regression (uncommitted; ~3h of gate/sets/audits); rows 390, 391 new on master. Queue: 8015, 8031, 8032, 8029.
