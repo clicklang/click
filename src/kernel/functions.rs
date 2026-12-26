@@ -11106,6 +11106,15 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     }))
 }
 
+/// Why a function's loop frames could not be read off its entry clauses.
+#[derive(Debug)]
+pub struct LoopFrameRefusal {
+    pub message: String,
+    /// The contract states a clause that cannot be evaluated at entry, so
+    /// the refusal is the contract's and not an internal failure.
+    pub contract: bool,
+}
+
 /// Establish the inherited loop frame from the one checked entry transition.
 /// The source segments remain attached for diagnostics, but loop execution
 /// consumes these fixed ranges thereafter. In particular, a pointer field
@@ -11115,7 +11124,7 @@ pub fn establish_resource_derived_loop_frames(
     entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<ProgramFunction, String>> {
+) -> ExecutionResult<Result<ProgramFunction, LoopFrameRefusal>> {
     if !function.resource_derived_mutable_frame() {
         return Ok(Ok(function));
     }
@@ -11131,23 +11140,49 @@ pub fn establish_resource_derived_loop_frames(
     )? {
         Ok(assumptions) => assumptions,
         Err(error) => {
-            return Ok(Err(format!(
-                "could not evaluate resource quantities: {error}"
-            )));
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource quantities: {error}"),
+                contract: false,
+            }));
         }
     };
     for proposition in quantity_assumptions {
         transition_assumptions = transition_assumptions.assume_proposition(proposition);
     }
+    // Evaluated here rather than by the projection, which reports only a
+    // message: a clause the contract itself cannot state is the contract's
+    // error.
+    let transition = match evaluate_function_resource_context_with_metadata(
+        entry,
+        function.contract_interface().resource_requires(),
+        function
+            .contract_interface()
+            .composite_resource_definitions(),
+        &transition_assumptions,
+        budget,
+    )? {
+        Ok((_, checked)) => checked,
+        Err(error) => {
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource transition: {error}"),
+                contract: error.is_contract_entry_resource_error(),
+            }));
+        }
+    };
     let projection = match project_contract_memory_effects(
         entry,
         function.contract_interface(),
-        None,
+        Some(&transition),
         &transition_assumptions,
         budget,
     )? {
         Ok(projection) => projection,
-        Err(message) => return Ok(Err(message)),
+        Err(message) => {
+            return Ok(Err(LoopFrameRefusal {
+                message,
+                contract: false,
+            }));
+        }
     };
     fn rewrite(statement: &mut ProgramStatement, ranges: &[MemoryRange]) {
         match statement {

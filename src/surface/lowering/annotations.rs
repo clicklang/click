@@ -1611,11 +1611,11 @@ pub(in crate::surface) fn annotated_loop_function_extending(
             &mut budget,
         ) {
             Ok(Ok(function)) => function.body().clone(),
-            Ok(Err(message)) => {
-                return Err(ClickError::new(format!(
-                    "could not establish resource-derived loop frames for `{}`: {message}",
-                    parsed_function.name()
-                )));
+            Ok(Err(refusal)) => {
+                return Err(resource_derived_loop_frame_error(
+                    refusal,
+                    parsed_function.name(),
+                ));
             }
             Err(limit) => {
                 return Err(ClickError::new(format!(
@@ -2165,11 +2165,11 @@ fn annotate_function(
                 &mut budget,
             ) {
                 Ok(Ok(function)) => function,
-                Ok(Err(message)) => {
-                    return Err(ClickError::new(format!(
-                        "could not establish resource-derived loop frames for `{}`: {message}",
-                        parsed_function.name()
-                    )));
+                Ok(Err(refusal)) => {
+                    return Err(resource_derived_loop_frame_error(
+                        refusal,
+                        parsed_function.name(),
+                    ));
                 }
                 Err(limit) => {
                     return Err(ClickError::new(format!(
@@ -9943,6 +9943,21 @@ fn resource_derived_loop_entry_error(refusal: Option<String>, function: &str) ->
         None => ClickError::new(format!(
             "could not construct the resource-derived loop entry for `{function}`"
         )),
+    }
+}
+
+fn resource_derived_loop_frame_error(
+    refusal: crate::kernel::LoopFrameRefusal,
+    function: &str,
+) -> ClickError {
+    let error = ClickError::new(format!(
+        "could not establish resource-derived loop frames for `{function}`: {}",
+        refusal.message
+    ));
+    if refusal.contract {
+        error.with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    } else {
+        error
     }
 }
 
