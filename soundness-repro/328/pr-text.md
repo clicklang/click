@@ -57,14 +57,14 @@ No existing test was changed.
 
 ## Checks
 
-On 88986c6660, which is this change on `claude/soundness-04-with-number-10` at cf74babc7d:
+On dca9b214e1, which is this change on master daa0c4393e:
 
-- Gate, with Charon: 11,196 of 11,197 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s with the machine busy; alone, on the head below, it passes in 12.1 s.
-- Claims about the bytes of borrowed Rust values: the same verdicts as below.
+- Gate, with Charon: 11,208 of 11,209 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s with the machine busy; alone it passes in 13.6 s.
+- Clippy and formatting: clean.
+- 50 claims about the bytes of borrowed Rust values: the same verdicts as below.
 
-On 135f846cf7, the same change one step earlier, compared with its base 767dd17435:
+On 135f846cf7, an earlier head with the same change, compared with its base 767dd17435:
 
-- Clippy: clean.
 - 50 claims about the bytes of borrowed Rust values: the base accepts 24 false ones, and this change none. It refuses four true ones that the base accepts, all of the kind under "What stops verifying".
 - 277 sidecars under `examples` and `design/charon-trial`: the same verdict as on the base.
 - Fact-stability audit: the same `differs` (1) and `refused` (242) lines as the base.
