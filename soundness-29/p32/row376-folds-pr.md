@@ -41,7 +41,9 @@ Checked on 4354cbe10b
 - Fact-stability and raise-lower audits on the mdtests that use `free` or `realloc`: no fact-stability failures; raise-lower has the same 8 differences as before.
 - No correct program tried is newly refused. The hand-written callers include list push, nested folds, a loop, `realloc`, moved blocks and counted units.
 - The gate and audits ran before a one-word correction to a test's prose; that test was rerun after it.
-- Not run: the nightly suite, the whole-repository audits, cJSON and json-c.
+- Attacked with 714 false and 609 correct generated programs: no false one is accepted (master accepts 316) and no correct one that master verifies is lost.
+- cJSON: 33 of 33 proofs pass, +175 work units on 170 million.
+- Not run: the nightly suite, the whole-repository audits and json-c.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
