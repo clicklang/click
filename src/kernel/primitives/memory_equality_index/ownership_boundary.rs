@@ -194,7 +194,7 @@ impl ResourceContext {
         {
             return Unsupported;
         }
-        if let Some(class) = index.graph.address_class(range.base())
+        if let Some(class) = index.query.class(range.base())
             && let Some(entry) = index.symbolic.boundary_overlap(class, range)
             && checked_pair(
                 self.storage.facts.get(&entry).expect("selected owner"),
@@ -205,7 +205,7 @@ impl ResourceContext {
         {
             return Overlap(entry);
         }
-        if let Some(class) = index.graph.address_class(range.base())
+        if let Some(class) = index.query.class(range.base())
             && let Some((intervals, unknown)) = index
                 .symbolic
                 .boundary_parts(class, self.storage.index.boundary_memory_count)

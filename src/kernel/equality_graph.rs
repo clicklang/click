@@ -1242,7 +1242,23 @@ impl EqualityGraph {
     /// An explicit additive address already registered in this address's
     /// checked class. It selects a base, never bounds or access authority.
     pub(in crate::kernel) fn additive_address(&self, pointer: &Address) -> Option<Address> {
-        let id = self.address_class(pointer)?;
+        self.additive_address_for_class(pointer, self.address_class(pointer)?)
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn term_count(&self) -> usize {
+        self.state
+            .lock()
+            .expect("equality graph")
+            .terms
+            .node_count()
+    }
+
+    pub(in crate::kernel) fn additive_address_for_class(
+        &self,
+        pointer: &Address,
+        id: u64,
+    ) -> Option<Address> {
         let mut state = self.state.lock().expect("equality graph");
         state.terms.additive_address(id).or_else(|| {
             state

@@ -525,6 +525,7 @@ impl MemoryAddresses {
 #[derive(Clone)]
 pub(super) struct PairedMemoryIndex {
     resources: std::sync::Arc<ResourceContextStorage>,
+    query: PreparedQuery,
     // Snapshot of the caller at registration. Only a lookup result can
     // extend its copy. Never register terms on the saved checkpoint.
     graph: EqualityGraph,
@@ -831,14 +832,16 @@ impl MemoryAccessCandidates {
     // this same graph checkpoint and let the ordinary consumer check it.
     fn prefer_owned_supplier(mut self, read: bool, bytes: u32) -> Self {
         if read && !self.entries.exact() {
-            let direct = ResourceContext::sole_access_supplier(&self.index, &self.query, true);
+            let direct =
+                self.index
+                    .query
+                    .sole_access_supplier(&self.index.symbolic, &self.query, true);
             let owner = direct.or_else(|| {
-                (!matches!(self.query.offset.view(), OffsetView::Add(_, _)))
-                    .then(|| self.index.graph.additive_address(&self.query))
-                    .flatten()
-                    .and_then(|query| {
-                        ResourceContext::sole_access_supplier(&self.index, &query, true)
-                    })
+                self.index.query.additive.as_ref().and_then(|query| {
+                    self.index
+                        .query
+                        .sole_access_supplier(&self.index.symbolic, query, true)
+                })
             });
             // Structural supplier indexes also retain zero quantities and
             // other fields of the same object. Such an owner must not hide the
@@ -1191,7 +1194,7 @@ impl MemoryFactEntries {
         }
         let graph = &index.graph;
         if index.points_initialized {
-            if let Some(class) = graph.footprint_class(range)
+            if let Some(class) = index.query.footprint
                 && let Some(entries) = index.symbolic.footprint_entries(class, self.owned)
                 && entries.len() == 1
             {
@@ -1200,7 +1203,7 @@ impl MemoryFactEntries {
             // An exact start address with one supplier is more precise than
             // a tentative affine covering interval. In particular x[j..j+1]
             // must supply x+j before an unrelated symbolic prefix is tried.
-            if let Some(class) = graph.address_class(&range.start_pointer())
+            if let Some(class) = index.query.class(&range.start_pointer())
                 && let Some(bucket) = index.points.classes.get(&class)
             {
                 let entries = if self.owned {
@@ -1212,7 +1215,10 @@ impl MemoryFactEntries {
                     return entries.iter().next().copied();
                 }
             }
-            if let Some(mut entries) = index.symbolic.relative_entries(range, self.owned, graph)
+            if let Some(mut entries) =
+                index
+                    .symbolic
+                    .relative_entries(range, self.owned, &index.query)
                 && let Some(entry) = entries.next()
             {
                 return Some(entry);
@@ -1253,9 +1259,12 @@ impl MemoryFactEntries {
             return None;
         }
         self.sole_ordered_start_supplier().or_else(|| {
-            ResourceContext::sole_access_supplier(index, &start_pointer, self.owned).or_else(|| {
-                ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
-            })
+            index
+                .query
+                .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
+                .or_else(|| {
+                    ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+                })
         })
     }
 
@@ -1332,13 +1341,13 @@ impl MemoryFactEntries {
             streams.push(Box::new(entries.clone().owned_values()));
         }
         if index.points_initialized
-            && let Some(class) = graph.footprint_class(range)
+            && let Some(class) = index.query.footprint
             && let Some(entries) = index.symbolic.footprint_entries(class, owned)
         {
             streams.push(Box::new(entries.owned_values()));
         }
         if index.points_initialized
-            && let Some(entries) = index.symbolic.relative_entries(range, owned, graph)
+            && let Some(entries) = index.symbolic.relative_entries(range, owned, &index.query)
         {
             streams.push(entries);
         }
@@ -1525,7 +1534,9 @@ impl MemoryFactEntries {
         }
         let mut entries = streams.into_iter().flatten().peekable();
         let sole = if entries.peek().is_none() && index.points_initialized {
-            ResourceContext::sole_access_supplier(index, &start_pointer, owned)
+            index
+                .query
+                .sole_access_supplier(&index.symbolic, &start_pointer, owned)
                 .or_else(|| ResourceContext::sole_affine_supplier(index, &start_pointer, owned))
         } else {
             None
@@ -1622,29 +1633,95 @@ pub(super) enum ConstantOwnedOverlap {
     Clear,
     Overlap(ResourceEntryId),
 }
-impl MemoryQuery<'_> {
-    fn register(self, graph: &EqualityGraph) {
-        match self {
-            Self::Address(pointer) => {
-                let mut pending = vec![pointer.offset.clone()];
-                while let Some(offset) = pending.pop() {
-                    if let OffsetView::Add(left, right) = offset.view() {
-                        pending.push(left.clone());
-                        pending.push(right.clone());
-                    }
-                    graph.address_class(&pointer.with_offset(offset));
-                }
-                graph.address_class(&pointer.with_offset(AddressOffset::constant(0)));
+/// Coordinates local to one query. Never publish them with the resource snapshot.
+#[derive(Clone, Default)]
+struct PreparedQuery {
+    classes: std::collections::BTreeMap<Address, u64>,
+    additive: Option<Address>,
+    footprint: Option<u64>,
+}
+
+impl PreparedQuery {
+    fn register_address(&mut self, graph: &EqualityGraph, pointer: &Address) {
+        let mut pending = vec![AddressOffset::constant(0), pointer.offset.clone()];
+        while let Some(offset) = pending.pop() {
+            let part = pointer.with_offset(offset.clone());
+            if self.classes.contains_key(&part) {
+                continue;
             }
-            Self::Footprint(range) => {
-                let start = range.start_pointer();
-                let end = range.end_pointer();
-                MemoryQuery::Address(range.base()).register(graph);
-                MemoryQuery::Address(&start).register(graph);
-                MemoryQuery::Address(&end).register(graph);
-                graph.footprint_class(range);
+            if let OffsetView::Add(left, right) = offset.view() {
+                pending.push(left.clone());
+                pending.push(right.clone());
+            }
+            if let Some(id) = graph.address_class(&part) {
+                self.classes.insert(part, id);
             }
         }
+    }
+
+    // Registering resource endpoints can merge earlier query classes.
+    fn resolve(mut self, graph: &EqualityGraph) -> Self {
+        for id in self.classes.values_mut() {
+            *id = graph.address_class_root(*id);
+        }
+        self.footprint = self.footprint.map(|id| graph.address_class_root(id));
+        self
+    }
+
+    fn sole_access_supplier(
+        &self,
+        symbolic: &symbolic::RangeSupports,
+        pointer: &Address,
+        owned: bool,
+    ) -> Option<ResourceEntryId> {
+        let mut pending = vec![pointer.clone()];
+        let mut tried_root = false;
+        while let Some(part) = pending.pop() {
+            if let Some(entry) = symbolic.sole_base(self.class(&part)?, owned) {
+                return Some(entry);
+            }
+            if let OffsetView::Add(left, right) = part.offset.view() {
+                pending.push(part.with_offset(right.clone()));
+                pending.push(part.with_offset(left.clone()));
+            } else if !tried_root {
+                // Preserve the original depth-first priority of the zero base.
+                tried_root = true;
+                let root = pointer.with_offset(AddressOffset::constant(0));
+                if let Some(entry) = symbolic.sole_base(self.class(&root)?, owned) {
+                    return Some(entry);
+                }
+            }
+        }
+        None
+    }
+
+    fn class(&self, pointer: &Address) -> Option<u64> {
+        self.classes.get(pointer).copied()
+    }
+}
+
+impl MemoryQuery<'_> {
+    fn register(self, graph: &EqualityGraph) -> PreparedQuery {
+        let mut query = PreparedQuery::default();
+        match self {
+            Self::Address(pointer) => {
+                query.register_address(graph, pointer);
+                if !matches!(pointer.offset.view(), OffsetView::Add(_, _))
+                    && let Some(id) = query.class(pointer)
+                    && let Some(alias) = graph.additive_address_for_class(pointer, id)
+                {
+                    query.register_address(graph, &alias);
+                    query.additive = Some(alias);
+                }
+            }
+            Self::Footprint(range) => {
+                query.register_address(graph, range.base());
+                query.register_address(graph, &range.start_pointer());
+                query.register_address(graph, &range.end_pointer());
+                query.footprint = graph.footprint_class(range);
+            }
+        }
+        query
     }
 }
 
@@ -2175,10 +2252,15 @@ impl ResourceContext {
         // select a spelling; the current graph must establish that equality.
         // Try this bounded selection before pairing another input, so recheck
         // does not rebuild an index over the frame or ambient equality history.
-        let published = std::sync::Arc::new((*published).clone());
+        let mut published = (*published).clone();
         if std::sync::Arc::ptr_eq(&published.resources, &self.storage)
             && published.graph.input_key().root() != assumptions.equality_graph.input_key().root()
-            && let Some(entries) =
+        {
+            published.query = MemoryQuery::Address(pointer)
+                .register(&published.graph)
+                .resolve(&published.graph);
+            let published = std::sync::Arc::new(published);
+            if let Some(entries) =
                 Self::indexed_access_entries(&published, pointer, bytes, !include_views)
                     .or_else(|| {
                         Self::partial_start_entries(&published, pointer, bytes, !include_views)
@@ -2186,16 +2268,17 @@ impl ResourceContext {
                     .or_else(|| {
                         Self::relative_access_entries(&published, pointer, bytes, !include_views)
                     })
-            && let Some(selected) = (MemoryAccessCandidates {
-                entries,
-                query: pointer.clone(),
-                index: published,
-                preferred_owner: None,
-            })
-            .select()
-            && let Some(range) = select(selected, true)
-        {
-            return Some(range);
+                && let Some(selected) = (MemoryAccessCandidates {
+                    entries,
+                    query: pointer.clone(),
+                    index: published,
+                    preferred_owner: None,
+                })
+                .select()
+                && let Some(range) = select(selected, true)
+            {
+                return Some(range);
+            }
         }
         let candidates = if include_views {
             self.read_access(pointer, bytes, assumptions)
@@ -2274,14 +2357,12 @@ impl ResourceContext {
             .expect("memory equality index")
             .published
             .clone();
-        if let Some(query) = query {
-            query.register(graph);
-        }
+        let coordinates = query.map(|q| q.register(graph)).unwrap_or_default();
         let prepared = saved
             .as_ref()
             .filter(|old| old.graph.input_key().root() == graph.input_key().root());
         if register_input || prepared.is_some() {
-            let index = prepared
+            let mut index = prepared
                 .and_then(|old| self.advance_caller_index(old, graph))
                 .unwrap_or_else(|| self.registered_memory_index(graph));
             if register_input || query.is_none() {
@@ -2290,6 +2371,7 @@ impl ResourceContext {
                     .expect("memory equality index")
                     .published = Some(std::sync::Arc::new(index.clone()));
             }
+            index.query = coordinates.resolve(graph);
             return std::sync::Arc::new(index);
         }
         // A cold lookup can use raw address evidence but cannot publish
@@ -2323,6 +2405,7 @@ impl ResourceContext {
             addresses
         };
         std::sync::Arc::new(PairedMemoryIndex {
+            query: coordinates.resolve(graph),
             resources: self.storage.clone(),
             graph: graph.clone(),
             addresses,
@@ -2381,6 +2464,7 @@ impl ResourceContext {
             addresses.merge(merge);
         }
         Some(PairedMemoryIndex {
+            query: PreparedQuery::default(),
             resources: self.storage.clone(),
             graph: graph.clone(),
             addresses,
@@ -2410,6 +2494,7 @@ impl ResourceContext {
             }
         }
         PairedMemoryIndex {
+            query: PreparedQuery::default(),
             resources: self.storage.clone(),
             graph: graph.clone(),
             addresses,
@@ -2450,10 +2535,8 @@ impl ResourceContext {
         bytes: u32,
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
-        let graph = &index.graph;
-        let class = graph.address_class(pointer)?;
+        let class = index.query.class(pointer)?;
         if index.points_initialized {
-            let class = graph.address_class_root(class);
             if let Some(bucket) = index.points.classes.get(&class) {
                 let capacities = if owned {
                     &bucket.write_capacities
@@ -2471,28 +2554,6 @@ impl ResourceContext {
             }
         }
         None
-    }
-
-    fn sole_access_supplier(
-        index: &PairedMemoryIndex,
-        pointer: &Address,
-        owned: bool,
-    ) -> Option<ResourceEntryId> {
-        let class = index.graph.address_class(pointer)?;
-        if let Some(entry) = index.symbolic.sole_base(class, owned) {
-            return Some(entry);
-        }
-        if let OffsetView::Add(left, right) = pointer.offset.view() {
-            for part in [left, right] {
-                let part = pointer.with_offset(part.clone());
-                if let Some(entry) = Self::sole_access_supplier(index, &part, owned) {
-                    return Some(entry);
-                }
-            }
-        }
-        let root = pointer.with_offset(AddressOffset::constant(0));
-        let class = index.graph.address_class(&root)?;
-        index.symbolic.sole_base(class, owned)
     }
 
     /// Select a unique supplier in the query's trusted affine block class.
@@ -2580,11 +2641,10 @@ impl ResourceContext {
         let bytes = i128::from(bytes);
         loop {
             if let Some(entries) = index.symbolic.relative_byte_entries(
-                &base,
+                index.query.class(&base)?,
                 AddressCoordinate(AffineOffset::constant(displacement)),
                 AddressCoordinate(AffineOffset::constant(displacement.checked_add(bytes)?)),
                 owned,
-                &index.graph,
             ) {
                 let mut entries = entries.peekable();
                 if entries.peek().is_some() {
@@ -2647,10 +2707,7 @@ impl ResourceContext {
         // A reference result may capture an interior address without an
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
-        let spelling = (!matches!(pointer.offset.view(), OffsetView::Add(_, _)))
-            .then(|| index.graph.additive_address(pointer))
-            .flatten();
-        let selected_pointer = spelling.as_ref().unwrap_or(pointer);
+        let selected_pointer = index.query.additive.as_ref().unwrap_or(pointer);
         let entries = if let Some(entries) =
             Self::indexed_access_entries(&index, pointer, bytes, owned)
                 .or_else(|| Self::partial_start_entries(&index, pointer, bytes, owned))
@@ -2665,14 +2722,24 @@ impl ResourceContext {
             // query even when several pieces share its base. Do not use this
             // lookup for additive prefixes: they need not select that suffix.
             let starting_owner = owned
-                .then(|| index.graph.address_class(selected_pointer))
+                .then(|| index.query.class(selected_pointer))
                 .flatten()
                 .and_then(|class| index.symbolic.sole_owned_start(class));
             let entry = starting_owner
-                .or_else(|| Self::sole_access_supplier(&index, selected_pointer, owned))
+                .or_else(|| {
+                    index
+                        .query
+                        .sole_access_supplier(&index.symbolic, selected_pointer, owned)
+                })
                 .or_else(|| {
                     (!owned)
-                        .then(|| Self::sole_access_supplier(&index, selected_pointer, true))
+                        .then(|| {
+                            index.query.sole_access_supplier(
+                                &index.symbolic,
+                                selected_pointer,
+                                true,
+                            )
+                        })
                         .flatten()
                 })
                 .or_else(|| Self::sole_affine_supplier(&index, selected_pointer, owned))?;
@@ -2741,10 +2808,8 @@ impl ResourceContext {
         bytes: u32,
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
-        let graph = &index.graph;
-        let class = graph.address_class(pointer)?;
+        let class = index.query.class(pointer)?;
         if index.points_initialized {
-            let class = graph.address_class_root(class);
             let entries = index
                 .points
                 .classes
@@ -2774,6 +2839,7 @@ impl ResourceContext {
             AddressBase::Symbolic(variable) => crate::kernel::is_load_variable(variable),
             _ => false,
         };
+        let graph = &index.graph;
         let point = graph.canonical_pointer(pointer)?;
         let bucket = index.addresses.classes.get(&point.representative)?;
         let complete = !(load_block && !index.points_initialized)
@@ -2821,7 +2887,7 @@ impl ResourceContext {
             .published
             .as_ref()?;
         let index = self.pair_memory_equalities(assumptions, false, Some(&object));
-        let class = index.graph.address_class(&object)?;
+        let class = index.query.class(&object)?;
         let entry = index.symbolic.object_supplier(class)?;
         crate::instrumentation::record_deterministic_work(1);
         self.storage.facts.get(&entry)

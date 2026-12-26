@@ -157,7 +157,7 @@ impl ResourceContext {
         if !index.points_initialized {
             return None;
         }
-        let class = index.graph.address_class(pointer)?;
+        let class = index.query.class(pointer)?;
         let bucket = index.shapes.classes.get(&class);
         let entries = |shape: &Shape| {
             bucket
