@@ -3085,3 +3085,4 @@ generated in resource bodies. Speed not measured.
 - 11:12 (real, 12-26): 322 FINAL 02b40c6624 (+4,052/-194, gate 11,244, rbtree 48/48; 25 true attack programs lost; 2 loss kinds w/o way round; 4 proof edits). Sent to 19,20,26,1. Open Qs to lane 16: moves_in/out 'trusted' promise, untraced cell. 377 refused 1/2,543, fix written.
 - 11:14 (real, 12-26): 13: 7dbae327ca REJECTED (9th hole: reads inside open with body), fixed locally, gate running; asked for one written invariant + list of places. Later: master refuses 11/187 correct memmove programs.
 - 11:18 (real, 12-26): 379 cause found (exit used body's start state, not entry state); fix +9/-14, gate running; closes loop form on master alone, rest with series. Standing approval if no true loss; needs 20, 26, 1.
+- 11:18 (real, 12-26): 374: 6ac60d8917 (record commit 6ad366b30e, 138 net; THREE existing-test edits need USER yes); waits for lane 13's repaired head. #8027 enqueued 11:18.
