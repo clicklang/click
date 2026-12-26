@@ -188,9 +188,13 @@ Dynamic dispatch and associated types need their own selection rules.
    [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
    scopes the bound to the declaring function or implementation, including
    method proofs. A second use of a moved unbounded value still fails.
-2. Resolve resource applications on typed declarations. Exercise the
-   same option equations in pure proofs and C and C++ sidecars. Preserve
-   explicit C ownership choices and reject mismatched callback contracts.
+2. [Standalone Click](../mdtests/generic_option_resource.click) now selects
+   generic resources by explicit Click type arguments. Its option model
+   distinguishes an empty slot from one holding an empty option. The
+   [shared resource expansion](../src/surface/parser/generic_resources.rs)
+   carries the payload permission through the selected instance. Next exercise
+   the same equations in C and C++ sidecars. Preserve explicit C ownership
+   choices and reject mismatched callback contracts.
 3. [Owned options](charon-trial/owned-options/slot.click) now use program
    enums, variant-derived resources and drop, and the ordinary
    [`Option::take<T>` contract](../library/rust/core.interface.click).
