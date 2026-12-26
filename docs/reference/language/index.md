@@ -1328,6 +1328,14 @@ C and Rust division keep their undefined-behavior and panic checks: a C
 function whose contract says `result == a / b` is still refused where `b`
 may be zero
 (`mdtests/a_total_specification_quotient_does_not_define_the_c_division.md`).
+A range fold with an `int32` accumulator owes its step's conditions. A constant
+range owes them one iteration at a time. Any other range owes them for every
+item of the range, so an empty one owes nothing of its step, and, where a
+condition mentions the accumulator, for every accumulator; `defined(..)` refuses such a condition, since it would claim more
+than an evaluation of the fold needs
+(`mdtests/a_machine_fold_step_is_owed_for_every_item.md`,
+`mdtests/a_machine_fold_step_is_owed_where_its_range_runs.md`,
+`mdtests/defined_of_one_fold_does_not_prove_another_defined.md`).
 `truncating_quotient` and `truncating_remainder` still require a nonzero
 divisor.
 
@@ -1400,6 +1408,14 @@ For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
 A static `type_of` checks the type. Evaluating `pack` also requires the
 calculation to be defined.
 
+Branches of two C integer types convert to one type by C's usual arithmetic
+conversions, before the guard selects a branch:
+`if b == 1 { x } else { y }` is `uint32` for `x: int32` and `y: uint32`, so a
+negative `x` is read modulo 2^32 even where the guard is known. Branches of one
+type keep it. A 128-bit branch beside another type needs a written conversion
+(`mdtests/an_if_has_one_type_whatever_its_guard.md`,
+`mdtests/an_if_of_types_without_a_common_type_is_refused.md`).
+
 With no independent type, an unsuffixed numeral or a calculation of
 unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
 This includes the result positions of `if`, `match`, `let`, `old` and `at`.
@@ -1451,7 +1467,9 @@ branch's sum is exact, even at `INT32_MAX` or `UINT32_MAX`
 (`mdtests/an_int32_branch_in_an_integer_comparison_is_exact.md`,
 `mdtests/an_unsigned_branch_in_an_integer_comparison_does_not_wrap.md`).
 `to_integer(if ...)` written out observes the C conditional instead, with
-its branches' C obligations. An
+its branches' C obligations and its one C type: an `int32` branch beside a
+`uint32` one is read as `uint32`, so a negative value there is not the value
+it has in an Integer position. An
 untyped `let` of a plain machine value, such as `t`, or of arithmetic on
 Integers and literals alone, such as `k`, needs no annotation; one of
 literals alone is an Integer

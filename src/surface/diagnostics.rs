@@ -1925,6 +1925,9 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::ElementAddressDefinedness => {
             crate::kernel::RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        crate::kernel::RuntimeError::FoldStepDefinedness => {
+            crate::kernel::RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         crate::kernel::RuntimeError::ThinPointerRequired { operation } => {
             crate::kernel::RuntimeError::thin_pointer_required_message(operation)
         }
