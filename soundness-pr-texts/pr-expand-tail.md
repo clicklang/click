@@ -1,14 +1,14 @@
-Title: Expand an implicit tail after a split whose arms all returned
+Title: Expand implicit tails after a split or a one-line `have`
 
 Design check
 - Part: slow (`click expand`); `verify` is unchanged
-- Why this part: it changes only where a selected tail's checked steps are written
+- Why this part: it changes only where a selected tail's checked steps are written, and how
 - Fast: none. The one new walk counts the script's own tactics, once per finished proof, and runs only when an expansion was requested
-- Slow: no new search; expansion writes the last split with each arm's own steps; every form it writes already exists
+- Slow: no new search; every form it writes already exists
 - Fact-stable: lowering is not touched
 - Failure: unchanged; an expansion that does not verify is still refused
 
-`click expand --in-place file.click:<closing brace>` failed on an ordinary proof:
+`click expand --in-place file.click:<closing brace>` could fail on an ordinary proof with "expanded proof did not verify (report this as a bug)":
 
 ```c
 int32_t f(int32_t x) { if (x < 0) { return 0; } return 1; }
@@ -19,22 +19,22 @@ int32 f(int32 x) { ensures x < 0 implies result == 0; } by {
 }
 ```
 
-It reported "expanded proof did not verify (report this as a bug)". There were two causes.
+1. **After a split.** The implicit tail was written after the last tactic of the split's last arm, so inside that arm; after a `loop`, inside its body. It now goes after the whole split. When every arm has returned, nothing may follow the split, so the split is replaced by the one in the claim's already checked certificate, as `--claim` prints it.
+2. **After a last `have P by close();`.** The tail was written into the `have`'s own proof, as `by { close(); step(); }`. It now follows the `have`.
+3. **Parentheses, a separate commit.** #8026 writes a chain of one precedence level with one pair. An operand of a tighter level still kept its own, so `((a >> 1 | 1u64) >> 1 | 1u64)` was written two pairs deep per level where its source has one, and could pass the parser's limit of 16. Proof text written to a file now leaves out that operand's pair. The limit is unchanged, and so is every message.
 
-1. **Wrong place.** The implicit tail was written after the last tactic in the flat list of the script's tactics. When the script ends in a split, that is the last tactic of the split's last arm, so the steps for every path landed in one arm. After a `loop`, they landed in the loop's body. Some of those outputs still verified, because the new script's own implicit tail quietly did the missing work.
-2. **No place after the split.** When every arm has returned, nothing may follow the split, so the steps cannot simply be appended either.
+**What a user will notice**
+- Where a split is replaced, its arms' own steps are expanded too (`step_until` becomes `step()`s), and a comment inside it is lost, as with `--claim`.
+- An expanded proof can contain `a + 1u64 & b` without a pair.
 
-The tail now goes after the whole last tactic. If nothing may follow that tactic, the split itself is replaced by the split from the claim's already checked certificate, the same text `--claim` prints for it.
+No checked-in proof, fixture or existing test changes. `docs/concepts/expansion.md` gains one paragraph on expanding a tail.
 
-**What a user will notice:** in the second case the arms' own steps are expanded too (`step_until` becomes `step()`s), and a comment inside the split is lost, as with `--claim`. Tactics before the split stay as written.
-
-Tests: one gate test for the reported shape, and one nightly test for nested `if`, `cases`, a split after execution ended, and the batch rewriter.
-
-Checked (the first item on the pushed head; the next two just before `master` was merged in, with the 13 rerun after):
-- `scripts/check.sh` with Charon: exit 0 (11,225 + 5 tests), over the ten-minute budget on this machine. Clippy and `--docs-only` clean.
-- All 1,056 expansion tests, nightly ones included; 13 of them needed the nightly time limit.
-- The 1,023 script-closing braces in `mdtests/`, before and after: 128 newly expand, 362 still do, none stopped. The other 533 are refused as before: 353 in fixtures that expect a refusal, 173 scripts with no tail to select, and 7 for causes not addressed here (5 tails that never run, 2 proofs whose written tactics fail the recheck).
-- Not run: the rest of the nightly suite, and `integrations/cjson/cjson-utf16-literal-to-utf8.click`, which needs `cJSON.c`.
+Checked:
+- `scripts/check.sh` with Charon: exit 0 (11,240 + 5 tests), over the ten-minute budget on this machine. `--docs-only` passes.
+- Clippy: one error, already on `master` (a needless `u32::try_from` at `claims.rs:4001`, not touched here); clean with that lint allowed.
+- 687 nightly expansion, raise-lower and diagnostic tests.
+- The 1,023 script-closing braces in `mdtests/`: the split fix makes 128 more expand, the `have` fix 2 more, and none stopped. The parentheses change alters one output, which still verifies.
+- Not run: the rest of the nightly suite, and the cJSON proofs, which need `cJSON.c`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

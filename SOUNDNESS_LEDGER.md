@@ -3092,3 +3092,4 @@ generated in resource bodies. Speed not measured.
 - 11:25 (real, 12-26): 372 cJSON 33/33. 322: moves_in promise only on unchecked contracts (listed as assumptions), untraced cell explained; lanes 1,19,20,26 running.
 - 11:27 (real, 12-26): #8027 MERGED (master e3e13af0e9); row 376 fixed. All ready heads merge without conflicts.
 - 11:36 (real, 12-26): 322: lane 20 0/541 false; loss kind 1 (if arms calling w/ different abstract owners, no way round, partly on master) -> lane 16 repairing first.
+- 11:37 (real, 12-26): expand fix FINAL 53ac3944c1 (pr-expand-tail.md), lane 1 to run 950:1 and 209:3 -> then USER.
