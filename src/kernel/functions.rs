@@ -11616,6 +11616,25 @@ fn preserved_heap_retirement_frontier<'a>(
     preserved.heap_retirement_frontier(blocks)
 }
 
+/// One unit of each count held of a resource that hides an allocation.
+fn one_of_each_folded_count(
+    resources: &ResourceContext,
+    interface: &FunctionContractInterface,
+) -> Vec<ResourceFact> {
+    let hides = |name: &str| {
+        interface
+            .composite_resource_definition(name)
+            .is_some_and(|definition| {
+                definition.may_own_allocation() && !definition.witnesses().is_empty()
+            })
+    };
+    resources
+        .owned_folded_of_families(hides)
+        .filter(|held| held.owned_quantity() != Some(1))
+        .map(|held| ResourceFact::own(held.resource().clone()))
+        .collect()
+}
+
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
@@ -11733,16 +11752,22 @@ fn apply_verified_heap_allocation_delta(
             ),
             None => frontier,
         };
-        expand_allocations(
-            frontier.as_ref().unwrap_or(preserved_caller_resources),
-            mutex_state,
-            output_state,
-        )
-        .ok_or_else(|| {
-            VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
-                "could not inspect preserved caller allocation effects at call".to_string(),
-            ))
-        })?
+        let expand = |kept: &ResourceContext| expand_allocations(kept, mutex_state, output_state);
+        expand(frontier.as_ref().unwrap_or(preserved_caller_resources))
+            // A count of units that each hide a block stays folded. One unit shows
+            // the name they share, which this call then cannot have freed.
+            .and_then(|kept| {
+                let units = one_of_each_folded_count(&kept, interface);
+                if units.is_empty() {
+                    return Some(kept);
+                }
+                expand(&kept.unchecked_with_facts(units))
+            })
+            .ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect preserved caller allocation effects at call".to_string(),
+                ))
+            })?
     };
     // Every allocation this call returns or keeps is a continuity candidate
     // unless its block is proven distinct: a different block spelling is not
@@ -20389,7 +20414,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     })
 }
 
-fn consume_resource_fact_definitionally(
+pub(super) fn consume_resource_fact_definitionally(
     available: &ResourceContext,
     required: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -23866,6 +23891,37 @@ fn project_exit_allocations(
     Ok(holds.then_some(actual))
 }
 
+/// `wrappers` and `units` without each unit of `units` that may own an
+/// allocation and that `wrappers` holds, directly or folded inside.
+fn without_units_inside_wrappers(
+    mut wrappers: ResourceContext,
+    mut units: ResourceContext,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    assumptions: &PureFactContext,
+) -> (ResourceContext, ResourceContext) {
+    let wanted = folded_allocation_owners(&units, function)
+        .cloned()
+        .collect::<Vec<_>>();
+    for unit in &wanted {
+        let taken = expose_composite_resource_fact(
+            &wrappers,
+            unit,
+            function.composite_resource_definitions(),
+            &state.program_point(),
+            assumptions,
+        )
+        .and_then(|opened| opened.without_fact_incrementally(unit, assumptions));
+        if let Some(rest) = taken
+            && let Some(left) = units.clone().without_fact_incrementally(unit, assumptions)
+        {
+            wrappers = rest;
+            units = left;
+        }
+    }
+    (wrappers, units)
+}
+
 /// An allocation held at an exit that no returned resource accounts for.
 fn unreturned_allocation_from_projection(
     actual_state: &ExecutionState,
@@ -23922,6 +23978,23 @@ fn unreturned_allocation_from_projection(
     // pieces are.
     let (unmatched_return, unreturned) =
         checked_return_frontier.settle_with(actual_state.resources(), assumptions);
+    // A unit can also be inside a wrapper on the other side. Open that wrapper
+    // only as far as the unit: opened further, two units that hide a block
+    // would show one.
+    let (unmatched_return, unreturned) = without_units_inside_wrappers(
+        unmatched_return,
+        unreturned,
+        actual_state,
+        function,
+        assumptions,
+    );
+    let (unreturned, unmatched_return) = without_units_inside_wrappers(
+        unreturned,
+        unmatched_return,
+        actual_state,
+        function,
+        assumptions,
+    );
     let unreturned_state = actual_state.clone().with_resource_context(unreturned);
     let Some(actual) = &project_exit_allocations(&unreturned_state, function, assumptions)? else {
         return Ok(None);

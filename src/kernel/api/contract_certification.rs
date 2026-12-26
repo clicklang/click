@@ -2824,9 +2824,32 @@ pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
             assumptions,
         )
     };
-    let extra = |(_, unit)| right_may_hold_more && may_drop(unit);
-    left.owned_units().next().is_none() && right.owned_units().all(extra)
-        || supplies(&right, &left, left_point) && supplies(&left, &right, right_point)
+    let only_extra = |rest: &ResourceContext| {
+        right_may_hold_more && rest.owned_units().all(|(_, unit)| may_drop(unit))
+            || rest.owned_units().next().is_none()
+    };
+    if left.owned_units().next().is_none() && only_extra(&right) {
+        return true;
+    }
+    if !supplies(&right, &left, left_point) {
+        return false;
+    }
+    // A call may have opened the further units: take the left's units out of
+    // the right's, opened or not, and look at what remains.
+    let remaining = || {
+        left.owned_units()
+            .try_fold(right.clone(), |rest, (_, unit)| {
+                crate::kernel::functions::consume_resource_fact_definitionally(
+                    &rest,
+                    unit,
+                    definitions,
+                    right_point,
+                    assumptions,
+                )
+            })
+    };
+    supplies(&left, &right, right_point)
+        || right_may_hold_more && remaining().is_some_and(|rest| only_extra(&rest))
 }
 
 fn resource_contexts_definitionally_equal_ignoring_counts(
