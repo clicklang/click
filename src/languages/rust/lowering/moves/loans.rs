@@ -17,6 +17,7 @@ struct Loan {
     captures: Vec<Option<u32>>,
     inputs: Vec<ProgramExpression>,
     slot: u32,
+    expiry_uses_slot: bool,
     before: Option<(usize, u32)>,
     expiry: String,
 }
@@ -43,7 +44,7 @@ impl Loan {
             .inputs
             .iter()
             .cloned()
-            .chain([operand(self.slot)])
+            .chain(self.expiry_uses_slot.then(|| operand(self.slot)))
             .chain(self.before.map(|(_, step)| operand(step)))
             .collect();
         program_call(&self.expiry, arguments)
@@ -123,6 +124,9 @@ impl Loans {
                     before: loan.snapshot.map(|index| (index, cx.result_step())),
                     expiry: loan.expiry.clone(),
                     slot,
+                    expiry_uses_slot: crate::languages::rust::standard_library::expiry_uses_slot(
+                        callee,
+                    ),
                 },
             );
         }
@@ -229,14 +233,22 @@ impl Loans {
                         unreachable!()
                     };
                     let parent = &plan.opened[&origin];
-                    if cx.callee(source)?.parameters.first().map(|p| &p.value_type)
+                    // A forwarding function can put the receiver anywhere.
+                    // Use the same parameter that supplied the snapshot.
+                    let (receiver, _) =
+                        parent.before.ok_or("missing Rust backing loan snapshot")?;
+                    if cx
+                        .callee(source)?
+                        .parameters
+                        .get(receiver)
+                        .map(|p| &p.value_type)
                         != Some(&expected)
                     {
                         return Err("unsupported Rust construct: incompatible backing loan".into());
                     }
                     let saved = parent
                         .captures
-                        .first()
+                        .get(receiver)
                         .copied()
                         .flatten()
                         .ok_or("missing Rust backing loan receiver")?;
@@ -474,6 +486,14 @@ impl Loans {
             );
             let (capture, _) = cx.capture_operand_at(step, value, ty)?;
             prefix = program_seq(prefix, capture);
+        }
+        // A range expiry never needs the returned handle. Store it as
+        // an ordinary call result, including an address-taken cursor.
+        if !loan.expiry_uses_slot && !cx.scalar_operands.contains_key(destination) {
+            return Ok(program_seq(
+                prefix,
+                cx.call_then_assign(destination, function, inputs)?,
+            ));
         }
         let (call, result) = cx.call_value(function, inputs);
         let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;

@@ -3021,9 +3021,35 @@ must end before the next pass. The range loan survives until loop exit.
 
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
-and calling `take` updates the original indexed slot. Returning an iterator
-or a loan packaged inside an enum from a user function is unsupported.
+and calling `take` updates the original indexed slot. Returning a loan
+packaged inside an enum from a user function is unsupported.
 Integer slice loops use the separate slice iterator support.
+
+### Returning a borrowed iterator
+
+A function can return a shared or mutable iterator over a borrowed vector.
+
+```rust
+pub fn items<T>(v: &Vec<T>) -> std::slice::Iter<'_, T> {
+    v.iter()
+}
+
+pub fn items_mut<T>(v: &mut Vec<T>) -> std::slice::IterMut<'_, T> {
+    v.iter_mut()
+}
+```
+
+In a Click signature, write `Iter<T>` or `IterMut<T>`. Click follows the
+iterator back to the vector parameter and derives the resource clauses
+from its borrow. The function proves the cursor's source, position and
+remaining count in its own contract. A return that chooses between
+different loans is unsupported.
+
+In the [caller proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click),
+`occupied` reads the first element returned by `items` on a
+`Vec<Option<Box<T>>>`. The caller of `items_mut` can drop the iterator
+before swapping two yielded elements. Each element still writes back to
+its original index. The last outstanding loan restores the vector owner.
 
 ### Returning a borrowed element
 

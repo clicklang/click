@@ -1,5 +1,5 @@
-//! A thin reference result can forward a loan and its expiry. Resolve the
-//! return place through copies and reborrows, then resolve the call chain
+//! References and borrowed iterators can forward a loan and its expiry.
+//! Trace copies, reborrows and range conversions, then resolve the call chain
 //! once per definition/instance. A crate item's name never grants a loan.
 use super::*;
 use crate::languages::rust::{
@@ -84,10 +84,10 @@ impl<'a> FunctionIndex<'a> {
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
-            // Only a direct reference has a user-facing expiry ABI.
-            // A carrier is local until we can forward all its dependencies.
+            // An enum may carry multiple dependencies. An iterator has
+            // one backing loan, recovered from its construction below.
             if f.core_method.is_none()
-                && (matches!(f.return_type, Type::Borrowed { .. })
+                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut"))
                     || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str())))
             {
                 return Err(located(
@@ -104,14 +104,19 @@ impl<'a> FunctionIndex<'a> {
             }
         }
         for f in &export.functions {
-            if matches!(f.return_type, Type::Reference { .. })
-                && !f.return_type.is_wide_reference()
+            if matches!(
+                f.return_type,
+                Type::Reference { .. } | Type::Borrowed { .. }
+            ) && !f.return_type.is_wide_reference()
                 && f.core_method.is_none()
                 && !index.returns.contains_key(&f.name)
             {
-                index
-                    .resolve(f)
-                    .map_err(|e| located(&export.logical_source, f, e))?;
+                index.resolve(f).map_err(|e| {
+                    let message = if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
+                        "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
+                    } else { e };
+                    located(&export.logical_source, f, message)
+                })?;
             }
         }
         Ok(index)
@@ -131,7 +136,7 @@ impl<'a> FunctionIndex<'a> {
             let (call, source) = match f.instance_of.as_deref() {
                 Some(generic) => (None, generic),
                 None => {
-                    let (call, callee) = returned_call(f)?;
+                    let (call, callee) = returned_call(f, &self.functions)?;
                     (Some(call), callee)
                 }
             };
@@ -240,8 +245,10 @@ fn accepts(expected: &Type, input: &Type) -> bool {
 }
 
 fn element(f: &Function) -> Result<String, String> {
-    let Type::Reference { pointee, .. } = &f.return_type else {
-        return Err(NO_ORIGIN.into());
+    let pointee = match &f.return_type {
+        Type::Reference { pointee, .. } => pointee,
+        Type::Borrowed { element, .. } => element,
+        _ => return Err(NO_ORIGIN.into()),
     };
     pointee.resource_type_name().ok_or_else(|| NO_ORIGIN.into())
 }
@@ -251,7 +258,7 @@ enum Definition<'a> {
     Call(usize),
 }
 
-/// Only a copy of the pointer or a reborrow of its whole referent
+/// Only a copy or move of the handle or a reborrow of its whole referent
 /// identifies the same slot. Reading through it, or taking a field
 /// address, does not transfer the loan to the result.
 fn local(mut expr: &E) -> Option<&MirLocalId> {
@@ -278,8 +285,7 @@ struct Forwarding {
 
 impl Forwarding {
     fn matches(&self, f: &Function, callee: &Function) -> bool {
-        callee.return_type == f.return_type
-            && self.inputs.len() == callee.parameters.len()
+        self.inputs.len() == callee.parameters.len()
             && self
                 .inputs
                 .iter()
@@ -288,7 +294,10 @@ impl Forwarding {
     }
 }
 
-fn returned_call(f: &Function) -> Result<(Forwarding, &str), String> {
+fn returned_call<'a>(
+    f: &'a Function,
+    functions: &BTreeMap<&str, &Function>,
+) -> Result<(Forwarding, &'a str), String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
     let mut define = |name, value| {
@@ -334,20 +343,38 @@ fn returned_call(f: &Function) -> Result<(Forwarding, &str), String> {
         }
     }
     let mut name = &mir.return_place;
-    let block = loop {
+    let mut expected = &f.return_type;
+    let (block, callee, arguments) = loop {
         crate::instrumentation::record_deterministic_work(1);
         match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
-            Definition::Call(block) => break block,
+            Definition::Call(block) => {
+                // slice::iter reuses its input loan. Follow the actual MIR
+                // operand back to the call that suspended the vector.
+                let T::Call {
+                    function: MirCallee::Direct(target),
+                    arguments,
+                    ..
+                } = &mir.blocks[block].terminator
+                else {
+                    return Err(NO_ORIGIN.into());
+                };
+                let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
+                if &method.return_type != expected {
+                    return Err(NO_ORIGIN.into());
+                }
+                if !standard_library::forwards_range(method) {
+                    break (block, target.as_str(), arguments);
+                }
+                let ([receiver], [parameter]) =
+                    (arguments.as_slice(), method.parameters.as_slice())
+                else {
+                    return Err(NO_ORIGIN.into());
+                };
+                expected = &parameter.value_type;
+                name = local(receiver).ok_or(NO_ORIGIN)?;
+            }
             Definition::Copy(value) => name = local(value).ok_or(NO_ORIGIN)?,
         }
-    };
-    let T::Call {
-        function: MirCallee::Direct(callee),
-        arguments,
-        ..
-    } = &mir.blocks[block].terminator
-    else {
-        return Err(NO_ORIGIN.into());
     };
     // Preserve only values known at the call boundary. In particular a
     // local calculation must not be mistaken for the caller's index.
