@@ -1025,6 +1025,9 @@ impl GenericInstanceTarget {
 }
 
 struct Adapter<'a> {
+    /// Only bodies with a scalar slice iterator use the dedicated
+    /// SharedArrayOption representation for its next() results.
+    scalar_iteration: bool,
     cargo: &'a super::cargo::Plan,
     crate_mode: bool,
     krate: &'a a::TranslatedCrate,
@@ -3427,6 +3430,7 @@ impl BodyAdapter<'_, '_> {
                     Adapter::option_take_method_call,
                     Adapter::mem_swap_call,
                     Adapter::vec_method_call,
+                    Adapter::optional_vec_method,
                     Adapter::borrowed_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
@@ -3836,6 +3840,7 @@ pub(super) fn decode_with_interfaces(
     }
     closures::scope_parameters(&mut krate);
     let mut adapter = Adapter {
+        scalar_iteration: false,
         cargo: &cargo,
         crate_mode: crate_config.is_some(),
         krate: &krate,
@@ -4354,6 +4359,9 @@ pub(super) fn decode_with_interfaces(
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
+        adapter.scalar_iteration = matches!(&f.body, a::Body::Unstructured(body)
+            if body.locals.locals.iter().any(|local|
+                adapter.shared_iterator_element(&local.ty, false).is_some()));
         // A sidecar's generic block of a library function's name is the
         // library's, so the crate `Box`'s own `new<T>` has no name to state a
         // contract under, and its instances would take the library's.
@@ -4794,6 +4802,12 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
+        temporaries::vector_receivers(
+            &mut locals,
+            &mut blocks,
+            &temporaries,
+            &adapter.core_methods.borrow(),
+        )?;
         temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name| {
             adapter
                 .core_methods
@@ -4873,6 +4887,7 @@ pub(super) fn decode_with_interfaces(
             span: span(f.item_meta.span),
         });
     }
+    adapter.scalar_iteration = false;
     // Each crate trait's methods are external functions, whose contracts are
     // the interfaces. A call through the trait reaches whichever
     // implementation the value has, so every one must be imported, to be
@@ -4930,6 +4945,11 @@ pub(super) fn decode_with_interfaces(
         });
     }
     for (name, function) in adapter.core_methods.take() {
+        // A native integer slice has no opaque range interface. Its
+        // conversion is only accepted as part of a checked Vec receiver.
+        if vec_methods::native_receiver(&function) {
+            continue;
+        }
         // The crate `Box`'s own `new<T>` would take the contract of the
         // library's, which its instances name alike, `Box::new<T>`.
         let (generic, _) = super::names::split_type_arguments(&name);
