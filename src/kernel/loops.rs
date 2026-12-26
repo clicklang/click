@@ -5534,8 +5534,18 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let mut state = state.clone();
-    // The frame's clauses still claim what the body found written.
-    if loses_written_claim_of(body, &state, assumptions) {
+    // Only its owner can leave a byte unwritten. The frame speaks for what it
+    // kept, and the exit alone for what the body was lent.
+    let lent = body.iter().filter_map(ResourceFact::memory_own_range);
+    let mut frame = std::borrow::Cow::Borrowed(frame);
+    let mut found_all_lent = true;
+    for range in lent {
+        crate::instrumentation::record_deterministic_work(1);
+        if !super::functions::held_range_is_written(&state, range, assumptions) {
+            found_all_lent &= frame.to_mut().drop_claims_beside(range, assumptions);
+        }
+    }
+    if !found_all_lent {
         state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
     }
     // The body may hold what it was lent under another name, as a call of
@@ -5552,11 +5562,11 @@ pub(crate) fn restore_loop_exit_state(
     }
     state.leave_loop_held_since();
     if state.resources() == body {
-        return state.with_resource_context(frame.clone());
+        return state.with_resource_context(frame.into_owned());
     }
     let Some(resources) = state
         .resources()
-        .restore_frame_after_exchange(body, frame, assumptions)
+        .restore_frame_after_exchange(body, &frame, assumptions)
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.

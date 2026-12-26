@@ -1535,11 +1535,16 @@ impl CheckedResourceRewrite {
                     .without_fact_incrementally(selected, assumptions)
                     .ok_or("authority control cannot consume its folded resource")?
             };
-            base.install_established_partition(children.iter().cloned(), assumptions)
-                .map(|(context, _)| context)
+            let (context, _) = base
+                .install_established_partition(children.iter().cloned(), assumptions)
                 .map_err(|error| {
                     format!("authority control body overlaps existing ownership: {error}")
-                })?
+                })?;
+            if after_folded {
+                context.without_views_an_open_body_supplies(selected, children, assumptions)
+            } else {
+                context
+            }
         } else {
             let mut base = before_state.resources().clone();
             for child in children {
@@ -2297,14 +2302,14 @@ impl CheckedResourceRewrite {
                     ));
                 }
                 let expected_resources = if now_open {
-                    before_state
+                    let (context, _) = before_state
                         .resources()
                         .clone()
                         .install_established_partition(children.iter().cloned(), assumptions)
-                        .map(|(context, _)| context)
                         .map_err(|error| {
                             format!("member body access duplicates private ownership: {error}")
-                        })?
+                        })?;
+                    context.without_views_an_open_body_supplies(selected, children, assumptions)
                 } else {
                     let mut resources = before_state.resources().clone();
                     for child in children {

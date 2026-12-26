@@ -18885,11 +18885,33 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                 ))
             })?;
     }
+    // The body names whole objects, and folding it promised only their fields.
+    if unfold && !observe {
+        let opened = opened_body_padding(&next, &evaluated, body_specs, assumptions);
+        next.keep_memory_of(&opened);
+    }
+    if matches!(
+        operation,
+        InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
+    ) {
+        // Named once the body's own clauses say which of its bytes are written.
+        next = next.naming_resource_cells(
+            evaluated.iter().filter_map(|checked| {
+                let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
+                Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
+            }),
+            entry_assumptions,
+        );
+    }
     evaluation.resources = if unfold {
         next.resources.clone()
     } else {
         state.resources.clone()
     };
+    if unfold && !observe {
+        // The body's facts are stated of the state that holds the body.
+        evaluation.keep_memory_of(&next);
+    }
     evaluation.resource_bindings = Some(std::sync::Arc::new(resource_bindings));
     let mut facts = body.observable_facts_assuming_valid(assumptions);
     facts.extend(opening_facts.iter().cloned());
@@ -19138,24 +19160,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                     &clause.proposition,
                 )
         });
-    }
-    // The body names whole objects, and folding it promised only their fields.
-    if unfold {
-        let opened = opened_body_padding(&next, &evaluated, body_specs, assumptions);
-        next.keep_memory_of(&opened);
-    }
-    if matches!(
-        operation,
-        InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
-    ) {
-        // Named once the body's own clauses say which of its bytes are written.
-        next = next.naming_resource_cells(
-            evaluated.iter().filter_map(|checked| {
-                let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
-                Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
-            }),
-            entry_assumptions,
-        );
     }
     Ok(ResourceInstanceRewriteResult {
         state: next,

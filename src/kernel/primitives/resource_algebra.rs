@@ -6088,7 +6088,9 @@ impl ResourceContext {
 
     /// This context with the claim that `written`'s bytes are written, on
     /// the entries named from the same base. `written` is a range a checked
-    /// clause claims; one that claims nothing changes nothing.
+    /// clause claims; one that claims nothing changes nothing. A view that a
+    /// folded resource projects gains nothing: it does not go when a holder of
+    /// the bytes leaves one unwritten.
     pub(in crate::kernel) fn with_claimed_written(mut self, written: &MemoryRange) -> Self {
         if !matches!(written.written, WrittenPart::All) {
             return self;
@@ -6098,6 +6100,10 @@ impl ResourceContext {
         };
         for entry in entries.iter() {
             crate::instrumentation::record_deterministic_work(1);
+            let support = self.storage.supported_by.get(entry);
+            if support.is_some_and(|support| support.memory_range().is_none()) {
+                continue;
+            }
             let mut fact = self.fact(*entry).clone();
             let (ResourceFact::Own(Resource::Memory(range), _)
             | ResourceFact::View(Resource::Memory(range))) = &mut fact
@@ -6128,6 +6134,39 @@ impl ResourceContext {
             storage.materialized = std::sync::OnceLock::new();
         }
         self
+    }
+
+    /// Drops the written-bytes claims of the clauses found beside `range`,
+    /// whose bytes another holder may have left unwritten. False where the
+    /// owner of those bytes is not among them, as under another name or among
+    /// many pieces, and may still claim them.
+    #[must_use]
+    pub(in crate::kernel) fn drop_claims_beside(
+        &mut self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let beside = self.memory_entries_beside(range).cloned();
+        let owner = self
+            .directly_supporting_owned_entry(&ResourceFact::own_memory(range.clone()), assumptions)
+            .map(|(occurrence, _)| occurrence);
+        let mut found_owner = false;
+        for entry in beside.unwrap_or_default().iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            found_owner |= owner == Some(self.occurrence(*entry));
+            let fact = self.fact(*entry);
+            if fact
+                .memory_range()
+                .is_some_and(|range| !matches!(range.written, WrittenPart::Unknown))
+            {
+                let fact = fact.clone().without_written_claim();
+                let storage = std::sync::Arc::make_mut(&mut self.storage);
+                storage.facts.insert(*entry, fact);
+                // A materialized listing would hold the entry with its claim.
+                storage.materialized = std::sync::OnceLock::new();
+            }
+        }
+        found_owner
     }
 
     /// This context of clauses both `left` and `right` hold, taken from
@@ -10883,17 +10922,26 @@ impl ResourceContext {
         self
     }
 
-    /// This context without the memory views projected from `member`, whose
-    /// body is held open beside it, except the body's own `viewed` clauses. The
+    /// This context without the memory views projected from the owned `member`,
+    /// whose `body` is held open beside it, except the body's own views. The
     /// open body supplies those bytes, and says alone what is written there
     /// while the holder may change it. Visits those projections alone.
-    pub fn without_views_an_open_body_supplies(
+    pub fn without_views_an_open_body_supplies<'a>(
         mut self,
-        member: ResourceOccurrenceId,
-        viewed: &BTreeSet<&ResourceFact>,
+        member: &ResourceFact,
+        body: impl IntoIterator<Item = &'a ResourceFact>,
+        assumptions: &PureFactContext,
     ) -> Self {
+        if !member.is_own() {
+            return self;
+        }
+        let Some(occurrence) = self.structural_witness_occurrence(member, assumptions) else {
+            return self;
+        };
+        let viewed: BTreeSet<_> = body.into_iter().filter(|fact| fact.is_view()).collect();
         let projections = &self.storage.projections_by_support_occurrence;
-        for entry in projections.get(&member).cloned().unwrap_or_default().iter() {
+        let projections = projections.get(&occurrence).cloned();
+        for entry in projections.unwrap_or_default().iter() {
             crate::instrumentation::record_deterministic_work(1);
             let fact = self.fact(*entry);
             if fact.memory_view_range().is_some() && !viewed.contains(fact) {

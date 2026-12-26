@@ -13625,17 +13625,26 @@ impl ExecutionState {
     }
 
     /// A joined state keeps one arm's clauses, which are compared without
-    /// what they claim is written. Unless every arm claims as much, no clause
-    /// of the join is evidence. Arms that share their resources cost one
-    /// comparison; others cost the clauses that claim something.
-    pub(crate) fn with_claims_every_arm_makes(self, arms: &[&Self]) -> Self {
-        let shared = arms.iter().all(|arm| {
-            !arm.memory().holds_copied_unwritten()
-                && arms[0]
-                    .resources
-                    .makes_no_claim_missing_from(&arm.resources)
-        });
-        if shared || self.memory().holds_copied_unwritten() {
+    /// what they claim is written. A clause keeps only what every arm claims.
+    /// Where the join restated the first arm's clauses, one that lost a claim
+    /// may go by another name, and then no clause is evidence. Arms that share
+    /// their resources cost one comparison; others cost the clauses that claim
+    /// something.
+    pub fn with_claims_every_arm_makes(self, arms: &[&Self]) -> Self {
+        if self.memory().holds_copied_unwritten() {
+            return self;
+        }
+        let distrusted = arms.iter().any(|arm| arm.memory().holds_copied_unwritten());
+        let first = &arms[0].resources;
+        if !distrusted && self.resources.shares_storage_with(first) {
+            let claimed_by_all = arms.iter().fold(first.clone(), |claimed, arm| {
+                let every = claimed.clone();
+                every.without_claims_only_of(&claimed, &arm.resources)
+            });
+            return self.with_resource_context(claimed_by_all);
+        }
+        let agree = |arm: &&Self| first.makes_no_claim_missing_from(&arm.resources);
+        if !distrusted && arms.iter().all(agree) {
             return self;
         }
         self.with_same_bytes(SymbolicMemory::distrusting_written_claims)

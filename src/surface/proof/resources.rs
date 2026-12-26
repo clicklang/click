@@ -3518,13 +3518,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             .structural_witness_occurrence(&abstract_resource, available_pure_facts.assumptions())
         {
             resources.forget_structural_witness(occurrence);
-            let viewed = unfolded_facts
-                .iter()
-                .filter(|fact| fact.is_view())
-                .collect();
-            resources = resources.without_views_an_open_body_supplies(occurrence, &viewed);
         }
-        state = state.with_resource_context(resources);
+        state = state.with_resource_context(resources.without_views_an_open_body_supplies(
+            &abstract_resource,
+            &unfolded_facts,
+            available_pure_facts.assumptions(),
+        ));
     }
 
     let unfolded_resources =
@@ -6272,15 +6271,16 @@ mod guarded_unmatched_materialization_tests {
             None,
         )
         .unwrap();
+        let after = rewrite.state;
+        // Stated of the memory that names the cell, at the same point.
         let published = Proposition::MemoryReadDefined {
             point: Default::default(),
             at: Some(point),
-            memory: before.memory().clone(),
+            memory: after.memory().clone(),
             pointer: pointer.clone(),
             value_type: ProgramType::Int32,
         };
         assert!(rewrite.semantic_facts.contains(&published));
-        let after = rewrite.state;
         assert!(matches!(
             after.memory().load(&pointer),
             ExpressionOutcome::Value(_)

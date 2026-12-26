@@ -586,7 +586,7 @@ fn opening_a_body_drops_only_the_views_projected_from_it() {
         };
         assert_eq!(views(&resources), count as usize + 1);
         let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
-            resources.without_views_an_open_body_supplies(occurrence, &Default::default())
+            resources.without_views_an_open_body_supplies(&member, [], &PureFactContext::new())
         });
         assert_eq!(views(&opened), count as usize);
         samples.push(work);
@@ -1266,4 +1266,52 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
         values[3] - values[2] <= (values[1] - values[0]) * 6,
         "{values:?}"
     );
+}
+
+/// A loop exit drops the claims of the clauses beside a range it was lent.
+/// Where many clauses share the base it looks at none it was not told of, and
+/// says so.
+#[test]
+fn a_loop_exit_drops_claims_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| {
+                ResourceFact::own_memory(range(base, start, end).claimed_written(true))
+            };
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let facts = others.chain([own(980_000, 0, 3)]);
+            let mut frame = ResourceContext::new().unchecked_with_facts(facts);
+            let lent = [range(980_000, 0, 3), range(980_000, 1, 2)];
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                lent.each_ref()
+                    .map(|lent| frame.drop_claims_beside(lent, &assumptions))
+            });
+            let few = !same_base || count < 8;
+            assert_eq!(found, [true, few], "same base {same_base}, {count}");
+            let kept = frame.memory_ranges_beside(&lent[0]);
+            assert!(
+                kept.into_iter()
+                    .all(|kept| { *kept != lent[0] || kept.written_part(&assumptions).is_none() })
+            );
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
 }

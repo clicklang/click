@@ -2169,6 +2169,24 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn the_facts_of_an_opened_body_round_trip_beside_unwritten_memory() {
+        // The body's `defined(*p)` spoke of the memory before `unfold` said
+        // which of its bytes are written, which no point names.
+        let records = round_trip_records(
+            "a_body_opened_beside_unwritten_memory_states_its_facts_there.md",
+            include_str!(
+                "../../../mdtests/a_body_opened_beside_unwritten_memory_states_its_facts_there.md"
+            ),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "MemoryReadDefined" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
         for (name, source, member) in [
             (
