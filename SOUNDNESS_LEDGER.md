@@ -3391,3 +3391,4 @@ generated in resource bodies. Speed not measured.
 - 23:09 (real, 12-26): lane 26: #8061 0/39 false, #8064 0 false. Refused correct (told user): v.get(0) on &mut Vec parameter; *p = c through get_mut. 322 970d1c8429 sound. Next fdd3104758 (383).
 - 23:13 (real, 12-26): 360 patch attacks/lane-17/row-360/open-views.patch at 5cc28531f4 (base 1c95464bd5, tree d9cfa5b0); gate running; lanes 20, 1 have it. contains-loss: lane 17; branch shape: lane 12.
 - 23:14 (real, 12-26): six rows COMBINATION 1773fbcd38 (claude/soundness-12-six-rows, +141 on e2967ffaa6): branch shape + pointer exchange back; still lost: branch shape with FIELD resource (way round), pointer moved to owned cell and back in next with. Gate running, then merge master + contains change.
+- 23:23 (real, 12-26): six rows 73217c01 cJSON 33/33. 383 fdd31047 verdict ~23:38.
