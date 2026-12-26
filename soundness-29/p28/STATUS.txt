@@ -1,1 +1,3 @@
-Repair for #7994, one commit on 446d6100ed. Gate, Clippy, scaling test, audits and example comparison not finished when pushed.
+Repair for #7994: commit 177befa8f1, on #7994's head merged with master 0395733bd6.
+Gate with Charon, Clippy, fact-stability, raise-lower and the scaling tests pass.
+Still accepted with a gcc-wrong result: n/w_{addr0,addrp1,if1,or,neg,neg2,chain4,unrel,rm1,any2}.md

@@ -1,24 +1,31 @@
-From db7967ad162f8592fdc7744ffdaf99f88b5366ea Mon Sep 17 00:00:00 2001
+From 177befa8f13bcc335cb9fafa41fe6f71a84d8552 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 23:23:37 +0000
+Date: Sat, 26 Dec 2026 00:08:55 +0000
 Subject: [PATCH] Follow offsets to a freed block and read known index bounds
 
-A pointer two displacements or a call result and an offset away from a
+A pointer two displacements, or a call result and an offset, away from a
 freed block was still usable. And a pointer at `p + n` was refused even when
 a precondition put `n` outside the block.
+
+One nightly test read `saved[0]` after the free. It is still refused, now at
+the pointer arithmetic; a twin with `*saved` keeps the old check covered.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
 ---
- docs/concepts/undefined-behavior.md           | 11 ++++
- ...through_a_call_and_an_offset_is_refused.md | 39 +++++++++++++
- ..._reached_through_two_offsets_is_refused.md | 26 +++++++++
- ...unded_outside_a_freed_block_is_compared.md | 28 +++++++++
- .../condition_reasoning/overflow_intervals.rs | 44 ++++++++++++++
- src/kernel/equality_graph.rs                  | 57 +++++++++++++++----
- src/kernel/primitives/memory_state.rs         | 16 +++---
- src/scaling_tests/kernel/tests/heap_tests.rs  | 53 +++++++++++++++++
- 8 files changed, 256 insertions(+), 18 deletions(-)
+ docs/concepts/undefined-behavior.md           | 11 +++
+ ...nced_through_another_owner_after_a_loop.md | 93 +++++++++++++++++++
+ ...read_through_another_owner_after_a_loop.md |  3 +-
+ ...through_a_call_and_an_offset_is_refused.md | 39 ++++++++
+ ..._reached_through_two_offsets_is_refused.md | 26 ++++++
+ ...unded_outside_a_freed_block_is_compared.md | 28 ++++++
+ .../condition_reasoning/overflow_intervals.rs | 44 +++++++++
+ src/kernel/equality_graph.rs                  | 57 ++++++++++--
+ src/kernel/primitives/memory_state.rs         | 16 ++--
+ src/scaling_tests/kernel/tests/heap_tests.rs  | 54 +++++++++++
+ tests/mdtests.rs                              |  1 +
+ 11 files changed, 353 insertions(+), 19 deletions(-)
+ create mode 100644 mdtests/a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md
  create mode 100644 mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md
  create mode 100644 mdtests/a_freed_pointer_reached_through_two_offsets_is_refused.md
  create mode 100644 mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md
@@ -45,6 +52,117 @@ index e724d58a0e..35907f1a80 100644
  A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
  meaning. That includes a pointer returned by a call whose contract does not say
  which block it points into. It also includes a pointer read from memory after
+diff --git a/mdtests/a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md b/mdtests/a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md
+new file mode 100644
+index 0000000000..a412855f74
+--- /dev/null
++++ b/mdtests/a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md
+@@ -0,0 +1,93 @@
++# A freed cell is not dereferenced through another owner after a loop
++
++As `a_freed_cell_is_not_read_through_another_owner_after_a_loop.md`, but `*saved`
++does no pointer arithmetic, so the read itself is refused.
++
++```c filename=a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.c
++struct holder {
++    int32* ptr;
++};
++
++int32 f(struct holder* h, struct holder* g) {
++    int32* saved = h->ptr;
++    int32* t = 0;
++    int32 i = 0;
++    while (i < 1) {
++        t = h->ptr;
++        h->ptr = g->ptr;
++        g->ptr = t;
++        i = i + 1;
++    }
++    free(g->ptr);
++    return *saved;
++}
++```
++
++```click
++resource holder(h: struct holder*) {
++    owns h->ptr;
++    owns allocation(h->ptr, 4);
++    owns h->ptr[0..1];
++}
++
++verifying "a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.c";
++
++int32 f(struct holder* h, struct holder* g) {
++    owns holder(h);
++    consumes holder(g);
++    produces g->ptr;
++} by {
++    step();
++    step();
++    step();
++    step();
++    step();
++    step();
++    loop {
++        decreases 1 - i;
++        invariant 0 <= i and i <= 1;
++        invariant i == 0 implies h->ptr == saved;
++        invariant i == 1 implies g->ptr == saved;
++        owns holder(h);
++        owns holder(g);
++        initialize by close();
++        maintain by {
++            unfold(holder(h));
++            unfold(holder(g));
++            have i == 0 by close();
++            have h->ptr == saved by close();
++            step();
++            have t == saved by close();
++            let before_first_store = region(8).entry;
++            have separate(memory(h->ptr), memory(g->ptr)) by close();
++            step();
++            have h->ptr == at(before_first_store, g->ptr) by close();
++            let before_second_store = region(9).entry;
++            step();
++            have separate(loop(0).statement(2).footprint, memory(h->ptr)) by {
++                deduce(separate(memory(h->ptr), memory(g->ptr)));
++            }
++            have h->ptr == at(before_second_store, h->ptr) by {
++                close();
++            }
++            fold(holder(h));
++            have g->ptr == saved by close();
++            fold(holder(g));
++            step();
++            have i == 1 by close();
++            have g->ptr == saved by close();
++            close();
++        }
++    }
++    unfold(holder(g));
++    have i == 1 by close();
++    have g->ptr == saved by close();
++    step();
++    step();
++    close();
++}
++```
++
++```expect
++fail: invalid memory access
++```
+diff --git a/mdtests/a_freed_cell_is_not_read_through_another_owner_after_a_loop.md b/mdtests/a_freed_cell_is_not_read_through_another_owner_after_a_loop.md
+index e85a30dfaf..72a9e90abe 100644
+--- a/mdtests/a_freed_cell_is_not_read_through_another_owner_after_a_loop.md
++++ b/mdtests/a_freed_cell_is_not_read_through_another_owner_after_a_loop.md
+@@ -95,5 +95,6 @@ int32 f(struct holder* h, struct holder* g) {
+ ```
+ 
+ ```expect
+-fail: invalid memory access
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `saved[0]`
+ ```
 diff --git a/mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md b/mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md
 new file mode 100644
 index 0000000000..f5137086a5
@@ -324,10 +442,10 @@ index 30c94eca7e..fec0c1ed14 100644
              })
      }
 diff --git a/src/scaling_tests/kernel/tests/heap_tests.rs b/src/scaling_tests/kernel/tests/heap_tests.rs
-index 9d83dfc79b..8941554ec4 100644
+index 9d83dfc79b..0d63e9f281 100644
 --- a/src/scaling_tests/kernel/tests/heap_tests.rs
 +++ b/src/scaling_tests/kernel/tests/heap_tests.rs
-@@ -812,3 +812,56 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
+@@ -812,3 +812,57 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
          );
      }
  }
@@ -345,16 +463,17 @@ index 9d83dfc79b..8941554ec4 100644
 +    let mut samples = Vec::new();
 +    for count in [16, 64, 256] {
 +        let mut facts = PureFactContext::new();
-+        let mut equal = |left: &Address, right: &Address| {
-+            facts = facts.assume_proposition(Proposition::condition_is(
-+                StoredConditionTerm::address_equal(left, right),
-+                true,
-+            ));
-+        };
 +        for index in 0..count {
-+            equal(&place(index + 1), &place(index).offset_by_bytes(4));
 +            let alias = Address::symbolic(Variable(986_000 + index));
-+            equal(&alias, &place(1));
++            for (left, right) in [
++                (place(index + 1), place(index).offset_by_bytes(4)),
++                (alias, place(1)),
++            ] {
++                facts = facts.assume_proposition(Proposition::condition_is(
++                    StoredConditionTerm::address_equal(&left, &right),
++                    true,
++                ));
++            }
 +        }
 +        let freed = place(0);
 +        let memory = SymbolicMemory::new()
@@ -364,7 +483,7 @@ index 9d83dfc79b..8941554ec4 100644
 +            .expect("a live block");
 +        let near = Address::symbolic(Variable(986_000));
 +        let far = place(count);
-+        let mut ask = || {
++        let ask = || {
 +            assert_eq!(
 +                memory.deallocated_heap_allocation_equal_to(&near, &facts),
 +                Some(freed.clone())
@@ -384,6 +503,18 @@ index 9d83dfc79b..8941554ec4 100644
 +        "{samples:?}"
 +    );
 +}
+diff --git a/tests/mdtests.rs b/tests/mdtests.rs
+index 80f4a50127..ac1e6b0e81 100644
+--- a/tests/mdtests.rs
++++ b/tests/mdtests.rs
+@@ -118,6 +118,7 @@ const NIGHTLY: &[&str] = &[
+     "cpp_generic_stack_is_a_container.md",
+     "a_bounded_symbolic_read_of_an_initialized_local_array_is_initialized.md", // 0.6s
+     "a_frame_holds_across_a_write_at_a_64_bit_index.md",                       // 0.7s
++    "a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md",  // 1.2s
+     "a_freed_cell_is_not_read_through_another_owner_after_a_loop.md",          // 1.2s
+     "a_pointer_saved_before_a_loop_is_not_read_through_the_owner_after_it.md", // 1.0s
+     "a_read_back_across_a_store_that_misses_its_cell_is_the_earlier_store.md", // 0.5s
 -- 
 2.43.0
 
