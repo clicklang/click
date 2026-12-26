@@ -346,8 +346,8 @@ fn unfold_slot(
     let opened = state.opening_object_padding(iterated.padding.iter().flat_map(|padding| {
         crate::kernel::functions::opened_padding(&element, padding, assumptions)
     }));
-    let resources = resources
-        .unchecked_with_fact(ResourceFact::own_memory(written_as_held(element, iterated)));
+    let resources =
+        resources.unchecked_with_fact(ResourceFact::own_memory(written_as_held(element, iterated)));
     Ok(opened.with_resource_context(resources))
 }
 
