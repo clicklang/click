@@ -3971,3 +3971,4 @@ generated in resource bodies. Speed not measured.
 - 23:11 (real, 12-27): 46/95 new head a61932e2cd (commit only): suite 11,411, Clippy ok; lanes 17, 20, 26 + own runs; page to be refreshed.
 - 23:17 (real, 12-27): lane 17 side find (tooling): call at symbolic offset beside a viewed 24-byte buffer exhausts one step's budget on master -> lane 21.
 - 23:23 (real, 12-27): slow call step: ~25,000 units per viewed cell; useless address arithmetic; lane 21 prototypes on top of arrays draft. Two test corrections written (test-only), not run.
+- 23:25 (real, 12-27): 415 fix c1eb54716e gate + Clippy pass, output identical on all files; pr-undeclared-names.md; waits USER (item F) + lane 20.
