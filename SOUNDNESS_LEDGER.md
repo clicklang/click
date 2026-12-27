@@ -3590,3 +3590,4 @@ generated in resource bodies. Speed not measured.
 - 07:13 (real, 12-27): 402 e0e6d0c1e2 gate 11,311+5 + Clippy OK; 45 false refused, 1 of 506 lost; no timing change; conflicts with #8095 in expression.rs: lane 23 rebases on it, then USER (pr402.md).
 - 07:16 (real, 12-27): docs paragraph 708f053e81 ready (pr-halves-docs.md) -> USER next batch. Lane 14 found no loop route on master itself; #7710 9e55b61c8b gating, one more master merge needed.
 - 07:17 (real, 12-27): b9a4934fa2 (#8076) DROPPED: 3b58bfe3d1 covers it; its 2 mdtests go to lane 19. Lend repair 66a6591bab on 78b56884ce: gate 11,341 OK, ready with six rows. Lane 7 helps lane 12 on the 48 losses.
+- 07:20 (real, 12-27): lane 16: #8093 fully clean (gap: tails of two erase_color proofs, budget on both sides) -> auto-merge ON. SIX ROWS 78b56884ce audit CLEAN: mdtests 9,242 same as master, 195 examples/integrations files same; 10 more unraised facts, all in new mdtests.
