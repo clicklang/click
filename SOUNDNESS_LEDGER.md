@@ -3925,3 +3925,4 @@ generated in resource bodies. Speed not measured.
 - 20:56 (real, 12-27): A+B 6e7ea25faa READY for next list (pr-loop-speed.md; no accepted-program change; merge with d072f3b1b0 not built).
 - 21:00 (real, 12-27): 20 programs = 313/346 (18 reachable via #8097, 2 earlier merge); item 1 refuses all and keeps correct twins; lane 17 reruns on 57f097b433 (item 1 + 3 + d072f3b1b0).
 - 21:04 (real, 12-27): 377 ce14c2b812 on top of first list: cJSON 33/33, json-c 16/16 -> READY. Lane 1 next: + 6e7ea25faa, f9f0009eea, e210a6c77e.
+- 21:10 (real, 12-27): **FIRST LIST FULLY PASSED** on d072f3b1b0: lane 16 tree d66529bf72 gate 11,395 + 5, Clippy (only #8107's), probes refused; includes 377 and the withdrawn 412 + equal pointer. Only the user's yes is missing for items 1-5, 9.
