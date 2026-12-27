@@ -3671,3 +3671,4 @@ generated in resource bodies. Speed not measured.
 - 09:58 (real, 12-27): lane 7 covering owner FINAL 0408a083f7 (gate 11,341, fmt+history OK) READY for next list, after six rows.
 - 09:58 (real, 12-27): HOLD 0408a083f7: cost commit loses 4 of 72 hand-written correct programs (two aliases) vs d745653983; lane 7 looking. Lane 16's combined tree contains 0408a083f7.
 - 10:01 (real, 12-27): row 407 added. 374 sets running on e0cd0e8d5b; 388 prototype: 59 of 60 false refused, 6 correct lost, reworked to real addresses. Total 404 holes, 349 fixed.
+- 10:06 (real, 12-27): 46/95 attacked by lane 26: 0 of ~2,800 false, 2 newly accepted via existing gap (to identify), gains 207+~1,000, two losses (memset element + lending loop; byte via two call pointers) -> lane 13 repairs first. 405 a0f3b14903: 40 of 44 closed; replacement 38ae26b955 coming. Lane 26 -> #7710 542fd7b440 random sets.
