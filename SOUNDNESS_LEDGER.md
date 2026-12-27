@@ -3562,3 +3562,4 @@ generated in resource bodies. Speed not measured.
 - 06:08 (real, 12-27): 402 final e0e6d0c1e2 (on 7d4cbb6d1c, local) gating; loses variable-length live array ending exactly at freed block start -> USER. Corrected counts: 32 meetable false (all 36 refused), 0 of 418 lost.
 - 06:11 (real, 12-27): 398 READY: b6d450d44f (133/133 Rust import, docs), 9760c8005d full gate+Clippy; pr398.md updated. All six decisions wait only on user + GitHub.
 - 06:15 (real, 12-27): SIX ROWS 78b56884ce GATE + Clippy PASS (11,335+5) on 7d4cbb6d1c. Lane 16 audit ~06:55; lane 12 own sets ~06:45, then clear -> 1, 7, 26.
+- 06:17 (real, 12-27): plain master 7d4cbb6d1c cJSON 32/33 (parse-string-tokens:1673 pointer arithmetic), json-c 16/16. Lane 1 tests master + 569055355a alone, ~06:40.
