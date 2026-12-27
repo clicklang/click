@@ -28,6 +28,7 @@ int32* mk(int32** slot) {
     owns *slot;
     allocates(result, 4);
     produces *result;
+    ensures *slot == result;
 }
 
 int32 g(int32** slot) {

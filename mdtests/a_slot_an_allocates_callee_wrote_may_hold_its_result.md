@@ -37,5 +37,5 @@ int32 g(int32** slot) {
 ```
 
 ```expect
-fail: result == 0
+fail: comparison of a new allocation with a pointer that is not shown to point to a live object
 ```
