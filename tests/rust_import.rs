@@ -4662,25 +4662,59 @@ fn charon_returned_splits_reject_unrelated_origins() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: nested split bounds, siblings and writeback"]
 fn charon_nested_split_loans_follow_the_original_vector() {
-    let source = include_str!("../design/charon-trial/nested-splits/ranges.click");
-    let p = Project::from_fixture("design/charon-trial/nested-splits");
+    check_split_claims(
+        "design/charon-trial/nested-splits",
+        include_str!("../design/charon-trial/nested-splits/ranges.click"),
+        [
+            ("halves", "result.1) == mid;", "result.1) == 0u64;"),
+            ("exchange", "cut < v.len() - mid", "cut < v.len()"),
+            ("exchange", "mid + cut, old(v[mid])", "cut, old(v[mid])"),
+            ("inspect", "cut < v.len() - mid", "cut <= v.len() - mid"),
+            ("take", "result == old(v[mid])", "result == old(v[0u64])"),
+            (
+                "take",
+                "vec::set(old(*v), mid, Option<Box<T>>::None)",
+                "old(*v)",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned descendants preserve the root and every split bound"]
+fn charon_deep_split_returns_preserve_the_selected_range() {
+    check_split_claims(
+        "design/charon-trial/deep-splits",
+        include_str!("../design/charon-trial/deep-splits/ranges.click"),
+        [
+            ("window", "width <= v.len() - start", "width <= v.len()"),
+            ("window_mut", "skip <= width", "skip <= v.len()"),
+            ("pair", "result.0) == start", "result.0) == 0u64"),
+            ("pair_mut", "start + cut", "cut"),
+            ("present", "skip < width", "skip <= width"),
+            (
+                "take",
+                "vec::set(old(*v), start + skip",
+                "vec::set(old(*v), skip",
+            ),
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_split_claims<'a>(
+    fixture: &str,
+    source: &str,
+    mutations: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) {
+    let p = Project::from_fixture(fixture);
     fs::write(p.root.join("borrow.click"), source).unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(source, &prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
-    for (function, before, after) in [
-        ("halves", "result.1) == mid;", "result.1) == 0u64;"),
-        ("exchange", "cut < v.len() - mid", "cut < v.len()"),
-        ("exchange", "mid + cut, old(v[mid])", "cut, old(v[mid])"),
-        ("inspect", "cut < v.len() - mid", "cut <= v.len() - mid"),
-        ("take", "result == old(v[mid])", "result == old(v[0u64])"),
-        (
-            "take",
-            "vec::set(old(*v), mid, Option<Box<T>>::None)",
-            "old(*v)",
-        ),
-    ] {
+    for (function, before, after) in mutations {
         let head = format!("fn ranges::{function}<");
         let start = source.find(&head).unwrap();
         let mut changed = source.to_string();

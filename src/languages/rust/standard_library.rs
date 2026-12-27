@@ -48,8 +48,10 @@ pub fn type_resource_library() -> &'static str {
 const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["SliceRef", "split_at"], BORROWED_LIBRARY),
     (&["SliceRef", "split_at", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceRef", "split_at", "end_half"], BORROWED_LIBRARY),
     (&["SliceMut", "split_at_mut"], BORROWED_LIBRARY),
     (&["SliceMut", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceMut", "split_at_mut", "end_half"], BORROWED_LIBRARY),
     (&["Vec", "split_at", "end_half"], BORROWED_LIBRARY),
     (&["Vec", "split_at_mut", "end_half"], BORROWED_LIBRARY),
     (&["Vec", "split_at", "half"], BORROWED_LIBRARY),

@@ -3072,9 +3072,22 @@ elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
 are `mid` and `mid + cut`. The child loans restore the parent range before
 the vector becomes available. When only one half escapes, the function
 ends the unused loan locally. For a mutable borrow the caller also holds
-a resource recording that the sibling has expired. A return through
-multiple nested splits in the same function still needs more than one
-captured origin.
+a resource recording that the sibling has expired. A function can also
+return a descendant or the final split pair from one vector.
+
+```rust
+pub fn window_mut<T>(v: &mut Vec<T>, start: usize, width: usize, skip: usize) -> &mut [T] {
+    let (_, tail) = v.split_at_mut(start);
+    let (span, _) = tail.split_at_mut(width);
+    span.split_at_mut(skip).1
+}
+```
+
+Here each split must fit its input range. Prove `start <= v.len()`,
+`width <= v.len() - start` and `skip <= width`. The returned slice starts
+at `start + skip` and has width `width - skip`. It can be empty. Reading
+or taking its first element requires `skip < width`. The shared version
+uses `split_at` at each step. See the [proofs for both versions](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.click).
 
 The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
 show the result offset, width and backing sequence clauses for shared and
