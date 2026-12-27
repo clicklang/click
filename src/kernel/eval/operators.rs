@@ -6953,7 +6953,35 @@ pub(super) fn apply_program_equality(
                 vec![program_type_mismatch_expression_path(facts, obligations)]
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
-                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
+                let trial = std::env::var("N401").unwrap_or_default();
+                if trial == "C" && compares_unshown_pointers(state, &left, &right, assumptions) {
+                    // Counting only: an answer of its own, true only if the
+                    // addresses are equal.
+                    use std::hash::{Hash, Hasher};
+                    let mut hash = std::collections::hash_map::DefaultHasher::new();
+                    format!("{left:?}{right:?}").hash(&mut hash);
+                    let answer = pointer_is_null_condition(Address::symbolic(Variable(
+                        (1 << 40) + (hash.finish() >> 30),
+                    )));
+                    let mut facts = facts;
+                    facts.push(ExecutionPureFact::new(Proposition::Implies(
+                        Box::new(Proposition::condition_is(answer.clone(), true)),
+                        Box::new(Proposition::condition_is(
+                            StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
+                            true,
+                        )),
+                    )));
+                    return condition_as_program_int32_paths_valued(
+                        answer,
+                        facts,
+                        obligations,
+                        assumptions,
+                        negated,
+                    );
+                }
+                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions)
+                    || trial == "B" && compares_unshown_pointers(state, &left, &right, assumptions)
+                {
                     return vec![ExpressionPath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
                             UndefinedBehavior::PossiblyStaleComparison,
@@ -7576,6 +7604,29 @@ fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
     ) == Some(true)
 }
 
+/// Counting only (row 401): two pointers not both shown live, null, one
+/// pointer, at different addresses, or in one object.
+fn compares_unshown_pointers(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let shown = |pointer: &Address| {
+        state.memory().is_unfreed_own_allocation(pointer)
+            || object_is_live(state, pointer, assumptions)
+            || points_into_live_object(state, pointer, assumptions)
+    };
+    !(shown(left) && shown(right))
+        && left.object_identity() != right.object_identity()
+        && !is_in_block_of(left, right, assumptions)
+        && !is_in_block_of(right, left, assumptions)
+        && ![left, right]
+            .into_iter()
+            .any(|pointer| is_known_null(pointer, assumptions))
+        && !answer_does_not_use_equality(left, right, assumptions)
+}
+
 /// Whether a program compares a new allocation with a pointer nothing shows
 /// to be to a live object, and the facts do not decide the answer. If the two
 /// are equal, the pointer may have been kept from a block since freed. Its value
@@ -7583,7 +7634,7 @@ fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
 /// the addresses are. The freed block may have ended in a caller or a callee, so
 /// this does not ask whether anything was freed here. Facts only allow the
 /// comparison; they do not choose its term.
-fn compares_with_possibly_stale_pointer(
+pub(in crate::kernel) fn compares_with_possibly_stale_pointer(
     state: &ExecutionState,
     left: &Address,
     right: &Address,

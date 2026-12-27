@@ -6846,6 +6846,29 @@ fn coerce_native_arguments(
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
+    if std::env::var("N401").is_ok_and(|trial| trial == "A") {
+        let pointers: Vec<_> = native_arguments
+            .iter()
+            .filter_map(|value| match value {
+                ProgramValue::Pointer(pointer) => Some(pointer.address()),
+                _ => None,
+            })
+            .collect();
+        for (index, left) in pointers.iter().enumerate() {
+            for right in &pointers[index + 1..] {
+                if super::eval::compares_with_possibly_stale_pointer(
+                    caller_state,
+                    left,
+                    right,
+                    assumptions,
+                ) {
+                    return Err(FunctionOutcome::UndefinedBehavior(
+                        UndefinedBehavior::PossiblyStaleComparison,
+                    ));
+                }
+            }
+        }
+    }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,
