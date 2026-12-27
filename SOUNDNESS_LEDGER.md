@@ -3430,3 +3430,4 @@ generated in resource bodies. Speed not measured.
 - 00:53 (real, 12-27): 322 cost cause: whole-goal retry per call link x master's select_memory_load_cell scan (~580/cell/read); repair written (close once at end; direct lookup first). #8073 combination: scaling tests all pass.
 - 00:58 (real, 12-27): 398 pushed b690f7a2ed (claude/soundness-14-rust-loan-swap, on d545e94b95), gate running; lane 20 attacks after six rows. Master nightly also fails a_call_result_is_refused_in_a_definition_opened_at_entry, adler32_prepared_demonstration (lane 21).
 - 01:07 (real, 12-27): repair PR gate OK on 1bc8faad6e: 5th READY. zlib: 11 nightly = stale string.h capture since #8025 (ours? memmove) ; adler stream/full/canonical+prepared demo: lost proof views buf[0], bisect; a_call_result... probably #7973 test expectation.
+- 01:09 (real, 12-27): six rows ccee8989 cJSON work -0.35%. 282a6ad1 verdict 01:24, work 01:46; 391 02:00/02:22.
