@@ -1,15 +1,10 @@
-# Rows 313, 346, 348, 386, 389 and 379 as one change
+# One change for rows 313, 346, 348, 360, 379, 386, 389 and 400
 
-`six-rows.patch` is four commits on master `31f1eb2458`. Apply it with
-`git am`; the resulting tree is `c18802244664f2d6d8fae6d4cc00a39beee5302d`.
+The change is `claude/soundness-12-six-rows`, `282a6ad18c` on master `d545e94b95`.
 
-**Status: builds with its tests, not gated yet.** The new mdtests give their expected results.
-
-1. to 3. The combined patch of `../combined-386-389-379` (rows 386, 389, 379).
-4. *Keep a resource's separations only while it covers the same memory* (rows
-   313, 346 and 348). It uses `held_partition` from the first commit. The
-   comparison at a fold or closing scope is in
-   `src/kernel/primitives/opened_extent.rs`.
-
-`../closed-scope-set/run.sh` gives 225 of 279 correct programs and 0 of 372
-false ones accepted.
+- `page.md`: the decision page. `pr-text.md`: the pull request text. Both are
+  drafts; each `@@...@@` is a result still to come.
+- `ways-round/`: `X.click` verifies on master and is refused by the change, and
+  `X_way.click` is its way round. `both_ensuring` and `one_ensuring` verify on both.
+- `observe-in-pieces.patch`, `part-after-a-call.patch`: included in that branch.
+- `six-rows.patch`: an old version, superseded.
