@@ -3882,3 +3882,4 @@ generated in resource bodies. Speed not measured.
 - 18:49 (real, 12-27): the 10 raise-lower facts are an OLD gap (same mismatch on d5098900f2 with two model programs); fact-stability running on 6619ef600e, no failure so far.
 - 18:55 (real, 12-27): counting build 20a47c0e39 (claude/soundness-03-407-413-counting): 413 rule refuses the wrong-value program and keeps all 8 correct shapes; 407 W/N refuse lane 23's program, N loses resize-then-set. Lane 26 counts next.
 - 19:05 (real, 12-27): second tree generated sets: 0 of 802 false; correct 1,855/2,241 C and 92/160 Rust, same as d5098900f2. fact-stability left, then third tree gate.
+- 19:06 (real, 12-27): cJSON+json-c pass on d5316f45ba. Units vs 524b18f183: 377 +0.001%, stack +0.008%, item 1 -0.316%, items 1+3+9 -0.315%. #8108 cJSON verdict ~19:18.
