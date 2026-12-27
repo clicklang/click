@@ -134,7 +134,11 @@ Live binding, participant, scope, and recovery checks still use the ledger.
 Calls are planned jointly and body-independently. Exclusive (`owns` and
 `consumes`) requirements are reserved first, from a direct owned entry, from
 a held owned composite opened one level, or definitionally when the
-requirement's expansion is empty. Views are then backed: from an owner by
+requirement's expansion is empty. A folded owner's published view does not
+back a memory view unless the owner holds a borrow: the owner is opened one
+level, unless the call takes it whole
+(`mdtests/a_call_reads_part_of_a_resource_held_since_entry.md`,
+`mdtests/a_call_does_not_read_part_of_a_resource_it_takes.md`). Views are then backed: from an owner by
 lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
