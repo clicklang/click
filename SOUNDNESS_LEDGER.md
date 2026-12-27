@@ -3528,3 +3528,4 @@ generated in resource bodies. Speed not measured.
 - 04:58 (real, 12-27): 398 head 9760c8005d (with #8083), fmt OK, checks queued behind #7710 gate; 9b58aec8e6 passed all (130/130 Rust). 3 loss kinds (swap-and-return cursor; by-value swap+drop; same-T helper with two cursors). USER decisions FIVE (398 conditional on 9760c8005d's run). #7710 merge 32dee298a4 local gating.
 - 05:00 (real, 12-27): 398: lane 23's 3 programs fail on master too, not losses; exchanges through #8083 all refused or unprovable, no false proof. Lane 14 told to gate 9760c8005d before #7710.
 - 05:00 (real, 12-27): six-row de37e95f6a gate 11,331+5 + Clippy OK; own sets ~05:30, then clear -> lanes 1,7,13,16,20,26.
+- 05:01 (real, 12-27): 377 33bf78a10b incl. 372 e057052852: cJSON 33/33, json-c 16/16 (six rows also 16/16). 20bb55ead7 ~05:12, 322 ~05:26/05:34.
