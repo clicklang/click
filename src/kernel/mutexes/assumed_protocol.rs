@@ -730,9 +730,8 @@ pub(super) fn mint_protected_instance(
 /// both when it stops owning one and when it receives one.
 ///
 /// A footprint the derivation cannot name forgets every cell the thread does
-/// not keep owning. A thread that gives a payload up asks `kept_owners` for
-/// those only then; one that receives a payload (`receiving`) has no fact yet
-/// that separates it from them, so it always keeps their cells.
+/// not keep owning in `kept_owners`. `receiving` is
+/// `ownership_kept_from_payload`'s.
 #[allow(clippy::too_many_arguments)]
 fn forget_unowned_payload_memory(
     state: &ExecutionState,
@@ -760,19 +759,13 @@ fn forget_unowned_payload_memory(
     if ranges.is_empty() {
         return Ok((state.memory().clone(), ranges));
     }
-    let kept = (receiving
-        || ranges
-            .iter()
-            .any(crate::kernel::MemoryRange::is_unnamed_footprint))
-    .then(|| {
-        let kept =
-            crate::kernel::functions::call_kept_ownership(&kept_owners(), definitions, assumptions);
-        if receiving {
-            kept.keeping_cells()
-        } else {
-            kept
-        }
-    });
+    let kept = crate::kernel::functions::ownership_kept_from_payload(
+        &ranges,
+        receiving,
+        kept_owners,
+        definitions,
+        assumptions,
+    );
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "forgetting protected memory exceeded its budget")?;

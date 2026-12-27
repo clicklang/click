@@ -10357,6 +10357,28 @@ pub(super) fn call_kept_ownership(
     )
 }
 
+/// What a thread keeps while it forgets a payload's memory `ranges`. A thread
+/// that gives a payload up asks `owners` only when part of `ranges` has no
+/// name. One that receives a payload (`receiving`) has no fact yet that
+/// separates it from what the thread owns, so it always keeps those cells.
+/// The store files each cell under its owner once and then follows changes.
+pub(super) fn ownership_kept_from_payload(
+    ranges: &[MemoryRange],
+    receiving: bool,
+    owners: impl FnOnce() -> ResourceContext,
+    definitions: &Arc<[CompositeResourceDefinition]>,
+    assumptions: &PureFactContext,
+) -> Option<CallKeptOwnership> {
+    if receiving {
+        Some(call_kept_ownership(&owners(), definitions, assumptions).keeping_cells())
+    } else {
+        ranges
+            .iter()
+            .any(MemoryRange::is_unnamed_footprint)
+            .then(|| call_kept_ownership(&owners(), definitions, assumptions))
+    }
+}
+
 /// The owned memory ranges of one held composite whose definition has an
 /// argument-direct body, opened one layer as a call's kept memory opens a
 /// composite. The body reads neither memory nor facts

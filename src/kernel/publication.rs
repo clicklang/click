@@ -454,9 +454,8 @@ fn release_store(
 /// `state` with every observation of a payload's memory `ranges` forgotten.
 /// `state` does not own the payload; `before` is what it owned before the
 /// operation. The other side of the flag may write that memory, so both the
-/// store that gives it up and the load that may receive it forget it. Before
-/// a load (`receiving`) no fact separates the payload from what the thread
-/// owns, so the load keeps those cells itself.
+/// store that gives it up and the load that may receive it (`receiving`)
+/// forget it.
 fn forget_payload(
     state: ExecutionState,
     before: &ResourceContext,
@@ -469,18 +468,13 @@ fn forget_payload(
     if ranges.is_empty() {
         return Ok(state);
     }
-    let kept = (receiving || ranges.iter().any(MemoryRange::is_unnamed_footprint)).then(|| {
-        let kept = super::functions::call_kept_ownership(
-            &state.owners_kept_outside_open_members(&state.resources, assumptions),
-            &environment.modeled_mutex_definition_list,
-            assumptions,
-        );
-        if receiving {
-            kept.keeping_cells()
-        } else {
-            kept
-        }
-    });
+    let kept = super::functions::ownership_kept_from_payload(
+        ranges,
+        receiving,
+        || state.owners_kept_outside_open_members(&state.resources, assumptions),
+        &environment.modeled_mutex_definition_list,
+        assumptions,
+    );
     let memory = state.memory().clone().with_call_memory_havoc(
         budget.allocate_kernel_variable()?,
         ranges,
@@ -785,6 +779,25 @@ mod tests {
         let environment = environment();
         let mut budget = ExecutionBudget::new();
         let mut values = Vec::new();
+        // The first load files each cell written so far under its owner,
+        // once. Later loads and calls follow that index's changes, so the
+        // work measured below starts from a memory already filed.
+        let (filed, filing) = crate::instrumentation::measure_deterministic_work(|| {
+            acquire_load(
+                "atomic_load_explicit",
+                &state,
+                &flag(0),
+                &int32(2),
+                &empty,
+                &environment,
+                &mut budget,
+            )
+            .unwrap()
+            .unwrap()
+            .0
+        });
+        assert!(filing <= 64 + 16 * (subscribers + unrelated));
+        let state = state.with_memory(filed.memory().clone());
         let (observed, load_work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut current = state.clone();
             for index in 0..subscribers {
