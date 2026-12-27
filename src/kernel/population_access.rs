@@ -233,6 +233,25 @@ impl ExecutionState {
         (owned, rest)
     }
 
+    /// Whether this state and `other` own the same open members, and `same`
+    /// holds of what each has beside them.
+    ///
+    /// An open member stays listed beside its exposed body. It answers only
+    /// for itself: compared with the rest by its definition, it would supply a
+    /// cell of its body that is gone. Each open scope costs one indexed
+    /// removal on either side.
+    pub(in crate::kernel) fn resources_match_beside_open_members(
+        &self,
+        other: &Self,
+        assumptions: &PureFactContext,
+        same: impl FnOnce(&ResourceContext, &ResourceContext) -> bool,
+    ) -> bool {
+        let (open, rest) = self.split_owned_open_members(&self.resources, assumptions);
+        let (other_open, other_rest) =
+            other.split_owned_open_members(&other.resources, assumptions);
+        open == other_open && same(&rest, &other_rest)
+    }
+
     /// Whether `remaining`, what a transition leaves of `before`, still holds
     /// every open member `before` owned. A transition that took one would hand
     /// out the body a second time. Asking what is left, not how the taken
