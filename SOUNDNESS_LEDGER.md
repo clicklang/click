@@ -3801,3 +3801,4 @@ generated in resource bodies. Speed not measured.
 - 15:58 (real, 12-27): six rows' 24 losses: one shape, ALL cured by 24147cb608; lane 12 runs false programs on it next. #8087 (user's) in queue.
 - 15:58 (real, 12-27): 8093 expansion repair head now 0244cdceb5 (authority case from lane 19's review).
 - 16:04 (real, 12-27): 85a32f0d5f (377+380) gate passes 11,332+5, no growth beyond master; texts pr380.md/page380.md saved; 328ded0686 gate running; lane 1 to run cJSON on it. Queue: 8097 8098 8099 8101 8103.
+- 16:05 (real, 12-27): casts 7c76c732b9 confirmed (gate, corpus); needs lane 26 recount + cJSON.
