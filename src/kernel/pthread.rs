@@ -502,6 +502,7 @@ fn mutex_exchange(
             source,
             super::mutexes::ProtocolSite::Own,
         )
+        .map(|(next, evidence, _)| (next, evidence))
         .map_err(|error| error.into_runtime_error(mutex))?
     } else {
         let context = if acquiring {

@@ -183,6 +183,7 @@ pub(super) fn execute_publication_paths(
                 &flag,
                 &argument_path.values[1],
                 &current,
+                environment,
                 budget,
             )?
             .map(|(state, value)| (state, Some(value))),
@@ -438,37 +439,68 @@ fn release_store(
     };
     let mut next = state.clone();
     next.resources = resources;
-    if !ranges.is_empty() {
-        let kept = ranges
-            .iter()
-            .any(MemoryRange::is_unnamed_footprint)
-            .then(|| {
-                super::functions::call_kept_ownership(
-                    &state.owners_kept_outside_open_members(&next.resources, assumptions),
-                    &environment.modeled_mutex_definition_list,
-                    assumptions,
-                )
-            });
-        let memory = state.memory().clone().with_call_memory_havoc(
-            budget.allocate_kernel_variable()?,
-            &ranges,
-            assumptions,
-            kept.as_ref(),
-        );
-        // The payload may hold the guard cells of an iterated fact this
-        // context keeps. Its reader may change them and hand them back.
-        next.resources = next.resources.invalidate_iterated_facts(
-            state.memory(),
-            &memory,
-            false,
-            Some((&state.resources, assumptions)),
-            None,
-        );
-        next.set_memory_directly(memory);
-        let kept = next.resources().clone();
-        super::functions::refresh_locals_after_forgetting(&mut next, &ranges, &kept, assumptions);
+    forget_payload(
+        next,
+        &state.resources,
+        &ranges,
+        false,
+        assumptions,
+        environment,
+        budget,
+    )
+    .map(Ok)
+}
+
+/// `state` with every observation of a payload's memory `ranges` forgotten.
+/// `state` does not own the payload; `before` is what it owned before the
+/// operation. The other side of the flag may write that memory, so both the
+/// store that gives it up and the load that may receive it forget it. Before
+/// a load (`receiving`) no fact separates the payload from what the thread
+/// owns, so the load keeps those cells itself.
+fn forget_payload(
+    state: ExecutionState,
+    before: &ResourceContext,
+    ranges: &[MemoryRange],
+    receiving: bool,
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    if ranges.is_empty() {
+        return Ok(state);
     }
-    Ok(Ok(next))
+    let kept = (receiving || ranges.iter().any(MemoryRange::is_unnamed_footprint)).then(|| {
+        let kept = super::functions::call_kept_ownership(
+            &state.owners_kept_outside_open_members(&state.resources, assumptions),
+            &environment.modeled_mutex_definition_list,
+            assumptions,
+        );
+        if receiving {
+            kept.keeping_cells()
+        } else {
+            kept
+        }
+    });
+    let memory = state.memory().clone().with_call_memory_havoc(
+        budget.allocate_kernel_variable()?,
+        ranges,
+        assumptions,
+        kept.as_ref(),
+    );
+    let mut next = state;
+    // The payload may hold the guard cells of an iterated fact this
+    // context keeps. Its reader may change them and hand them back.
+    next.resources = next.resources.clone().invalidate_iterated_facts(
+        next.memory(),
+        &memory,
+        false,
+        Some((before, assumptions)),
+        None,
+    );
+    next.set_memory_directly(memory);
+    let kept = next.resources().clone();
+    super::functions::refresh_locals_after_forgetting(&mut next, ranges, &kept, assumptions);
+    Ok(next)
 }
 
 /// Returns a fresh value. With the subscriber right, the right is marked as
@@ -482,6 +514,7 @@ fn acquire_load(
     flag: &Address,
     order: &ProgramValue,
     assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(ExecutionState, ProgramValue), StatementOutcome>> {
     if let Err(outcome) = required_order(order, MEMORY_ORDER_ACQUIRE, name, assumptions) {
@@ -511,6 +544,16 @@ fn acquire_load(
     else {
         return Ok(Err(refusal("the subscriber right could not be consumed")));
     };
+    let Some(ranges) = super::functions::checked_owned_memory_ranges(
+        &payload_fact(right),
+        &environment.modeled_mutex_definition_list,
+        state,
+        assumptions,
+    ) else {
+        return Ok(Err(refusal(
+            "the published resource has no checked memory footprint",
+        )));
+    };
     let mut observed = right.clone();
     observed.observed = Some(StoredProgramValue::from(ExecutionValue::Shared(
         KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
@@ -520,6 +563,17 @@ fn acquire_load(
     // The flag, side, and custody were already established by that right.
     next.resources =
         resources.unchecked_with_fact(ResourceFact::own(Resource::Publication(observed)));
+    // The caller may know the payload as it was at function entry, before
+    // the publisher's last writes.
+    let next = forget_payload(
+        next,
+        &state.resources,
+        &ranges,
+        true,
+        assumptions,
+        environment,
+        budget,
+    )?;
     Ok(Ok((next, value)))
 }
 
@@ -635,6 +689,30 @@ mod tests {
         )
     }
 
+    /// Declares `ready_payload(channel) { owns *channel; }`.
+    fn environment() -> ExecutionEnvironment {
+        let channel = ProgramExpression::Variable("channel".into());
+        let cell = MemorySegment::new(
+            channel,
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
+        );
+        ExecutionEnvironment::new().with_modeled_mutex_definitions(
+            [(
+                "ready_payload".to_string(),
+                CompositeResourceDefinition::new(
+                    "ready_payload",
+                    vec![ProgramParameter::new("channel", ProgramType::Int32.ptr())],
+                    None,
+                    false,
+                    vec![ResourceSpec::owned_memory(cell)],
+                    vec![],
+                ),
+            )]
+            .into(),
+        )
+    }
+
     fn right(side: PublicationSide, index: usize) -> ResourceFact {
         ResourceFact::own(Resource::Publication(PublicationRight::new(
             side,
@@ -679,6 +757,7 @@ mod tests {
             &flag(0),
             &int32(2),
             &PureFactContext::new(),
+            &environment(),
             &mut ExecutionBudget::new(),
         )
         .unwrap()
@@ -703,6 +782,7 @@ mod tests {
     fn acquire_and_settle(subscribers: usize, unrelated: usize) -> (usize, usize) {
         let state = state(subscribers, unrelated);
         let empty = PureFactContext::new();
+        let environment = environment();
         let mut budget = ExecutionBudget::new();
         let mut values = Vec::new();
         let (observed, load_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -714,6 +794,7 @@ mod tests {
                     &flag(index),
                     &int32(2),
                     &empty,
+                    &environment,
                     &mut budget,
                 )
                 .unwrap()

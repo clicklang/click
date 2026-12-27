@@ -75,3 +75,74 @@ fn opaque_runtime_transitions_ignore_unrelated_resource_frames() {
         );
     }
 }
+
+#[test]
+fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
+    use crate::kernel::{
+        CompositeResourceDefinition, InstanceId, MemorySegment, ProgramExpression, ProgramParameter,
+        ProgramType, ResourceSpec, int32,
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let (mut state, protocol, fieldless) = typed_input();
+        let definition = CompositeResourceDefinition::new(
+            "counter_state",
+            vec![ProgramParameter::new("p", ProgramType::Int32.ptr())],
+            None,
+            false,
+            vec![ResourceSpec::owned_memory(MemorySegment::new(
+                ProgramExpression::Variable("p".into()),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
+            ))],
+            vec![],
+        )
+        .with_instance_schema(fieldless.instance_field_schema().cloned());
+        let mut memory = state.memory().clone();
+        for index in 0..size {
+            let cell = Address::new(
+                format!("unrelated-{index}").into(),
+                crate::kernel::AddressOffset::constant(0),
+            );
+            memory = memory
+                .with_block(cell.base.clone(), 4)
+                .store(cell.clone(), int32(7));
+            state.resources = state.resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(cell, 0, 1),
+            ));
+        }
+        let state = state.with_memory(memory);
+        let mut budget = crate::kernel::ExecutionBudget::new();
+        let mut acquire = |state: &ExecutionState, instance| {
+            protocol
+                .acquire_with_payload(
+                    state,
+                    &assumptions,
+                    Some(&definition),
+                    &[definition.clone()].into(),
+                    Some(InstanceId::from_variable(Variable(instance))),
+                    &mut budget,
+                    super::super::ProtocolSite::Own,
+                )
+                .unwrap()
+        };
+        // The first acquisition files each cell written so far under its
+        // owner, once. Later ones pay only for what changed since.
+        let ((first, _), filing) =
+            crate::instrumentation::measure_deterministic_work(|| acquire(&state, 810));
+        assert_eq!(first.forgotten.len(), 1, "the payload is forgotten");
+        assert_ne!(first.state.memory(), state.memory());
+        let again = state.clone().with_memory(first.state.memory().clone());
+        let ((second, _), work) =
+            crate::instrumentation::measure_deterministic_work(|| acquire(&again, 811));
+        assert_ne!(second.state.memory(), again.memory());
+        samples.push((size, filing, work));
+    }
+    println!("typed acquisition work: {samples:?}");
+    let (_, _, least) = samples[0];
+    assert!(
+        samples.iter().all(|(size, filing, work)| *work <= least + 8 && *filing <= 16 * size),
+        "acquisition visits unrelated cells: {samples:?}"
+    );
+}

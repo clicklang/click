@@ -10744,12 +10744,15 @@ fn may_hold_moved_memory(resource: &Resource, definitions: &[CompositeResourceDe
 ///
 /// A plain range counts as itself and an iterated fact as the span of every
 /// element it could hold, whatever its guards and holes say, since the holder
-/// may take any of them. A composite or instance contributes its definition's
-/// owned clauses with the parameters bound to its arguments -- and an
-/// instance's fields, where they are known -- evaluated at `state`, and its
-/// contained composites and named children the same way, their arguments
-/// evaluated at `state` too: the definition holds there, so the memory its
-/// body owns is the memory the clauses spell there. Tokens own no bytes.
+/// may take any of them. For the same reason a typed `mutex_use` and a
+/// `subscriber` right count the payload they let the holder take.
+///
+/// A composite or instance contributes its definition's owned clauses with
+/// the parameters bound to its arguments -- and an instance's fields, where
+/// they are known -- evaluated at `state`, and its contained composites and
+/// named children the same way, their arguments evaluated at `state` too: the
+/// definition holds there, so the memory its body owns is the memory the
+/// clauses spell there. Tokens own no bytes.
 ///
 /// Nothing needs the body to be *openable*. A matched body whose arm is not
 /// decided contributes the union of its arms; an arm clause that needs a
@@ -11001,6 +11004,23 @@ impl<'a> OwnedFootprintDerivation<'a> {
                         identity.mutex.clone(),
                         crate::kernel::LayoutSize::Bytes(bytes),
                     ));
+                } else if let Some(protected) = &identity.protected {
+                    // The holder does not own the payload, but may lock, write
+                    // and unlock without saying so.
+                    match self.definition(protected.family()) {
+                        Some(definition) => self.pending.push(OwnedFootprintTask::Instance {
+                            definition,
+                            arguments: protected.arguments().native_values().to_vec(),
+                            fields: vec![None; protected.schema().fields().len()],
+                        }),
+                        None => self.reaches_unnamed = true,
+                    }
+                }
+            }
+            Resource::Publication(right) if right.side() == PublicationSide::Subscriber => {
+                if self.mutex_storage_bytes.is_none() {
+                    let payload = right.payload();
+                    self.composite(payload.family(), &payload.arguments().native_values());
                 }
             }
             Resource::Completion(_) | Resource::ConditionalMutexGuard(_) => {}

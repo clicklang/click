@@ -34,6 +34,8 @@ pub(super) struct AssumedMutexGuard {
 pub(super) struct AssumedMutexTransition {
     pub(super) state: ExecutionState,
     pub(super) evidence: CheckedBorrowCallEvidenceSequence,
+    /// The protected memory this step forgot.
+    pub(super) forgotten: Vec<crate::kernel::MemoryRange>,
 }
 
 impl AssumedMutexProtocol {
@@ -121,17 +123,20 @@ impl AssumedMutexProtocol {
             state,
             assumptions,
             None,
+            &Arc::default(),
             None,
             &mut crate::kernel::ExecutionBudget::beside_live_state(),
             super::ProtocolSite::Own,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn acquire_with_payload(
         &self,
         state: &ExecutionState,
         assumptions: &PureFactContext,
         definition: Option<&crate::kernel::CompositeResourceDefinition>,
+        definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
         output: Option<crate::kernel::InstanceId>,
         budget: &mut crate::kernel::ExecutionBudget,
         site: super::ProtocolSite<'_>,
@@ -159,8 +164,24 @@ impl AssumedMutexProtocol {
             epoch: Some(fresh_acquisition_epoch()?),
             mutex: self.mutex().clone(),
         }));
-        let (memory, payload) =
-            self.acquire_payload(state, definition, output, acquired_from, budget)?;
+        let payload = self.acquire_payload(definition, output, acquired_from, budget)?;
+        // The payload's memory was not this thread's until now, and whoever
+        // had it may have written it. A release forgets what the thread stops
+        // owning (`forget_unowned_payload_memory`), but a contract's `old`
+        // reads and requirements name it as it was at function entry.
+        let (memory, forgotten) = match &payload {
+            Some(payload) => forget_unowned_payload_memory(
+                state,
+                site.reads(state),
+                &ResourceFact::own(Resource::Instance(payload.clone())),
+                true,
+                || state.owners_kept_outside_open_members(&state.resources, assumptions),
+                definitions,
+                assumptions,
+                budget,
+            )?,
+            None => (state.memory().clone(), Vec::new()),
+        };
         let resources = state
             .resources
             .clone()
@@ -194,8 +215,7 @@ impl AssumedMutexProtocol {
         } else {
             resources
         };
-        // Acquisition itself forgets nothing (`acquire_payload`).
-        site.install(&mut state, memory, &[], assumptions);
+        site.install(&mut state, memory, &forgotten, assumptions);
         state.borrow_ledger = Some(next);
         if let (Some(payload), Some(definition)) = (&payload, definition) {
             state = state
@@ -232,7 +252,11 @@ impl AssumedMutexProtocol {
             }
         }
         Ok((
-            AssumedMutexTransition { state, evidence },
+            AssumedMutexTransition {
+                state,
+                evidence,
+                forgotten,
+            },
             AssumedMutexGuard {
                 protocol: self.clone(),
                 fact,
@@ -244,18 +268,11 @@ impl AssumedMutexProtocol {
 
     fn acquire_payload(
         &self,
-        state: &ExecutionState,
         definition: Option<&crate::kernel::CompositeResourceDefinition>,
         output: Option<crate::kernel::InstanceId>,
         acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
         budget: &mut crate::kernel::ExecutionBudget,
-    ) -> Result<
-        (
-            crate::kernel::SymbolicMemory,
-            Option<crate::kernel::ResourceInstance>,
-        ),
-        MutexTransitionError,
-    > {
+    ) -> Result<Option<crate::kernel::ResourceInstance>, MutexTransitionError> {
         let Resource::MutexUse(usage) = self.use_fact.resource() else {
             unreachable!()
         };
@@ -263,16 +280,9 @@ impl AssumedMutexProtocol {
             if output.is_some() {
                 return Err("mutex_use has no protected resource type".into());
             }
-            return Ok((state.memory().clone(), None));
+            return Ok(None);
         };
-        // A release forgets everything the thread stops owning
-        // (`forget_released_protected_memory`), so this thread holds no
-        // observation of the protected memory here and acquisition need not
-        // change memory. Its footprint may then depend on memory and reach
-        // named children.
-        let instance =
-            mint_protected_instance(description, definition, output, acquired_from, budget)?;
-        Ok((state.memory().clone(), Some(instance)))
+        mint_protected_instance(description, definition, output, acquired_from, budget).map(Some)
     }
 
     #[cfg(test)]
@@ -367,11 +377,12 @@ impl AssumedMutexProtocol {
             resources
         };
         let (memory, forgotten) = match &restored {
-            Some(released) => forget_released_protected_memory(
+            Some(released) => forget_unowned_payload_memory(
                 state,
                 site.reads(state),
                 released,
-                &resources,
+                false,
+                || state.owners_kept_outside_open_members(&resources, assumptions),
                 definitions,
                 assumptions,
                 budget,
@@ -383,7 +394,11 @@ impl AssumedMutexProtocol {
         state.resources = resources;
         site.install(&mut state, memory, &forgotten, assumptions);
         state.borrow_ledger = Some(next);
-        Ok(AssumedMutexTransition { state, evidence })
+        Ok(AssumedMutexTransition {
+            state,
+            evidence,
+            forgotten,
+        })
     }
 
     #[cfg(test)]
@@ -515,6 +530,7 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_payload(
         None,
         super::ProtocolSite::Own,
     )
+    .map(|(state, evidence, _)| (state, evidence))
 }
 
 pub(in crate::kernel) fn opaque_runtime_transition_with_selected_use(
@@ -528,7 +544,14 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_selected_use(
     budget: &mut crate::kernel::ExecutionBudget,
     selected_use: Option<&ResourceFact>,
     site: super::ProtocolSite<'_>,
-) -> Result<(ExecutionState, CheckedBorrowCallEvidenceSequence), MutexTransitionError> {
+) -> Result<
+    (
+        ExecutionState,
+        CheckedBorrowCallEvidenceSequence,
+        Vec<crate::kernel::MemoryRange>,
+    ),
+    MutexTransitionError,
+> {
     if !state.preserves_mutex_protocols {
         return Err("opaque mutex transitions require preserving use authority".into());
     }
@@ -556,6 +579,7 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_selected_use(
             state,
             assumptions,
             definition,
+            definitions,
             payload_identity,
             budget,
             site,
@@ -597,7 +621,7 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_selected_use(
             storage,
             holders,
         });
-        Ok((transition.state, transition.evidence))
+        Ok((transition.state, transition.evidence, transition.forgotten))
     } else {
         let held = state
             .opaque_mutex_acquisitions
@@ -638,7 +662,7 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_selected_use(
                 storage: held.storage.without(mutex),
                 holders,
             });
-        Ok((transition.state, transition.evidence))
+        Ok((transition.state, transition.evidence, transition.forgotten))
     }
 }
 
@@ -700,23 +724,22 @@ pub(super) fn mint_protected_instance(
     .introduced(introduction))
 }
 
-/// SymbolicMemory after a thread releases `released` to its mutex. Other threads may
-/// change that memory before this one acquires it again, so every
-/// observation inside its footprint goes. The footprint is derived here,
-/// while the thread still owns the resource and its memory names the
-/// footprint exactly, rather than at the next acquisition, when the cached
-/// values that would name it may be stale. Because every release forgets
-/// this way, acquisition itself changes no memory.
+/// `state`'s memory with every observation inside `payload`'s footprint, read
+/// at `reads`, forgotten, and that footprint. Other threads may write a
+/// payload whenever this thread does not own it, so a thread forgets here
+/// both when it stops owning one and when it receives one.
 ///
 /// A footprint the derivation cannot name forgets every cell the thread does
-/// not keep owning in `residual`.
-/// `state`'s memory with what the thread stops owning forgotten; the
-/// released footprint is read at `reads`. Also returns that footprint.
-fn forget_released_protected_memory(
+/// not keep owning. A thread that gives a payload up asks `kept_owners` for
+/// those only then; one that receives a payload (`receiving`) has no fact yet
+/// that separates it from them, so it always keeps their cells.
+#[allow(clippy::too_many_arguments)]
+fn forget_unowned_payload_memory(
     state: &ExecutionState,
     reads: &ExecutionState,
-    released: &ResourceFact,
-    residual: &crate::kernel::ResourceContext,
+    payload: &ResourceFact,
+    receiving: bool,
+    kept_owners: impl FnOnce() -> crate::kernel::ResourceContext,
     definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
     assumptions: &PureFactContext,
     budget: &mut crate::kernel::ExecutionBudget,
@@ -728,7 +751,7 @@ fn forget_released_protected_memory(
     MutexTransitionError,
 > {
     let ranges = crate::kernel::functions::checked_owned_memory_ranges(
-        released,
+        payload,
         definitions,
         reads,
         assumptions,
@@ -737,19 +760,22 @@ fn forget_released_protected_memory(
     if ranges.is_empty() {
         return Ok((state.memory().clone(), ranges));
     }
-    let kept = ranges
-        .iter()
-        .any(crate::kernel::MemoryRange::is_unnamed_footprint)
-        .then(|| {
-            crate::kernel::functions::call_kept_ownership(
-                &state.owners_kept_outside_open_members(residual, assumptions),
-                definitions,
-                assumptions,
-            )
-        });
+    let kept = (receiving
+        || ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint))
+    .then(|| {
+        let kept =
+            crate::kernel::functions::call_kept_ownership(&kept_owners(), definitions, assumptions);
+        if receiving {
+            kept.keeping_cells()
+        } else {
+            kept
+        }
+    });
     let variable = budget
         .allocate_kernel_variable()
-        .map_err(|_| "protected memory release exceeded its budget")?;
+        .map_err(|_| "forgetting protected memory exceeded its budget")?;
     let memory = state.memory().clone().with_call_memory_havoc(
         variable,
         &ranges,
@@ -948,6 +974,7 @@ mod tests {
                 &state,
                 &assumptions,
                 Some(&definition),
+                &[definition.clone()].into(),
                 Some(crate::kernel::InstanceId::from_variable(Variable(810))),
                 &mut budget,
                 super::ProtocolSite::Own,
@@ -1048,6 +1075,7 @@ mod tests {
                 &released.state,
                 &assumptions,
                 Some(&definition),
+                &[definition.clone()].into(),
                 Some(crate::kernel::InstanceId::from_variable(Variable(811))),
                 &mut budget,
                 super::ProtocolSite::Own,

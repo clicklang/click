@@ -498,7 +498,7 @@ pub(in crate::kernel) fn apply_call_effect(
         }
     }
     if state.preserves_mutex_protocols && effect == HelperEffect::Acquire {
-        let (next, evidence) =
+        let (next, evidence, forgotten) =
             super::assumed_protocol::opaque_runtime_transition_with_selected_use(
                 state,
                 mutex,
@@ -514,9 +514,7 @@ pub(in crate::kernel) fn apply_call_effect(
         if payload.is_some_and(|identity| next.owned_resource_instance(identity).is_none()) {
             return Err("acquiring helper did not produce its state".into());
         }
-        // Acquisition changes no memory: every release already forgot its
-        // protected footprint.
-        return Ok((next, evidence, Vec::new()));
+        return Ok((next, evidence, forgotten));
     }
     let mut next = state.clone();
     let mut ranges = Vec::new();
@@ -586,7 +584,7 @@ pub(in crate::kernel) fn apply_call_effect(
                 })?;
         }
         // Opaque acquisition itself creates the same named fresh instance.
-        let (next, evidence) =
+        let (next, evidence, _) =
             super::assumed_protocol::opaque_runtime_transition_with_selected_use(
                 &next,
                 mutex,

@@ -574,9 +574,21 @@ release and a typed use's forgetting derive it at the call's entry, which the
 callee's effects leave the protected footprint unchanged at, and their memory
 is a step of the call's one effect point
 (`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`); a footprint the derivation cannot name
-forgets every cell the thread does not keep owning. Acquisition then changes
-no memory: it mints the fresh instance, and its unfolding names the protected
-memory again. The protected resource may own named children, and its
+forgets every cell the thread does not keep owning.
+
+A contract can still name protected memory as it was at function entry, in
+`old` or in a requirement, though the function does not own it. So acquiring
+through a borrowed `mutex_use` forgets the payload's footprint too, keeping
+the cells the thread owns
+(`mdtests/mutex_first_lock_forgets_the_entry_value_rejected.md`). A subscriber's
+acquire load does the same for a published payload
+(`mdtests/publication_load_forgets_the_entry_payload_rejected.md`). A call or a
+loop that holds the permission may lock and write without saying so, so its
+write footprint includes the payload's memory
+(`mdtests/mutex_call_forgets_the_entry_value_rejected.md`,
+`mdtests/mutex_loop_forgets_the_entry_value_rejected.md`).
+
+Unfolding the acquired instance names the protected memory again. The protected resource may own named children, and its
 footprint may depend on memory, such as a vector reached through a pointer
 cell. Field schemas must not be matched, conditional, recursive or
 witness-bearing. `mdtests/mutex_protected_named_child.md` acquires a named
