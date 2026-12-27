@@ -10177,8 +10177,14 @@ impl ResourceContext {
                 let prior = joined.as_ref()?.memory_own_range()?;
                 let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
                 let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                // The holder gives up the part under its own name for the
+                // block, so taking it needs no further alias reasoning.
+                let given = available
+                    .memory_own_range()
+                    .and_then(|held| last_piece_as_held(held, piece_range, &last))
+                    .unwrap_or(last);
                 return resource_fact_entails(&whole, required, assumptions)
-                    .then(|| visit(next, &ResourceFact::own_memory(last)))?;
+                    .then(|| visit(next, &ResourceFact::own_memory(given)))?;
             }
             visit(next, available)?;
             // A strict prefix cannot satisfy the entire request. Avoid
@@ -16609,6 +16615,34 @@ fn last_piece_of_request(
     )
     .with_carrier_of(piece);
     memory_range_covers(piece, &last, assumptions).then_some(last)
+}
+
+/// `last`, the end part of `piece`, at the base of `held`, when `piece` is
+/// `held` with only its base respelled.
+fn last_piece_as_held(
+    held: &MemoryRange,
+    piece: &MemoryRange,
+    last: &MemoryRange,
+) -> Option<MemoryRange> {
+    if held.base() == piece.base()
+        || held.has_wide_bounds()
+        || held.has_holes()
+        || held.element_width() != piece.element_width()
+        || held.stored_bounds() != piece.stored_bounds()
+    {
+        return None;
+    }
+    let [start, end] = last.stored_bounds();
+    Some(
+        MemoryRange::from_bound_operands(
+            held.base().clone(),
+            start.clone(),
+            end.clone(),
+            held.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(held),
+    )
 }
 
 /// Whether two ranges are named through one provenance.
