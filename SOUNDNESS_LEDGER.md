@@ -3699,3 +3699,4 @@ generated in resource bodies. Speed not measured.
 - 11:10 (real, 12-27): 46/95 67a1711c6a NOT final: refuses 3 correct programs of the repo on d5098900f2 (abstract resource taken forgets written bytes); fix in suite; one more hash incl. lane 26's losses + cJSON line.
 - 11:12 (real, 12-27): 408 + 409 go TOGETHER (two commits, ~<150 lines, claude/soundness-12-open-resource-back-edge), gate pending; 5366558b4a alone never gated. Loses only ok_other (its invariant was too weak; proof relied on the hole).
 - 11:13 (real, 12-27): ONE-FOOTPRINT c8a978877b READY (gate 11,330+5; pr-one-footprint.md).
+- 11:14 (real, 12-27): 380 PR HASH 5691322547 READY (on 402+377; gate 11,331+5, Clippy); after 377 merges. 381 2b7272be39 HOLD (loses a program storing the new block). #8094 weak spot closed (0/657 false).
