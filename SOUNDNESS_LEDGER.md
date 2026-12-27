@@ -3418,3 +3418,4 @@ generated in resource bodies. Speed not measured.
 - 00:31 (real, 12-27): 399 cJSON 33/33: FULLY READY.
 - 00:35 (real, 12-27): 360 patch 6a55d59e44 has a hole: observe after a PARTIAL give-back accepted (lane 20; master too). Lane 17 fixes -> lane 12 new head + gate. 391 a5626c8a36 lane 20 PASS.
 - 00:36 (real, 12-27): REPAIR PR READY 09a4e9f464 (claude/soundness-21-charon-nightly, +29/-2): 2 Charon nightly + shared_log -> asked USER (5th). Lane 21 -> 11 pinned_zlib_* nightly failures + design/adler32. Optional msg: write 'T: Copy'.
+- 00:37 (real, 12-27): observe gap fixed: six-rows/observe-in-pieces.patch 2d00bee660 (tree 0178ea16f6 on ccee8989e9) -> lane 12 gate. Loss: repeated observe after partial give-back.
