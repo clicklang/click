@@ -504,6 +504,7 @@ local libc++ copy, which is not included.
 | 398 | 20 | Rust: `mem::swap(&mut a, &mut b)` on two `iter_mut()` cursors, then a write through `a`: Click proves `*w == old(*w)` though w is written; also through a helper returning `a` | loan analysis (rust/lowering/moves/loans.rs) ties a local to its first loan; a call given `&mut a` can replace it | open on 9dd102bbc4 | fix: lane 14 |
 | 399 | 3/20 | a pointer into a freed block learned from a comparison (`if (a == p + 1) { free(p); return a == 0; }`, or a stored test `q == p`) is still usable after the free | the branch records only integer equality of the addresses | open on 38480096d4 | fix: lane 29 fc85278213, gate running |
 | 400 | 20 | after a call takes the body of a resource opened by `with`, `separate(link(r, s), cell(s))` proves `*r` and `*s` separate although r == s; also a freed `s` still counts as live there | the opened resource stays listed as held | a full program proves run() == 0 and returns 1 (no extern, no free) | open, lane 17 with 360 |
+| 401 | 3/19 | the stale-pointer comparison of row 383 moved into a callee given both pointers still proves a wrong result (Click 7, gcc -O2 returns 1) | nothing in the callee shows that `q` may be stale | proved by lane 3; program NOT pushed | open, lane 3 proposal |
 
 ## Large findings
 
@@ -3410,3 +3411,4 @@ generated in resource bodies. Speed not measured.
 - 00:05 (real, 12-27): six-row combination be9314ab8f GATE OK, 0/372 false, 231/283 true; merged master 6ead089803 (no gate yet; + contains + 360 patch). Lane 12's take/poke read = row 360 (asked to confirm on 6a55d59e44).
 - 00:08 (real, 12-27): 383 PROJECTS CLEAN (nothing refused, max +1.6%). Only small docs commit from lane 3 outstanding. PR text updated.
 - 00:09 (real, 12-27): 400 WORST FORM (lane 13): 0 == 1 with no call: separate(two(b), memory(b[0..1])) inside with(two(b)) + separation lemmas. Asked lane 12 to run it on combination, lane 17 on ~20 readers of observable_facts_assuming_valid. 46/95 (lane 13) goes on top of six rows + 360; extra example edit examples/arena (uninitialized).
+- 00:18 (real, 12-27): NEW ROW 401 (callee form of 383). 383's 24+5 leftovers closed by 372+399 in lane 3's variants; 39 = row 377. cJSON: first 360 patch 33/33; verdicts 399 00:31, 360 00:45, 322 00:59, 391 01:13.
