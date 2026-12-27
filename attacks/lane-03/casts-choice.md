@@ -17,13 +17,18 @@ not ask you to rule that out.
 two integers unless `q` is shown live or null. A held resource counts if its
 body shows that `q` is live or null.
 
-- Cost: no repo file changes result, on a trial build without the part about
-  resources. That build refuses 75 of 2,122 correct test programs with casts and
-  0 of 2,528 without. In 74 of the 75 a resource says that `h` is null or owned
-  (`if h != 0 { owns h[0..1]; }`), so the resources part should bring them back.
-  It is not built.
-- Size of the resources part: about 90 lines, computed once when resources are
+- Cost: it refuses 1 of 2,122 correct test programs with casts and 0 of 2,528
+  without, on a trial build. No repo file changes result (run without the
+  resources part, which only accepts more).
+- The resources part matters: without it, 75 of the 2,122 are refused. Rewriting
+  those with other correct resources gives nearly the same result: null or owned
+  by `if` or `match`, 74 of 75 accepted; always owned, 71 of 72; nested, 53 of 54.
+- It isn't fooled by resources that only look right: 29 wrong definitions, two
+  programs each, none accepted.
+- Size of the resources part: about 170 lines, computed once when resources are
   defined, no search while checking a proof.
+- Not finished: the trial looks resources up by name only, so two modules that
+  use one name are untested. That must be settled before a pull request.
 - Still accepted, and documented: the cast happens inside a called function; the
   integer goes through a call that returns it; a loop reassigns it with no
   invariant about it; it is kept in memory across a call.
@@ -35,5 +40,5 @@ be stale.
 A stricter rule, refusing the cast itself, also closes the three call, loop and
 memory forms, but it refuses 458 of 1,535 correct programs.
 
-**Recommendation: A**, once the resources part is built and counted. It catches the form people would write by hand. It narrows the hole and does not
-close it.
+**Recommendation: A.** It catches the form people would write by hand and refuses
+almost no correct code. It narrows the hole and does not close it.
