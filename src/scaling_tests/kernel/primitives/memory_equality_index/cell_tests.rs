@@ -1925,3 +1925,48 @@ fn normalization_registers_only_changes_and_preserves_unrelated_positions() {
     });
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+/// Nothing was added to an empty input, so it has no registered revision to
+/// look up. It still answers from its (empty) index and does not walk the
+/// aliases of the pointer it is asked about.
+#[test]
+fn an_empty_input_is_searched_without_walking_aliases() {
+    let samples = [4u64, 16, 64].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(871_000));
+        let alias = |i: u64| Address::symbolic(Variable(871_001 + i));
+        let facts = (0..size).fold(PureFactContext::new(), |facts, i| {
+            facts.assume_condition_field(StoredConditionTerm::address_equal(&base, &alias(i)), true)
+        });
+        let boxed = |pointer: Address| {
+            ResourceFact::own_composite(
+                "boxed".into(),
+                vec![crate::kernel::test_terms::int32_pointer(pointer)],
+            )
+        };
+        let empty = ResourceContext::new_with_equalities(&facts);
+        // Register the queried address before measuring the lookup.
+        let wanted = boxed(base.clone());
+        assert!(
+            empty
+                .direct_match_candidates_for(&wanted, &facts)
+                .is_empty()
+        );
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            empty.direct_match_candidates_for(&wanted, &facts).len()
+        });
+        assert_eq!(found, 0);
+        // An owner added later is a candidate under an equal name.
+        let held = boxed(alias(size - 1));
+        let context = empty.unchecked_with_fact(held.clone());
+        assert_eq!(
+            context.direct_match_candidates_for(&wanted, &facts),
+            [&held]
+        );
+        work
+    });
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "a lookup in an empty input walked aliases: {samples:?}"
+    );
+}
