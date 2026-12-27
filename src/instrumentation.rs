@@ -2806,7 +2806,7 @@ pub mod memory_index {
     pub type Census = BTreeMap<Site, Count>;
 
     thread_local! {
-        static CENSUS: RefCell<Census> = const { RefCell::new(BTreeMap::new()) };
+        static CENSUS: RefCell<BTreeMap<(Site, usize), Count>> = const { RefCell::new(BTreeMap::new()) };
         static QUERY: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -2822,7 +2822,7 @@ pub mod memory_index {
         }
     }
 
-    pub(crate) fn record_input(items: usize) {
+    pub(crate) fn record_input(origin: usize, items: usize) {
         if items != 0 {
             CENSUS.with_borrow_mut(|census| {
                 let site = if QUERY.get() {
@@ -2830,7 +2830,7 @@ pub mod memory_index {
                 } else {
                     Site::Input
                 };
-                let count = census.entry(site).or_default();
+                let count = census.entry((site, origin)).or_default();
                 count.calls += 1;
                 count.items += items;
             });
@@ -2838,7 +2838,21 @@ pub mod memory_index {
     }
 
     pub fn take() -> Census {
-        CENSUS.take()
+        take_for(None)
+    }
+
+    /// Isolate a producer's first batch from other resource contexts
+    /// created by the same operation. Always report every query.
+    pub(crate) fn take_for(origin: Option<usize>) -> Census {
+        let mut totals = Census::new();
+        for ((site, input), count) in CENSUS.take() {
+            if site == Site::Query || origin.is_none_or(|target| target == input) {
+                let total = totals.entry(site).or_default();
+                total.calls += count.calls;
+                total.items += count.items;
+            }
+        }
+        totals
     }
 
     #[test]
@@ -2848,11 +2862,11 @@ pub mod memory_index {
             let _outer = query();
             {
                 let _inner = query();
-                record_input(2);
+                record_input(0, 2);
             }
-            record_input(3);
+            record_input(0, 3);
         }
-        record_input(7);
+        record_input(0, 7);
         let counts = take();
         assert_eq!(counts[&Site::Query], Count { calls: 2, items: 5 });
         assert_eq!(counts[&Site::Input], Count { calls: 1, items: 7 });

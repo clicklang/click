@@ -211,7 +211,7 @@ mod tests {
             4,
             opened.facts().assumptions()
         ));
-        assert!(take().is_empty());
+        assert!(caller.resources().take_memory_input_counts().is_empty());
     }
 
     #[test]
@@ -240,7 +240,7 @@ mod tests {
             4,
             opened.facts().assumptions()
         ));
-        let counts = take();
+        let counts = caller.resources().take_memory_input_counts();
         assert_eq!(counts[&Site::Input].calls, 1);
         assert_eq!(counts[&Site::Input].items, 1);
         assert!(!counts.contains_key(&Site::Query));
@@ -283,7 +283,9 @@ mod tests {
             4,
             opened.facts().assumptions()
         ));
-        assert_eq!(take()[&Site::Input].calls, 1);
+        let counts = caller.resources().take_memory_input_counts();
+        assert_eq!(counts[&Site::Input].calls, 1);
+        assert!(!counts.contains_key(&Site::Query));
         // Equal descriptions from a distinct revision still need their own input.
         let (other, other_root) = registered_caller(range.clone());
         assert!(!other.resources().shares_storage_with(caller.resources()));
@@ -294,7 +296,9 @@ mod tests {
                 .assumptions()
                 .proves_exact(&only_surface)
         );
-        assert_eq!(take()[&Site::Input].calls, 1);
+        let counts = other.resources().take_memory_input_counts();
+        assert_eq!(counts[&Site::Input].calls, 1);
+        assert!(!counts.contains_key(&Site::Query));
     }
 
     #[test]

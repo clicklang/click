@@ -417,14 +417,17 @@ mod tests {
             entry.closing_footprint.get().is_some(),
             "entry opening owns footprint preparation"
         );
-        let execution = prove_checked_program_function_execution_with_environment(
+        // The skip body starts from this prepared entry. Independently
+        // transferring the contract again would give the path a different
+        // resource history from the one retained for closing.
+        let execution = crate::kernel::api::prove_symbolic_program_function_verification_paths_with_environment_and_budget(
             caller,
             function.clone(),
             vec![],
             entry.closing_entry.assumptions.clone(),
             environment,
             ExecutionSemantics::APPLY_VERIFIED_RULES,
-            FunctionContractExecutionMode::VerifyLoops,
+            ExecutionBudget::for_new_execution().with_program_function_cost(&function, &[]),
         );
         let path = execution.paths()[0].clone();
         let outcome = path_function_outcome(&path).unwrap().clone();

@@ -1706,11 +1706,15 @@ fn program_function_contract_entry_facts(
         // proof's unfolded instance fields. The callee's own clauses provide
         // the spans while the entry resources are prepared.
         entry_state.instance_field_scope = ResourceContext::new();
+        // The transfer creates a callee frame with its own resource history.
+        // Keep the graph it registers in, then restore the ordinary policy
+        // before checking claims. Neither operation changes the body root.
+        assumptions = assumptions.assume_entry_clause_spans();
         entry_state = match crate::kernel::functions::prepare_bound_contract_entry_state(
             caller_state,
             function,
             entry_state,
-            &assumptions.clone().assume_entry_clause_spans(),
+            &assumptions,
             &mut budget,
         ) {
             Ok(Ok(state)) => state,
@@ -1727,9 +1731,10 @@ fn program_function_contract_entry_facts(
                 ));
             }
         };
+        assumptions = assumptions.with_reasoning_policy_of(&root.0);
         entry_state
             .resources()
-            .publish_memory_changes_from(argument_state.resources(), &assumptions);
+            .advance_prepared_memory_equalities(&assumptions);
     }
     // Rust slices and fixed array references are valid bounded references,
     // even when the contract observes only metadata. This supplies no readable bytes.

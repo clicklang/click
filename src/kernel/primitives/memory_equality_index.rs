@@ -2498,6 +2498,15 @@ impl ResourceContext {
         select(candidates, false)
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn take_memory_input_counts(
+        &self,
+    ) -> crate::instrumentation::memory_index::Census {
+        crate::instrumentation::memory_index::take_for(Some(std::sync::Arc::as_ptr(
+            &self.storage.origin,
+        ) as usize))
+    }
+
     pub(in crate::kernel) fn needs_memory_registration(&self) -> bool {
         !shape_points::payload_is_empty(&self.storage)
     }
@@ -2751,7 +2760,10 @@ impl ResourceContext {
     ) -> PairedMemoryIndex {
         #[cfg(any(test, feature = "test-support"))]
         if frame.is_none() {
-            crate::instrumentation::memory_index::record_input(changed.len());
+            crate::instrumentation::memory_index::record_input(
+                std::sync::Arc::as_ptr(&self.storage.origin) as usize,
+                changed.len(),
+            );
         }
         let mut symbolic = frame
             .as_ref()

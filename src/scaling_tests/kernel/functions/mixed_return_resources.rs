@@ -1374,6 +1374,7 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
                     crate::kernel::test_terms::int32_literal_value(index),
                 );
             }
+            frame.publish_memory_changes_from(caller.resources(), &facts);
             frame.admit_memory_input(&facts);
             let (evaluated, _) = super::tests::constructed_flat_return(&pointer, 1, &facts);
             let definition = super::tests::flat_body_definition("boundary_return", &pointer, 1);
