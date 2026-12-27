@@ -14,14 +14,17 @@ use crate::kernel::termination::collect_spec_program_reads;
 use crate::persistent::PersistentMap;
 
 /// The pointer locals a pass of `body` may leave freed: those it assigns
-/// before it reads them, and those whose address is taken that some path
-/// frees last. The second kind could not return to the head otherwise, so
-/// marking one loses nothing. The loop's own clauses are read at every head.
-/// Two walks of the loop.
+/// before it reads them through their name or a pointer, and those whose
+/// address is taken that some path frees last. The second kind could not
+/// return to the head otherwise, so marking one loses nothing. The loop's own
+/// clauses are read at every head. Two walks of the loop.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pointers_overwritten_before_read(
     entry: &ExecutionState,
     body: &ProgramStatement,
     escaped: &BTreeSet<BindingName>,
+    may_write_memory: bool,
+    calls: &CallsThatFree<'_>,
     invariant_checks: &[LoopInvariantCheck],
     resource_specs: &[ResourceSpec],
     effect_checks: &[LoopEffectCheck],
@@ -32,14 +35,18 @@ pub(super) fn pointers_overwritten_before_read(
         let value = entry.locals.get(name);
         value.is_some_and(|value| value.pointer().is_some())
     };
-    names.retain(|name| !escaped.contains(name) && is_pointer(name));
+    names.retain(|name| is_pointer(name));
+    let set = |names: &mut dyn Iterator<Item = &BindingName>| {
+        let mut set = PersistentMap::default();
+        for name in names {
+            set.insert(name.clone(), ());
+        }
+        set
+    };
     let mut freed_last = BTreeSet::new();
     if !escaped.is_empty() {
-        let mut open = PersistentMap::default();
-        for name in escaped {
-            open.insert(name.clone(), ());
-        }
-        frees_last(body, &mut Some(open), &mut freed_last);
+        let open = set(&mut escaped.iter());
+        frees_last(body, calls, &mut Some(open), &mut freed_last);
         freed_last.retain(|name| is_pointer(name));
     }
     if names.is_empty() && freed_last.is_empty() {
@@ -59,10 +66,171 @@ pub(super) fn pointers_overwritten_before_read(
         }
     }
     freed_last.retain(|name| !read.contains(name));
-    reads_before_assignment(body, &names, &mut Some(Default::default()), &mut read);
+    // `escaped` is known only for a body that may write memory. Any other body
+    // can still read a local through a pointer.
+    let reachable = |name: &&BindingName| {
+        if may_write_memory {
+            return escaped.contains(*name);
+        }
+        let slot = SymbolicMemory::local_pointer((*name).clone());
+        !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base)
+    };
+    let start = ReadsSoFar {
+        assigned: PersistentMap::default(),
+        reachable: set(&mut names.iter().filter(reachable)),
+    };
+    reads_before_assignment(body, &names, calls, &mut Some(start), &mut read);
     names.retain(|name| !read.contains(name));
     names.extend(freed_last);
     names
+}
+
+/// What the contracts of the functions a loop calls say about their pointer
+/// arguments.
+pub(super) struct CallsThatFree<'a> {
+    environment: &'a ExecutionEnvironment,
+    definitions: &'a [CompositeResourceDefinition],
+    by_name: std::cell::OnceCell<BTreeMap<&'a str, &'a CompositeResourceDefinition>>,
+}
+
+/// The locals a call may read or write through the pointers it is given.
+enum Reached<'a> {
+    /// Those whose addresses are arguments.
+    Only(Vec<&'a BindingName>),
+    /// Any whose address is taken.
+    Any,
+}
+
+impl<'a> CallsThatFree<'a> {
+    pub(super) fn new(
+        environment: &'a ExecutionEnvironment,
+        definitions: &'a [CompositeResourceDefinition],
+    ) -> Self {
+        Self {
+            environment,
+            definitions,
+            by_name: Default::default(),
+        }
+    }
+
+    /// Whether `function` consumes the allocation its parameter `index` points
+    /// to, stated directly or in a resource of that parameter.
+    fn consumes_block_of(&self, function: Option<&ProgramFunction>, index: usize) -> bool {
+        let Some(function) = function else {
+            return false;
+        };
+        let Some(parameter) = function.parameters().get(index) else {
+            return false;
+        };
+        function
+            .contract_interface()
+            .resource_requires()
+            .iter()
+            .any(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                clause.role() == ResourceTransferRole::Consume
+                    && !clause.is_view()
+                    && self.names_block_of(clause.term(), parameter.binding_name(), true)
+            })
+    }
+
+    /// Whether `term` holds the allocation the pointer `name` points to.
+    fn names_block_of(&self, term: &ResourceTerm, name: &BindingName, unfold: bool) -> bool {
+        let is_name = |argument: &SpecExpression| {
+            let SpecExpression::ProgramExpression(expression) = argument else {
+                return false;
+            };
+            variable_under_casts(expression) == Some(name)
+        };
+        match term {
+            ResourceTerm::Instance { resource, .. } => self.names_block_of(resource, name, unfold),
+            ResourceTerm::Token {
+                name: token,
+                arguments,
+                ..
+            } => {
+                token == ResourceFact::ALLOCATION_RESOURCE_NAME
+                    && arguments.first().is_some_and(is_name)
+            }
+            ResourceTerm::Composite {
+                name: resource,
+                arguments,
+                ..
+            } if unfold => {
+                let Some(index) = arguments.iter().position(is_name) else {
+                    return false;
+                };
+                let by_name = self.by_name.get_or_init(|| {
+                    let named = |definition: &'a CompositeResourceDefinition| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        (definition.name(), definition)
+                    };
+                    self.definitions.iter().map(named).collect()
+                });
+                let Some(definition) = by_name.get(resource.as_str()) else {
+                    return false;
+                };
+                let Some(parameter) = definition.parameters().get(index) else {
+                    return false;
+                };
+                definition.contains().iter().any(|part| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    self.names_block_of(part.term(), parameter.binding_name(), false)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// The locals the call passes by name whose blocks it consumes, and what
+    /// it may read or write through its other arguments.
+    fn arguments<'s>(
+        &self,
+        function_name: &str,
+        arguments: &'s [ProgramExpression],
+    ) -> (Vec<&'s BindingName>, Reached<'s>) {
+        let function = self.environment.get_function(function_name);
+        let mut freed = Vec::new();
+        let mut reached = Reached::Only(Vec::new());
+        for (index, argument) in arguments.iter().enumerate() {
+            let name = variable_under_casts(argument);
+            if self.consumes_block_of(function, index) {
+                freed.extend(name);
+                continue;
+            }
+            let parameter = function.and_then(|function| function.parameters().get(index));
+            if parameter.is_some_and(|parameter| !parameter.program_type().is_pointer()) {
+                continue;
+            }
+            let mut inner = argument;
+            while let ProgramExpression::Cast { expression, .. } = inner {
+                inner = expression;
+            }
+            match (inner, &mut reached) {
+                (ProgramExpression::AddressOf(place), Reached::Only(names))
+                    if matches!(&**place, ProgramExpression::Variable(_)) =>
+                {
+                    names.extend(variable_under_casts(place));
+                }
+                (ProgramExpression::Value(_) | ProgramExpression::StringLiteral(_), _) => {}
+                _ => reached = Reached::Any,
+            }
+        }
+        (freed, reached)
+    }
+}
+
+fn variable_under_casts(mut expression: &ProgramExpression) -> Option<&BindingName> {
+    while let ProgramExpression::Cast {
+        expression: inner, ..
+    } = expression
+    {
+        expression = inner;
+    }
+    match expression {
+        ProgramExpression::Variable(name) => Some(name),
+        _ => None,
+    }
 }
 
 /// Add to `freed` the locals in `open` that some path through `statement`
@@ -72,6 +240,7 @@ pub(super) fn pointers_overwritten_before_read(
 /// from the end of the pass.
 fn frees_last(
     statement: &ProgramStatement,
+    calls: &CallsThatFree<'_>,
     open: &mut Option<PersistentMap<BindingName, ()>>,
     freed: &mut BTreeSet<BindingName>,
 ) {
@@ -81,11 +250,7 @@ fn frees_last(
     };
     match statement {
         ProgramStatement::HeapFree { pointer } => {
-            let mut pointer = pointer;
-            while let ProgramExpression::Cast { expression, .. } = pointer {
-                pointer = expression;
-            }
-            if let ProgramExpression::Variable(name) = pointer
+            if let Some(name) = variable_under_casts(pointer)
                 && names.contains_key(name)
             {
                 names.remove(name);
@@ -97,7 +262,7 @@ fn frees_last(
         }
         ProgramStatement::Seq(items) => {
             for item in items.iter().rev() {
-                frees_last(item, open, freed);
+                frees_last(item, calls, open, freed);
             }
         }
         ProgramStatement::If {
@@ -106,8 +271,8 @@ fn frees_last(
             ..
         } => {
             let mut otherwise = open.clone();
-            frees_last(then_branch, open, freed);
-            frees_last(else_branch, &mut otherwise, freed);
+            frees_last(then_branch, calls, open, freed);
+            frees_last(else_branch, calls, &mut otherwise, freed);
             *open = match (open.take(), otherwise) {
                 (Some(left), Some(right)) => Some(held_by_both(left, &right)),
                 (one, other) => one.or(other),
@@ -126,6 +291,34 @@ fn frees_last(
         | ProgramStatement::LoopTest { .. }
         | ProgramStatement::StepValue { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. } => {}
+        ProgramStatement::Call {
+            function_name,
+            arguments,
+            callee: None,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            arguments,
+            callee: None,
+            ..
+        } => {
+            let (consumed, reached) = calls.arguments(function_name, arguments);
+            for name in consumed {
+                if names.contains_key(name) {
+                    names.remove(name);
+                    freed.insert(name.clone());
+                }
+            }
+            match reached {
+                Reached::Any => *names = PersistentMap::default(),
+                Reached::Only(written) => {
+                    for name in written {
+                        names.remove(name);
+                    }
+                }
+            }
+        }
         // Any other statement may write a local through its address.
         _ => *names = PersistentMap::default(),
     }
@@ -186,40 +379,88 @@ fn clause_reads(clause: &ResourceSpec, read: &mut BTreeSet<BindingName>) {
     }
 }
 
-/// Add to `read` the reads `statement` makes of a local not in `assigned`,
-/// and to `assigned` the `names` every path through it assigns. `None` is a
-/// point no path reaches.
+/// Where a walk of a pass stands on the paths to one point.
+#[derive(Clone)]
+struct ReadsSoFar {
+    /// The names every path assigned.
+    assigned: PersistentMap<BindingName, ()>,
+    /// The names a pointer may reach that some path has not assigned and no
+    /// read has been found for. A read through a pointer takes them all, so a
+    /// name is taken once.
+    reachable: PersistentMap<BindingName, ()>,
+}
+
+impl ReadsSoFar {
+    fn read_through_a_pointer(&mut self, read: &mut BTreeSet<BindingName>) {
+        for (name, ()) in std::mem::take(&mut self.reachable).iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            read.insert(name.clone());
+        }
+    }
+
+    /// The point where the paths of two branches of one statement meet.
+    fn joined(self, right: Self, read: &BTreeSet<BindingName>) -> Self {
+        let mut reachable = self.reachable.clone();
+        for (name, _, on_right) in self.reachable.changed_entries(&right.reachable) {
+            if on_right.is_some() && !read.contains(name) {
+                reachable.insert(name.clone(), ());
+            }
+        }
+        Self {
+            assigned: held_by_both(self.assigned, &right.assigned),
+            reachable,
+        }
+    }
+}
+
+/// Whether evaluating `expression` may load a pointer from memory.
+fn loads_a_pointer(expression: &ProgramExpression) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match expression {
+        ProgramExpression::Load(_) | ProgramExpression::Index(..) => true,
+        ProgramExpression::TypedLoad { value_type, .. } if value_type.is_pointer() => true,
+        _ => crate::kernel::program_expression::any_child(expression, loads_a_pointer),
+    }
+}
+
+/// Add to `read` the reads `statement` makes of a local not yet assigned, and
+/// move `reads` past it. `None` is a point no path reaches.
 fn reads_before_assignment(
     statement: &ProgramStatement,
     names: &BTreeSet<BindingName>,
-    assigned: &mut Option<PersistentMap<BindingName, ()>>,
+    calls: &CallsThatFree<'_>,
+    reads: &mut Option<ReadsSoFar>,
     read: &mut BTreeSet<BindingName>,
 ) {
     crate::instrumentation::record_deterministic_work(1);
-    let Some(before) = assigned else {
+    let Some(before) = reads else {
         return;
     };
     // A loop's test runs at the head, before the pass, wherever it is listed.
     let at_head = matches!(statement, ProgramStatement::LoopTest { .. });
+    let mut through_a_pointer = false;
     visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
         let mut found = BTreeSet::new();
         collect_variable_names(expression, &mut found);
-        read.extend(
-            found
-                .into_iter()
-                .filter(|name| names.contains(name) && (at_head || !before.contains_key(name))),
-        );
+        read.extend(found.into_iter().filter(|name| {
+            names.contains(name) && (at_head || !before.assigned.contains_key(name))
+        }));
+        through_a_pointer = through_a_pointer || loads_a_pointer(expression);
     });
+    if through_a_pointer {
+        before.read_through_a_pointer(read);
+    }
     match statement {
         ProgramStatement::Assign { name, .. }
-        | ProgramStatement::HeapAllocate { target: name, .. }
-            if names.contains(name) =>
-        {
-            before.insert(name.clone(), ());
+        | ProgramStatement::HeapAllocate { target: name, .. } => {
+            if names.contains(name) {
+                before.assigned.insert(name.clone(), ());
+                before.reachable.remove(name);
+            }
         }
         ProgramStatement::Seq(items) => {
             for item in items.iter() {
-                reads_before_assignment(item, names, assigned, read);
+                reads_before_assignment(item, names, calls, reads, read);
             }
         }
         ProgramStatement::If {
@@ -228,10 +469,10 @@ fn reads_before_assignment(
             ..
         } => {
             let mut otherwise = Some(before.clone());
-            reads_before_assignment(then_branch, names, assigned, read);
-            reads_before_assignment(else_branch, names, &mut otherwise, read);
-            *assigned = match (assigned.take(), otherwise) {
-                (Some(left), Some(right)) => Some(held_by_both(left, &right)),
+            reads_before_assignment(then_branch, names, calls, reads, read);
+            reads_before_assignment(else_branch, names, calls, &mut otherwise, read);
+            *reads = match (reads.take(), otherwise) {
+                (Some(left), Some(right)) => Some(left.joined(right, read)),
                 (one, other) => one.or(other),
             };
         }
@@ -240,11 +481,40 @@ fn reads_before_assignment(
         | ProgramStatement::Goto { .. }
         | ProgramStatement::Return(_)
         | ProgramStatement::Throw(_)
-        | ProgramStatement::ThrowOpaque(_) => *assigned = None,
-        // What these assign may not be assigned after them.
-        _ => for_each_statement_child(statement, |child| {
-            reads_before_assignment(child, names, &mut Some(before.clone()), read);
-        }),
+        | ProgramStatement::ThrowOpaque(_) => *reads = None,
+        ProgramStatement::Call {
+            function_name,
+            arguments,
+            callee: None,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            arguments,
+            callee: None,
+            ..
+        } => match calls.arguments(function_name, arguments).1 {
+            Reached::Any => before.read_through_a_pointer(read),
+            // The argument itself names the local, so it was read above.
+            Reached::Only(_) => {}
+        },
+        ProgramStatement::Skip
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::EndAutomaticLifetimes { .. } => {}
+        // What these assign may not be assigned after them, and they may read
+        // any local whose address is taken.
+        _ => {
+            before.read_through_a_pointer(read);
+            for_each_statement_child(statement, |child| {
+                reads_before_assignment(child, names, calls, &mut Some(before.clone()), read);
+            });
+        }
     }
 }
 
