@@ -3732,3 +3732,4 @@ generated in resource bodies. Speed not measured.
 - 12:47 (real, 12-27): per-unrelated-list cost IS in six rows 78b56884ce (277/301/397/781 vs master 262). HOLD six rows, lend, covering owner. Lane 7 fixes on top of 78b56884ce, new three hashes to come. Lane 21 makes a scaling table over all heads.
 - 12:49 (real, 12-27): landing tree (list + 029c + cc75516239) clean: 11,361/11,362 (known), Clippy, 9,315 mdtests (1 = master's), 6 example failures all on master (#8073 losses). Lane 16 next: READY subset + aef7dfb08a + 408/409 + 402.
 - 12:50 (real, 12-27): 408/409 cc75516239 APPROVED by lane 17 (544 bad refused, 0 correct lost of 2,261+controls, 9,206 mdtests only the 6 new). Head now 60c6ae98d4 (+C++ import); waiting lane 12 gate/Clippy/scaling, lane 1 cJSON. Lane 17 next: stored-block fix.
+- 12:53 (real, 12-27): #7710 merge ddba3754e0 (with 403 5df53b70b4), 22 pair attacks refused; needs 60c6ae98d4 + lane 7's fixed six rows before final gate.
