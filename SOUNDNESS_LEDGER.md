@@ -3425,3 +3425,4 @@ generated in resource bodies. Speed not measured.
 - 00:44 (real, 12-27): lane 23 rediscovered 398 with a complete false proof (mem::swap of iter_mut cursors) -> lane 14. 391 a5626c8a36 gate OK (11,294+5). With 372+399+391: 64 frees + compare 1.22M -> 1.98M, cause sought (lane 23).
 - 00:44 (real, 12-27): 398 fix 81b0de96b6: unit 11,288 OK; Charon 608/614 (6 being compared with master); rebasing on d545e94b95; sw2 loss has NO way round without changing the Rust -> ASK USER.
 - 00:45 (real, 12-27): USER MERGED #8073 (d545e94b95), #8075; opened #8076 (removes fact graph rebuilds). All five ready heads + 322, 391, six rows merge textually.
+- 00:45 (real, 12-27): six-row head ccee8989 cJSON 33/33.
