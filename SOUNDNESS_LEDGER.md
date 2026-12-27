@@ -3513,3 +3513,4 @@ generated in resource bodies. Speed not measured.
 - 04:16 (real, 12-27): both nightly mdtests PASS on ebd92b35fd (repaired by merging newer master); to be rerun on the final head.
 - 04:19 (real, 12-27): cJSON ebd92b35fd 32/33, same failure as master (parse-string-tokens:1673). Merged run ~04:33; final head needs its own run.
 - 04:19 (real, 12-27): lane 13 (46/95): its rule cleared; all unexplained failures were #8073; left: 4 break programs (lane 19) and ok_ww (lane 12's call fix covers it). Needs final heads of lanes 12 and 19 for the final run.
+- 04:22 (real, 12-27): 401(d) cast rule c9c54bbd58 NOT READY (lane 26): 458 of 1,535 correct lost (76 with comparison-only), free inside a loop forgotten after it. Lane 3 to produce a variant table incl. 'document the gap'. Six rows ebd92b35fd early: 64 restated separations OK 1.0s, 0 of 105 false.
