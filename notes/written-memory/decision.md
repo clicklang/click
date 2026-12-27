@@ -1,12 +1,12 @@
 # Decision: should `owns` in a resource body mean written bytes? (rows 46 and 95)
 
-**The rule.** In a resource body, plain `owns` means the bytes have been written, and `fold`
-refuses it otherwise. Memory that may be unwritten must say `uninitialized(...)`, the word
-function contracts already use.
+**The rule.** In a resource body, plain `owns` means the bytes have been written. Memory that may
+be unwritten must say `uninitialized(...)`, the word function contracts already use. `fold` refuses
+a body whose plain clause covers bytes not shown written.
 
 **Recommendation:** accept it, and land it as one change, after row 375.
 
-## The hole
+## What it stops
 
 Master proves that `f` returns 1. Compiled with clang 18 at -O1 it returns 0
 (`programs/min`). The proof folds `box(&x)` although nobody wrote `x`.
@@ -67,6 +67,13 @@ Master accepts these. I ran every way round given here.
 | A few longer sequences whose last step Click has to search for. One in 71 random programs with loops | Not looked for. Master refuses close variants too |
 | Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found, in six forms |
 
+**Everyday C.** I wrote 96 small programs of ordinary shapes: out-parameters (`make(&d); use(&d); drop(&d);`),
+structs set field by field across helpers, `memset(&s, 0, sizeof s)` then field reads, `calloc`, array
+fills, and `read()` wrappers that return a length. The rule loses none: it accepts all 40 that master
+verifies, and 17 more. The other 39 verify on neither with the proofs I tried, so they show nothing.
+Among those, two whole shapes are untested: filling an array through a helper and then reading it,
+and reading one byte back after a `read()` wrapper.
+
 **How often.** I searched 409,000 lines of real C (aws-lc, zstd, mimalloc, ring) by pattern:
 
 - Stores, then a `memset` or copy to a later part of the same buffer: 50 calls, 40 of them
@@ -102,6 +109,15 @@ element is `defined` when two rewrites are needed, so the proof names the addres
 linux-rbtree proofs, all 26 of which pass, +0.21%; C++ +1.21%; Rust +0.38%; examples +0.90%.
 The largest are `owned-vector`, +25.6%, whose bodies now hold two clauses, and `arena`,
 +3.8%. Nothing comes near a limit.
+
+**Growth.** I measured one store, branch join, loop, call, and unfold with fold, beside 2, 8, 32 and 128 unrelated
+resources, against master with lane 19's fix. Most grow at the same rate or slower. Two results are worse:
+
+- Unfold with fold costs about 11 units more for each unrelated `uninitialized(...)` clause over a parameter
+  (1,433 units beside 2, 2,819 beside 128; master 1,262 and 1,388). It asks a query that walks all such
+  clauses. Master already asks it on calls, at the same cost. The fix is to index that query by pointer.
+- A call lending plain memory, or an unfold with fold, costs a fixed 17,000 to 24,000 units more while an
+  unrelated folded resource says `uninitialized(...)`. It does not grow with their number.
 
 ## Can it be split?
 
@@ -141,7 +157,7 @@ lane 12's 78b56884ce.
   work they count is 2% to 7% higher here.
 - Lanes 20 and 26 found no false proof in about 5,300 programs at e0cd0e8d5b. Nobody else has attacked
   this commit yet.
-- cJSON (33 of 33) and json-c (16 of 16) verify, tested by lane 1 at 67a1711c6a with the cJSON edit.
+- cJSON (33 of 33) and json-c (16 of 16) verify, tested by lane 1 at this commit with aef7dfb08a.
 - Not run: the rest of the nightly suite, speed at this commit, and `click expand` on every proof.
 
 More in `details.md`: the other holes, the measurements, and every checked-in proof that
