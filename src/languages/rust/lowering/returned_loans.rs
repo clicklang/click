@@ -470,7 +470,8 @@ impl<'a> FunctionIndex<'a> {
                     [
                         ("v", receiver),
                         ("mid", Type::Usize),
-                        ("slot", result.clone()),
+                        // A returned pair still ends one half here.
+                        ("slot", result.split_half().unwrap_or(result).clone()),
                     ],
                     format!("{method}::end_half"),
                     f.span.clone(),
