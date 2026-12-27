@@ -28,7 +28,10 @@ too. Click then proved results that gcc at `-O2` doesn't give.
 Each free, call and store, including a copy of a whole struct, now records the point before it,
 what was held across it, and the bytes a store wrote. When the freed-pointer check meets a read
 named at such a point, it checks the read of the same cell before that step, if the step left the
-cell alone. 166 lines added and 18 removed in nine kernel files.
+cell alone. 171 lines added and 18 removed in ten kernel files.
+
+The last commit joins two earlier fixes. After `if (a == q + 1)` with `q == p + 3` known, `a` is in the
+block at `p`, so it isn't usable once that block is freed.
 
 ## Cost
 
@@ -36,12 +39,12 @@ In work units, for rounds of a read `a[i] == q` after a free:
 
 | | before | after | |
 |---|---|---|---|
-| a call between reads, 64 rounds | 347,646 | 356,990 | +3% |
-| a store between reads, 16 rounds | 18,832 | 28,892 | +53% |
-| a store between reads, 64 rounds | 70,900 | 112,832 | +59% |
-| 64 frees in a row, no such read | 686,112 | 686,112 | none |
+| a call between reads, 64 rounds | 359,197 | 369,565 | +3% |
+| a store between reads, 16 rounds | 20,133 | 30,701 | +52% |
+| a store between reads, 64 rounds | 75,897 | 119,969 | +58% |
+| 64 frees in a row, no such read | 378,707 | 378,367 | none |
 
-"Before" is master fb810a79b5. An earlier version doubled the cost of many frees in a row; the test
+"Before" is master 9b0dd23131. An earlier version doubled the cost of many frees in a row; the test
 `a_free_finds_the_owner_of_a_kept_cell_without_a_view_search`, at 16, 32, 64 and 128 held cells,
 keeps that from coming back. On an earlier base, cJSON passed 33
 of 33 proofs with 102 more units in 168.9 million, and no project moved by 1%.
@@ -61,14 +64,17 @@ an earlier version, before struct copies were covered.
 
 ## Checked
 
-On master fb810a79b5:
+On master 9b0dd23131:
 
-- `scripts/check.sh` passes: 11,301 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,301 checks.
+- `scripts/check.sh` passes: 11,307 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,419 checks.
   Raise-lower lists 8 facts that come back in another form, as many as without this change.
 - Programs that use a pointer read again after a comparison found it equal to a freed one: all 20
   false ones are refused, where 12 were before, and no correct one is lost.
-- Not run on this head: the nightly suite and cJSON.
+- cJSON, on this change at da86d11876: it refuses nothing that master fb810a79b5 accepts. 31 of 33
+  proofs pass. The other two already fail on that master, and what follows the failure in them is
+  unchecked.
+- Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
