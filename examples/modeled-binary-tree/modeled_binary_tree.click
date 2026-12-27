@@ -519,8 +519,61 @@ struct tree_node* tree_rotate_right(struct tree_node* root) {
     }
 }
 
+// The search compares `target` with every node it reaches, so each must be the
+// same pointer as `target` or be at another address.
+function heap_comparable(tree: HeapTree, target: struct tree_node*) -> Bool
+    decreases tree
+{
+    match tree {
+        HeapTree::Empty => true,
+        HeapTree::Node(node, value, left, right) =>
+            if node == target {
+                if heap_comparable(left, target) { heap_comparable(right, target) } else { false }
+            } else {
+                if address(node) == address(target) { false } else {
+                    if heap_comparable(left, target) { heap_comparable(right, target) } else { false }
+                }
+            },
+    }
+}
+
+theorem heap_comparable_parts(node: struct tree_node*, value: int32, left: HeapTree, right: HeapTree, target: struct tree_node*) {
+    requires heap_comparable(HeapTree::Node(node, value, left, right), target);
+    ensures node == target or address(node) != address(target) by {
+        reveal(heap_comparable(HeapTree::Node(node, value, left, right), target));
+        if node == target {
+            if heap_comparable(left, target) { close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+        } else {
+            if address(node) == address(target) { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); } else {
+                if heap_comparable(left, target) { close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+            }
+        }
+    }
+    ensures heap_comparable(left, target) by {
+        reveal(heap_comparable(HeapTree::Node(node, value, left, right), target));
+        if node == target {
+            if heap_comparable(left, target) { close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+        } else {
+            if address(node) == address(target) { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); } else {
+                if heap_comparable(left, target) { close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+            }
+        }
+    }
+    ensures heap_comparable(right, target) by {
+        reveal(heap_comparable(HeapTree::Node(node, value, left, right), target));
+        if node == target {
+            if heap_comparable(left, target) { have heap_comparable(HeapTree::Node(node, value, left, right), target) == heap_comparable(right, target) by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+        } else {
+            if address(node) == address(target) { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); } else {
+                if heap_comparable(left, target) { have heap_comparable(HeapTree::Node(node, value, left, right), target) == heap_comparable(right, target) by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); } else { have heap_comparable(HeapTree::Node(node, value, left, right), target) == false by { rewrite(heap_comparable(HeapTree::Node(node, value, left, right), target), if node == target { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } else { if address(node) == address(target) { false } else { if heap_comparable(left, target) { heap_comparable(right, target) } else { false } } }); close(); } close(); }
+            }
+        }
+    }
+}
+
 int tree_contains(struct tree_node* root, struct tree_node* target) {
     owns t: tree_at(root);
+    requires heap_comparable(t.model, target);
     decreases t;
     ensures t.model == old(t.model);
     ensures result == heap_member(old(t.model), target) as int32;
@@ -533,7 +586,10 @@ int tree_contains(struct tree_node* root, struct tree_node* target) {
             close();
         },
         HeapTree::Node(node, value, left_model, right_model) => {
+            have heap_comparable(HeapTree::Node(node, value, left_model, right_model), target) by { rewrite(HeapTree::Node(node, value, left_model, right_model), t.model); close(); }
+            apply(heap_comparable_parts(node, value, left_model, right_model, target));
             let { left: l, right: r } = unfold(t);
+            have root == target or address(root) != address(target) by { rewrite(root, node); close(); }
             branch { true => { step(); close(); } false => {} }
             branch {
                 true => {

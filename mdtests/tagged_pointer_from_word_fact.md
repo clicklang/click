@@ -26,6 +26,7 @@ verifying "tagged_pointer_from_word_fact.c";
 int32 recovers_parent(unsigned long word, struct node* next) {
     requires aligned(next, 8);
     requires word == address(next) + 1;
+    requires ((word & ~3) as (struct node *)) == next;
     ensures result == 1;
 }
 

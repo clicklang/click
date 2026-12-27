@@ -1699,12 +1699,10 @@ pub(in crate::surface) fn describe_undefined_behavior_site(
     assumptions: &crate::kernel::PureFactContext,
     kind: &crate::kernel::UndefinedBehavior,
 ) -> String {
-    describe_located_undefined_behavior(crate::kernel::locate_undefined_behavior(
-        state,
-        statement,
-        assumptions,
+    describe_located_undefined_behavior(
+        crate::kernel::locate_undefined_behavior(state, statement, assumptions, kind),
         kind,
-    ))
+    )
 }
 
 /// [`describe_undefined_behavior_site`] for a branch or loop condition.
@@ -1714,16 +1712,15 @@ pub(in crate::surface) fn describe_undefined_behavior_condition_site(
     assumptions: &crate::kernel::PureFactContext,
     kind: &crate::kernel::UndefinedBehavior,
 ) -> String {
-    describe_located_undefined_behavior(crate::kernel::locate_undefined_behavior_in_condition(
-        state,
-        condition,
-        assumptions,
+    describe_located_undefined_behavior(
+        crate::kernel::locate_undefined_behavior_in_condition(state, condition, assumptions, kind),
         kind,
-    ))
+    )
 }
 
 fn describe_located_undefined_behavior(
     site: Option<crate::kernel::UndefinedBehaviorSite>,
+    kind: &crate::kernel::UndefinedBehavior,
 ) -> String {
     let (prefix, expression) = match site {
         Some(crate::kernel::UndefinedBehaviorSite::Expression(expression)) => ("", expression),
@@ -1740,8 +1737,30 @@ fn describe_located_undefined_behavior(
         return String::new();
     }
     format!(
-        "\n  operation: {prefix}`{}`",
-        without_enclosing_parentheses(&spelling)
+        "\n  operation: {prefix}`{}`{}",
+        without_enclosing_parentheses(&spelling),
+        describe_comparable_condition(&expression, kind)
+    )
+}
+
+/// The condition that allows a refused comparison, in the words a contract or
+/// an invariant takes it in.
+fn describe_comparable_condition(
+    expression: &ProgramExpression,
+    kind: &crate::kernel::UndefinedBehavior,
+) -> String {
+    let (
+        crate::kernel::UndefinedBehavior::UnshownPointerComparison,
+        ProgramExpression::Equal(left, right) | ProgramExpression::NotEqual(left, right),
+    ) = (kind, expression)
+    else {
+        return String::new();
+    };
+    let [left, right] = [left, right]
+        .map(|side| without_enclosing_parentheses(&describe_program_expression(side)).to_string());
+    format!(
+        "\n  condition to add as a `requires`, or a loop's `invariant`: \
+         `{left} == {right} or address({left}) != address({right})`"
     )
 }
 

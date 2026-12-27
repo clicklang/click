@@ -6953,11 +6953,20 @@ pub(super) fn apply_program_equality(
                 vec![program_type_mismatch_expression_path(facts, obligations)]
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
-                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
+                let stated = || states_one_pointer_or_apart(&left, &right, assumptions);
+                let refusal =
+                    if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
+                        Some(UndefinedBehavior::PossiblyStaleComparison)
+                    } else if compares_unshown_pointers(state, &left, &right, assumptions) {
+                        Some(UndefinedBehavior::UnshownPointerComparison)
+                    } else {
+                        None
+                    };
+                if let Some(refusal) = refusal
+                    && !stated()
+                {
                     return vec![ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(
-                            UndefinedBehavior::PossiblyStaleComparison,
-                        ),
+                        outcome: ExpressionOutcome::UndefinedBehavior(refusal),
                         facts,
                         obligations,
                     }];
@@ -7574,6 +7583,57 @@ fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
     assumptions.decide_boolean_operand(
         StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
     ) == Some(true)
+}
+
+/// Whether a contract or invariant states exactly that the two are one pointer
+/// or at different addresses: `p == q or address(p) != address(q)`.
+fn states_one_pointer_or_apart(
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(left, right)| {
+            let same =
+                || Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true);
+            let apart = || {
+                Proposition::condition_is(
+                    StoredConditionTerm::numeric_pointer_address_equal(left, right),
+                    false,
+                )
+            };
+            assumptions.contains_known(&Proposition::Or(Box::new(same()), Box::new(apart())))
+                || assumptions.contains_known(&Proposition::Or(Box::new(apart()), Box::new(same())))
+        })
+}
+
+/// Whether a program compares two pointers that nothing here shows to be both to
+/// live objects, null, in one object, one pointer or at different addresses. A
+/// caller may have passed a new block with a pointer kept from the freed one it
+/// replaced, so this function cannot compare them unless its contract says that
+/// they are one pointer or at different addresses. See
+/// [`compares_with_possibly_stale_pointer`], which has the case where one side
+/// is seen to be new.
+fn compares_unshown_pointers(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let shown = |pointer: &Address| {
+        state.memory().is_unfreed_own_allocation(pointer)
+            || object_is_live(state, pointer, assumptions)
+            || points_into_live_object(state, pointer, assumptions)
+    };
+    !(shown(left) && shown(right))
+        && left.object_identity() != right.object_identity()
+        && !is_in_block_of(left, right, assumptions)
+        && !is_in_block_of(right, left, assumptions)
+        && ![left, right]
+            .into_iter()
+            .any(|pointer| is_known_null(pointer, assumptions))
+        && !answer_does_not_use_equality(left, right, assumptions)
 }
 
 /// Whether a program compares a new allocation with a pointer nothing shows

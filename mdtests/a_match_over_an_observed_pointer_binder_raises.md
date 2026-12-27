@@ -41,6 +41,7 @@ function holds(slot: Slot, target: struct cell*) -> Bool {
 int same_cell(struct cell* p, struct cell* target) {
     owns s: slot_at(p);
     requires target != 0;
+    requires p == target or address(p) != address(target);
     ensures s.model == old(s.model);
     ensures result == holds(old(s.model), target) as int32;
 } by {

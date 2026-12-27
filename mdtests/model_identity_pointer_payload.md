@@ -71,6 +71,7 @@ function cell_member(cell: CellModel, target: struct cell*) -> int32 {
 int cell_same(struct cell* p, struct cell* q) {
     owns c: cell_at(p);
     requires c.model != CellModel::Missing;
+    requires p == q or address(p) != address(q);
     ensures c.model == old(c.model);
     ensures result == cell_member(old(c.model), q);
 } by {

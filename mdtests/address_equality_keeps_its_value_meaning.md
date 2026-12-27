@@ -16,10 +16,12 @@ int32 through_carrier(int32* q, int32* p) { if (q == p) { return *p; } return 0;
 ```click
 verifying "compare.c";
 int32 same(int32* q, int32* p) {
+    requires q == p or address(q) != address(p);
     ensures result == 1 implies address(q) == address(p);
     ensures address(q) == address(p) implies result == 1;
 }
 int32 twice(int32* q, int32* p) {
+    requires q == p or address(q) != address(p);
     ensures result == 1;
 }
 int32 through_carrier(int32* q, int32* p) {

@@ -32,6 +32,7 @@ tactic keep(p: int32*, anchor: int32*) {
 }
 void choose(int32* p, int32* q, int32* anchor, int32 flag) {
     consumes c: cursor(address(p), anchor);
+    requires p == q or address(p) != address(q);
     produces *anchor;
 } by {
     step_until(loop(0).entry);

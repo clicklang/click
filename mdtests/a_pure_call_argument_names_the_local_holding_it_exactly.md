@@ -44,6 +44,7 @@ void walk(struct rb_node* rb, struct rb_node* stop) {
         decreases remaining(rb, stop);
         invariant old(address(rb)) != address(stop);
         invariant rb == old(rb) or rb == stop;
+        invariant rb == stop or address(rb) != address(stop);
         initialize by close();
         maintain by {
             have rb == old(rb) by {

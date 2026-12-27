@@ -24,6 +24,7 @@ int32 f(int32* p, int32* q) {
     consumes p[0..1];
     consumes allocation(p, 4);
     requires p != 0;
+    requires q == p or address(q) != address(p);
     ensures result == 0 or result == 1;
 }
 ```
