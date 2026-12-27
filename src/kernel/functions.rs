@@ -2403,6 +2403,7 @@ fn execute_function_paths(
             append_string_literal_loadable_facts(function, &outcome, &mut facts);
 
             paths.push(FunctionPath {
+                completions: None,
                 outcome,
                 facts,
                 obligations,
@@ -2673,6 +2674,7 @@ pub(super) fn execute_program_function_call_paths(
             let mut outcome = outcome;
             refresh_returned_local_bindings_from_stores(&mut outcome, &facts, &return_assumptions);
             paths.push(FunctionPath {
+                completions: None,
                 outcome,
                 facts,
                 obligations,
@@ -2879,11 +2881,6 @@ fn instantiate_dependent_transfers(
         [transfer] => transfer,
         _ => return Err("unsupported dependent transfer combination"),
     };
-    if matches!(transfer.source, super::TransferSource::Completion { .. })
-        && transfer.role == ResourceTransferRole::Borrow
-    {
-        return Ok(None);
-    }
     let super::TransferSource::Payload(input) = transfer.source else {
         return Err(if transfer.source.is_invocation() {
             "a completion transfer requires a checked invocation"
@@ -3413,11 +3410,7 @@ pub(crate) fn function_instance_binders(
             Some((family.to_owned(), arity, identity))
         })
         .collect::<Vec<_>>();
-    crate::kernel::primitives::FunctionInstanceBinders {
-        consumed,
-        produced,
-        forward: function.forwarded_invocation.clone(),
-    }
+    crate::kernel::primitives::FunctionInstanceBinders { consumed, produced }
 }
 
 /// A function exit at which a `produces` binder is held under no name takes
@@ -3879,9 +3872,12 @@ fn execute_verified_function_applications_with_suspension(
                         {
                             return false;
                         }
-                        resource.binding_identity().is_some_and(|identity| {
-                            !bindings.is_some_and(|bindings| bindings.contains(identity))
-                        })
+                        // An owned handle already selects a unique completion.
+                        // Any explicit name is checked against that occurrence.
+                        resource.family() != ResourceFamily::Completion
+                            && resource.binding_identity().is_some_and(|identity| {
+                                !bindings.is_some_and(|bindings| bindings.contains(identity))
+                            })
                     })
                     .map(|resource| (application, resource.binding_name().unwrap_or("<unnamed>")))
             })
@@ -4284,7 +4280,14 @@ fn execute_verified_function_applications_with_suspension(
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources());
+            .with_caller_before_transfer(caller_state.resources())
+            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
+                clause.may_hide_a_block(|name| {
+                    interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                })
+            }));
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -5591,6 +5594,19 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        // What a folded or abstract resource owns may be a block nothing here
+        // names. A call that writes memory recorded this on its own step. One
+        // that takes resources without a write set derived from them, a proof
+        // procedure, runs no C code and makes no block.
+        if (interface.resource_derived_mutable_frame() || interface.resource_requires().is_empty())
+            && output_resources.may_hide_a_block(|name| {
+                interface
+                    .composite_resource_definition(name)
+                    .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+            })
+        {
+            memory = memory.with_unnamed_new_block();
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
@@ -6037,13 +6053,31 @@ fn execute_verified_function_applications_with_suspension(
         // A callee's proof names are scoped to that call. Its checked return
         // restores the caller's names against the recovered occurrences below.
         return_state.named_authorities = caller_state.named_authorities.clone();
+        // A preserving call may omit the selection entirely. Follow the
+        // checked input occurrence in both the implicit and explicit forms.
+        for input in &transfer.borrowed_inputs {
+            if matches!(input.fact.resource(), Resource::Completion(_))
+                && let Some(name) = caller_state.name_of_authority(&input.fact)
+            {
+                return_state = match return_state.rebind_named_authority(name, &input.fact) {
+                    Ok(state) => state,
+                    Err(_) => {
+                        paths.push(resource_call_failure(
+                            "a preserved completion was not returned",
+                        ));
+                        continue 'arguments;
+                    }
+                };
+            }
+        }
         if let Some(bindings) = selected_bindings.as_ref() {
             for resource in interface.resource_ensures() {
                 let Some((formal, binder)) = resource.authority_binding() else {
                     continue;
                 };
-                if resource.family() == ResourceFamily::Memory
-                    && bindings.authority(formal).is_none()
+                if resource.family() == ResourceFamily::Completion
+                    || (resource.family() == ResourceFamily::Memory
+                        && bindings.authority(formal).is_none())
                 {
                     continue;
                 }
@@ -6233,6 +6267,48 @@ fn execute_verified_function_applications_with_suspension(
             Some(&return_state),
             budget,
         )?;
+        if evidence.is_some() {
+            return_state.retain_worker_frame(caller_state, transfer.returned_entry_partition);
+        }
+        // Only a verified collecting body can release the deferred worker
+        // outputs behind a consumed completion. An ordinary preserved input
+        // remains in the return partition, with no access to those outputs.
+        let mut completions = Vec::new();
+        for input in &transfer.consumed_inputs {
+            let Resource::Completion(handle) = input.fact.resource() else {
+                continue;
+            };
+            if evidence.is_none() {
+                paths.push(resource_call_failure(
+                    "a collecting helper requires a verified body",
+                ));
+                continue 'arguments;
+            }
+            if let Some(name) = caller_state.name_of_authority(&input.fact) {
+                return_state.retire_authority_name(name);
+            }
+            match return_state.collect_transferred(
+                handle,
+                return_state.resources.clone(),
+                &effective_assumptions,
+            ) {
+                Ok((next, result)) => {
+                    return_state = next;
+                    completions.push(result.map(|worker| {
+                        facts.extend(worker.facts);
+                        worker.result
+                    }));
+                }
+                Err(error) => {
+                    paths.push(FunctionPath::new(
+                        FunctionOutcome::RuntimeError(error),
+                        facts,
+                        obligations,
+                    ));
+                    continue 'arguments;
+                }
+            }
+        }
         let outcome = FunctionOutcome::Return {
             value: returned_value().into(),
             state: Box::new(return_state),
@@ -6261,6 +6337,10 @@ fn execute_verified_function_applications_with_suspension(
             CallBorrowEffect::CallRetirement,
         ));
         paths.push(FunctionPath {
+            completions: completions
+                .iter()
+                .any(Option::is_some)
+                .then(|| completions.into()),
             outcome,
             facts,
             obligations,
@@ -7170,30 +7250,6 @@ fn prepare_verified_function_call<'a>(
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
-    for transfer in contract_interface.dependent_transfers() {
-        let super::TransferSource::Completion { handle } = transfer.source else {
-            continue;
-        };
-        // No loan leaves the parent at a preserving call. Authenticate the
-        // already evaluated argument and the selected proof name together.
-        let selected = resource_application
-            .and_then(|call| call.bindings.get(transfer.identity))
-            .and_then(ResourceBinder::authority);
-        let invocation = arguments_path
-            .values
-            .get(handle)
-            .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
-        let (ResourceTransferRole::Borrow, Some(handle), Some(ledger)) =
-            (transfer.role, invocation, &caller_state.thread_ledger)
-        else {
-            return Ok(Err(resource_call_failure(
-                "no live completion right for this handle",
-            )));
-        };
-        if let Err(reason) = ledger.selected_right(handle, selected) {
-            return Ok(Err(resource_call_failure(reason)));
-        }
-    }
     if let Some(application) = resource_application {
         entry_state.resource_bindings = Some(application.bindings.clone());
         // The bound instances are clauses of one contract, so they are
@@ -7444,7 +7500,10 @@ fn prepare_verified_function_call<'a>(
                 continue;
             };
             let Some(actual) = selected.bindings.authority(formal) else {
-                if parameter.family() == ResourceFamily::Memory {
+                if matches!(
+                    parameter.family(),
+                    ResourceFamily::Memory | ResourceFamily::Completion
+                ) {
                     continue;
                 }
                 return Ok(Err(resource_call_failure(&format!(
@@ -7550,7 +7609,7 @@ fn prepare_verified_function_call<'a>(
             });
         if original_flat_partition {
             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
-                caller_state.resources().clone(),
+                caller_state.held_partition(assumptions),
             )));
         }
     }
@@ -8798,8 +8857,16 @@ impl FunctionContractInterface {
         let mut count = 0;
         let mut targets = BTreeSet::new();
         let concrete = self.named_transfers().filter_map(|spec| {
-            spec.binding_identity()
-                .map(|id| (id, spec.role(), spec.family() == ResourceFamily::Memory))
+            spec.binding_identity().map(|id| {
+                (
+                    id,
+                    spec.role(),
+                    matches!(
+                        spec.family(),
+                        ResourceFamily::Memory | ResourceFamily::Completion
+                    ),
+                )
+            })
         });
         let dependent = self.dependent_transfers().iter().map(|t| {
             (
@@ -10936,7 +11003,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                     ));
                 }
             }
-            Resource::ConditionalMutexGuard(_) => {}
+            Resource::Completion(_) | Resource::ConditionalMutexGuard(_) => {}
             Resource::MutexGuard(identity) => {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::object(
@@ -12331,6 +12398,10 @@ fn apply_verified_heap_allocation_delta(
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
     let output_point = output_state.program_point();
+    // The caller keeps no allocation through a member whose body it opened:
+    // the call can have consumed it out of that body.
+    let preserved_caller_resources =
+        &mutex_state.without_open_members(preserved_caller_resources, assumptions);
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -13062,6 +13133,7 @@ fn evaluate_resource_population_body_resources(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -13183,8 +13255,58 @@ fn candidate_planning_resources(
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
+    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
+        return caller_resources.clone();
+    }
+    // A closed scope can leave the caller's index a step behind its registered
+    // state. A body opened from that index would miss its symbolic ranges.
+    let mut resources = caller_resources.fork_with_equalities(assumptions);
+    let is_viewed_composite = |requirement: &CheckedResourceFact| {
+        requirement.fact.is_view()
+            && matches!(requirement.fact.resource(), Resource::Composite { .. })
+    };
+    // Heads this call takes or borrows whole. They stay folded: a lent head
+    // backs every view of its body, and a taken one leaves nothing to lend.
+    // Built only for a view that a folded resource publishes.
+    let whole_heads = std::cell::OnceCell::<BTreeSet<ResourceOccurrenceId>>::new();
+    let is_used_whole = |support: ResourceOccurrenceId| {
+        whole_heads
+            .get_or_init(|| {
+                requirements
+                    .iter()
+                    .filter(|requirement| {
+                        matches!(requirement.fact.resource(), Resource::Composite { .. })
+                    })
+                    .filter_map(|requirement| {
+                        caller_resources
+                            .directly_supporting_owned_entry(&requirement.fact, assumptions)
+                    })
+                    .map(|(support, _)| support)
+                    .collect()
+            })
+            .contains(&support)
+    };
+    // A view a folded resource publishes is readable, but its bytes are lent
+    // from the body. That one resource has to be opened, unless the call
+    // uses it whole, the view is already a borrow, or it describes no cells.
+    let publishing_head = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
+        let (support, owner) =
+            resources.directly_supporting_owned_entry(&requirement.fact, assumptions)?;
+        (requirement.fact.is_view()
+            && matches!(owner.resource(), Resource::Composite { .. })
+            && !bindings.holds(support)
+            && bindings
+                .select_bound_view(&requirement.fact, resources, assumptions)
+                .is_none()
+            && !requirement.fact.memory_range().is_some_and(|range| {
+                super::primitives::memory_range_is_proven_empty(range, assumptions)
+            })
+            && !is_used_whole(support))
+        .then(|| owner.clone())
+    };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
         resources
             .directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -13194,10 +13316,23 @@ fn candidate_planning_resources(
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
                     .is_empty())
     };
-    let mut resources = caller_resources.clone();
-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
-        return resources;
-    }
+    let opens = |resources: &ResourceContext,
+                 composite: &ResourceFact,
+                 requirement: &CheckedResourceFact| {
+        crate::instrumentation::record_deterministic_work(1);
+        expand_composite_resource_fact(resources, composite, definitions, at, assumptions)
+            .filter(|expanded| {
+                supported(expanded, requirement) && publishing_head(expanded, requirement).is_none()
+            })
+            .map(|expanded| (expanded, composite.clone()))
+    };
+    let is_openable = |fact: &ResourceFact| {
+        fact.is_own()
+            && matches!(fact.resource(), Resource::Composite { name, .. }
+            if definitions.iter().any(|definition| {
+                definition.name() == name && !definition.is_recursive()
+            }))
+    };
     for requirement in requirements {
         // A viewed composite requirement is lent folded, through the checked
         // composite backing, so opening it here would destroy the head that
@@ -13205,31 +13340,25 @@ fn candidate_planning_resources(
         // transferred, not lent: a held composite that contains it one level
         // down is opened to supply it, exactly as the definitional route
         // consumes it (the caller keeps the other pieces and refolds).
-        if (requirement.fact.is_view()
-            && matches!(requirement.fact.resource(), Resource::Composite { .. }))
-            || supported(&resources, requirement)
-        {
+        if is_viewed_composite(requirement) {
             continue;
         }
         // Exactly one level, and only the composite that actually answers
         // this requirement: an expansion that does not supply it is not a
         // reason to destroy its packaging.
-        let opened = resources
-            .facts()
-            .iter()
-            .filter(|fact| {
-                fact.is_own()
-                    && matches!(fact.resource(), Resource::Composite { name, .. }
-                    if definitions.iter().any(|definition| {
-                        definition.name() == name && !definition.is_recursive()
-                    }))
-            })
-            .find_map(|composite| {
-                crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
-                    .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite.clone()))
-            });
+        let opened = if let Some(head) = publishing_head(&resources, requirement) {
+            is_openable(&head)
+                .then(|| opens(&resources, &head, requirement))
+                .flatten()
+        } else if supported(&resources, requirement) {
+            continue;
+        } else {
+            resources
+                .facts()
+                .iter()
+                .filter(|fact| is_openable(fact))
+                .find_map(|composite| opens(&resources, composite, requirement))
+        };
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
             resources = opened;
@@ -14691,6 +14820,34 @@ fn prepare_contract_resource_transfer_unexplained(
             checked.fact = canonical;
         }
     }
+    // An indirect argument may be a checked copy of a handle. Transfer
+    // the original occurrence, keeping the written clause unchanged.
+    if purpose == ResourceTransitionPurpose::CallSite {
+        for checked in &mut checked_required_resources {
+            let Resource::Completion(handle) = checked.fact.resource() else {
+                continue;
+            };
+            let selected = checked
+                .section_index
+                .and_then(|i| interface.resource_requires()[i].authority_binding())
+                .and_then(|(formal, _)| callee_state.resource_bindings.as_ref()?.authority(formal));
+            let source = match caller_state.select_completion(handle, selected, assumptions) {
+                Ok(fact) => fact,
+                Err(reason) => return Ok(Err(RuntimeError::FunctionContract(reason.into()))),
+            };
+            if source != checked.fact {
+                required_resources = required_resources
+                    .without_fact_incrementally(&checked.fact, assumptions)
+                    .expect("checked completion is an entry requirement");
+                required_resources =
+                    match required_resources.insert_checked_exclusive_authority(source.clone()) {
+                        Ok(resources) => resources,
+                        Err(error) => return Ok(Err(resource_context_runtime_error(error))),
+                    };
+                checked.fact = source;
+            }
+        }
+    }
     // Match authority names to the facts from the complete entry section.
     // In particular a named range can depend on an unnamed pointer cell.
     // A use may also be derived from a selected lifetime or retained share.
@@ -15090,6 +15247,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &stable_requirements,
             interface.composite_resource_definitions(),
             &caller_state.program_point(),
+            &caller_state.borrow_bindings(),
             assumptions,
         )
     } else {
@@ -19153,10 +19311,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // composition alone cannot express separation from the outer frame.
         // Publish only after lowering the body: temporary body assumptions
         // must not prepare indexes over the unrelated caller frame.
-        facts.extend(next.resources.observable_facts_assuming_valid(assumptions));
+        facts.extend(next.observable_facts_assuming_valid(assumptions));
     }
     let mut seen = BTreeSet::new();
-    let semantic_facts = if unfold {
+    let mut semantic_facts: Vec<Proposition> = if unfold {
         // These are consequences of the held instance, already justified by
         // this exchange. Deduplicate only the produced batch; ordinary fact
         // admission handles facts already held by the caller. Asking whether
@@ -19326,6 +19484,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             entry_assumptions,
         );
         next.keep_memory_of(&named);
+    }
+    // A member's rewrite publishes only its own checked facts.
+    if !definition.is_authorized() {
+        let children = introduced_children
+            .into_iter()
+            .map(|child| ResourceFact::own(Resource::Instance(child)))
+            .collect::<Vec<_>>();
+        let extent = evaluated
+            .iter()
+            .map(|checked| &checked.fact)
+            .chain(&children);
+        if unfold {
+            next.remember_opened_extent(state, folded.resource(), extent, definitions);
+        } else {
+            semantic_facts.extend(next.extents_kept_since_opened(
+                state,
+                folded.resource(),
+                extent,
+                definitions,
+                assumptions,
+            ));
+        }
     }
     Ok(ResourceInstanceRewriteResult {
         state: next,
@@ -19872,10 +20052,21 @@ fn construct_composite_resource_body_with_source(
     let raw_children = if composite.is_own() {
         child_facts.clone()
     } else {
+        // A view projects to the children. Reject an exclusive child here,
+        // before the projection can enter the caller's resource context.
         child_facts
             .iter()
-            .map(|fact| ResourceFact::View(fact.resource().clone()))
-            .collect()
+            .map(|fact| {
+                let view = ResourceFact::View(fact.resource().clone());
+                if !view.has_valid_exclusive_access() {
+                    return Err(ContractEntryRefusal::InvalidResource(format!(
+                        "cannot view `{name}`: {} authority is owned and cannot be viewed or duplicated",
+                        fact.resource().diagnostic_name()
+                    )));
+                }
+                Ok(view)
+            })
+            .collect::<Result<Vec<_>, _>>()?
     };
     let mut transferred = Vec::new();
     if let Some(admission) = return_admission.as_deref_mut() {
@@ -20481,6 +20672,14 @@ pub(super) fn function_return_resources_definitionally_established(
         );
     }
     let mut budget = ExecutionBudget::beside_live_state();
+    if let Err(error) = return_state.check_invocation_return(
+        caller_state,
+        function.contract_interface(),
+        value,
+        &assumptions,
+    ) {
+        return Err(Some(Box::new(error)));
+    }
     if check_mutex_helper_body_return(
         caller_state,
         &claim_return_state,
@@ -22803,6 +23002,7 @@ fn resource_clause_supply_with_fact(
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -23265,11 +23465,15 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 },
                 None => description,
             };
+            let requirement = || format!("Requires owns authority({}(...))", description.family());
+            if resource.role() != ResourceTransferRole::Borrow
+                || resource.access() != ResourceAccessMode::Own
+                || resource.quantity() != &ResourceQuantity::One
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(requirement())));
+            }
             let owned = ResourceFact::own(Resource::PopulationAuthority(description.clone()));
-            if resource.role() == ResourceTransferRole::Borrow
-                && resource.access() == ResourceAccessMode::Own
-                && resource.quantity() == &ResourceQuantity::One
-                && state.recognizes_population_authority(&description)
+            if state.recognizes_population_authority(&description)
                 && state.resources().satisfies_fact(&owned, assumptions)
             {
                 // Evaluation only names an already owned authority. The
@@ -23277,12 +23481,27 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 // standalone proof entry may recognize one opaque input.
                 Ok(Ok(owned))
             } else {
-                Ok(Err(RuntimeError::FunctionContract(format!(
-                    "Requires owns authority({}(...))",
-                    description.family(),
-                ))))
+                // The clause is valid, but the caller cannot supply its input.
+                Ok(Err(RuntimeError::FunctionContract(requirement())))
             }
         }
+        ResourceTerm::Completion {
+            handle,
+            state_source,
+        } => evaluate_function_declared_resource_spec(
+            entry_state,
+            state,
+            resource.access(),
+            resource.family(),
+            "completion",
+            &[SpecExpression::ProgramExpression((**handle).clone())],
+            &[*state_source],
+            &[ProgramType::UInt64],
+            resource.source_arguments(),
+            selected_load_values,
+            assumptions,
+            budget,
+        ),
         ResourceTerm::MutexGuard {
             mutex,
             state_source,
@@ -24247,6 +24466,14 @@ fn evaluate_function_declared_resource_spec(
                 values.into_iter().map(StoredResourceField::from_program),
             ),
         },
+        ResourceFamily::Completion => {
+            let Some(completion) = values.pop().and_then(Resource::completion) else {
+                return Ok(Err(RuntimeError::InvalidContractResource(
+                    "completion requires an unsigned 64-bit thread handle".into(),
+                )));
+            };
+            completion
+        }
         ResourceFamily::PopulationAuthority
         | ResourceFamily::Memory
         | ResourceFamily::Instance
@@ -24336,6 +24563,7 @@ fn resource_fact_transfer_priority(resource: &ResourceFact) -> u8 {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -26107,7 +26335,15 @@ fn contract_exit_outcome_with_boundary_transfer(
         )));
     };
     let outcome = complete_void_fallthrough(function, outcome);
-    if let StatementOutcome::Return { state, .. } = &outcome {
+    if let StatementOutcome::Return { state, value } = &outcome {
+        if let Err(error) = state.check_invocation_return(
+            caller_state,
+            function.contract_interface(),
+            value,
+            assumptions,
+        ) {
+            return Ok(Err(error));
+        }
         let entry = bind_program_function_arguments(caller_state, function, &argument_values)
             .ok_or(RuntimeError::TypeMismatch);
         match entry.and_then(|entry| {

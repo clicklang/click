@@ -10379,6 +10379,22 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
+    if let Resource::Completion(handle) = resource {
+        return Some(ResourceSubject::Declared {
+            kind: crate::surface::ResourceKind::Completion,
+            name: "completion".into(),
+            arguments: vec![raise_written_word(
+                handle.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?],
+            parameter_types: vec![crate::languages::interface::InterfaceType::UInt64(
+                crate::languages::c::target::LongRank::Long,
+            )],
+            whole_iterated: false,
+        });
+    }
     use crate::kernel::SpecMutexResourceKind;
     if let Some((kind, identity)) = match resource {
         Resource::MutexGuard(identity) => Some((SpecMutexResourceKind::Guard, identity)),
@@ -10499,7 +10515,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 return raised;
             }
             let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
-            if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
+            if let Some(entry) = entry.filter(|entry| moment.is_of(entry)) {
                 return raise_at(
                     ProgramPointSelector::from(ProgramPointRef {
                         region: CodeRegionRef::Function,
@@ -10589,6 +10605,92 @@ pub(super) fn synthesize_surface_resource_subject(
     // consumed, produced or remade instance is another value of the binder.
     // Such an instance is spelled `at(P, b)`, with `P` the point its mint
     // recorded on it, when the state named there holds this very instance.
+    if let Resource::Instance(instance) = resource
+        && let Some(moment) = resource.moment()
+    {
+        let identity = instance.identity();
+        // The instance a state holds that this describes, with its storage.
+        let held_in = |state: &ExecutionState| {
+            let held = state.resource_instance_at_path(identity, &[])?;
+            let plain = resource.held_in(&state.description());
+            (plain == Resource::Instance(held.clone())).then(|| Resource::Instance(held.clone()))
+        };
+        if let Some(held) = held_in(state) {
+            return synthesize_surface_resource_subject(
+                &held,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
+        let recorded = entry
+            .filter(|entry| moment.is_of(entry))
+            .map(|entry| {
+                (
+                    ProgramPointSelector::from(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    entry,
+                )
+            })
+            .or_else(|| {
+                SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    slot.borrow()
+                        .as_ref()?
+                        .point_describing(moment)
+                        .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
+                })
+            });
+        let named = recorded.and_then(|(selector, recorded)| {
+            let held = held_in(&recorded)?;
+            Some((selector, recorded, held))
+        });
+        // One opened where the point was reached is held at the point's oldest
+        // name; a later name can record the state with it open.
+        let named = named.or_else(|| {
+            SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                let (selector, recorded) = points.as_ref()?.first_point_describing(moment)?;
+                Some((selector.clone(), recorded.clone(), held_in(recorded)?))
+            })
+        });
+        if let Some((selector, recorded, held)) = named {
+            return Some(ResourceSubject::At {
+                selector,
+                resource: Box::new(synthesize_surface_resource_subject(
+                    &held,
+                    parameter_binding,
+                    &recorded,
+                    bound_variables,
+                )?),
+            });
+        }
+        // Points between which only the proof moved share one memory, and the
+        // one above can precede the instance. The instance records where it was
+        // made, which names the state when it is described in that one.
+        let made = synthesize_surface_resource_subject(
+            &resource.undescribed(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+        if let Some(ResourceSubject::At { selector, .. }) = &made
+            && SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .and_then(|points| points.get(selector))
+                    .is_some_and(|recorded| resource.names_resource_of(&recorded.description()))
+            })
+        {
+            return made;
+        }
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "resource instance: no recorded state is the one it is described in".to_string()
+        });
+        return None;
+    }
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
         let recorded_proof_resource = || {
@@ -12941,12 +13043,12 @@ fn qualify_recorded_load_pointer(
         let points = points.as_ref()?;
         let parent = region.completion_call();
         let index = points
-            .result_region_index(parent.as_ref().unwrap_or(region))
+            .result_region_index(parent.as_ref().map_or(region, |(call, _)| call))
             .ok()?;
         let held = match &parent {
-            Some(_) if points.records_call_snapshots() => points
+            Some((_, slot)) if points.records_call_snapshots() => points
                 .call_results_at(selector)
-                .and_then(|calls| calls.completion(index)),
+                .and_then(|calls| calls.completion(index, *slot)),
             None if points.result_uses_snapshot(index) => points
                 .call_results_at(selector)
                 .and_then(|calls| calls.get(&index)),
@@ -12961,7 +13063,7 @@ fn qualify_recorded_load_pointer(
         // The point is the collecting call's exit. Only the value inside
         // `at` includes the projection onto the suspended invocation.
         Some(match parent {
-            Some(call) => (points.source_call_region(call), region.clone()),
+            Some((call, _)) => (points.source_call_region(call), region.clone()),
             None => {
                 let call = points.source_call_region(region.clone());
                 (call.clone(), call)

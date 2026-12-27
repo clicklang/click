@@ -1345,7 +1345,12 @@ impl PreparedResourceOpening {
             let Resource::Composite { name, arguments } = self.selected.resource() else {
                 unreachable!()
             };
-            next = next.open_population_body(name.clone(), arguments.clone())?;
+            next = next.open_population_body(
+                name.clone(),
+                arguments.clone(),
+                &self.before,
+                before_facts.assumptions(),
+            )?;
         }
         CheckedResourceRewrite::check_with_children_recording(
             function,
@@ -1527,7 +1532,10 @@ impl CheckedResourceRewrite {
         }
         let expected_resources = if exposing {
             let base = if after_folded {
-                before_state.resources().clone()
+                before_state
+                    .resources()
+                    .clone()
+                    .without_projections_of_opened_member(selected, assumptions)
             } else {
                 before_state
                     .resources()
@@ -1548,7 +1556,12 @@ impl CheckedResourceRewrite {
                     .ok_or("Requires the authority control body")?;
             }
             if before_folded {
-                base
+                base.with_projections_of_closed_member(
+                    selected,
+                    children,
+                    after_state.memory(),
+                    assumptions,
+                )
             } else {
                 base.install_established_partition(std::iter::once(selected.clone()), assumptions)
                     .map(|(context, _)| context)
@@ -2287,7 +2300,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            after_state.resources(),
+                            &after_state.held_partition(after_facts.assumptions()),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -2300,6 +2313,7 @@ impl CheckedResourceRewrite {
                     before_state
                         .resources()
                         .clone()
+                        .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
                         .map(|(context, _)| context)
                         .map_err(|error| {
@@ -2312,7 +2326,21 @@ impl CheckedResourceRewrite {
                             .without_fact_incrementally(child, assumptions)
                             .ok_or("member body close lacks its private ownership")?;
                     }
-                    resources
+                    // A close may publish the member's read views. One that
+                    // publishes none only gives up a permission.
+                    if after_state
+                        .resources()
+                        .same_exchange_from(&resources, before_state.resources())
+                    {
+                        resources
+                    } else {
+                        resources.with_projections_of_closed_member(
+                            selected,
+                            children,
+                            after_state.memory(),
+                            assumptions,
+                        )
+                    }
                 };
                 if !after_state
                     .resources()
@@ -2943,16 +2971,23 @@ impl CheckedResourceObservation {
         };
         let observed_at = after_state.program_point();
         let described = after_state.description();
-        let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
-            && raw_children
-                .iter()
-                .filter(|fact| fact.is_own())
-                .all(|fact| {
-                    before_state
-                        .resources()
-                        .directly_supporting_fact(fact, assumptions)
-                        .is_some()
-                });
+        let body_is_held = raw_children
+            .iter()
+            .filter(|fact| fact.is_own())
+            .all(|fact| {
+                before_state
+                    .resources()
+                    .directly_supporting_fact(fact, assumptions)
+                    .is_some()
+            });
+        let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
+        // Its facts were stated of a body a call may since have taken, and
+        // given back changed: in other pieces, they would be stated again.
+        if !body_is_held && before_state.views_open_member(observed, assumptions) {
+            return Err(
+                "the observed resource is open and its body is not held here; observe it after its scope closes",
+            );
+        }
         // A borrowing composite is an owned head with a hold on its
         // source. The binding names that source, not a view of the head.
         // Children are projections of the head's own occurrence, removed
@@ -7088,10 +7123,7 @@ fn retain_return_context(
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
         let published = context.published_state()?;
-        for fact in published
-            .resources()
-            .observable_facts_assuming_valid(executed_under)
-        {
+        for fact in published.observable_facts_assuming_valid(executed_under) {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
         }
         // Relations describe the definition's footprint, not an
@@ -7387,7 +7419,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            state.resources(),
+                            &state.held_partition(executed_under),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)
@@ -9924,12 +9956,10 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
-        // Resolving a pending allocation changes the resources in the
-        // selected condition arm, before its first statement runs.
+        // A pending allocation or launch can change the resources in the
+        // selected condition arm before its first statement runs.
         if let Some(path) = &self.path_context {
-            reached
-                .resources()
-                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+            reached.publish_condition_resources_from(self.reached_state(), &path.facts);
         }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
@@ -11427,6 +11457,12 @@ impl ExecutionProofCore {
                 facts.with_kernel_checked_fact(fact)
             });
         let facts = rewrite.after_facts.clone();
+        // The body proof can extend a different equality graph from the
+        // preparation. Commit the checked resource delta on its successor.
+        rewrite
+            .after_state
+            .resources()
+            .publish_memory_changes_from(rewrite.before_state.resources(), facts.assumptions());
         for trace in self.execution_evidence.iter_mut() {
             crate::instrumentation::record_deterministic_work(1);
             trace.push(CheckedExecutionEvent::ResourceRewrite(Box::new(
@@ -11903,6 +11939,12 @@ impl ExecutionProofCore {
             .fold(before_facts.clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
+        // The next exchange starts from these facts. Without this change in
+        // their graph, it would walk every earlier exchange to find it.
+        result
+            .state
+            .resources()
+            .publish_memory_changes_from(before.resources(), facts.assumptions());
         self.record_return_resource_rewrite_with_children(
             function,
             path_index,

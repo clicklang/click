@@ -62,20 +62,57 @@ stays folded and held, if its body owns every cell the extent is read from:
 writes to other memory, to locals, and by a loop that does not declare the
 resource cannot change what it covers
 (`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
+The same holds of a resource with fields named by its binder
+(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`),
+recursive lists and trees included
+(`mdtests/a_separation_of_a_held_list_survives_writes_to_other_cells.md`).
+A write made while the resource is open keeps the fact too, when the body
+folded or closed again is proved to cover what the opening exposed, clause by
+clause (`mdtests/a_separation_survives_a_write_while_its_resource_is_open.md`).
+That holds for an opening in a loop body
+(`mdtests/a_separation_survives_an_opening_in_a_loop.md`) and for a child
+opened inside its parent
+(`mdtests/a_separation_survives_opening_a_named_child.md`).
+The fold then adds `contains(...)` facts between the resource before and the
+resource now. A `separate(...)` fact needs only that the new body lies within
+the old one. When it does not, as when a vector grows, the fold says
+`contains(part * part, resource)` of the parts it was folded from, and
+`separate_star` and `separate_restrict` build the claim from theirs
+(`mdtests/a_grown_resource_is_separate_when_its_parts_are.md`). That fact is
+not given when a named child was folded into it. `close()`
+follows a chain of assumed `contains` facts from a resource, reading at most 64
+of them; `contains_trans` in `library/separation.click` is the written form
+(`mdtests/a_containment_survives_an_opening_in_a_loop.md`). A resource whose
+body has a witness, is chosen by `match` in a resource without fields, or
+belongs to an authorized family is not compared.
+
 The plain spelling stops proving it when:
 
-- a write is made while the resource is unfolded, or a loop or one arm of a
-  branch that may change the resource ends
+- a write changes what the body covers while the resource is unfolded, or a
+  loop or one arm of a branch that may change the resource ends
   (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md`,
   `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
   `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+- a `with` scope has the resource open and has written anything but a local
+  whose address is never taken; after the scope, when the write changed what
+  the body covers
+  (`mdtests/a_separation_does_not_survive_growth_inside_a_scope.md`,
+  `mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md`,
+  `mdtests/a_separation_survives_a_scope_that_changes_no_memory.md`);
 - a call takes the resource and returns it;
 - any memory changes and the body does not own a cell its extent is read from,
-  or has a `match`, a named child, a witness, or a condition that reads memory
-  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`).
+  itself or in a `match` arm or a child, or has a witness or a condition that
+  reads memory
+  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`,
+  `mdtests/a_separation_of_a_matched_resource_does_not_outlive_a_length_it_views.md`).
 
 Then name the earlier state with `at(point, resource)`, or prove the fact again
 (`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
+While a `with` scope has a resource open, owning it and its exposed body does
+not make them separate: they are the same memory
+(`mdtests/an_open_resource_is_not_separate_from_its_own_body.md`).
 
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array
@@ -292,7 +329,8 @@ temporary for a call held this way
 (`mdtests/an_unbound_call_result_is_reported_by_its_call.md`).
 
 When `R` collects a [completion](../concepts/resources.md#thread-completions),
-`R.result` still names the collecting call's status. The worker's return is
+`R.result` still names the collecting call's own return value, if any.
+Even for a void collector (`mdtests/completion_multiple.md`), the worker's return is
 `R.completion.result`, a `void *` in the modeled pthread interface. The
 projection selects a value at that same call. Use `R.exit` to name the
 program point. In `mdtests/completion_result.md`, the helper collects
@@ -306,7 +344,17 @@ the second invocation before a direct join collects the first.
 
 Launching the worker or preserving the right gives the call no collected
 return value (`mdtests/completion_result_before_join.md`,
-`mdtests/completion_result_preserved.md`).
+`mdtests/completion_result_preserved.md`). A call that collects several
+workers recovers all of their resources and guarantees. Use
+`R.completion(i).result`, counting from zero among consumed completion
+inputs in contract order. The singular `R.completion.result` is unavailable.
+In `mdtests/completion_collect_two.md`, the helper joins the second input first.
+
+<!-- verified-example: mdtests/completion_collect_two.md -->
+```click
+    have call(finish, 0).completion(0).result == p by close();
+    have call(finish, 0).completion(1).result == q by close();
+```
 
 A call's region also names the callee's copy of each by-value aggregate
 argument. As C specifies, the argument is copied into a parameter object

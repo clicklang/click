@@ -2415,6 +2415,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &arguments,
         requirement_pure_facts.store().assumptions(),
     )?;
+    state.settle_held_since_at_entry();
     Ok(InitialClaimContext {
         surface_root,
         opened_entry: SharedOpenedClaimEntry::default(),

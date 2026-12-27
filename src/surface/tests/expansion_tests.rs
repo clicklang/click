@@ -13145,6 +13145,45 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
         .expect_err("the unchanged prefix must exclude the overwritten element");
 }
 
+/// Closing a containment a refolded resource keeps writes the chain it
+/// followed, one library step per link, and replay searches for none.
+#[test]
+fn a_containment_chain_expands_to_one_step_per_link() {
+    let c_source = "struct s { int *data; }; void f(struct s *n, int *q) { *q = 1; }";
+    let click_source = r#"
+        import click::separation;
+        verifying "chain.c";
+        resource buf(p: struct s*) { owns *p; owns p->data[0..4]; }
+        void f(struct s* n, int32* q, int32* z) {
+            owns buf(n);
+            owns *q;
+            requires contains(buf(n), memory(*z));
+            ensures contains(buf(n), memory(*z));
+        } by {
+            unfold(buf(n));
+            step();
+            fold(buf(n));
+            step_until(function.exit);
+            close();
+        }
+    "#;
+    let c_source = &c_source.replace("int *q)", "int *q, int *z)");
+    let files = [("chain.c", c_source.as_str())];
+    let label = crate::surface::claim_labels::claim(click_source, &files, "unfold(buf(n));");
+    let expanded = expand_c_claim_source_by_label(click_source, &files, &label).unwrap();
+    assert_eq!(expanded.matches("contains_trans(").count(), 1, "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
+            &expanded,
+            &files,
+            &label,
+        ),
+        || verify_c_sources(&expanded, &files).map_err(|error| error.report()),
+    )
+    .expect("the written chain should replay without implicit solve");
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_44")]
 fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {

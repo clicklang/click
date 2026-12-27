@@ -129,3 +129,64 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
     });
     assert_eq!(work, [work[0]; 3], "empty-range normalization: {work:?}");
 }
+
+/// The pieces a normalization removes leave no footprint of their own: only
+/// the final set is prepared, however many pieces were joined.
+#[test]
+fn normalization_prepares_only_the_final_footprint() {
+    let samples = [4_u32, 16, 64].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(8_973_000));
+        let facts = PureFactContext::new();
+        let context = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(
+            (0..count).map(|start| {
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    pointer.clone(),
+                    start,
+                    start + 1,
+                ))
+            }),
+        );
+        let before = crate::kernel::primitives::canonical_fact_set::footprint_builds();
+        let normalized = context.normalized_without_discovery(&facts);
+        let builds = crate::kernel::primitives::canonical_fact_set::footprint_builds() - before;
+        assert_eq!(normalized.facts().len(), 1);
+        builds
+    });
+    assert_eq!(samples, [1; 3]);
+}
+
+/// Overlap refusals read the prepared footprint. After a normalization it
+/// must hold the joined range and nothing of the pieces that were removed.
+#[test]
+fn a_removed_piece_leaves_the_prepared_footprint() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Address::symbolic(Variable(8_974_000));
+    let facts = PureFactContext::new();
+    let range =
+        |start, end| crate::kernel::test_terms::int32_literal_range(pointer.clone(), start, end);
+    let owner = |start, end| ResourceFact::own_memory(range(start, end));
+    let zero = ResourceFact::own_quantity(
+        Resource::Memory(range(10, 11)),
+        crate::kernel::test_terms::stored(KernelTerm::int32_literal(0)),
+    );
+    let normalized = ResourceContext::new_with_equalities(&facts)
+        .unchecked_with_facts([owner(0, 1), zero, owner(1, 2)])
+        .normalized_without_discovery(&facts);
+    let expected = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner(0, 2));
+    expected.prepare_boundary_footprints();
+    let footprint = |context: &ResourceContext| context.storage.index.boundary_memory.footprint();
+    assert_eq!(footprint(&normalized), footprint(&expected));
+    // The removed piece no longer blocks its range; the joined one still does.
+    assert!(
+        normalized
+            .clone()
+            .try_compose_with_fact(owner(10, 11), &facts)
+            .is_ok()
+    );
+    assert!(
+        normalized
+            .try_compose_with_fact(owner(1, 2), &facts)
+            .is_err()
+    );
+}

@@ -5355,6 +5355,10 @@ fn evaluate_spec_resource_at_state_in(
     }
     let (expressions, build): (Vec<SpecExpression>, SpecResourceBuilder) = match resource {
         SpecResource::Star(..) => unreachable!(),
+        SpecResource::Completion { handle } => (
+            vec![*handle.clone()],
+            Box::new(|values| Resource::completion(values.into_iter().next()?)),
+        ),
         SpecResource::MutexGuard { mutex, at_entry }
         | SpecResource::MutexLive { mutex, at_entry } => {
             use crate::kernel::SpecMutexResourceKind;
@@ -5385,7 +5389,11 @@ fn evaluate_spec_resource_at_state_in(
             })
             .collect());
         }
-        SpecResource::Instance { identity, at_entry } => {
+        SpecResource::Instance {
+            identity,
+            at_entry,
+            definitions,
+        } => {
             let state = if *at_entry {
                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
             } else {
@@ -5394,7 +5402,8 @@ fn evaluate_spec_resource_at_state_in(
             let instance = state
                 .resource_instance_at_path(*identity, &[])
                 .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
-            let value = Resource::Instance(instance.clone());
+            let value = Resource::Instance(instance.clone())
+                .described_in(definitions.get(), &state.description());
             (vec![], Box::new(move |_| Some(value.clone())))
         }
         SpecResource::Value(value) => {

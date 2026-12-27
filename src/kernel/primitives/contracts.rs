@@ -1733,7 +1733,7 @@ impl FunctionContractInterface {
                 })
             && self.resource_constructors == other.resource_constructors
             // Refinement checks ordinary resources and mutable ranges below
-            // this boundary. It cannot erase a completion or a projection.
+            // this boundary. A suspension or projection must match exactly.
             && self.dependent_transfers == other.dependent_transfers
             && self.composite_resource_definitions == other.composite_resource_definitions
     }
@@ -1785,7 +1785,6 @@ impl ProgramFunction {
             }),
             string_literals: Vec::new(),
             address_taken_locals: AddressTakenLocals::default(),
-            forwarded_invocation: None,
             loop_source_index: LoopSourceIndexCache::default(),
             callee_static_storage: CalleeStaticStorage::default(),
             natural_loop_source: None,
@@ -1985,7 +1984,6 @@ impl ProgramFunction {
 
     pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
-        self.forwarded_invocation = None;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
         self
@@ -2000,7 +1998,6 @@ impl ProgramFunction {
             shared_static_storage,
             name,
             inline_body,
-            forwarded_invocation,
             body: _,
             source_body,
             control_targets,
@@ -2020,7 +2017,6 @@ impl ProgramFunction {
             && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
-            && forwarded_invocation == &other.forwarded_invocation
             && natural_loop_source == &other.natural_loop_source
             && source_body == &other.source_body
             && control_targets == &other.control_targets
@@ -2047,10 +2043,8 @@ impl ProgramFunction {
         self
     }
 
-    /// Link a dependent clause to the checked operation that justifies it.
-    /// A completion can be kept in the caller's frame or transferred by a
-    /// forwarding body. An abstract payload travels with its guard and is
-    /// instantiated from the selected permission at the call site.
+    /// Associate a projected payload or suspended output with its source.
+    /// Already-issued completions are ordinary input clauses.
     pub fn with_dependent_transfers(
         mut self,
         transfers: &[DependentTransfer],
@@ -2062,31 +2056,35 @@ impl ProgramFunction {
         let [transfer] = transfers else {
             return Err("a function can declare one dependent resource transfer");
         };
-        if let TransferSource::Completion { handle } = transfer.source
-            && transfer.role == ResourceTransferRole::Borrow
+        if let TransferSource::Suspend {
+            slot,
+            worker,
+            argument,
+        } = &transfer.source
         {
+            // The declared application reserves its worker inputs and output
+            // slot together in the caller. No unrelated effects are implicit.
+            let interface = self.contract_interface();
             if runtime.is_none()
-                || !self
-                    .parameters()
-                    .get(handle)
-                    .is_some_and(|p| p.program_type() == ProgramType::UInt64)
-                || transfer.identity.authority().is_none()
+                || transfer.role != ResourceTransferRole::Produce
                 || transfer.optional
+                || transfer.identity.authority().is_none()
+                || !matches!(worker, DeferredWorker::Direct(_))
+                || self.parameters().get(*slot).map(|p| p.program_type())
+                    != Some(ProgramType::UInt64.ptr())
+                || self.parameters().get(*argument).map(|p| p.program_type())
+                    != Some(ProgramType::Void.ptr())
+                || self.return_type() != ProgramType::Int32
+                || !interface.resource_requires().is_empty()
+                || !interface.resource_ensures().is_empty()
+                || !interface.contract_requires().is_empty()
+                || !interface.contract_ensures().is_empty()
+                || !interface.contract_mutable().is_empty()
             {
-                return Err("a preserved completion needs a thread handle input");
+                return Err(
+                    "a launch requires a handle slot, worker argument and its creation status",
+                );
             }
-            // A preserving proof has no access to the suspended worker's
-            // state. Its right stays in the caller's frame throughout.
-            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
-            return Ok(self);
-        }
-        if transfer.source.is_invocation() {
-            let rule = super::super::thread_runtime::ForwardedInvocation::link(
-                &self,
-                transfer,
-                runtime.ok_or("completion requires a selected runtime")?,
-            )?;
-            self.forwarded_invocation = Some(Arc::new(rule));
             Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
             return Ok(self);
         }
@@ -2774,6 +2772,22 @@ impl CompositeResourceDefinition {
     /// question about one address needs only the composites whose arguments
     /// spell its base (`memory_state::CallKeptRanges::range_holding`).
     pub(in crate::kernel) fn has_argument_direct_body(&self) -> bool {
+        self.witnesses.is_empty()
+            && self.condition.is_none()
+            && self.matched.is_none()
+            && self.instance_schema.is_none()
+            && !self.recursive
+            && !self.matched_recursive
+            && !self.owns_population_authority()
+            && !self.contains.is_empty()
+            && self
+                .contains
+                .iter()
+                .all(|child| self.is_argument_direct_clause(child))
+    }
+
+    /// Whether `child` owns memory whose place and size the arguments give.
+    fn is_argument_direct_clause(&self, child: &ResourceSpec) -> bool {
         let parameter =
             |name: &BindingName| self.parameters.iter().any(|p| p.binding_name() == name);
         fn direct(
@@ -2807,28 +2821,62 @@ impl CompositeResourceDefinition {
                 _ => false,
             }
         }
-        self.witnesses.is_empty()
-            && self.condition.is_none()
-            && self.matched.is_none()
-            && self.instance_schema.is_none()
-            && !self.recursive
-            && !self.matched_recursive
-            && !self.owns_population_authority()
-            && !self.contains.is_empty()
-            && self.contains.iter().all(|child| {
-                let ResourceTerm::Memory(segment) = child.term() else {
-                    return false;
-                };
-                child.access() == ResourceAccessMode::Own
-                    && child.quantity() == &ResourceQuantity::One
-                    && child.guard().is_none()
-                    && child.resource_arguments().is_empty()
-                    && segment.guard.is_none()
-                    && rooted(&segment.base, &parameter)
-                    && direct(&segment.base, &parameter)
-                    && direct(&segment.start, &parameter)
-                    && direct(&segment.end, &parameter)
+        let ResourceTerm::Memory(segment) = child.term() else {
+            return false;
+        };
+        child.access() == ResourceAccessMode::Own
+            && child.quantity() == &ResourceQuantity::One
+            && child.guard().is_none()
+            && child.view_iteration.is_none()
+            && child.resource_arguments().is_empty()
+            && segment.guard.is_none()
+            && rooted(&segment.base, &parameter)
+            && direct(&segment.base, &parameter)
+            && direct(&segment.start, &parameter)
+            && direct(&segment.end, &parameter)
+    }
+
+    /// The same family with only the clauses the arguments place, for a
+    /// question about one cell. What the other clauses own is left out. A body
+    /// that holds only when a pointer is not null keeps the clauses about that
+    /// pointer: no cell can be read through it otherwise.
+    pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
+        if self.matched.is_some()
+            || self.instance_schema.is_some()
+            || self.sealed
+            || self.owns_population_authority()
+        {
+            return None;
+        }
+        let not_null =
+            match &self.condition {
+                None => None,
+                Some(condition) => Some(self.parameters.iter().find(|parameter| {
+                    condition.compares_unequal_to_null(parameter.binding_name())
+                })?),
+            };
+        let clauses = self
+            .contains
+            .iter()
+            .filter(|child| {
+                self.is_argument_direct_clause(child)
+                    && not_null.is_none_or(|parameter| {
+                        matches!(child.term(), ResourceTerm::Memory(segment)
+                            if segment.base.root_variable() == Some(parameter.binding_name()))
+                    })
             })
+            .cloned()
+            .collect::<Vec<_>>();
+        (!clauses.is_empty()).then(|| {
+            Self::new(
+                self.name.clone(),
+                self.parameters.clone(),
+                None,
+                false,
+                clauses,
+                Vec::new(),
+            )
+        })
     }
 
     /// Every resource ingredient is determined by the head's typed pointer
@@ -2985,6 +3033,12 @@ impl CompositeResourceDefinition {
     /// `may_own_allocation` field.
     pub fn may_own_allocation(&self) -> bool {
         self.may_own_allocation
+    }
+
+    /// Whether an instance can own a block that only its body names: it can own
+    /// an allocation, or an abstract resource a call moved one into.
+    pub(crate) fn may_hide_a_block(&self) -> bool {
+        self.may_own_allocation || self.owns_an_abstract_resource
     }
 
     pub fn is_thread_confined(&self) -> bool {
@@ -3732,8 +3786,14 @@ impl MemoryRange {
         if self.has_holes() {
             return None;
         }
-        let (start, end) = super::resource_algebra::constant_relative_byte_endpoints(self);
+        let (start, end) = self.constant_byte_ends();
         Some((start?, end?))
+    }
+
+    /// The offsets of the range's first byte and its end from its base, each
+    /// when it is constant.
+    pub(in crate::kernel) fn constant_byte_ends(&self) -> (Option<i128>, Option<i128>) {
+        super::resource_algebra::constant_relative_byte_endpoints(self)
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.
@@ -5247,6 +5307,11 @@ impl ExecutionEnvironment {
             .insert(contract.name().to_string(), contract);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
+    }
+
+    /// Whether no named contract is declared.
+    pub(in crate::kernel) fn declares_no_function_contract(&self) -> bool {
+        self.function_contracts.is_empty()
     }
 
     pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {

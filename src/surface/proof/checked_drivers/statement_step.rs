@@ -99,10 +99,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
             step_facts.push(branch_fact);
         }
     }
-    for resource_fact in state
-        .resources()
-        .observable_facts_assuming_valid(assumptions)
-    {
+    for resource_fact in state.observable_facts_assuming_valid(assumptions) {
         if listed.insert(resource_fact.clone()) {
             step_facts.push(resource_fact);
         }

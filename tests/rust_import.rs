@@ -5293,6 +5293,9 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                  let (_, r) = v.split_at_mut(mid);
                  r
              }}
+             pub fn both<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {{
+                 (v.split_at_mut(1).0, w.split_at_mut(1).1)
+             }}
              pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
                  {body}
              }}"
@@ -5337,6 +5340,10 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
         halves("let mut l = suffix(v, 1); let mut m = suffix(w, 1);
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        // One call returned both halves, each from its own vector.
+        halves("let (mut l, mut r) = both(v, w); std::mem::swap(&mut l, &mut r);"),
+        halves("let (mut l, r) = both(v, w); { let q = &mut l; *q = r; }"),
+        halves("let (l, r) = both(v, w); let mut m = r; let mut n = l; exchange(&mut m, &mut n);"),
         // Only one side's loan is opened here.
         format!(
             "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
@@ -5382,6 +5389,11 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l[0], x);",
         ),
         halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves("let (l, r) = both(v, w); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves(
+            "let (_, r) = both(v, w); let (mut m, mut n) = r.split_at_mut(1);
+                std::mem::swap(&mut m, &mut n);",
+        ),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
