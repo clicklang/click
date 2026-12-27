@@ -46,9 +46,10 @@ Not refused: `a[k] == q` right after the store when a fact such as `0 < k` puts
 the read elsewhere; a cell overwritten first; a comparison with null; a `q` that
 the function owns or views.
 
-The first form is ordinary code. Reading the cell before the loop avoids it:
-`int *x = a[1];`, then `x == q`. If the call owns a resource, listing that in the
-loop does too (`owns token(0);`). For the others the usual way round, not tried on
+The first form is ordinary code. Two ways round it: list in the loop only what it
+changes, leaving out the cell compared later (`owns a[0..1];`, or `views a[0..2];`
+if it changes none), or read the cell before the loop (`int *x = a[1];`).
+For the others the usual way round, not tried on
 each, is to compare before the new block is stored, or to own or view `q`'s block.
 
 An option, not done: let Click see that a loop's calls touch no memory. That would
