@@ -1402,13 +1402,15 @@ CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-g
 ```
 
 Each `memory index` line gives the verifier thread, site, reason, number
-of calls and number of resource entries visited. `Initial` counts admission
-of a nonempty explicit resource input to a new reasoning scope. Forks
-inherit the registered frames. Class merges and changed occurrences
-update their own entries and do not count as whole input admissions.
+of calls and number of changed entries. `Initial` counts nonempty batches
+of changes applied to an empty memory index. It includes the first
+insertions at a producer and newly stated memory facts in a receiving
+scope. These counts used to measure whole-input walks. Admission now
+requires an existing registration for a nonempty payload. Forks inherit
+registered frames and subsequent changes to them are excluded.
 
 Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail a fixture if a lookup
-ever admits a full input. The harness checks after verification so that
+ever starts an index with a batch of changes. The harness checks after verification so that
 an expected proof refusal cannot mask the failure. A query of an
 unregistered resource may check a selected raw supplier. It cannot
 publish an index, replay a class, or use a missing bucket as authority.

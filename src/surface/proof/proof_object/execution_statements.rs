@@ -1600,6 +1600,19 @@ impl<'a> Proof<'a> {
                     candidate.state().checked_facts().to_vec(),
                 )
                 .map_err(|_| self.step_error("prepared fold lost its selected goal"))?;
+            // Preparation filed the exchanged resources in the candidate's
+            // equality graph. The successor continues with the obligation
+            // proofs' facts, whose graph still needs that resource delta.
+            if let Some(previous) = self.focused_resources()
+                && let Some(updated) = candidate.focused_resources()
+            {
+                let _timing = crate::instrumentation::OperationTiming::new(
+                    "fold",
+                    "resource fold",
+                    "resource fold: file exchanged resources",
+                );
+                updated.publish_memory_changes_from(previous, candidate.facts().assumptions());
+            }
             return Ok(candidate);
         }
         // A completing statement also saved its conditional obligations in

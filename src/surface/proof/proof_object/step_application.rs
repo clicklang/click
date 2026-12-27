@@ -1715,10 +1715,10 @@ impl<'a> Proof<'a> {
                     variable,
                 ),
                 name.clone(),
+                Some(value.program_type()),
             );
             let names = BTreeMap::new();
             let source_state = ExecutionState::new();
-            let _ = value;
             for fact in state.state().added_facts() {
                 let surface = super::super::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
                     fact, ParameterBinding::default(), &source_state, &names,
