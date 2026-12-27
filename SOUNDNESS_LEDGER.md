@@ -3428,3 +3428,4 @@ generated in resource bodies. Speed not measured.
 - 00:45 (real, 12-27): six-row head ccee8989 cJSON 33/33.
 - 00:51 (real, 12-27): SIX-ROW HEAD 282a6ad18c (observe + master d545e94b95), gate+Clippy running; ccee gate: 2 mdtest messages changed. Sent to 1 7 13 19 20 26. Lane 7: lend merge on it, store proposal after (no gate yet).
 - 00:53 (real, 12-27): 322 cost cause: whole-goal retry per call link x master's select_memory_load_cell scan (~580/cell/read); repair written (close once at end; direct lookup first). #8073 combination: scaling tests all pass.
+- 00:58 (real, 12-27): 398 pushed b690f7a2ed (claude/soundness-14-rust-loan-swap, on d545e94b95), gate running; lane 20 attacks after six rows. Master nightly also fails a_call_result_is_refused_in_a_definition_opened_at_entry, adler32_prepared_demonstration (lane 21).
