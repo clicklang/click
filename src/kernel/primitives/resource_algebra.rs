@@ -8029,6 +8029,39 @@ impl ResourceContext {
             .filter(|fact| fact.is_own())
     }
 
+    /// The families of the folded resources here, instances left out, in name
+    /// order: one visit for each family, not for each member.
+    pub(in crate::kernel) fn owned_composite_families(&self) -> impl Iterator<Item = &str> {
+        let mut last = None;
+        self.storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .map(|((_, name, _), _)| name.as_ref())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(move |name: &&str| last.replace(*name) != Some(*name))
+    }
+
+    /// Whether an owned resource, folded or abstract, may own a block that only
+    /// its body names, or that a call moved into it. `folded`
+    /// answers for a defined family; each family costs one question.
+    pub(in crate::kernel) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool + Copy) -> bool {
+        self.owned_folded_of_families(folded).next().is_some()
+            || self
+                .storage
+                .index
+                .exact_shapes
+                .iter()
+                .skip_while(|((family, _, _), _)| *family < ResourceFamily::Token)
+                .take_while(|((family, _, _), _)| *family == ResourceFamily::Token)
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .filter(|((_, name, _), _)| super::token_may_hold_memory(name))
+                .flat_map(|(_, entries)| entries.iter())
+                .any(|entry| self.fact(*entry).is_own())
+    }
+
     /// The rights to receive a published payload, each with the payload's
     /// family.
     pub(in crate::kernel) fn owned_subscribers(

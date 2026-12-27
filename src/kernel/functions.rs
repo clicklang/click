@@ -4280,7 +4280,14 @@ fn execute_verified_function_applications_with_suspension(
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources());
+            .with_caller_before_transfer(caller_state.resources())
+            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
+                clause.may_hide_a_block(|name| {
+                    interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                })
+            }));
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -5587,6 +5594,19 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        // What a folded or abstract resource owns may be a block nothing here
+        // names. A call that writes memory recorded this on its own step. One
+        // that takes resources without a write set derived from them, a proof
+        // procedure, runs no C code and makes no block.
+        if (interface.resource_derived_mutable_frame() || interface.resource_requires().is_empty())
+            && output_resources.may_hide_a_block(|name| {
+                interface
+                    .composite_resource_definition(name)
+                    .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+            })
+        {
+            memory = memory.with_unnamed_new_block();
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.

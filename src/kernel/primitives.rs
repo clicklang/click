@@ -606,6 +606,9 @@ pub enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// The start of every new block no address names, by which a function
+    /// remembers that it may have one. Only number zero is used.
+    UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
@@ -12684,7 +12687,35 @@ pub enum OperatorKind {
     Ternary,
 }
 
+impl SpecProposition {
+    /// Whether this says that the variable `name` is not null, as `name != 0`.
+    pub(in crate::kernel) fn compares_unequal_to_null(&self, name: &BindingName) -> bool {
+        let is_name = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::ProgramExpression(ProgramExpression::Variable(variable))
+                if variable == name)
+        };
+        let is_null = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::Value(value)
+                if value.pointer().is_some_and(Pointer::is_null)
+                    || value.machine_literal().is_some_and(|literal| literal.bits() == 0))
+        };
+        matches!(self, Self::Comparison { left, operator: ComparisonOperator::NotEqual, right }
+            if is_name(left) && is_null(right) || is_name(right) && is_null(left))
+    }
+}
+
 impl ProgramExpression {
+    /// The variable a pointer expression is formed from.
+    pub(in crate::kernel) fn root_variable(&self) -> Option<&BindingName> {
+        match self {
+            Self::Variable(name) => Some(name),
+            Self::Cast { expression, .. } => expression.root_variable(),
+            Self::PointerOffsetBytes { pointer, .. } => pointer.root_variable(),
+            Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
+            _ => None,
+        }
+    }
+
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }
@@ -15969,6 +16000,21 @@ impl ResourceSpec {
 
     pub fn declared_name(&self) -> Option<&str> {
         self.term.declared_name()
+    }
+
+    /// Whether an owned resource this clause names may own a block that only
+    /// its body names, or that a call moved into it. `folded` answers for a
+    /// defined family's name.
+    pub(crate) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool) -> bool {
+        self.access() == ResourceAccessMode::Own
+            && match self.term() {
+                ResourceTerm::Token { name, .. } => token_may_hold_memory(name),
+                ResourceTerm::Publication { payload, .. } => payload
+                    .resource
+                    .contained_definition_name()
+                    .is_none_or(folded),
+                _ => self.contained_definition_name().is_some_and(folded),
+            }
     }
 
     pub(crate) fn contained_definition_name(&self) -> Option<&str> {

@@ -7604,7 +7604,15 @@ fn compares_with_possibly_stale_pointer(
     // A resource may own the block under another name than the compared value.
     let as_new = |pointer: &Address| {
         let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
-        if is_new(pointer) {
+        if is_new(pointer)
+            || state.memory().may_be_an_unnamed_new_block(pointer)
+                && !read_predates_unnamed_blocks(pointer, assumptions)
+                // Stated to be one pointer with one passed in, as by a loop's
+                // `invariant z == p`.
+                && assumptions
+                    .pointer_in_block(pointer, &AddressBase::ExternalArgument)
+                    .is_none()
+        {
             return Some(pointer.clone());
         }
         state

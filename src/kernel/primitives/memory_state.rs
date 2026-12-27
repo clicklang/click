@@ -1543,6 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
+            false,
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -4160,6 +4161,8 @@ pub(in crate::kernel) struct CallKeptOwnership {
     /// Whether a cell a member holds stays cached, not only readable across
     /// the call's edge.
     keeps_cells: bool,
+    /// Whether the call may hand back a block that nothing in the caller names.
+    may_leave_a_block: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4175,6 +4178,9 @@ pub struct CallKeptRanges {
     /// composite by address, then looks up its definition to open an
     /// argument-direct body ([`Self::range_holding`]).
     direct: Option<std::sync::Arc<[CompositeResourceDefinition]>>,
+    /// The definitions, sorted by name, of what a function keeps folded across
+    /// a loop, which only [`Self::folded_clause_holds`] opens.
+    kept_folded: Option<std::sync::Arc<[CompositeResourceDefinition]>>,
     /// The caller's composition before transferring call inputs. Its flat
     /// owners exclude unchanged composite owners of the same bytes.
     caller_before_transfer: Option<ResourceContext>,
@@ -4368,10 +4374,30 @@ impl CallKeptRanges {
             identity,
             premises,
             direct,
+            kept_folded: None,
             caller_before_transfer: None,
             introduced_composites: ResourceContext::new(),
             held_cells: Default::default(),
         }
+    }
+
+    /// Also records how to open what these ranges' owner keeps folded.
+    pub(in crate::kernel) fn opening_folded(
+        mut self,
+        definitions: &[CompositeResourceDefinition],
+    ) -> Self {
+        let folded = self
+            .ranges
+            .owned_composite_families()
+            .filter_map(|name| {
+                definitions
+                    .binary_search_by(|definition| definition.name().cmp(name))
+                    .ok()
+                    .map(|index| definitions[index].clone())
+            })
+            .collect::<Vec<_>>();
+        self.kept_folded = (!folded.is_empty()).then(|| folded.into());
+        self
     }
 
     fn with_residual(&self, residual: &ResourceContext) -> Self {
@@ -4421,6 +4447,7 @@ impl CallKeptRanges {
             ),
             premises: self.premises.clone(),
             direct: self.direct.clone(),
+            kept_folded: self.kept_folded.clone(),
             caller_before_transfer: self.caller_before_transfer.clone(),
             introduced_composites,
             held_cells: Default::default(),
@@ -4445,6 +4472,53 @@ impl CallKeptRanges {
             fact,
             std::slice::from_ref(definition),
         )
+    }
+
+    /// Whether a composite the caller kept folded owns `pointer` by a clause its
+    /// arguments place, whatever else the body owns. Selects the owner by the
+    /// address or its block, as [`Self::range_holding`] does.
+    pub(in crate::kernel) fn folded_clause_holds(
+        &self,
+        assumptions: &PureFactContext,
+        pointer: &Address,
+        bytes: u32,
+    ) -> bool {
+        let Some(definitions) = self.direct.as_ref().or(self.kept_folded.as_ref()) else {
+            return false;
+        };
+        let residual = self.residual.as_ref().unwrap_or(&self.ranges);
+        let _placing = PlacingKeptRange::enter();
+        let holds = |fact: &ResourceFact| {
+            let Resource::Composite { name, .. } = fact.resource() else {
+                return false;
+            };
+            let Some(part) = definitions
+                .binary_search_by(|definition| definition.name().cmp(name))
+                .ok()
+                .and_then(|index| definitions[index].argument_direct_part())
+            else {
+                return false;
+            };
+            crate::kernel::functions::argument_direct_composite_ranges(
+                fact,
+                std::slice::from_ref(&part),
+            )
+            .iter()
+            .any(|range| assumptions.kept_range_holds_access(range, pointer, bytes))
+        };
+        let bases = assumptions.kept_frame_address_keys(pointer);
+        bases
+            .iter()
+            .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
+            .any(holds)
+            || bases
+                .iter()
+                .map(|base| &base.base)
+                .chain([&pointer.base])
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|block| residual.unique_owned_composite_with_argument_block(block))
+                .any(holds)
     }
 
     /// Recorded caller ranges, for state diagnostics: the listed
@@ -4728,6 +4802,13 @@ impl CallKeptOwnership {
         self
     }
 
+    /// Record that the call may hand back a block nothing in the caller names,
+    /// as part of the call's own step.
+    pub(in crate::kernel) fn with_unnamed_block_if(mut self, may_leave_a_block: bool) -> Self {
+        self.may_leave_a_block = may_leave_a_block;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -4756,6 +4837,7 @@ impl CallKeptOwnership {
             opened,
             placement,
             keeps_cells: false,
+            may_leave_a_block: false,
         }
     }
 
@@ -6633,6 +6715,35 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Stands in the returned allocations for new blocks that no address names:
+    /// a call returned them inside a folded resource, or a loop left them.
+    fn some_unnamed_block() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
+    }
+
+    /// Records that this function may have received or made a block whose start
+    /// is not known. No byte changes.
+    pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
+        self.with_returned_starts(vec![Self::some_unnamed_block()])
+    }
+
+    /// Whether `pointer` may be to a new block that nothing here names: one may
+    /// exist, and the pointer was not passed in and is not read from memory as
+    /// it was at entry. Two keyed lookups.
+    pub(in crate::kernel) fn may_be_an_unnamed_new_block(&self, pointer: &Address) -> bool {
+        matches!(
+            pointer.base,
+            AddressBase::Symbolic(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+        ) && self.may_have_an_unnamed_new_block()
+            && !pointer.base.is_function_entry_load()
+    }
+
+    pub(in crate::kernel) fn may_have_an_unnamed_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_unnamed_block())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made and
     /// nothing has freed, or may have. It need not be tested for null yet.
     pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
@@ -7404,6 +7515,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7414,6 +7526,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
+        may_leave_a_block: bool,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7432,6 +7545,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
+            may_leave_a_block,
         )
     }
 
@@ -7451,6 +7565,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7462,6 +7577,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
+        may_leave_a_block: bool,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7481,6 +7597,12 @@ impl SymbolicMemory {
                 self.forget_zero_readings_under(ranges.iter().map(|range| &range.base().base))
             }
             None => self.forget_every_zero_reading(),
+        }
+        // An iteration may leave a new block under a name the head forgets.
+        if may_leave_a_block {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -8227,6 +8349,11 @@ impl SymbolicMemory {
         }
         for (start, count, padding) in opened {
             self.open_padding(start, *count, padding);
+        }
+        if kept.is_some_and(|kept| kept.may_leave_a_block) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
