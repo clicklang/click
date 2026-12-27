@@ -3448,3 +3448,4 @@ generated in resource bodies. Speed not measured.
 - 01:40 (real, 12-27): 398 b690f7a2ed NOT READY: generic helper us<T>(&mut T,&mut T) still exchanges cursors (lane 20) -> lane 14. Off USER list.
 - 01:43 (real, 12-27): MASTER d545e94b95 ITSELF FAILS cJSON 31/33 (parse-string-tokens, unicode-truncated); fb810a79 being built, then 391, then lane 19's fix.
 - 01:43 (real, 12-27): six-row page+PR drafts attacks/lane-17/six-rows/{page,pr-text}.md at 76619877f6 (claude/soundness-17-allocation): 0/372 false (master 171), 48 of 283 lost (47 swap/resize), +1,693/-267 without comments. Lane 17 cannot reproduce loop growth; asked lane 19.
+- 01:44 (real, 12-27): 372 cost cause: reordered owner/view question at each free (x2); master itself quadratic frees x held cells. New 372 + 377 heads on fb810a79b5 coming (377 refused non-freeing nested loops: fixed).
