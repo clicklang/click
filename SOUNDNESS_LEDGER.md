@@ -3629,3 +3629,4 @@ generated in resource bodies. Speed not measured.
 - 08:30 (real, 12-27): 403 1b3339e846 gate FAILED (1 unit test, callback resource interfaces); 5-line exemption for proof procedures, regating; asked to test that real code can't reach it.
 - 08:32 (real, 12-27): lane 7 recovers 33 of the 48 six-row losses: d745653983 (claude/soundness-07-covering-owner-at-exit, 7 code lines, on 78b56884ce; close() also asks the covering-owner lookup): 264 of 283 true, 0 of 372 false; gating. SEPARATE follow-up PR after six rows -> USER.
 - 08:32 (real, 12-27): 403 1b3339e846 cJSON 33/33, json-c 16/16 (5-line exemption to follow).
+- 08:39 (real, 12-27): lane 12 attacked 403: targeted forms all refused; possible NEW: (a) new block read back as a[k] unknown k; (b) pointer freed in loop used after (likely 377). Loss claim let q/lent resource vs lane 14's hole: contradiction being settled by lanes 3/12/14.
