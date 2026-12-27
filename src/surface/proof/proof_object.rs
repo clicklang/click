@@ -4939,6 +4939,7 @@ pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchI
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;
+pub(in crate::surface::proof) use match_cases::match_arm_group;
 mod execution_entry;
 mod execution_joins;
 pub(in crate::surface::proof) use execution_joins::StepUntilTarget;

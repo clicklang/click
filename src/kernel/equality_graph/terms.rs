@@ -1152,11 +1152,15 @@ impl TermClasses {
     // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
     // the complete displacement are stated on `i + j`, which only the second
     // spelling retains. Prefer it whichever is registered first: translating
-    // an address into its class's base makes the first.
-    fn has_one_wide_index(offset: &AddressOffset) -> bool {
-        matches!(offset.view(), OffsetView::Add(left, _)
-            if !Self::ends_in_wide_index(left)
-                && !matches!(left.view(), OffsetView::Int64Scaled { unsigned: true, .. }))
+    // an address into its class's base makes the first. Both start at one
+    // `p`: in `6 + k`, equal to `k + n`, the index is not the complete one.
+    fn joins_wide_indexes(joined: &AddressOffset, split: &AddressOffset) -> bool {
+        let (OffsetView::Add(start, _), OffsetView::Add(prefix, _)) = (joined.view(), split.view())
+        else {
+            return false;
+        };
+        Self::ends_in_wide_index(prefix)
+            && matches!(prefix.view(), OffsetView::Add(prefix, _) if prefix == start)
     }
 
     // A wide supplier checks the final displacement in its uint64 coordinate.
@@ -1168,7 +1172,7 @@ impl TermClasses {
             Self::ends_in_wide_index(new),
             Self::ends_in_wide_index(prior),
         ) {
-            (true, true) => Self::has_one_wide_index(new) && !Self::has_one_wide_index(prior),
+            (true, true) => Self::joins_wide_indexes(new, prior),
             (new, prior) => new && !prior,
         }
     }

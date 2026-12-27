@@ -2074,6 +2074,7 @@ pub(in crate::surface) fn prove_claims_by_tactics(
         CallerSourceOwnerId::ordinary(source_path, function_block.signature().name());
     let InitialClaimContext {
         opened_entry: shared_entry,
+        surface_root,
         state,
         arguments,
         pure_facts,
@@ -2150,12 +2151,13 @@ pub(in crate::surface) fn prove_claims_by_tactics(
                 ParameterBinding::new(parsed_function.parameters(), &arguments),
                 proof_label.printed(),
             )?;
-            let entry = crate::kernel::proof::OpenedContractEntry::open(
+            let entry = crate::kernel::proof::OpenedContractEntry::open_with_surface(
                 &state,
                 &function,
                 &arguments,
                 &pure_facts,
                 function_environment,
+                Some(&surface_root),
             )
             .map_err(|error| {
                 let diagnostic = ClickError::new(format!(
@@ -5148,9 +5150,6 @@ fn no_open_goal(closer: &str) -> String {
 
 /// Resolve private suffixes by their checked arm identities in one pass.
 /// A shared continuation is appended once, outside the rejoining split.
-/// Several exits of one arm can share its last written step: a proof case
-/// after the arm's `return` splits the outcome, not the C execution. The
-/// alternatives' own choices then supply the split.
 fn append_departures(
     steps: &mut [ProofStep],
     suffixes: &mut BTreeMap<usize, Vec<SurfaceAlternative<'_>>>,
@@ -5173,16 +5172,8 @@ fn append_departures(
                         .ok_or_else(|| "missing checked departure".to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let paths = if proof
-                .steps()
-                .last()
-                .is_some_and(ProofStep::holds_nested_leaves)
-            {
-                paths
-            } else {
-                vec![paths.into_iter().flatten().collect()]
-            };
-            let paths = paths
+            let paths = paths.into_iter().flatten().collect();
+            let paths = group_exits_by_surface_leaf(proof.steps(), paths)?
                 .into_iter()
                 .map(synthesize_surface_alternatives_with_returns)
                 .collect::<Result<Vec<_>, _>>()?;

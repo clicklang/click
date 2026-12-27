@@ -93,3 +93,88 @@ fn live_allocation_checks_ignore_unrelated_allocations() {
         );
     }
 }
+
+/// Whether a comparison may meet a stale pointer is a question about its two
+/// operands, however many blocks were freed, are live or were returned by
+/// calls, whatever is held, and however many pointers equal the operand.
+#[test]
+fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
+    for grow in ["freed", "live", "returned", "resources", "aliases"] {
+        for returned in [true, false] {
+            for shown in [true, false] {
+                let samples = [8u64, 32, 128].map(|size| {
+                    let _session = crate::kernel::VerificationSession::enter();
+                    let heap = |id: u64| {
+                        Address::new(AddressBase::Heap(996_000 + id), AddressOffset::constant(0))
+                    };
+                    let own = |base: Address| {
+                        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                            base,
+                            &int32_literal(0),
+                            &int32_literal(1),
+                            4,
+                        ))
+                    };
+                    let word = || AllocationSize::int32(4);
+                    let old = Address::symbolic(Variable(997_000));
+                    let mut facts = PureFactContext::new();
+                    let mut resources = ResourceContext::new();
+                    let mut memory = crate::kernel::SymbolicMemory::new();
+                    if shown {
+                        resources = resources.unchecked_with_fact(own(old.clone()));
+                    }
+                    for index in 1..=size {
+                        let other = Address::symbolic(Variable(997_000 + index));
+                        match grow {
+                            "resources" => {
+                                resources = resources.unchecked_with_fact(own(other));
+                            }
+                            "aliases" => {
+                                facts = facts.assume_condition_field(
+                                    StoredConditionTerm::address_equal(&old, &other),
+                                    true,
+                                );
+                            }
+                            "returned" => {
+                                memory = memory
+                                    .with_returned_heap_allocation_claim(other, word())
+                                    .expect("a new allocation");
+                            }
+                            _ => {
+                                memory = memory
+                                    .with_heap_allocation_claim(heap(index), word())
+                                    .expect("a new allocation");
+                                if grow == "freed" {
+                                    memory = memory
+                                        .free_heap_block(&heap(index), &facts)
+                                        .expect("a live block");
+                                }
+                            }
+                        }
+                    }
+                    let new = if returned {
+                        Address::symbolic(Variable(998_000))
+                    } else {
+                        heap(0)
+                    };
+                    let memory = memory
+                        .with_returned_heap_allocation_claim(new.clone(), word())
+                        .expect("a new allocation");
+                    resources.admit_memory_input(&facts);
+                    let state = ExecutionState::new()
+                        .with_memory(memory)
+                        .with_resource_context(resources);
+                    let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
+                        compares_with_possibly_stale_pointer(&state, &old, &new, &facts)
+                    });
+                    assert_eq!(stale, !shown, "{grow}, size={size}");
+                    work
+                });
+                assert!(
+                    samples.iter().all(|work| *work <= samples[0] + 64),
+                    "{grow}, returned={returned}, shown={shown}: {samples:?}"
+                );
+            }
+        }
+    }
+}

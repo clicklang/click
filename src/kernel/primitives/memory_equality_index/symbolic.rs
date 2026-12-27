@@ -113,6 +113,105 @@ impl RelativeIntervals {
     }
 }
 
+/// The class and distance of each symbolic edge of one owned range. Like its
+/// other endpoints they are registered before any entry is filed, so a class
+/// merge they cause is one the filed entries follow.
+#[derive(Clone, Copy, Default)]
+pub(super) struct EdgeClasses {
+    start: Option<(u64, i128)>,
+    end: Option<(u64, i128)>,
+}
+impl EdgeClasses {
+    pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Self {
+        let class = |edge: Address| {
+            let (root, distance) = AffineOffset::edge_key(&edge)?;
+            Some((graph.address_class(&root)?, distance))
+        };
+        // A constant bound is found by the interval indexes.
+        let [start, end] = range.symbolic_bounds();
+        Self {
+            start: start.then(|| class(range.start_pointer())).flatten(),
+            end: end.then(|| class(range.end_pointer())).flatten(),
+        }
+    }
+}
+
+/// The symbolic edges of owned ranges on one side, starts or ends, by the
+/// address class of [`AffineOffset::edge_key`] and then its constant distance.
+/// Taking a window at a symbolic index out of an owner leaves pieces named
+/// only by such an edge: `a[i + 1..n]` by its start, `a[0..i]` by its end.
+#[derive(Clone, Default)]
+struct OwnedEdges {
+    classes: PersistentMap<u64, PersistentMap<i128, ResourceEntryIds>>,
+    entries: PersistentMap<ResourceEntryId, (u64, i128)>,
+}
+impl OwnedEdges {
+    fn insert(&mut self, entry: ResourceEntryId, class: u64, distance: i128) {
+        self.entries.insert(entry, (class, distance));
+        let mut edges = self.classes.get(&class).cloned().unwrap_or_default();
+        let entries = edges.get(&distance).cloned().unwrap_or_default();
+        edges.insert(distance, entries.with_value(entry));
+        self.classes.insert(class, edges);
+    }
+    fn remove(&mut self, entry: ResourceEntryId, graph: &EqualityGraph) {
+        let Some((class, distance)) = self.entries.get(&entry).copied() else {
+            return;
+        };
+        self.entries.remove(&entry);
+        let class = graph.address_class_root(class);
+        let Some(mut edges) = self.classes.get(&class).cloned() else {
+            return;
+        };
+        if let Some(entries) = edges.get(&distance).cloned() {
+            let entries = entries.without_value(&entry);
+            if entries.is_empty() {
+                edges.remove(&distance);
+            } else {
+                edges.insert(distance, entries);
+            }
+        }
+        if edges.is_empty() {
+            self.classes.remove(&class);
+        } else {
+            self.classes.insert(class, edges);
+        }
+    }
+    fn merge(&mut self, moved: u64, kept: u64) {
+        let Some(mut smaller) = self.classes.get(&moved).cloned() else {
+            return;
+        };
+        let mut larger = self.classes.get(&kept).cloned().unwrap_or_default();
+        self.classes.remove(&moved);
+        if larger.len() < smaller.len() {
+            std::mem::swap(&mut larger, &mut smaller);
+        }
+        for (distance, entries) in smaller.iter() {
+            let mut combined = larger.get(distance).cloned().unwrap_or_default();
+            for entry in entries.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                combined = combined.with_value(*entry);
+            }
+            larger.insert(*distance, combined);
+        }
+        self.classes.insert(kept, larger);
+    }
+    /// The one owner whose edge is nearest: at or before `distance` for a
+    /// start, at or after it for an end.
+    fn nearest(&self, class: u64, distance: i128, before: bool) -> Option<ResourceEntryId> {
+        crate::instrumentation::record_deterministic_work(1);
+        let edges = self.classes.get(&class)?;
+        let entries = edges.get(&distance).or_else(|| {
+            let next = if before {
+                edges.get_less_than(&distance)
+            } else {
+                edges.get_greater_than(&distance)
+            };
+            next.map(|(_, entries)| entries)
+        })?;
+        (entries.len() == 1).then(|| *entries.iter().next().expect("one owner"))
+    }
+}
+
 /// Structural keys retain exact object evidence before graph publication.
 /// Updates charge one admitted resource delta; a cold lookup never attaches
 /// the input or enumerates facts to discover its object footprint.
@@ -181,6 +280,8 @@ pub(super) struct RangeSupports {
     nonempty_objects: Suppliers,
     symbolic_objects: Suppliers,
     object_classes: PersistentMap<Address, u64>,
+    owned_start_edges: OwnedEdges,
+    owned_end_edges: OwnedEdges,
 }
 impl RangeSupports {
     pub(super) fn register(&mut self, range: &MemoryRange, graph: &EqualityGraph) -> RangeClasses {
@@ -202,6 +303,24 @@ impl RangeSupports {
             self.object_classes.insert(object, id);
         }
         classes
+    }
+    pub(super) fn update_edges(
+        &mut self,
+        entry: ResourceEntryId,
+        insert: bool,
+        classes: EdgeClasses,
+        graph: &EqualityGraph,
+    ) {
+        for (edges, class) in [
+            (&mut self.owned_start_edges, classes.start),
+            (&mut self.owned_end_edges, classes.end),
+        ] {
+            if !insert {
+                edges.remove(entry, graph);
+            } else if let Some((class, distance)) = class {
+                edges.insert(entry, graph.address_class_root(class), distance);
+            }
+        }
     }
     fn symbolic(range: &MemoryRange) -> bool {
         range.has_symbolic_bounds()
@@ -360,6 +479,40 @@ impl RangeSupports {
                 .or_else(|| self.bases.sole(class))
         }
     }
+    /// The one owner whose symbolic start has this edge key.
+    pub(super) fn sole_start_edge(&self, class: u64, distance: i128) -> Option<ResourceEntryId> {
+        let entries = self.owned_start_edges.classes.get(&class)?.get(&distance)?;
+        (entries.len() == 1).then(|| *entries.iter().next().expect("one owner"))
+    }
+    /// The one owner that can hold `range` by its symbolic edges: the last to
+    /// start at or before it, unless that one's own end is seen to fall short,
+    /// else the first to end at or after it. At most two ordered lookups; the
+    /// caller checks what is selected.
+    pub(super) fn owner_by_edge(
+        &self,
+        range: &MemoryRange,
+        graph: &EqualityGraph,
+        facts: &PersistentMap<ResourceEntryId, ResourceFact>,
+    ) -> Option<ResourceEntryId> {
+        if self.owned_start_edges.entries.is_empty() && self.owned_end_edges.entries.is_empty() {
+            return None;
+        }
+        let (end_root, end) = AffineOffset::edge_key(&range.end_pointer())?;
+        let by_start = || {
+            let (root, start) = AffineOffset::edge_key(&range.start_pointer())?;
+            let entry = self
+                .owned_start_edges
+                .nearest(graph.address_class(&root)?, start, true)?;
+            let held = facts.get(&entry)?.memory_range()?;
+            let falls_short = AffineOffset::edge_key(&held.end_pointer())
+                .is_some_and(|(root, held_end)| root == end_root && held_end < end);
+            (!falls_short).then_some(entry)
+        };
+        by_start().or_else(|| {
+            self.owned_end_edges
+                .nearest(graph.address_class(&end_root)?, end, false)
+        })
+    }
     pub(super) fn object_supplier(&self, class: u64) -> Option<ResourceEntryId> {
         // Known nonempty footprints need no candidate search. Unknown symbolic
         // footprints are eligible only when uniquely selected; the consumer
@@ -382,6 +535,8 @@ impl RangeSupports {
         self.boundary_unknown_bases.merge(moved, kept);
         self.footprints.merge(moved, kept);
         self.owned_footprints.merge(moved, kept);
+        self.owned_start_edges.merge(moved, kept);
+        self.owned_end_edges.merge(moved, kept);
     }
 }
 

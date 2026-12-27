@@ -3022,7 +3022,79 @@ must end before the next pass. The range loan survives until loop exit.
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot.
+A mutable reference to an `IterMut` or to an optional mutable reference
+cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
+`std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
+reference and swaps of the yielded elements are supported, and so is
+swapping two `Iter` cursors.
+The same rule covers the halves of `split_at_mut`. The two halves of one
+split share a loan and may be exchanged; halves of two vectors may not.
+The body of a generic function shows no loan in its `T`. A call that gives
+`T` an `IterMut` through a mutable reference is therefore refused if the
+type of another argument names `T` too, even if the body exchanges nothing.
 Integer slice loops use the separate slice iterator support.
+
+### Borrowing from disjoint halves
+
+For a vector of generic elements, `v.split_at(mid)` and
+`v.split_at_mut(mid)` require `mid <= v.len()`. The left half covers
+`[0, mid)` and the right half covers `[mid, v.len())`. For example,
+
+```rust
+pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
+    let (left, right) = v.split_at_mut(mid);
+    std::mem::swap(&mut left[i], &mut right[j]);
+}
+```
+
+The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
+`i` and `mid + j` without a `Copy` bound. Each half has its own loan,
+so both references may be live during the call.
+
+A function can return both halves of a generic vector or select one
+of them. Its input vector and midpoint must be traceable to its parameters
+or, for the midpoint, a literal. A returned half can be split again.
+
+```rust
+pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
+    v.split_at_mut(mid)
+}
+
+pub fn exchange_nested<T>(v: &mut Vec<Option<Box<T>>>, mid: usize, cut: usize) {
+    let (_, rest) = halves_mut(v, mid);
+    let (left, right) = rest.split_at_mut(cut);
+    std::mem::swap(&mut left[0], &mut right[0]);
+}
+```
+
+The second split needs `cut <= v.len() - mid`. Access to both first
+elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
+are `mid` and `mid + cut`. The child loans restore the parent range before
+the vector becomes available. When only one half escapes, the function
+ends the unused loan locally. For a mutable borrow the caller also holds
+a resource recording that the sibling has expired. A function can also
+return a descendant or the final split pair from one vector.
+
+```rust
+pub fn window_mut<T>(v: &mut Vec<T>, start: usize, width: usize, skip: usize) -> &mut [T] {
+    let (_, tail) = v.split_at_mut(start);
+    let (span, _) = tail.split_at_mut(width);
+    span.split_at_mut(skip).1
+}
+```
+
+Here each split must fit its input range. Prove `start <= v.len()`,
+`width <= v.len() - start` and `skip <= width`. The returned slice starts
+at `start + skip` and has width `width - skip`. It can be empty. Reading
+or taking its first element requires `skip < width`. The shared version
+uses `split_at` at each step. See the [proofs for both versions](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.click).
+
+The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
+show the result offset, width and backing sequence clauses for shared and
+mutable wrappers.
+
+See the [split contracts](library/index.md#split-vector-loans) and
+[checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
 
 ### Returning an optional vector element
 

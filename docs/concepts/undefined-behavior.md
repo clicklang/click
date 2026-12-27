@@ -196,8 +196,8 @@ holds its allocation, under any pointer known to be equal
 (`mdtests/a_live_object_past_a_freed_block_is_usable_under_another_name.md`).
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
-meaning. That includes a pointer returned by a call whose contract does not say
-which block it points into.
+meaning, with one exception below. That includes a pointer returned by a call
+whose contract does not say which block it points into.
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -221,9 +221,60 @@ This does not yet cover:
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
 
-There the read is a new value that nothing ties to the freed block. That is a
-known unsound gap, since a compiler may assume such a pointer differs from a
-later allocation.
+There the read is a new value that nothing ties to the freed block. Using it is
+not refused, which is a known unsound gap.
+
+The exception is `==` or `!=` with an allocation the function made or a call
+returned to it. An older pointer that equals it may have been kept from a freed
+block, perhaps by a caller, and a compiler may assume the two differ. The
+comparison is refused with `comparison of a new allocation with a pointer that
+is not shown to point to a live object`, whether or not the function frees
+anything
+(`mdtests/a_new_block_is_not_compared_with_a_pointer_kept_from_a_free.md`,
+`mdtests/a_new_block_is_not_compared_with_a_field_that_may_be_stale.md`). It is
+allowed when the facts show that the addresses differ or that the two are one
+pointer, and when the older pointer is:
+
+- at a stated displacement in the same live block, such as the end of a buffer
+  under `ensures result == a + n`
+  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`). If the
+  contract only says `exists (k: int32) { ... and result == a + k }`, name the
+  place with `let k = obtain(...)` before the comparison
+  (`mdtests/a_new_block_is_compared_with_a_place_a_contract_does_not_name.md`);
+- to an object the function owns or views
+  (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
+- known to be null
+  (`mdtests/a_new_block_is_compared_with_a_known_null_pointer.md`);
+- null or held, after a split on the two and an `unfold`
+  (`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`).
+
+Otherwise compare before the free
+(`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
+
+This also refuses some correct code: a new node compared with a pointer the
+function does not own, although nothing was freed. So is a block a pool hands
+out, compared with a pointer given to it before, unless the contracts say the
+two are one pointer (`mdtests/a_pool_may_return_the_block_it_was_given.md`),
+because the pool may have freed it
+(`mdtests/two_returned_blocks_are_not_compared_after_one_is_given_away.md`). A
+`viewable` pointer, or one only known not to be null, is not shown to point to
+a live object. The addresses differ when `(q as uint64) != (n as uint64)` is
+known; `q != n` does not say that. Knowing that the two addresses are equal
+does not allow the comparison either
+(`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
+
+Known unsound gaps remain, where the verifier does not see that one side is a
+new allocation or does not check the comparison:
+
+- in a function given both pointers, or that reads them from memory;
+- with a block inside a resource a call returned that its contract does not
+  show at the call, such as a list's second node, or one a loop's resources
+  own;
+- with a pointer known to have only the same address as the new one, by
+  `(uintptr_t)k == (uintptr_t)n`;
+- in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may
+  still take the pointers to differ;
+- of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.

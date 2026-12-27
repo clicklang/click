@@ -3347,10 +3347,29 @@ impl OpenedContractEntry {
         source_facts: &(impl super::PropositionSource + ?Sized),
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<Self, RuntimeError> {
-        let contract = crate::kernel::program_function_contract_entry_with_refusal(
+        Self::open_with_surface(
             caller_state,
             function,
             arguments,
+            source_facts,
+            environment,
+            None,
+        )
+    }
+
+    pub fn open_with_surface(
+        caller_state: &ExecutionState,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        source_facts: &(impl super::PropositionSource + ?Sized),
+        environment: &crate::kernel::ExecutionEnvironment,
+        surface: Option<&crate::kernel::SurfaceEntryRoot>,
+    ) -> Result<Self, RuntimeError> {
+        let (contract, root) = crate::kernel::program_function_contract_entry_with_refusal(
+            caller_state,
+            function,
+            arguments,
+            surface,
         )
         .map_err(crate::kernel::ContractEntryRefusal::into_runtime_error)?;
         let mut propositions = Vec::new();
@@ -3408,7 +3427,7 @@ impl OpenedContractEntry {
             contract,
             environment.byte_order_fact(),
         ));
-        let mut facts = PureFactStore::from_ordered(&propositions);
+        let mut facts = PureFactStore::from_entry_root(&propositions, root.into_context());
         facts.prepare_entry_resources(caller_state.resources());
         // Binding the arguments forked the resource index before the proof's
         // assumptions were established. Prepare that fork for the same graph
