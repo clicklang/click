@@ -633,7 +633,7 @@ fn exchanges_no_loan(
     };
     let typed = arguments.iter().zip(&callee.parameters);
     for (i, (lent, given)) in typed.clone().enumerate() {
-        if !lends_holder(cx, &given.value_type) {
+        if !holds_exclusive(cx, &given.value_type) || !lends_holder(cx, &given.value_type) {
             continue;
         }
         let mut hidden = Vec::new();
