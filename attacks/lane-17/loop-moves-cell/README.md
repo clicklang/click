@@ -14,3 +14,10 @@ after the loop owns `*p` twice.
 returns, `switch`, loop exits. Only `lp_for`, `lp_views` and `rng`, all loop back edges, verify wrongly on
 master; the `ok_*` programs are correct. `cpp/` and `rust/` are the same loop in C++ and Rust, and also
 verify wrongly.
+
+`variants/v_other` was first listed as correct and is not: its loop head owns `*p`, the pass gives it away,
+and `i <= 1` alone does not rule out a second pass.
+
+`two-passes/` runs every loop twice and also leaves another named resource changed, so that both ways the
+back edge compares are tried. Only `ok_*` may verify; `ok_unf_buf` leaves the resource unfolded and is refused
+on master, and so is `ok_brk`, whose exits hold different things.

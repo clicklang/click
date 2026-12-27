@@ -1,4 +1,4 @@
-verifying "ok_other.c";
+verifying "v_other.c";
 resource buf(h: struct s*) { owns *h; owns h->d[0..1]; }
 resource cell(p: int32*) { owns *p; }
 resource box(h: struct s*) { owns *h; owns cell(h->d); }
