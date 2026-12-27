@@ -3817,3 +3817,4 @@ generated in resource bodies. Speed not measured.
 - 16:35 (real, 12-27): +3.7/2.4% = equal pointer 24e495bdef alone (first implicit loop closer +12-16%); lane 12 asked for a small fix or growth. Lane 1 building second group + 78b2ed9130 + casts (verdict ~16:53, units ~17:15); trivial conflict in loops.rs field list.
 - 16:39 (real, 12-27): HIDDEN CONFLICT: six rows + casts merge cleanly but don't compile (owned_footprint_reach.rs body_shows: owned.0 -> owned.cells). Casts land second with that edit; lanes 3+7 confirm outer. Lane 1 verdict ~17:03, units ~17:25.
 - 16:40 (real, 12-27): test limits: text pr-test-limits.md (Tested PENDING); overlap clustering cheaper everywhere. TELL LANE 19 when 8100+8104 both merged.
+- 16:40 (real, 12-27): casts 9469964f20 gate 11,341+5 passes; owned.cells edit right (lane 3); final hash to follow with 2 mdtests + docs. 405 gate next.
