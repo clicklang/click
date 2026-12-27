@@ -127,6 +127,52 @@ fn member_coverage_does_not_follow_numeric_aliases() {
     assert!(!permits(&member, 8, &full, &empty));
 }
 
+/// A parameter names its bounds apart from its address. A pointer equality
+/// carries coverage between two such names, admitted before or after it, and
+/// an address equality does not.
+#[test]
+fn coverage_follows_a_pointer_equality_to_a_bounds_name_beside_its_address() {
+    let p = pointer(930_300);
+    let q = pointer(930_301).with_bounds_owner(Some(Address::symbolic(Variable(930_302))));
+    let coverage = |value: &Pointer| {
+        value
+            .opaque_coverage_fact(&MemoryRange::from_pointer_value(
+                value,
+                &int32_literal(0u32),
+                &int32_literal(3u32),
+                4,
+            ))
+            .unwrap()
+    };
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
+        true,
+    );
+    let addresses = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&p.address().clone(), &q.address().clone()),
+        true,
+    );
+    for (covered, used) in [(&p, &q), (&q, &p)] {
+        for equality_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut order = [equality.clone(), coverage(covered)];
+            if !equality_first {
+                order.reverse();
+            }
+            let facts = order
+                .into_iter()
+                .fold(PureFactContext::new(), PureFactContext::assume_proposition);
+            assert!(facts.opaque_pointer_covers(used, used.address(), 12));
+            assert!(!facts.opaque_pointer_covers(used, used.address(), 16));
+        }
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new()
+            .assume_proposition(addresses.clone())
+            .assume_proposition(coverage(covered));
+        assert!(!facts.opaque_pointer_covers(used, used.address(), 4));
+    }
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/eval/unknown_pointer_formation_tests.rs");

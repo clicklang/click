@@ -177,3 +177,63 @@ fn slice_entry_facts_grow_linearly_with_slice_parameters() {
         );
     }
 }
+
+/// Coverage is found through the bounds class: pointers that only share the
+/// address, each with coverage of its own bounds, add no candidates, and
+/// neither do more pointers equal to the covered one.
+#[test]
+fn coverage_through_an_equal_pointer_ignores_aliases_of_the_address() {
+    for related in [false, true] {
+        let mut samples = Vec::new();
+        for size in [8u64, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let covered = pointer(935_000);
+            let used = pointer(935_001).with_bounds_owner(Some(Address::symbolic(Variable(935_002))));
+            let coverage = |value: &Pointer, end: u32| {
+                value
+                    .opaque_coverage_fact(&MemoryRange::from_pointer_value(
+                        value,
+                        &crate::kernel::test_terms::int32_literal(0),
+                        &crate::kernel::test_terms::int32_literal(end),
+                        4,
+                    ))
+                    .unwrap()
+            };
+            let equal = |other: &Pointer| {
+                Proposition::condition_is(
+                    StoredConditionTerm::written_pointer_equal(&covered.clone(), other),
+                    true,
+                )
+            };
+            let mut facts = PureFactContext::new()
+                .assume_proposition(equal(&used))
+                .assume_proposition(coverage(&covered, 3));
+            for index in 0..size {
+                let alias = pointer(936_000 + index);
+                facts = if related {
+                    facts.assume_proposition(equal(&alias))
+                } else {
+                    facts
+                        .assume_proposition(Proposition::condition_is(
+                            StoredConditionTerm::address_equal(
+                                &covered.address().clone(),
+                                &alias.address().clone(),
+                            ),
+                            true,
+                        ))
+                        .assume_proposition(coverage(&alias, 9))
+                };
+            }
+            assert!(facts.opaque_pointer_covers(&used, used.address(), 12));
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert!(facts.opaque_pointer_covers(&used, used.address(), 12));
+                assert!(!facts.opaque_pointer_covers(&used, used.address(), 16));
+            });
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "related {related}: coverage visited address aliases: {samples:?}"
+        );
+    }
+}

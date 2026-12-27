@@ -93,3 +93,30 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
         "{samples:?}"
     );
 }
+
+/// A close compares the written name with the innermost scope only.
+#[test]
+fn a_close_names_the_innermost_member_beside_any_outer_scopes() {
+    let assumptions = PureFactContext::new();
+    let samples = [16, 64, 256].map(|size| {
+        let mut state = ExecutionState::new();
+        for index in 0..size {
+            state.population_access = state.population_access.open(key(index)).unwrap();
+        }
+        let head = |index: usize| {
+            ResourceFact::own(Resource::Composite {
+                name: format!("population-{index:08}"),
+                arguments: ResourceArguments::default(),
+            })
+        };
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                state.innermost_open_member(&head(size - 1), &assumptions),
+                Some(head(size - 1))
+            );
+            assert_eq!(state.innermost_open_member(&head(0), &assumptions), None);
+        });
+        work
+    });
+    assert!(samples.iter().all(|work| *work == samples[0]), "{samples:?}");
+}

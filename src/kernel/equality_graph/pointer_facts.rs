@@ -184,8 +184,8 @@ impl EqualityGraph {
         };
         let order = (condition, inputs.insert(source));
         for (pointer, key) in keys {
-            let address = state.register_pointer_address(&pointer);
-            state.terms.admit_pointer_fact(address, key, order, source);
+            let class = state.pointer_fact_class(&pointer, &key);
+            state.terms.admit_pointer_fact(class, key, order, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -209,14 +209,10 @@ impl EqualityGraph {
         pointer: &Address,
         key: &terms::PointerFactKey,
     ) -> terms::PointerFactBucket {
-        let address = self
-            .address_class(pointer)
-            .expect("registered pointer address");
-        self.state
-            .lock()
-            .expect("equality graph")
-            .terms
-            .pointer_facts(address, key)
+        self.address_class(pointer);
+        let mut state = self.state.lock().expect("equality graph");
+        let class = state.pointer_fact_class(pointer, key);
+        state.terms.pointer_facts(class, key)
     }
 
     pub(in crate::kernel) fn knows_pointer_predicate(
@@ -322,5 +318,21 @@ impl EqualityGraph {
             })
             .collect::<Vec<_>>()
             .into_iter()
+    }
+}
+
+impl EqualityGraphState {
+    /// The class that files a fact about `pointer`. A coverage fact is about
+    /// the opaque bounds `pointer` names: a pointer equality joins the bounds
+    /// of its two sides, but not the addresses of their owners' names.
+    fn pointer_fact_class(&mut self, pointer: &Address, key: &terms::PointerFactKey) -> u64 {
+        match key {
+            terms::PointerFactKey::PredicateShape(name, ..)
+                if name == crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX =>
+            {
+                self.terms.bounds_owner_class(pointer)
+            }
+            _ => self.register_pointer_address(pointer),
+        }
     }
 }

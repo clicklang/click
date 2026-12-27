@@ -303,6 +303,27 @@ impl ExecutionState {
         self.population_access = self.population_access.open(Key::Family(name, arguments))?;
         Ok(self)
     }
+    /// `written` as the innermost open scope names it, when the two are known
+    /// equal. A scope is opened under the held member's name, and its close
+    /// restores that member whatever equal name the proof wrote. Only the
+    /// innermost scope can close, so this is one comparison.
+    pub fn innermost_open_member(
+        &self,
+        written: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceFact> {
+        let member = self.open_population_members().next()?;
+        crate::instrumentation::record_deterministic_work(1);
+        super::primitives::exact_resources_proven_equal(
+            member.resource(),
+            written.resource(),
+            assumptions,
+        )
+        .then(|| match written {
+            ResourceFact::View(_) => ResourceFact::View(member.resource().clone()),
+            _ => member,
+        })
+    }
     pub fn close_population_body(
         mut self,
         name: String,
