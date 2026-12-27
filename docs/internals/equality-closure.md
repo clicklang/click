@@ -306,7 +306,7 @@ bounds and the place of the range (`terms/coverage_ranges.rs`). A pointer
 equality joins the bounds of its two sides, while the names of their bounds
 owners stay in separate address classes, and an address equality joins no
 bounds. A lookup reads this index only when the origin's own address class has
-no covering fact, and gets at most seven candidates: a range of constant length
+no covering fact, and gets at most eight candidates: a range of constant length
 around the access, and the nearest ranges that start before it. Among several
 ranges of symbolic length it may pick one that does not cover
 (`mdtests/a_resource_is_restored_under_an_equal_pointer.md`,

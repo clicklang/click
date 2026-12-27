@@ -4,6 +4,19 @@ fn pointer(id: u64) -> Pointer {
     Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
 }
 
+/// A pointer to a block of its own, or a caller's argument: every argument
+/// is in one block, at a symbolic offset.
+fn named(argument: bool, id: u64) -> Pointer {
+    if !argument {
+        return pointer(id);
+    }
+    let offset = crate::kernel::test_terms::int32_var_offset(Variable(id), 4);
+    Pointer::new(
+        Address::new(AddressBase::ExternalArgument, offset),
+        ProgramType::Int32.ptr(),
+    )
+}
+
 fn view(value: &Pointer, start: u32, end: u32) -> ResourceFact {
     ResourceFact::view_memory(MemoryRange::from_pointer_value(
         value,
@@ -178,36 +191,45 @@ fn coverage_follows_a_pointer_equality_to_a_bounds_name_beside_its_address() {
 #[test]
 fn coverage_through_an_equal_pointer_reaches_a_symbolic_index() {
     use crate::kernel::test_terms::{int32_variable, root_condition::signed_less_than};
-    let p = pointer(930_650).with_bounds_owner(Some(Address::symbolic(Variable(930_651))));
-    let q = pointer(930_652);
-    let [index, length] = [930_653, 930_654].map(int32_variable);
-    let position =
-        p.address()
-            .offset_by_typed_elements(MachineOperandView::Shared(&index), 4, false, false);
-    let formed = Pointer::new(position.clone(), ProgramType::Int32.ptr())
-        .with_bounds_owner(p.bounds_owner().cloned());
-    for end in [length, int32_literal(9u32)] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let range = MemoryRange::from_pointer_value(&q, &int32_literal(0u32), &end, 4);
-        let equal = Proposition::condition_is(
-            StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
-            true,
+    for argument in [false, true] {
+        let p =
+            named(argument, 930_650).with_bounds_owner(Some(Address::symbolic(Variable(930_651))));
+        let q = named(argument, 930_652);
+        let [index, length] = [930_653, 930_654].map(int32_variable);
+        let position = p.address().offset_by_typed_elements(
+            MachineOperandView::Shared(&index),
+            4,
+            false,
+            false,
         );
-        let unbounded = PureFactContext::new()
-            .assume_proposition(q.opaque_coverage_fact(&range).unwrap())
-            .assume_proposition(equal)
-            .assume_condition_field(signed_less_than(index.clone(), int32_literal(0u32)), false);
-        assert!(!unbounded.opaque_pointer_covers(&p, &position, 4));
-        let bounded =
-            unbounded.assume_condition_field(signed_less_than(index.clone(), end.clone()), true);
-        assert!(bounded.opaque_pointer_covers(&p, &position, 4));
-        assert!(bounded.opaque_pointer_covers(&formed, &position, 4));
+        let formed = Pointer::new(position.clone(), ProgramType::Int32.ptr())
+            .with_bounds_owner(p.bounds_owner().cloned());
+        for end in [length, int32_literal(9u32)] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let range = MemoryRange::from_pointer_value(&q, &int32_literal(0u32), &end, 4);
+            let equal = Proposition::condition_is(
+                StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
+                true,
+            );
+            let unbounded = PureFactContext::new()
+                .assume_proposition(q.opaque_coverage_fact(&range).unwrap())
+                .assume_proposition(equal)
+                .assume_condition_field(
+                    signed_less_than(index.clone(), int32_literal(0u32)),
+                    false,
+                );
+            assert!(!unbounded.opaque_pointer_covers(&p, &position, 4));
+            let bounded = unbounded
+                .assume_condition_field(signed_less_than(index.clone(), end.clone()), true);
+            assert!(bounded.opaque_pointer_covers(&p, &position, 4));
+            assert!(bounded.opaque_pointer_covers(&formed, &position, 4));
+        }
     }
 }
 
 /// Whatever order coverage and equalities at a distance arrive in, and on
-/// either side of a fork, an access is covered exactly when one stated range
-/// of a pointer known equal contains it.
+/// either side of a fork, the index offers a covering fact exactly when one
+/// stated range of a pointer known equal contains the access.
 #[test]
 fn coverage_through_equal_pointers_matches_an_independent_model() {
     const NAMES: usize = 6;
@@ -216,7 +238,7 @@ fn coverage_through_equal_pointers_matches_an_independent_model() {
         facts: PureFactContext,
         /// The group of each pointer, and its place from the group's origin.
         places: Vec<(usize, i64)>,
-        ranges: Vec<(usize, i64, i64)>,
+        ranges: Vec<(usize, i64, i64, Proposition)>,
     }
     let mut seed = 23_u64;
     let mut next = |bound: u64| {
@@ -224,11 +246,12 @@ fn coverage_through_equal_pointers_matches_an_independent_model() {
         (seed >> 33) % bound
     };
     let mut covered = 0;
-    for _ in 0..12 {
+    for round in 0..24 {
+        let argument = round % 2 == 1;
         let _session = crate::kernel::VerificationSession::enter();
         let names = (0..NAMES as u64)
             .map(|index| {
-                pointer(930_700 + index)
+                named(argument, 930_700 + index)
                     .with_bounds_owner(Some(Address::symbolic(Variable(930_800 + index))))
             })
             .collect::<Vec<_>>();
@@ -275,34 +298,52 @@ fn coverage_through_equal_pointers_matches_an_independent_model() {
                         &int32_literal(end as u32),
                         4,
                     );
-                    fork.facts = std::mem::take(&mut fork.facts)
-                        .assume_proposition(names[a].opaque_coverage_fact(&range).unwrap());
-                    fork.ranges.push((a, start, end));
+                    let fact = names[a].opaque_coverage_fact(&range).unwrap();
+                    fork.facts = std::mem::take(&mut fork.facts).assume_proposition(fact.clone());
+                    fork.ranges.push((a, start, end, fact));
                 }
                 for (index, name) in names.iter().enumerate() {
                     let (group, place) = fork.places[index];
                     for at in 0..8i64 {
                         let count = 1 + next(3) as i64;
-                        let expected = fork.ranges.iter().any(|(owner, start, end)| {
-                            let (other, origin) = fork.places[*owner];
-                            other == group
-                                && origin + start <= place + at
-                                && place + at + count <= origin + end
-                        });
+                        let covering = fork
+                            .ranges
+                            .iter()
+                            .filter(|(owner, start, end, _)| {
+                                let (other, origin) = fork.places[*owner];
+                                other == group
+                                    && origin + start <= place + at
+                                    && place + at + count <= origin + end
+                            })
+                            .map(|(.., fact)| fact)
+                            .collect::<Vec<_>>();
+                        let expected = !covering.is_empty();
                         let position = name.address().offset_by_bytes(at as u32 * 4);
-                        assert_eq!(
-                            fork.facts
-                                .opaque_pointer_covers(name, &position, count as u32 * 4),
-                            expected,
-                            "step {step}, pointer {index}, {count} at {at}"
+                        let bytes = count as u32 * 4;
+                        let place = format!("step {step}, pointer {index}, {count} at {at}");
+                        let candidates = fork.facts.equality_graph.nearby_coverage_facts(
+                            name.bounds_owner().unwrap(),
+                            name.address(),
+                            &position,
+                            bytes,
                         );
+                        assert!(candidates.len() <= 8, "{place}: {candidates:?}");
+                        assert_eq!(
+                            candidates.iter().any(|fact| covering.contains(&fact)),
+                            expected,
+                            "{place}"
+                        );
+                        // The check itself cannot place every argument at a
+                        // distance from another, so it may refuse there.
+                        let covers = fork.facts.opaque_pointer_covers(name, &position, bytes);
+                        assert!(covers == expected || expected && argument, "{place}");
                         covered += usize::from(expected);
                     }
                 }
             }
         }
     }
-    assert!(covered > 500, "{covered}");
+    assert!(covered > 1000, "{covered}");
 }
 
 #[cfg(test)]

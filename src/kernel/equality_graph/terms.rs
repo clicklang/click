@@ -2885,7 +2885,9 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
-            self.freed_places.merge(moved, kept);
+            if let Some(joined) = self.freed_places.merge(moved, kept) {
+                self.coverage_ranges.merge_places(joined);
+            }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);

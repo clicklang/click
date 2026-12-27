@@ -353,13 +353,13 @@ impl EqualityGraph {
             self.address_class(pointer);
         }
         let mut state = self.state.lock().expect("equality graph");
-        let (Some(address), Some(position)) = (state.canonical(address), state.canonical(position))
+        let (Some(operand), Some(place)) = (state.canonical(address), state.canonical(position))
         else {
             return Vec::new();
         };
         state
             .terms
-            .coverage_candidates(origin, &address, &position, bytes)
+            .coverage_candidates(origin, [&operand, &place], &position.offset, bytes)
             .iter()
             .map(|source| {
                 crate::instrumentation::record_deterministic_work(1);

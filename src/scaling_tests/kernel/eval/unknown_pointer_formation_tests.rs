@@ -246,17 +246,17 @@ fn coverage_through_an_equal_pointer_ignores_aliases_of_the_address() {
 fn coverage_of_equal_pointers_is_selected_by_place() {
     use crate::kernel::test_terms::{int32_literal, int32_variable};
     let sizes = [4u64, 16, 64, 256];
-    for many_names in [true, false] {
+    for (many_names, argument) in [(true, false), (false, false), (true, true), (false, true)] {
         for constant_length in [true, false] {
             for equalities_first in [true, false] {
                 let mut builds = Vec::new();
                 let mut lookups = Vec::new();
                 for size in sizes {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let used = pointer(938_000)
+                    let used = named(argument, 938_000)
                         .with_bounds_owner(Some(Address::symbolic(Variable(938_001))));
                     let names = if many_names { size } else { 1 };
-                    let name = |index: u64| pointer(939_000 + index % names);
+                    let name = |index: u64| named(argument, 939_000 + index % names);
                     let equalities = (0..names).map(|index| {
                         Proposition::condition_is(
                             StoredConditionTerm::written_pointer_equal(&used.clone(), &name(index)),
@@ -302,7 +302,7 @@ fn coverage_of_equal_pointers_is_selected_by_place() {
                     });
                     lookups.push(asked);
                 }
-                let shape = (many_names, constant_length, equalities_first);
+                let shape = (many_names, argument, constant_length, equalities_first);
                 for (size, (build, asked)) in sizes.iter().zip(builds.iter().zip(&lookups)) {
                     assert!(
                         *build as u64 * sizes[0] <= 2 * builds[0] as u64 * size,
