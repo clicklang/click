@@ -811,6 +811,7 @@ fn create_paths(
                             path.obligations.push(obligation);
                         }
                         let failure = prepared.failure();
+                        let reserved_frame = prepared.reserved_frame().clone();
                         let (success, handle) = match prepared.success_as(completion) {
                             Ok(pair) => pair,
                             Err(message) => {
@@ -822,7 +823,6 @@ fn create_paths(
                                 continue;
                             }
                         };
-                        let right = handle.completion_fact();
                         let handle = handle.machine_root();
                         let checked_failure_value = ProgramValue::uint64_literal(0);
                         let slot = &path.values[slot];
@@ -874,11 +874,7 @@ fn create_paths(
                                 let mut neutral = failure.clone();
                                 // Reserve the worker inputs in either outcome. Only
                                 // resolution to success exposes its completion.
-                                neutral.resources = success
-                                    .resources
-                                    .clone()
-                                    .without_exact_representation(&right)
-                                    .expect("new completion belongs to the success branch");
+                                neutral.resources = reserved_frame;
                                 neutral.borrow_ledger = success.borrow_ledger.clone();
                                 neutral.mutex_ledger = success.mutex_ledger.clone();
                                 neutral.carry_mint_log(success.mint_log());

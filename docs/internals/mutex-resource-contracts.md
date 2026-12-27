@@ -161,6 +161,13 @@ the suspended application by creation ID, including termination evidence,
 captured arguments, outstanding loans and the checked outputs. This record
 alone cannot authorize a join.
 
+While the status is undecided, keep the exact frame left after reserving
+the worker inputs. The success branch adds the completion to this frame.
+The failure branch starts with the original caller resources. A declaration
+between the call and the test is replayed on each outcome. Both outcomes
+publish their changes from the common pre-create resources so an indexed
+read can still use an alias of a local (`mdtests/completion_delayed_alias.md`).
+
 A direct join takes the selected occurrence. A verified collecting call
 uses the same input partition as other contracts. Both paths then recover
 the deferred result in the current parent. Checking a copied argument may

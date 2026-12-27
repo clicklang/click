@@ -471,6 +471,19 @@ impl PendingThreadCreate {
 }
 
 impl ExecutionState {
+    /// A decided create replays intervening declarations on the selected
+    /// outcome. The visible state can therefore be a sibling of the result.
+    /// Both outcomes descend from the caller's resources at the create,
+    /// which the failure branch retained. Publish from that common ancestor.
+    pub fn publish_condition_resources_from(&self, before: &Self, assumptions: &PureFactContext) {
+        let previous = match (&before.pending_thread_create, &self.pending_thread_create) {
+            (Some(pending), None) => &pending.storage.failure.resources,
+            _ => before.resources(),
+        };
+        self.resources()
+            .publish_memory_changes_from(previous, assumptions);
+    }
+
     pub fn pending_pthread_create_call(&self) -> Option<u32> {
         self.pending_thread_create.as_ref()?.storage.call
     }
@@ -1379,6 +1392,13 @@ impl PreparedThreadCreate<'_> {
         self.parent.clone()
     }
 
+    /// The frame while the create status is unknown. The successful
+    /// branch extends this exact revision with its completion, so the
+    /// memory index can follow the change when the status is resolved.
+    pub(super) fn reserved_frame(&self) -> &ResourceContext {
+        &self.completion.plan.caller_resources_after_requirements
+    }
+
     #[cfg(test)]
     pub(super) fn success(self) -> (ThreadContext, ThreadHandle) {
         self.success_as(None)
@@ -1398,12 +1418,7 @@ impl PreparedThreadCreate<'_> {
         let mut next = self.parent.clone();
         next.parent = next
             .parent
-            .with_resource_context(
-                self.completion
-                    .plan
-                    .caller_resources_after_requirements
-                    .clone(),
-            )
+            .with_resource_context(self.reserved_frame().clone())
             .with_borrow_ledger(Some(self.completion.plan.ledger.clone()))
             .with_borrow_bindings(
                 self.completion
