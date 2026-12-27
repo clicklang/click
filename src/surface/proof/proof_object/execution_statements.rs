@@ -1587,6 +1587,12 @@ impl<'a> Proof<'a> {
                 .push(fact);
         }
         if prepared_fold || prepared_return_tactic {
+            // The facts continue the branch that proved the obligations. The
+            // candidate changed its resources on a separate fork, so this
+            // branch still needs that change.
+            execution
+                .core
+                .publish_memory_changes_from(&original.core, facts.assumptions());
             candidate.state = candidate
                 .state
                 .publish_checked_focused_transition(

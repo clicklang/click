@@ -3668,6 +3668,15 @@ impl<'a> Proof<'a> {
         &self,
         transition: CheckedFocusedTransition,
     ) -> Result<KernelProofHandle, ClickError> {
+        // Commit the resource delta with the branch it belongs to. A tactic
+        // with a `by` body, or one inside another tactic's scope, reaches
+        // this point without returning through the driver's own step.
+        if let Some(branch) = &transition.branch
+            && let Some(previous) = self.focused_resources()
+            && let Some(updated) = Self::branch_resources(branch)
+        {
+            updated.publish_memory_changes_from(previous, branch.state.facts.assumptions());
+        }
         self.state
             .publish_checked_result(
                 transition.locals,
@@ -4169,10 +4178,16 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn focused_resources(
         &self,
     ) -> Option<&crate::kernel::ResourceContext> {
-        match self.focused_obligation() {
-            Some(Obligation::FunctionOutcome(goal)) => Some(goal.data.core.state.resources()),
-            _ => self
-                .execution()
+        Self::branch_resources(self.focused_branch()?)
+    }
+
+    fn branch_resources(branch: &OpenBranch) -> Option<&crate::kernel::ResourceContext> {
+        match &branch.obligation {
+            Obligation::FunctionOutcome(goal) => Some(goal.data.core.state.resources()),
+            _ => branch
+                .state
+                .execution
+                .as_ref()
                 .filter(|execution| !execution.core.frontier.is_at_function_exit())
                 .map(|execution| execution.core.state.resources()),
         }

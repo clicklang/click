@@ -2792,9 +2792,12 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
             return Err(ExecutionUpdateError::NotFrontier);
         }
-        if branch.state.execution.is_none() {
+        let Some(previous) = &branch.state.execution else {
             return Err(ExecutionUpdateError::MissingExecution);
-        }
+        };
+        execution
+            .core
+            .publish_memory_changes_from(&previous.core, facts.assumptions());
         let open_branches =
             self.state
                 .open_branches

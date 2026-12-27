@@ -11353,6 +11353,27 @@ impl ExecutionProofCore {
         Ok(facts)
     }
 
+    /// Commits this core's resource changes since `previous` to the branch
+    /// that receives it. A step can prepare its result on a separate fork:
+    /// a join in its arms, a loop in its phases, a fold while its obligations
+    /// are proved. The branch's facts and its retained path have their own
+    /// equality graphs, which hold the previous resources but not the change.
+    /// At function exit the core keeps the saved caller, and each outcome
+    /// owns its resources.
+    pub fn publish_memory_changes_from(&self, previous: &Self, facts: &PureFactContext) {
+        if self.frontier.is_at_function_exit() {
+            return;
+        }
+        self.state
+            .resources()
+            .publish_memory_changes_from(previous.state.resources(), facts);
+        if let Some(path) = &self.path_context {
+            self.reached_state()
+                .resources()
+                .publish_memory_changes_from(previous.reached_state().resources(), &path.facts);
+        }
+    }
+
     /// The driver has discharged the body obligations at the original
     /// frontier. Attach that context and append only the retained exchange.
     pub fn finish_prepared_instance_fold(&mut self, proved: &PureFactStore) -> PureFactStore {
