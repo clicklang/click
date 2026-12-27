@@ -18,6 +18,7 @@ struct Loan {
     slot: u32,
     expiry_uses_slot: bool,
     expiry: Expiry,
+    second: Option<Expiry>,
     alternative: Option<(u32, Box<Expiry>)>,
 }
 
@@ -31,6 +32,7 @@ struct Expiry {
 pub(super) struct Loans {
     opened: BTreeMap<usize, Loan>,
     returned: Option<usize>,
+    second_returned: Option<usize>,
     ending: BTreeMap<MirPoint, Vec<usize>>,
     edges: BTreeMap<(usize, usize), Vec<usize>>,
 }
@@ -45,21 +47,44 @@ fn operand(step: u32) -> ProgramExpression {
 
 impl Loan {
     fn finish(&self) -> ProgramStatement {
-        let finish = |arm: &Expiry| {
+        let finish = |arm: &Expiry, field: Option<usize>| {
             let arguments = arm
                 .inputs
                 .iter()
                 .cloned()
-                .chain(self.expiry_uses_slot.then(|| operand(self.slot)))
+                .chain(self.expiry_uses_slot.then(|| match field {
+                    None => operand(self.slot),
+                    Some(index) => ProgramExpression::EnumField {
+                        value: Box::new(if index == 0 {
+                            observe_operand(operand(self.slot))
+                        } else {
+                            operand(self.slot)
+                        }),
+                        variant: crate::program_types::tuples::type_name(2),
+                        index,
+                    },
+                }))
                 .chain(arm.before.map(|(_, step)| operand(step)))
                 .collect();
             program_call(&arm.function, arguments)
         };
-        let call = finish(&self.expiry);
+        if let Some(second) = &self.second {
+            return program_seq(finish(&self.expiry, Some(0)), finish(second, Some(1)));
+        }
+        let call = finish(&self.expiry, None);
         match &self.alternative {
-            Some((guard, other)) => program_if(operand(*guard), call, finish(other)),
+            Some((guard, other)) => program_if(operand(*guard), call, finish(other, None)),
             None => call,
         }
+    }
+}
+
+/// A projected pair still has a single call lifetime, but each field
+/// borrows a different vector. Preserve the selector through local copies.
+fn loan_field(value: &E, fields: &BTreeMap<MirLocalId, usize>) -> Option<usize> {
+    match value {
+        E::TupleField { index, .. } => Some(*index),
+        _ => fields.get(returned_loans::local(value)?).copied(),
     }
 }
 
@@ -79,6 +104,10 @@ impl Loans {
             .and_then(|loan| Some([loan.origin?, loan.alternative.as_ref()?.1.origin?]))
             .filter(|[a, b]| a != b);
         let mut plan = Self {
+            second_returned: cx
+                .returned_loans
+                .get(cx.function)
+                .and_then(|loan| loan.second.as_ref()?.origin),
             returned: cx
                 .returned_loans
                 .get(cx.function)
@@ -160,7 +189,21 @@ impl Loans {
                     before,
                 })
             };
-            let primary = expiry(loan, None)?;
+            let mut primary = expiry(loan, None)?;
+            let second = loan
+                .second
+                .as_ref()
+                .map(|other| expiry(other, None))
+                .transpose()?;
+            if let Some(other) = &loan.second {
+                // Both fields can share a captured midpoint. Its first use
+                // must leave it available for the second companion.
+                for (input, value) in loan.interface.inputs.iter().zip(&mut primary.inputs) {
+                    if other.interface.inputs.contains(input) {
+                        *value = observe_operand(value.clone());
+                    }
+                }
+            }
             let alternative = match guard.zip(loan.alternative.as_ref()) {
                 Some((step, (_, arm))) => Some((step, Box::new(expiry(arm, primary.before)?))),
                 None => None,
@@ -176,11 +219,17 @@ impl Loans {
                         loan.library,
                     ),
                     expiry: primary,
+                    second,
                     alternative,
                 },
             );
         }
-        if plan.returned.is_some_and(|block| !plan.opens(block)) {
+        if plan
+            .returned
+            .into_iter()
+            .chain(plan.second_returned)
+            .any(|block| !plan.opens(block))
+        {
             return Err("unsupported Rust construct: returned loan has no live origin".into());
         }
         if plan.opened.is_empty() {
@@ -190,6 +239,7 @@ impl Loans {
         // through a reference uses the loan but a scalar read does not carry
         // it forward. Only uses and definitions are visited, never all live
         // loans at each instruction.
+        let mut fields = BTreeMap::new();
         let mut uses = vec![Vec::new(); mir.blocks.len()];
         for &block in flow.order.iter().rev() {
             let node = &mir.blocks[block];
@@ -205,6 +255,15 @@ impl Loans {
                 if let Some(E::Local { name }) = target
                     && carries(name)
                 {
+                    if name == &mir.return_place && plan.second_returned.is_some() {
+                        // Each field has an independently resolved opening.
+                        continue;
+                    }
+                    if let S::Assign { value, .. } = statement
+                        && let Some(field) = loan_field(value, &fields)
+                    {
+                        fields.insert(name.clone(), field);
+                    }
                     bind(&mut aliases, name, &sources)?;
                     // In `if let Some(x) = &v[i]` the compiler reborrows
                     // the result before testing the tag and reuses that
@@ -302,10 +361,23 @@ impl Loans {
                                 .ok_or("missing inherited backing")?,
                         )
                     } else {
-                        let (receiver, _) = parent
-                            .expiry
-                            .before
-                            .ok_or("missing Rust backing loan snapshot")?;
+                        let backing = match &parent.second {
+                            None => &parent.expiry,
+                            Some(second) => {
+                                match arguments.first().and_then(|arg| loan_field(arg, &fields)) {
+                                    Some(0) => &parent.expiry,
+                                    Some(1) => second,
+                                    _ => {
+                                        return Err(
+                                            "unsupported Rust construct: ambiguous split field"
+                                                .into(),
+                                        );
+                                    }
+                                }
+                            }
+                        };
+                        let (receiver, _) =
+                            backing.before.ok_or("missing Rust backing loan snapshot")?;
                         let saved = parent
                             .captures
                             .get(receiver)
@@ -405,10 +477,10 @@ impl Loans {
                 let mut live = OrdSet::new();
                 // A returned pointer remains live *through* the exit. Its
                 // caller will run the companion at the last use there.
-                if matches!(node.terminator, T::Return)
-                    && let Some(origin) = self.returned
-                {
-                    self.activate(&mut live, origin);
+                if matches!(node.terminator, T::Return) {
+                    for origin in self.returned.into_iter().chain(self.second_returned) {
+                        self.activate(&mut live, origin);
+                    }
                 }
                 if let Some((&first, others)) = targets.split_first() {
                     live = entry[first].clone();
@@ -562,12 +634,18 @@ impl Loans {
                     .clone(),
             );
         }
-        for (receiver, step) in loan.expiry.before.into_iter().chain(
-            loan.alternative
-                .as_ref()
-                .and_then(|(_, arm)| arm.before)
-                .filter(|saved| Some(*saved) != loan.expiry.before),
-        ) {
+        for (receiver, step) in loan
+            .expiry
+            .before
+            .into_iter()
+            .chain(loan.second.as_ref().and_then(|other| other.before))
+            .chain(
+                loan.alternative
+                    .as_ref()
+                    .and_then(|(_, arm)| arm.before)
+                    .filter(|saved| Some(*saved) != loan.expiry.before),
+            )
+        {
             let Type::Reference {
                 mutable: true,
                 pointee: ty,
@@ -595,11 +673,11 @@ impl Loans {
         let open = program_seq(prefix, program_seq(call, capture));
         // Close only the permissions outside the exported path. The
         // caller receives the leaf, with the original vector's expiry.
-        let open = if let Some(retire) = cx
-            .returned_loans
-            .get(cx.function)
-            .and_then(|loan| loan.retired.get(&block))
-        {
+        let open = if let Some(retire) = cx.returned_loans.get(cx.function).and_then(|loan| {
+            loan.retired
+                .get(&block)
+                .or_else(|| loan.second.as_ref()?.retired.get(&block))
+        }) {
             use returned_loans::Retire;
             let field = |index| ProgramExpression::EnumField {
                 value: Box::new(observe_operand(saved.clone())),
@@ -609,7 +687,7 @@ impl Loans {
             match retire {
                 Retire::Root(name, index) => {
                     let mut args = loan.expiry.inputs.clone();
-                    if self.returned != Some(block) {
+                    if self.returned != Some(block) && self.second_returned != Some(block) {
                         // A descendant still needs the captured vector pointer.
                         args[0] = observe_operand(args[0].clone());
                     }

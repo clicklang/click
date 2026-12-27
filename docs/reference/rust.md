@@ -3086,6 +3086,31 @@ mutable wrappers.
 See the [split contracts](library/index.md#split-vector-loans) and
 [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
 
+### Returning halves from two vectors
+
+A pair of generic slices may borrow from two distinct vector parameters.
+Both fields must have the same element type and mutability. Each field
+keeps its own vector and midpoint, even when the calls run in the
+opposite order.
+
+```rust
+pub fn select_mut<'a, T>(
+    a: &'a mut Vec<T>, b: &'a mut Vec<T>, i: usize, j: usize,
+) -> (&'a mut [T], &'a mut [T]) {
+    let (left, _) = b.split_at_mut(j);
+    let (_, right) = a.split_at_mut(i);
+    (right, left)
+}
+```
+
+The function requires `i <= a.len()` and `j <= b.len()`. If `i < a.len()`
+and `0 < j`, swapping the first elements exchanges `a[i]` and `b[0]`.
+The caller holds both loans until the pair and its borrowed elements
+are finished. Each vector then recovers its own contents and length.
+The shared version uses `split_at` and ties each read to its own backing
+sequence. The [two-vector proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/multi-splits/ranges.click)
+show the contracts and callers for `Vec<Option<Box<T>>>`.
+
 ### Returning an optional vector element
 
 A function can forward a single optional loan from a borrowed vector.
