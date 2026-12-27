@@ -3560,3 +3560,4 @@ generated in resource bodies. Speed not measured.
 - 06:02 (real, 12-27): GitHub nightly baseline e3e13af0e9 (12-26 12:54): 26 failures, no rbtree/arena/scaling; so 50+ new since. Next GitHub nightly ~12:55-13:40 UTC.
 - 06:08 (real, 12-27): lane 13: NEW MASTER REGRESSION from #8076: call owning dst[0..cap] + views o->data[0..o->len] refused (borrow overlap); -> lane 7. 46/95 branch: two own bugs fixed, suite on merge OK, no false proof, only four loop-break losses (lane 19's); full run on 78b56884ce (local 92b468671e) running.
 - 06:08 (real, 12-27): 402 final e0e6d0c1e2 (on 7d4cbb6d1c, local) gating; loses variable-length live array ending exactly at freed block start -> USER. Corrected counts: 32 meetable false (all 36 refused), 0 of 418 lost.
+- 06:11 (real, 12-27): 398 READY: b6d450d44f (133/133 Rust import, docs), 9760c8005d full gate+Clippy; pr398.md updated. All six decisions wait only on user + GitHub.
