@@ -2,7 +2,6 @@
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
-#[cfg(not(feature = "fast-gate"))]
 use super::*;
 
 #[test]
