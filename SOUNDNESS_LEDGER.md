@@ -3681,3 +3681,4 @@ generated in resource bodies. Speed not measured.
 - 10:24 (real, 12-27): 46/95 (67a1711c6a + 8cb32e374b): cJSON 33/33, json-c 16/16, no edit needed to pass; one contract line should say uninitialized (cjson-parse-string-empty) -> lane 13's commit. Lane 1 next: 380, landing combination with 8cb32e374b (~10:59).
 - 10:28 (real, 12-27): 8cb32e374b ON HOLD: quadratic in return_instance_folds (nightly scaling), lane 19 repairing. EMPTY FRAMES d256e8314c READY (pr-empty-frames.md). One-footprint gating. Test draft confirmed; asked for absolute cap too. Lane 21 runs nightly scaling tests on the user's list tree FIRST.
 - 10:30 (real, 12-27): cJSON contract check: only maybe_bytes needs uninitialized; forwarded to lane 13. 8cb32e374b cost on cJSON -0.040%.
+- 10:38 (real, 12-27): 408 FIX 5366558b4a (lane 12) gating, lane 17 attacking; 24e495bdef inner pointer gated OK, PR text to come.
