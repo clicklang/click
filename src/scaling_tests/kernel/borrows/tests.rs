@@ -1010,8 +1010,11 @@ fn overlapping_memory_view_clustering_handles_chains_and_equal_starts() {
             .map(|(_, work)| *work)
             .collect::<Vec<_>>();
         let linear = |costs: &[usize]| {
-            // Twice the chains may cost at most twice the work, plus a constant.
-            costs.windows(2).all(|pair| pair[1] <= pair[0] * 2 + 256)
+            costs.windows(3).all(|triple| {
+                let first = triple[1] - triple[0];
+                let second = triple[2] - triple[1];
+                second <= first * 2 + 128
+            })
         };
         assert!(linear(&costs), "transition work: {costs:?}");
         let rescanned = chain_samples
@@ -1029,8 +1032,11 @@ fn overlapping_memory_view_clustering_handles_chains_and_equal_starts() {
             .map(|(_, work)| *work)
             .collect::<Vec<_>>();
         let linear = |costs: &[usize]| {
-            // Twice the chains may cost at most twice the work, plus a constant.
-            costs.windows(2).all(|pair| pair[1] <= pair[0] * 2 + 256)
+            costs.windows(3).all(|triple| {
+                let first = triple[1] - triple[0];
+                let second = triple[2] - triple[1];
+                second <= first * 2 + 128
+            })
         };
         assert!(linear(&costs), "transition work: {costs:?}");
         let rescanned = equal_start_samples
