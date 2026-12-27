@@ -1237,17 +1237,16 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         .memory()
         .deallocated_heap_allocation_holding(&address, assumptions)
         .or_else(|| {
+            // A live object, or its end, can have the address of the freed
+            // block's end, or a new block that of its start. A null pointer is
+            // on a path where the two are not equal.
             state
                 .memory()
-                .deallocated_heap_allocation_equal_to(&address, assumptions)
-                // A live object, or its end, can have the address of the
-                // freed block's end, or a new block that of its start. A null
-                // pointer is on a path where the two are not equal.
-                .filter(|_| {
+                .deallocated_heap_allocation_equal_to(&address, assumptions, |place| {
                     let null = super::operators::pointer_is_null_condition(address.clone());
-                    !super::points_into_live_object(state, &address, assumptions)
-                        && decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null)
-                            != Some(true)
+                    super::points_into_live_object(state, &address, place, assumptions)
+                        || decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null)
+                            == Some(true)
                 })
         })?;
     Some(UndefinedBehavior::FreedPointerUse)

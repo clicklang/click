@@ -829,7 +829,7 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
         let live = heap(984_000);
         // File the other frees; the measured delta is the last one.
         assert_eq!(
-            memory.deallocated_heap_allocation_equal_to(&query, &facts),
+            memory.deallocated_heap_allocation_equal_to(&query, &facts, |_| false),
             None
         );
         let memory = memory
@@ -840,11 +840,11 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
         for samples in [&mut first, &mut repeated] {
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&query, &facts),
+                    memory.deallocated_heap_allocation_equal_to(&query, &facts, |_| false),
                     Some(freed.clone())
                 );
                 assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&live, &facts),
+                    memory.deallocated_heap_allocation_equal_to(&live, &facts, |_| false),
                     None
                 );
             });
@@ -918,11 +918,15 @@ fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
                     Some(freed.clone())
                 );
                 assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&alias, &facts),
+                    memory.deallocated_heap_allocation_equal_to(&alias, &facts, |_| false),
                     Some(freed.clone())
                 );
                 assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&alias.offset_by_bytes(28), &facts),
+                    memory.deallocated_heap_allocation_equal_to(
+                        &alias.offset_by_bytes(28),
+                        &facts,
+                        |_| false
+                    ),
                     None
                 );
             });
@@ -980,11 +984,15 @@ fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
         let memory = release(memory, &freed, &facts);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                memory.deallocated_heap_allocation_equal_to(&used, &facts),
+                memory.deallocated_heap_allocation_equal_to(&used, &facts, |_| false),
                 Some(freed.clone())
             );
             assert_eq!(
-                memory.deallocated_heap_allocation_equal_to(&freed.offset_by_bytes(50), &facts),
+                memory.deallocated_heap_allocation_equal_to(
+                    &freed.offset_by_bytes(50),
+                    &facts,
+                    |_| false
+                ),
                 None
             );
             let _ = facts
@@ -1050,15 +1058,19 @@ fn a_freed_pointer_query_through_displacements_ignores_the_chain_and_the_class()
         let far = place(count);
         let ask = || {
             assert_eq!(
-                memory.deallocated_heap_allocation_equal_to(&near, &facts),
+                memory.deallocated_heap_allocation_equal_to(&near, &facts, |_| false),
                 Some(freed.clone())
             );
             assert_eq!(
-                memory.deallocated_heap_allocation_equal_to(&near.offset_by_bytes(2), &facts),
+                memory.deallocated_heap_allocation_equal_to(
+                    &near.offset_by_bytes(2),
+                    &facts,
+                    |_| false
+                ),
                 Some(freed.clone())
             );
             assert_eq!(
-                memory.deallocated_heap_allocation_equal_to(&far, &facts),
+                memory.deallocated_heap_allocation_equal_to(&far, &facts, |_| false),
                 None
             );
         };
@@ -1101,7 +1113,11 @@ fn a_live_object_query_ignores_the_aliases_and_the_other_held_objects() {
         }
         let state = ExecutionState::new().with_resource_context(held);
         let ask = |pointer: &Address| {
-            crate::kernel::eval::points_into_live_object(&state, pointer, &facts)
+            let at_end = FreedPlace {
+                start: false,
+                end: true,
+            };
+            crate::kernel::eval::points_into_live_object(&state, pointer, at_end, &facts)
         };
         let unheld = Address::symbolic(Variable(989_000));
         // The first query builds the context's indexes.
@@ -1155,7 +1171,11 @@ fn an_object_held_under_another_name_is_found_beside_any_others() {
             .unchecked_with_fact(ResourceFact::own_allocation(place(1_010), 8u32));
         let state = ExecutionState::new().with_resource_context(held);
         let ask = |pointer: &Address| {
-            crate::kernel::eval::points_into_live_object(&state, pointer, &facts)
+            let at_end = FreedPlace {
+                start: false,
+                end: true,
+            };
+            crate::kernel::eval::points_into_live_object(&state, pointer, at_end, &facts)
         };
         let ask = || [&cells, &block, &unheld].map(ask);
         // The first queries build the context's indexes.

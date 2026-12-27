@@ -160,7 +160,12 @@ live object can start where the freed one ended: static storage, or an object
 the function owns or views part of
 (`mdtests/a_live_object_at_the_end_of_a_freed_block_stays_usable.md`). Pointer
 equality must say which object that is; two addresses a comparison found equal
-do not.
+do not. If the function holds only a part after the pointer, the pointer must
+be the freed block's exact end; if only a part before it, the block's exact
+start, with a constant end of the part. At any other place in the block the use
+is refused
+(`mdtests/a_pointer_inside_a_freed_block_with_held_neighbours_is_not_usable.md`,
+`mdtests/a_pointer_between_a_freed_block_and_held_cells_stays_usable.md`).
 
 A place at a variable index, `r == p + n`, is outside when a constant or a
 constant bound is known for `n`: `n == 4`, `n > 3` or `n < 0` for a block of
