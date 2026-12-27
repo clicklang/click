@@ -7622,17 +7622,19 @@ pub(in crate::kernel) fn trial(letter: char) -> bool {
     std::env::var("N3").is_ok_and(|trial| trial.contains(letter))
 }
 
-/// Counting only (F): a held folded resource names `pointer` as an argument.
+/// Counting only (F): the sole folded resource held about `pointer` shows it
+/// live or null, by its definition.
 fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
     let resources = state.resources();
+    let shows = |fact: &ResourceFact| fact.resource().shows_pointer_live_or_null(pointer);
     trial('F')
         && (resources
             .owned_instances_with_pointer_argument(pointer)
             .next()
-            .is_some()
+            .is_some_and(|(_, fact)| shows(fact))
             || resources
                 .unique_owned_composite_with_pointer_argument(pointer)
-                .is_some())
+                .is_some_and(shows))
 }
 
 /// Counting only (U): the addresses an integer value is computed from.
