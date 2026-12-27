@@ -377,7 +377,10 @@ pub(super) fn freed_local_read_next_pass(
 
 /// The overwritten locals of a loop's head that its passes leave freed.
 #[derive(Clone, Debug, Default)]
-pub struct LocalsLeftFreed(BTreeMap<AddressBase, FreedMark>);
+pub struct LocalsLeftFreed(
+    BTreeMap<AddressBase, FreedMark>,
+    BTreeSet<super::freed_cells::LeftCell>,
+);
 
 impl LocalsLeftFreed {
     /// Add the locals of `head` that a pass ending in `state` leaves freed.
@@ -393,13 +396,19 @@ impl LocalsLeftFreed {
                 self.0.insert(block.clone(), mark);
             }
         }
+        let left = super::freed_cells::cells_left_freed(head, state, assumptions);
+        self.1.extend(left);
+        self.1 = super::freed_cells::bounded(std::mem::take(&mut self.1));
     }
 }
 
 /// What the marks of a head's overwritten locals become once every pass is
 /// checked: `None` for a value that no pass, nor the way in, left freed.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SettledMarks(BTreeMap<AddressBase, Option<FreedMark>>);
+pub(super) struct SettledMarks(
+    BTreeMap<AddressBase, Option<FreedMark>>,
+    std::sync::Arc<BTreeSet<super::freed_cells::LeftCell>>,
+);
 
 impl SettledMarks {
     /// `mark` with the settled heads it names replaced by what they became.
@@ -420,8 +429,30 @@ impl SettledMarks {
         result
     }
 
+    /// File the cells the passes left freed under the loop's step.
+    fn file_cells(
+        &self,
+        step: Option<crate::kernel::primitives::program_point::ProgramPointId>,
+        state: &mut ExecutionState,
+    ) {
+        if let Some(step) = step
+            && (!self.1.is_empty() || state.cells_across_loops.contains_key(&step))
+        {
+            let across = super::CellsAcrossLoop {
+                entry: state
+                    .cells_across_loops
+                    .get(&step)
+                    .and_then(|across| across.entry.clone()),
+                left: self.1.clone(),
+                expected: None,
+            };
+            state.cells_across_loops.insert(step, across.into());
+        }
+    }
+
     /// Settle the marks `state` got inside the loop of `head`.
     pub(super) fn apply(&self, head: &LoopHead, state: &mut ExecutionState) {
+        self.file_cells(head.step, state);
         if self.0.is_empty() {
             return;
         }
@@ -443,18 +474,25 @@ impl SettledMarks {
 /// one is, so this is the least set of marks the passes support.
 pub(super) fn settle_marks<'a>(
     head: &mut LoopHead,
-    passes: impl Iterator<Item = &'a LocalsLeftFreed>,
+    passes: impl Iterator<Item = &'a LocalsLeftFreed> + Clone,
     entry: &ExecutionState,
     assumptions: &PureFactContext,
 ) {
     let mut supported = LocalsLeftFreed::default();
     supported.note_pass(head, entry, assumptions);
+    let cells = passes
+        .clone()
+        .flat_map(|pass| pass.1.iter().cloned())
+        .collect::<BTreeSet<_>>();
     for (block, mark) in passes.flat_map(|pass| &pass.0) {
         let mark = FreedMark::either(supported.0.remove(block), mark.clone());
         supported.0.insert(block.clone(), mark);
     }
     let blocks = std::mem::take(&mut head.overwritten);
-    let mut settled = SettledMarks(blocks.into_values().map(|block| (block, None)).collect());
+    let mut settled = SettledMarks(
+        blocks.into_values().map(|block| (block, None)).collect(),
+        super::freed_cells::bounded(cells).into(),
+    );
     let mut dependents: BTreeMap<&AddressBase, Vec<&AddressBase>> = BTreeMap::new();
     for (block, mark) in &supported.0 {
         if let FreedMark::OnlyIf(heads) = mark {
@@ -479,6 +517,7 @@ pub(super) fn settle_marks<'a>(
                 None => state.maybe_freed.remove(block),
             };
         }
+        settled.file_cells(head.step, state);
     }
     head.settled_marks = settled;
 }

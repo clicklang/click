@@ -223,11 +223,42 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A loop forgets the cells its passes may write, so a pointer read from one after
+the loop is a new value. It is refused when some pass may have ended with the
+cell in a freed block
+(`mdtests/a_field_a_loop_pass_leaves_freed_is_not_usable_after_it.md`,
+`mdtests/an_element_a_loop_left_freed_is_not_usable_after_it.md`), or when the
+cell held a freed pointer before the loop and no invariant gives its value
+(`mdtests/a_field_freed_before_a_loop_is_not_usable_after_it.md`). Cells are
+compared by address: another argument the function owns apart from the array, and
+elements outside the constant bounds of the index written, stay usable
+(`mdtests/cells_beside_the_elements_a_loop_left_freed_stay_usable.md`). So does a
+cell that every pass sets again after its free
+(`mdtests/a_field_cleared_after_its_block_is_freed_is_usable_after_the_loop.md`).
+The cells an inner loop leaves freed count for the outer one too, unless the pass
+sets them again
+(`mdtests/an_element_an_inner_loop_left_freed_is_not_usable_after_both_loops.md`,
+`mdtests/elements_cleared_after_an_inner_loop_left_them_freed_are_usable.md`), and
+so do those a copied object brings along
+(`mdtests/an_object_copied_with_a_freed_pointer_in_a_loop_is_not_usable_there.md`).
+A null, or an object the function holds, is usable in any case. More than 64 such
+cells count as every cell.
+
+A pass is refused when it may leave freed a cell that the next pass may read
+before writing it, whatever name reaches the cell
+(`mdtests/a_loop_pass_cannot_read_a_field_the_last_pass_left_freed.md`,
+`mdtests/a_loop_pass_cannot_read_a_freed_cell_through_another_pointer.md`,
+`mdtests/a_loop_pass_may_read_a_field_no_pass_leaves_freed.md`). In a body that
+frees, a read whose address depends on the pass, such as `a[i]`, is refused where
+it happens if the body may leave that cell freed. Which pass runs is not
+considered: `if (i == 0)` around the free does not help. Clear the pointer after
+the free, or free it last through a local.
+
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
-- an owned cell read after a loop that neither declares its resources nor states
-  the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
+- a cell that a call reads, or leaves pointing into a freed block, unless its
+  contract says so.
 
 There the read is a new value that nothing ties to the freed block. Using it is
 not refused, which is a known unsound gap.

@@ -1445,6 +1445,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
+        cells_across_loops: state.cells_across_loops.clone(),
         maybe_freed: state.maybe_freed.iter().fold(
             Default::default(),
             |mut freed, (block, mark)| {

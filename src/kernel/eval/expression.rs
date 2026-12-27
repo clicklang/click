@@ -1232,12 +1232,21 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(UndefinedBehavior::FreedPointerUse);
     }
-    if state.memory().heap_has_no_stale_pointers() {
+    if state.memory().heap_has_no_stale_pointers() && state.cells_across_loops.is_empty() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    freed_address_use(state, address, assumptions)
+}
+
+/// [`freed_pointer_use`] for the address a pointer value holds.
+pub(in crate::kernel) fn freed_address_use(
+    state: &ExecutionState,
+    address: Address,
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
@@ -1266,7 +1275,16 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         {
             return Some(UndefinedBehavior::FreedPointerUse);
         }
-        place = state.read_before_kept(&earlier, &mut member, assumptions);
+        place = match state.read_across_loop(&earlier, assumptions) {
+            Some((true, _))
+                if !known_apart(&address, Default::default())
+                    && !known_apart(&earlier, Default::default()) =>
+            {
+                return Some(UndefinedBehavior::FreedPointerUse);
+            }
+            Some((_, before)) => before,
+            None => state.read_before_kept(&earlier, &mut member, assumptions),
+        };
     }
     None
 }
