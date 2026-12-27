@@ -79,8 +79,8 @@ fn opaque_runtime_transitions_ignore_unrelated_resource_frames() {
 #[test]
 fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
     use crate::kernel::{
-        CompositeResourceDefinition, InstanceId, MemorySegment, ProgramExpression, ProgramParameter,
-        ProgramType, ResourceSpec, int32,
+        CompositeResourceDefinition, InstanceId, MemorySegment, ProgramExpression,
+        ProgramParameter, ProgramType, ResourceSpec, int32,
     };
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
@@ -108,9 +108,11 @@ fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
             memory = memory
                 .with_block(cell.base.clone(), 4)
                 .store(cell.clone(), int32(7));
-            state.resources = state.resources.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::test_terms::int32_literal_range(cell, 0, 1),
-            ));
+            state.resources = state
+                .resources
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(cell, 0, 1),
+                ));
         }
         let state = state.with_memory(memory);
         let mut budget = crate::kernel::ExecutionBudget::new();
@@ -142,7 +144,9 @@ fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
     println!("typed acquisition work: {samples:?}");
     let (_, _, least) = samples[0];
     assert!(
-        samples.iter().all(|(size, filing, work)| *work <= least + 8 && *filing <= 16 * size),
+        samples
+            .iter()
+            .all(|(size, filing, work)| *work <= least + 8 && *filing <= 16 * size),
         "acquisition visits unrelated cells: {samples:?}"
     );
 }
