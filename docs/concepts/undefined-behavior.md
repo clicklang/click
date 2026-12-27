@@ -223,6 +223,25 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A list or other resource defined by a `match` or an `if` has no definite block,
+since it may be empty. When a call takes one, or a loop that frees
+something declares one, the block it could own at the resource's own parameter
+counts as freed afterwards, unless something the call or loop gives back could
+own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+allocation the caller held beside the resource cannot own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+A resource handed over with `moves_in` is not freed
+(`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
+Any other list given back could, and the block is not looked at again if that
+list is freed later. Later nodes, and blocks the resource reaches through
+memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
+inside the loop, where the list still held could own the first node.
+
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
