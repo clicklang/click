@@ -14142,28 +14142,39 @@ fn returned_units_sample(
 /// The allocation check at an exit pairs returned units with held ones. Its
 /// work follows the units, however they are written, and what is held beside.
 #[test]
-fn returned_units_that_own_allocations_are_linear_in_the_units() {
-    let sizes = [4, 8, 16, 32];
-    let grouped = sizes
+fn units_returned_as_one_clause_are_linear_in_the_units() {
+    let grouped = [4, 8, 16, 32]
         .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), false));
     assert_near_linear_scaling("units returned as one clause", &grouped);
-    let pairs = sizes.map(|size| {
+}
+
+#[test]
+fn units_returned_two_by_two_are_linear_in_the_units() {
+    let pairs = [4, 8, 16, 32].map(|size| {
         returned_units_sample(size, 0, &"produces 2 of r(0); ".repeat(size / 2), false)
     });
     assert_near_linear_scaling("units returned two by two", &pairs);
-    let unrelated = sizes.map(|size| returned_units_sample(4, size, "produces 4 of r(0);", false));
+}
+
+#[test]
+fn returning_units_is_linear_in_the_resources_beside_them() {
+    let unrelated =
+        [4, 8, 16, 32].map(|size| returned_units_sample(4, size, "produces 4 of r(0);", false));
     assert_near_linear_scaling_at_sampled_sizes("resources beside the units", &unrelated);
 }
 
 /// The same for units whose bodies were opened.
 #[test]
-fn returned_units_that_were_opened_are_linear_in_the_units() {
-    let sizes = [4, 8, 16, 32];
-    let grouped = sizes
+fn opened_units_returned_as_one_clause_are_linear_in_the_units() {
+    let grouped = [4, 8, 16, 32]
         .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), true));
     assert_near_linear_scaling("opened units returned as one clause", &grouped);
-    let single =
-        sizes.map(|size| returned_units_sample(size, 0, &"produces r(0); ".repeat(size), true));
+}
+
+#[test]
+fn opened_units_returned_one_by_one_are_linear_in_the_units() {
+    let single = [4, 8, 16, 32]
+        .map(|size| returned_units_sample(size, 0, &"produces r(0); ".repeat(size), true));
     assert_near_linear_scaling("opened units returned one by one", &single);
 }
 
