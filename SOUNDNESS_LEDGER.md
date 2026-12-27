@@ -3579,3 +3579,4 @@ generated in resource bodies. Speed not measured.
 - 07:01 (real, 12-27): 403 fix now 49f4e6f254 (452835ca3c wrong: broke 32 files): 0 of 9,463 repo files newly fail, own sets none lost; loses h->next compared with an unviewed q after lending; gate running; lane 26 counts.
 - 07:02 (real, 12-27): #8073 repair 3b58bfe3d1: cJSON 33/33, json-c 16/16, +0.039% work. Six rows + it: cJSON ~07:16, work ~07:25.
 - 07:04 (real, 12-27): lane 20 PASS 398 b6d450d44f (0 of 32 + 386 + 796 false). Three defect fixes written, to build + gate.
+- 07:05 (real, 12-27): #8091 (in += n repair) MERGED.
