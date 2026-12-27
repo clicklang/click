@@ -188,7 +188,8 @@ fn coverage_through_an_equal_pointer_ignores_aliases_of_the_address() {
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
             let covered = pointer(935_000);
-            let used = pointer(935_001).with_bounds_owner(Some(Address::symbolic(Variable(935_002))));
+            let used =
+                pointer(935_001).with_bounds_owner(Some(Address::symbolic(Variable(935_002))));
             let coverage = |value: &Pointer, end: u32| {
                 value
                     .opaque_coverage_fact(&MemoryRange::from_pointer_value(

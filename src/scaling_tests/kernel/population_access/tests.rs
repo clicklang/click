@@ -118,5 +118,8 @@ fn a_close_names_the_innermost_member_beside_any_outer_scopes() {
         });
         work
     });
-    assert!(samples.iter().all(|work| *work == samples[0]), "{samples:?}");
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
 }
