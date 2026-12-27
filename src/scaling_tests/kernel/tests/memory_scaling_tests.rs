@@ -4297,3 +4297,39 @@ fn a_seeded_argument_cell_stays_defined_beside_fresh_allocations() {
     }
     assert_constant_plus_log_growth("argument cell definedness", &samples, 32.0);
 }
+
+/// Freeing the block a call returned ends the one the call was given. It looks
+/// up the freed block alone, whatever other calls left open which block they
+/// returned.
+#[test]
+fn freeing_a_returned_block_looks_up_only_its_own_record() {
+    let mut samples = Vec::new();
+    for size in [8u64, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let given = |index: u64| heap_cell(2 * index + 1, 0);
+        let returned = |index: u64| heap_cell(2 * index + 2, 0);
+        let bytes = || AllocationSize::int32(16);
+        let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
+            memory
+                .with_allocation_ended_or_returned_as((given(index), bytes()), &returned(index))
+                .with_heap_allocation_claim(returned(index), bytes())
+                .unwrap()
+        });
+        let facts = PureFactContext::new();
+        let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.free_heap_block(&returned(0), &facts).unwrap()
+        });
+        let ended = |index| {
+            freed
+                .deallocated_heap_allocation_holding(&given(index), &facts)
+                .is_some()
+        };
+        assert!(ended(0));
+        assert!(!ended(1));
+        samples.push((size, work));
+    }
+    assert!(
+        samples.last().unwrap().1 <= samples[0].1 + 64,
+        "a free scans the records of other calls: {samples:?}"
+    );
+}

@@ -10238,6 +10238,11 @@ pub(super) struct HeapMemory {
     /// that may open such an owner may end them; see
     /// `apply_verified_heap_allocation_delta`.
     pub(super) sealed_allocations: HashedOrdMap<Address, AllocationSize>,
+    /// The blocks that ended unless this returned one is them: a call consumed
+    /// them and returned it, and its contract doesn't say which. When the
+    /// returned block ends, so have they. The record admits nothing, so
+    /// comparisons of allocation lifetimes leave it out.
+    pub(super) ended_or_returned_as: HashedOrdMap<Address, Vec<(Address, AllocationSize)>>,
 }
 
 impl std::hash::Hash for HeapMemory {
@@ -10282,6 +10287,10 @@ impl std::hash::Hash for HeapMemory {
             "sealed_allocations".hash(state);
             self.sealed_allocations.hash(state);
         }
+        if !self.ended_or_returned_as.is_empty() {
+            "ended_or_returned_as".hash(state);
+            self.ended_or_returned_as.hash(state);
+        }
     }
 }
 
@@ -10308,6 +10317,7 @@ impl HeapMemory {
             returned_allocations: _,
             effective_types: _,
             sealed_allocations,
+            ended_or_returned_as: _,
         } = self;
         *live_allocations == other.live_allocations
             && *deallocated_allocations == other.deallocated_allocations
@@ -10374,6 +10384,9 @@ impl HeapMemory {
             && self
                 .sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
+            && self
+                .ended_or_returned_as
+                .eq_relative_to(&other.ended_or_returned_as, &base.ended_or_returned_as)
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.

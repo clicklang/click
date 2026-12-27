@@ -6098,10 +6098,21 @@ impl SymbolicMemory {
             .map(|(memory, _)| memory)
     }
 
-    /// The retained pointer cells whose frames need the checked ownership
+    /// Ends the block at `pointer`, and those that ended unless they were it.
+    /// Returns the retained pointer cells whose frames need the checked ownership
     /// context, collected by the free's own retention decision. The executor
     /// names their two reads and publishes their equalities beside the free.
     pub(in crate::kernel) fn free_heap_block_and_owned_pointer_frames(
+        self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        kept: &ResourceContext,
+    ) -> Result<(Self, Vec<(Address, ProgramType)>), InvalidFree> {
+        let (memory, frames) = self.end_heap_block(pointer, assumptions, kept)?;
+        Ok((memory.with_blocks_returned_as_ended(pointer), frames))
+    }
+
+    fn end_heap_block(
         mut self,
         pointer: &Address,
         assumptions: &PureFactContext,
@@ -6797,6 +6808,48 @@ impl SymbolicMemory {
         assumptions
             .equality_graph
             .file_freed(&self.heap.deallocated_allocations);
+    }
+
+    /// Records that a call ended `block`, unless it returned it as `returned`.
+    pub(in crate::kernel) fn with_allocation_ended_or_returned_as(
+        mut self,
+        block: (Address, AllocationSize),
+        returned: &Address,
+    ) -> Self {
+        let prior = intern_derivation_base(&mut self);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let mut blocks = heap
+            .ended_or_returned_as
+            .get(returned)
+            .cloned()
+            .unwrap_or_default();
+        blocks.push(block);
+        heap.ended_or_returned_as.insert(returned.clone(), blocks);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
+    /// Records the end of each block that ended unless it was `ended`, which
+    /// has ended now, and of those that ended unless they were one of them.
+    fn with_blocks_returned_as_ended(mut self, ended: &Address) -> Self {
+        let mut open = vec![ended.clone()];
+        while let Some(ended) = open.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(blocks) = self.heap.ended_or_returned_as.get(&ended).cloned() else {
+                continue;
+            };
+            std::sync::Arc::make_mut(&mut self.heap)
+                .ended_or_returned_as
+                .remove(&ended);
+            for block in blocks {
+                open.push(block.0.clone());
+                self = self.with_possibly_freed_allocation(block);
+            }
+        }
+        self
     }
 
     /// Records that `block` may have been freed, so that a pointer into it is
@@ -7741,6 +7794,20 @@ impl SymbolicMemory {
         }
         let pending_reallocations = first.heap.pending_reallocations.clone();
         let reallocating_blocks = first.heap.reallocating_blocks.clone();
+        // Only an answer every arm left open the same way is open here.
+        let mut ended_or_returned_as = first.heap.ended_or_returned_as.clone();
+        for memory in others {
+            for change in first
+                .heap
+                .ended_or_returned_as
+                .diff(&memory.heap.ended_or_returned_as)
+            {
+                if let HashedOrdMapChange::Removed(key) | HashedOrdMapChange::Changed(key) = change
+                {
+                    ended_or_returned_as.remove(key);
+                }
+            }
+        }
         if sibling_memories
             .iter()
             .any(|memory| memory.heap.pending_reallocations != pending_reallocations)
@@ -8013,6 +8080,7 @@ impl SymbolicMemory {
             returned_allocations,
             effective_types,
             sealed_allocations,
+            ended_or_returned_as,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());
         record_memory_derivation(

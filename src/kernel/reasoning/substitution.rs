@@ -7681,6 +7681,23 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|base| substitution.pointer(base))
                 .collect(),
+            ended_or_returned_as: memory
+                .heap
+                .ended_or_returned_as
+                .iter()
+                .map(|(returned, blocks)| {
+                    let block = |(base, bytes): &(Address, AllocationSize)| {
+                        (
+                            substitution.pointer(base),
+                            substitution.allocation_size(bytes),
+                        )
+                    };
+                    (
+                        substitution.pointer(returned),
+                        blocks.iter().map(block).collect(),
+                    )
+                })
+                .collect(),
             reallocating_blocks: memory
                 .heap
                 .reallocating_blocks
@@ -8145,6 +8162,23 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .returned_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            ended_or_returned_as: memory
+                .heap
+                .ended_or_returned_as
+                .iter()
+                .map(|(returned, blocks)| {
+                    let block = |(base, bytes): &(Address, AllocationSize)| {
+                        (
+                            substitute_pointer_variable_in_pointer(base, from, to),
+                            bytes.clone(),
+                        )
+                    };
+                    (
+                        substitute_pointer_variable_in_pointer(returned, from, to),
+                        blocks.iter().map(block).collect(),
+                    )
+                })
                 .collect(),
             reallocating_blocks: memory
                 .heap

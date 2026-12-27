@@ -12621,6 +12621,7 @@ fn apply_verified_heap_allocation_delta(
             .filter(|(output, ..)| !base.blocks_proven_distinct(output.address()))
             .collect::<Vec<_>>();
         let mut continuity_is_undecided = false;
+        let mut may_be_returned_as = Vec::new();
         if !candidates.is_empty() {
             let mut retained = false;
             for (output_pointer, output_bytes, returned, kept) in candidates {
@@ -12643,12 +12644,16 @@ fn apply_verified_heap_allocation_delta(
                     }
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
-                        continuity_is_undecided |= !kept
+                        if !kept
                             && !allocations_stated_apart(
                                 pointer,
                                 output_pointer,
                                 &allocation_assumptions,
-                            );
+                            )
+                        {
+                            continuity_is_undecided = true;
+                            may_be_returned_as.push(output_base);
+                        }
                     }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
@@ -12713,6 +12718,11 @@ fn apply_verified_heap_allocation_delta(
                     &allocation_assumptions,
                     &preserved,
                 );
+            // Which of several returned blocks it may be is not recorded.
+            if let [returned] = may_be_returned_as[..] {
+                memory = memory
+                    .with_allocation_ended_or_returned_as((base.clone(), bytes.clone()), returned);
+            }
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {
