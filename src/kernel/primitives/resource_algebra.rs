@@ -12202,7 +12202,7 @@ fn consume_memory_resource_fact(
     unreachable!("non-memory resource sent to memory resource consumer")
 }
 
-fn exact_resources_proven_equal(
+pub(in crate::kernel) fn exact_resources_proven_equal(
     left: &Resource,
     right: &Resource,
     assumptions: &PureFactContext,

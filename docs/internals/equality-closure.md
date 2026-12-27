@@ -301,6 +301,13 @@ all other arguments exactly, including the complete C state. This supplies
 pointer substitution only, without unfolding or state transport. Exact
 membership still controls admission and consulted premises.
 
+Coverage facts of an opaque pointer domain are stored in the class of its
+bounds instead. A pointer equality joins the bounds of its two sides, while the
+names of their bounds owners stay in separate address classes, and an address
+equality joins no bounds
+(`mdtests/a_resource_is_restored_under_an_equal_pointer.md`,
+`mdtests/a_resource_is_not_restored_under_an_equal_address.md`).
+
 The same bucket mechanism indexes nominal callback witnesses by contract name.
 Call selection checks the declared contract's exact function signature, as
 before. Multiple witnesses of one contract retain their independent sources;

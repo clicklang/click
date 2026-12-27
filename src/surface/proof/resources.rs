@@ -4648,6 +4648,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 post_state = Box::new(post_state.with_resource_context(resources));
             }
         }
+        let mut closed = None;
         if matches!(closure, ResourceBodyClosure::CloseOpen { .. }) {
             let selected = lower_resource_clause_at_state_with_assumptions(
                 resource,
@@ -4657,6 +4658,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
+            let selected = post_state
+                .innermost_open_member(&selected, pure_facts.assumptions())
+                .unwrap_or(selected);
             let resources = post_state
                 .resources()
                 .clone()
@@ -4706,18 +4710,22 @@ fn fold_composite_resources_on_outcome_with_facts(
                     &post_state,
                 ));
             }
+            closed = Some(selected);
         }
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source
         // operand with a different state or normalization context.
-        let selected = lower_resource_clause_at_state_with_assumptions(
-            resource,
-            parameter_binding,
-            &post_state,
-            result,
-            pure_facts.assumptions(),
-            Some(spec_definitions),
-        )?;
+        let selected = match closed {
+            Some(closed) => closed,
+            None => lower_resource_clause_at_state_with_assumptions(
+                resource,
+                parameter_binding,
+                &post_state,
+                result,
+                pure_facts.assumptions(),
+                Some(spec_definitions),
+            )?,
+        };
         contained.extend(crate::kernel::composite_extents_kept_since_opened(
             &selected,
             crate::surface::verification::compiled_composite_resource_definitions(
