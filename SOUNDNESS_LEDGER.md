@@ -3700,3 +3700,4 @@ generated in resource bodies. Speed not measured.
 - 11:12 (real, 12-27): 408 + 409 go TOGETHER (two commits, ~<150 lines, claude/soundness-12-open-resource-back-edge), gate pending; 5366558b4a alone never gated. Loses only ok_other (its invariant was too weak; proof relied on the hole).
 - 11:13 (real, 12-27): ONE-FOOTPRINT c8a978877b READY (gate 11,330+5; pr-one-footprint.md).
 - 11:14 (real, 12-27): 380 PR HASH 5691322547 READY (on 402+377; gate 11,331+5, Clippy); after 377 merges. 381 2b7272be39 HOLD (loses a program storing the new block). #8094 weak spot closed (0/657 false).
+- 11:16 (real, 12-27): USER asked 11:15 list items 1-5, 9-13 (+380 5691322547, empty frames d256e8314c, one-footprint c8a978877b, covering owner 24147cb608, spare cells 6a4c31ec42 replacing 38509a0d0a). RETURNED HALVES 029c69f8d9 ready (pr-returned-halves.md), not yet asked. #7710: 35 sets, no false. Lane 21 runs nightly scaling on whole list.
