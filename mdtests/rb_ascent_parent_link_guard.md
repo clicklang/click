@@ -183,6 +183,50 @@ function plug(ctx: Context, sub: RbTree) -> RbTree
     }
 }
 
+tactic sibling_apart(node: struct rb_node*, parent: struct rb_node*, root: struct rb_root*) {
+    owns c: ctx_at(node, parent, root);
+    owns t: rb_at(node, parent);
+    requires t.model != RbTree::Empty;
+    ensures c.model == old(c.model);
+    ensures t.model == old(t.model);
+    ensures parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right));
+} by {
+    match c.model {
+        Context::Top => { with(c) { have parent == 0 by close(); } have parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right)) by close(); },
+        Context::Left(identity, grandparent, color, sibling_model, up_model) => {
+            match t.model {
+                RbTree::Empty => {  },
+                RbTree::Node(tidentity, tcolor, tleft, tright) => {
+                    let { sibling: s, up: u } = unfold(c);
+                    let { left: l, right: q } = unfold(t);
+                    match s.model {
+                        RbTree::Empty => {
+                            with(s) { have parent->rb_right == 0 by close(); }
+                            have address(node) != address(parent->rb_right) by close();
+                            have parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right)) by close();
+                            let t = fold(rb_at(node, parent), { model: RbTree::Node(tidentity, tcolor, tleft, tright), left: l, right: q });
+                            let c = fold(ctx_at(node, parent, root), { model: Context::Left(identity, grandparent, color, sibling_model, up_model), sibling: s, up: u });
+                        },
+                        RbTree::Node(si, sc, sl, sr) => {
+                            with(s) {
+                                have separate(memory(node->__rb_parent_color), memory(parent->rb_right->__rb_parent_color)) by close();
+                                have address(node) != address(parent->rb_right) by close();
+                            }
+                            have parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right)) by close();
+                            let t = fold(rb_at(node, parent), { model: RbTree::Node(tidentity, tcolor, tleft, tright), left: l, right: q });
+                            let c = fold(ctx_at(node, parent, root), { model: Context::Left(identity, grandparent, color, sibling_model, up_model), sibling: s, up: u });
+                        },
+                    }
+                },
+            }
+        },
+        Context::Right(identity, grandparent, color, sibling_model, up_model) => {
+            with(c) { have node == parent->rb_right by close(); }
+            have parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right)) by close();
+        },
+    }
+}
+
 struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* parent,
                                         struct rb_root* root) {
     consumes c: ctx_at(node, parent, root);
@@ -190,11 +234,13 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
     requires t.model != RbTree::Empty;
     ensures result != 0;
 } by {
+    sibling_apart(node, parent, root, { c: c, t: t });
     loop {
         decreases c;
         owns c: ctx_at(node, parent, root);
         owns t: rb_at(node, parent);
         invariant t.model != RbTree::Empty;
+        invariant parent != 0 implies (node == parent->rb_right or address(node) != address(parent->rb_right));
         invariant plug(c.model, t.model) == plug(old(c.model), old(t.model));
 
         initialize by close();
@@ -222,6 +268,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
                         model: RbTree::Node(identity, color, t.model, sibling_model),
                         left: t, right: s
                     });
+                    sibling_apart(node, parent, root, { c: u, t: lifted });
                 },
                 Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                     finish();
@@ -243,6 +290,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
                         model: RbTree::Node(identity, color, sibling_model, t.model),
                         left: s, right: t
                     });
+                    sibling_apart(node, parent, root, { c: u, t: lifted });
                 },
             }
         }
