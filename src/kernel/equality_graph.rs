@@ -906,8 +906,13 @@ struct EqualityGraphState {
     /// The freed allocations filed in `freed_anchors` and in the address
     /// classes, as the last memory that asked recorded them.
     filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    /// One freed allocation base per affine class.
+    /// One freed allocation base per affine class, but for the class of the
+    /// caller's pointers. Those share one block however far apart they are, so
+    /// a block freed among them is filed at its place instead.
     freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
+    /// Freed bases that an equality has put among the caller's pointers since
+    /// the last query, which files their places.
+    freed_outside: Vec<Address>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1547,13 +1552,7 @@ impl EqualityGraph {
             state.terms.retain_freed_address(id, base);
             let numeric = state.terms.numeric_address(base);
             state.terms.retain_freed_address(numeric, base);
-            // Every external argument shares one block.
-            if base.base == AddressBase::ExternalArgument {
-                state.terms.file_freed_place(base);
-            } else {
-                let (root, _) = state.find(&base.base);
-                state.freed_anchors.insert(root, base.clone());
-            }
+            state.file_freed_block(base);
         }
     }
 
@@ -1580,16 +1579,16 @@ impl EqualityGraph {
             .cloned()
             .into_iter()
             .collect();
+        for base in std::mem::take(&mut state.freed_outside) {
+            state.file_freed_block(&base);
+        }
         let coordinate = state.canonical(pointer);
         // A call's result has a base of its own. Its equality to a pointer the
         // caller passed in gives its place among the caller's pointers.
-        let (outside, delta) = state.find(&AddressBase::ExternalArgument);
-        let translated = coordinate.as_ref().and_then(|at| {
-            let offset = (at.representative == outside)
-                .then(|| at.offset.checked_sub(&delta))??
-                .to_offset_term()?;
-            Some(Address::new(AddressBase::ExternalArgument, offset))
-        });
+        let translated = coordinate
+            .as_ref()
+            .and_then(|at| state.outside_place(at))
+            .map(|offset| Address::new(AddressBase::ExternalArgument, offset));
         spellings.extend(additive);
         let mut complete = true;
         for start in std::iter::once(pointer.clone()).chain(translated) {
@@ -3517,6 +3516,27 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    /// The offset among the caller's pointers that `at` is known to be.
+    fn outside_place(&self, at: &CanonicalPointer) -> Option<AddressOffset> {
+        let (outside, delta) = self.find(&AddressBase::ExternalArgument);
+        (at.representative == outside)
+            .then(|| at.offset.checked_sub(&delta))??
+            .to_offset_term()
+    }
+
+    fn file_freed_block(&mut self, base: &Address) {
+        if base.base == AddressBase::ExternalArgument {
+            return self.terms.file_freed_place(&base.offset, base);
+        }
+        let place = self.canonical(base).and_then(|at| self.outside_place(&at));
+        if let Some(place) = place {
+            self.terms.file_freed_place(&place, base);
+        } else {
+            let (root, _) = self.find(&base.base);
+            self.freed_anchors.insert(root, base.clone());
+        }
+    }
+
     /// Add the freed blocks that `pointer` is a displacement from, each with
     /// that displacement. A place is a sum of terms, one of which may be the
     /// freed pointer. If none is, each term with a known equal sum is replaced
@@ -3955,8 +3975,15 @@ impl EqualityGraphState {
             self.storage_anchors.insert(kept.clone(), anchors);
         }
         self.storage_anchors.remove(&moved);
-        if let Some(freed) = self.freed_anchors.get(&moved).cloned() {
-            self.freed_anchors.remove(&moved);
+        let freed = self.freed_anchors.get(&moved).cloned();
+        self.freed_anchors.remove(&moved);
+        let outside = self.find(&AddressBase::ExternalArgument).0;
+        if outside == moved || outside == kept {
+            self.freed_outside.extend(freed);
+            self.freed_outside
+                .extend(self.freed_anchors.get(&kept).cloned());
+            self.freed_anchors.remove(&kept);
+        } else if let Some(freed) = freed {
             self.freed_anchors.insert(kept.clone(), freed);
         }
         crate::instrumentation::record_deterministic_work(deltas.len());
