@@ -9293,6 +9293,16 @@ impl ResourceContext {
         self.without_fact_delaying_normalization(&access, assumptions)
     }
 
+    /// `pointer` as the owned range that holds its byte spells it.
+    pub(in crate::kernel) fn owned_spelling(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
+        let access = self.owned_storage_access(pointer, None, 1, None, assumptions)?;
+        access.memory_range().map(|range| range.base().clone())
+    }
+
     fn owned_storage_access(
         &self,
         pointer: &Address,
@@ -15570,6 +15580,23 @@ impl Resource {
             Self::Iterated(_) => ResourceFamily::Iterated,
             Self::Publication(_) => ResourceFamily::Publication,
         }
+    }
+}
+
+impl Resource {
+    /// The pointer a folded resource is about: its first pointer argument.
+    pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
+        let arguments = match self {
+            Self::Composite { arguments, .. } => arguments,
+            Self::Instance(instance) => &instance.arguments,
+            _ => return None,
+        };
+        arguments
+            .iter()
+            .find_map(|argument| match argument.as_program_value()? {
+                ProgramValue::Pointer(pointer) => Some(pointer.address()),
+                _ => None,
+            })
     }
 }
 
