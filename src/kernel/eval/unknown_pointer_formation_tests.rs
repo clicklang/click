@@ -228,8 +228,8 @@ fn coverage_through_an_equal_pointer_reaches_a_symbolic_index() {
 }
 
 /// Whatever order coverage and equalities at a distance arrive in, and on
-/// either side of a fork, the index offers a covering fact exactly when one
-/// stated range of a pointer known equal contains the access.
+/// either side of a fork, the index offers a covering fact exactly when the
+/// stated range of another pointer known equal contains the access.
 #[test]
 fn coverage_through_equal_pointers_matches_an_independent_model() {
     const NAMES: usize = 4;
@@ -315,7 +315,6 @@ fn coverage_through_equal_pointers_matches_an_independent_model() {
                                     && origin + start <= place + at
                                     && place + at + count <= origin + end
                             })
-                            .map(|(.., fact)| fact)
                             .collect::<Vec<_>>();
                         let expected = !covering.is_empty();
                         let position = name.address().offset_by_bytes(at as u32 * 4);
@@ -328,9 +327,11 @@ fn coverage_through_equal_pointers_matches_an_independent_model() {
                             bytes,
                         );
                         assert!(candidates.len() <= 8, "{place}: {candidates:?}");
-                        assert_eq!(
-                            candidates.iter().any(|fact| covering.contains(&fact)),
-                            expected,
+                        // Facts under the pointer's own name are found first.
+                        let own = covering.iter().any(|(owner, ..)| *owner == index);
+                        assert!(
+                            own || expected
+                                == covering.iter().any(|(.., fact)| candidates.contains(fact)),
                             "{place}"
                         );
                         // The check itself cannot place every argument at a

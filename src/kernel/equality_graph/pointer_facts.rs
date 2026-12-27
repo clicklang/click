@@ -340,8 +340,9 @@ impl EqualityGraph {
     }
 
     /// The few facts that may cover the `bytes` at `position` for the bounds
-    /// `origin` names, whichever equal pointer they were stated of. They are
-    /// selected by place; the caller decides whether one covers.
+    /// `origin` names, stated of a pointer equal to it. They are selected by
+    /// place; the caller decides whether one covers. A fact in the origin's
+    /// own address class is left out: `subobject_coverage_facts` has it.
     pub(in crate::kernel) fn nearby_coverage_facts(
         &self,
         origin: &Address,
@@ -349,23 +350,31 @@ impl EqualityGraph {
         position: &Address,
         bytes: u32,
     ) -> Vec<Proposition> {
-        for pointer in [origin, address, position] {
+        for pointer in [address, position] {
             self.address_class(pointer);
         }
+        let own = self.address_class(origin);
         let mut state = self.state.lock().expect("equality graph");
         let (Some(operand), Some(place)) = (state.canonical(address), state.canonical(position))
         else {
             return Vec::new();
         };
-        state
-            .terms
-            .coverage_candidates(origin, [&operand, &place], &position.offset, bytes)
-            .iter()
-            .map(|source| {
-                crate::instrumentation::record_deterministic_work(1);
-                source.proposition().clone()
-            })
-            .collect()
+        let candidates =
+            state
+                .terms
+                .coverage_candidates(origin, [&operand, &place], &position.offset, bytes);
+        drop(state);
+        let mut facts = Vec::new();
+        for source in candidates {
+            crate::instrumentation::record_deterministic_work(1);
+            let fact = source.proposition();
+            if let Some((name, ..)) = Self::coverage_extent(fact)
+                && self.address_class(&name) != own
+            {
+                facts.push(fact.clone());
+            }
+        }
+        facts
     }
 
     /// Call consumers use the same class-bucket mechanism as predicates.
