@@ -219,3 +219,85 @@ fn returned_split_paths_visit_each_projection_once() {
         assert!(work >= n && work <= 12 * n, "n={n}, work={work}");
     }
 }
+
+/// Both fields call the same chain of split helpers with different
+/// vector arguments. Resolve that chain once, even in reverse order.
+#[test]
+fn split_fields_share_definitions_but_keep_separate_inputs() {
+    let half = Type::Borrowed {
+        constructor: "SliceRef".into(),
+        element: Box::new(Type::U32),
+    };
+    let components = vec![half.clone(), half.clone()];
+    let pair = Type::Tuple {
+        components: components.clone(),
+    };
+    let mut name = names::qualified_name(["Vec", "split_at"]);
+    names::push_type_argument(&mut name, "u32");
+    for n in [8, 64, 512] {
+        let mut export = return_call_fixture("x");
+        export.functions = vec![Function {
+            return_type: pair.clone(),
+            core_method: Some("Vec::split_at".into()),
+            external: true,
+            mir: None,
+            ..wrapper(&name, "")
+        }];
+        let mut target = name.clone();
+        for i in 0..n {
+            let mut helper = wrapper(&format!("helper{i}"), &target);
+            helper.return_type = pair.clone();
+            target = helper.name.clone();
+            export.functions.push(helper);
+        }
+        let mut both = wrapper("both", &target);
+        both.return_type = pair.clone();
+        let mut second = both.parameters[0].clone();
+        second.name = "w".into();
+        both.parameters.push(second);
+        let mir = both.mir.as_mut().unwrap();
+        mir.blocks.insert(1, mir.blocks[0].clone());
+        let mut fields = vec![];
+        for (i, v) in ["v", "w"].into_iter().enumerate() {
+            let T::Call {
+                arguments,
+                destination,
+                target,
+                ..
+            } = &mut mir.blocks[i].terminator
+            else {
+                unreachable!()
+            };
+            *target = i + 1;
+            arguments[0] = E::Local { name: v.into() };
+            let local: MirLocalId = format!("pair{i}").into();
+            *destination = Some(local.clone());
+            fields.push(E::TupleField {
+                base: Box::new(E::Local { name: local }),
+                components: components.clone(),
+                index: i,
+            });
+        }
+        mir.blocks[2].statements.push(S::Assign {
+            target: E::Local {
+                name: mir.return_place.clone(),
+            },
+            value: E::TupleConstruct {
+                components: components.clone(),
+                fields,
+            },
+        });
+        export.functions.push(both);
+        export.functions.reverse();
+        let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
+            FunctionIndex::new(&export).unwrap()
+        });
+        let result = &index.returns["both"];
+        assert_eq!(result.interface.inputs[0], LoanInput::Parameter(0));
+        assert_eq!(
+            result.second.as_ref().unwrap().interface.inputs[0],
+            LoanInput::Parameter(2)
+        );
+        assert!(work >= n && work <= 32 * n, "n={n}, work={work}");
+    }
+}

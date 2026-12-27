@@ -4631,8 +4631,8 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: split halves need one vector and a recoverable midpoint"]
-fn charon_returned_splits_reject_unrelated_origins() {
+#[ignore = "nightly: every returned half needs a recoverable midpoint"]
+fn charon_returned_splits_reject_unknown_midpoints() {
     for (root, source) in [
         (
             "ranges::shifted",
@@ -4640,8 +4640,8 @@ fn charon_returned_splits_reject_unrelated_origins() {
         ),
         (
             "ranges::mixed",
-            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {
-            (v.split_at_mut(1).0, w.split_at_mut(1).1)
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>, n: usize) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(n + 1).1)
         }",
         ),
     ] {
@@ -4652,7 +4652,7 @@ fn charon_returned_splits_reject_unrelated_origins() {
         fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
         let error = p.refresh().unwrap_err();
         assert!(
-            error.contains("a returned split must have one vector origin"),
+            error.contains("each returned split field must have a vector origin"),
             "{source}: {error}"
         );
     }
@@ -4697,6 +4697,29 @@ fn charon_deep_split_returns_preserve_the_selected_range() {
                 "take",
                 "vec::set(old(*v), start + skip",
                 "vec::set(old(*v), skip",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: each returned split field follows its own backing"]
+fn charon_returned_halves_keep_independent_vectors() {
+    check_split_claims(
+        "design/charon-trial/multi-splits",
+        include_str!("../design/charon-trial/multi-splits/ranges.click"),
+        [
+            ("select", "result.1) == *b", "result.1) == *a"),
+            ("select_mut", "j <= b.len()", "j <= a.len()"),
+            ("inspect", "i < a.len()", "i <= a.len()"),
+            ("exchange", "0u64 < j", "0u64 <= j"),
+            ("exchange", "i, old(b[0u64])", "i, old(a[i])"),
+            ("exchange", "0u64, old(a[i])", "0u64, old(b[0u64])"),
+            (
+                "take_second",
+                "vec::set(old(*b), i, Option<Box<T>>::None)",
+                "old(*b)",
             ),
         ],
     );
