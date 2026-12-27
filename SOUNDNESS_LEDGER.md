@@ -3665,3 +3665,4 @@ generated in resource bodies. Speed not measured.
 - 09:41 (real, 12-27): cJSON work: landing combination -0.357%, 403 unchanged. Lane 1 next: plain master, 46/95 clean commit on cJSON/json-c (edits needed?), 380 new head.
 - 09:43 (real, 12-27): #8073 repair 8cb32e374b GATED 11,333+5, Clippy OK (2 commits on d5098900f2); size proofs, cost, cJSON pending.
 - 09:44 (real, 12-27): CASTS final: UV loses 75 of 2,122 with casts, 0 of 2,528 without; still accepts call/loop/memory-hidden origins. Lane 26 now: 46/95 (none false so far), then 405 a0f3b14903. Lane 7 final = 0408a083f7 (gate result pending).
+- 09:46 (real, 12-27): lane 21: empty frames regating; one-footprint (12+/6-, claude/soundness-21-one-footprint) fixes checked_transition_projection, limit unchanged; test draft (claude/soundness-21-scaling-test-limits: 3 setups + 3 limits) needs USER, waiting for confirmation runs.
