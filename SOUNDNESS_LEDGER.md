@@ -3753,3 +3753,4 @@ generated in resource bodies. Speed not measured.
 - 13:54 (real, 12-27): nightly expansion audit 65 failed (17 on 12-26, all 13 old files gone, 62 new files): nightly-expansion-new-2026-12-27.txt; lane 19 checks against aef7dfb08a.
 - 13:56 (real, 12-27): lane 21 growth table: 402/377, 403, 409 add nothing; six rows 4 units/unrelated list on FIRST statement of a function/arm. Master: loop 700 units per unmentioned resource, branch 49 -> lane 21 to find cause. Test draft passes on aef7dfb08a, gate running.
 - 14:00 (real, 12-27): lane 17: equal-pointer 24e495bdef clean (84 real attacks, +7 correct); stored-block clean vs 60df966ebc; mdtests/examples for both running. Then attack 46/95 4a6f937b47.
+- 14:06 (real, 12-27): 46/95 4a6f937b47 + aef7dfb08a cJSON 33/33, json-c 16/16 (with its one contract-line edit). 403 5df53b70b4 cJSON ~14:21. Lane 1 never ran a69c7303b5 (ran 49f4e6f2, 1b3339e8).
