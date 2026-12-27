@@ -136,6 +136,7 @@ void shift_down_wide(struct p* a, uint64 i) {
   owns a[0u64..2u64];
   ensures true;
 } by {
+  have to_integer(i as int64) == to_integer(i) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
 }
 
@@ -144,6 +145,7 @@ void shift_up_wide(struct p* a, uint64 i) {
   owns a[0u64..2u64];
   ensures true;
 } by {
+  have to_integer(i as int64) == to_integer(i) by { close(); }
   step(memmove, { before: 4u64, after: 0u64 });
 }
 ```

@@ -14213,7 +14213,12 @@ fn element_window(
         {
             return None;
         }
-        let index = if place.signed {
+        // `(int64)i` of a `uint64` holds the bits of `i`.
+        let index = if let Some((_, MachineIntegerType::UInt64, MachineIntegerType::Int64, index)) =
+            place.index.operand_view().cast()
+        {
+            index.retain(MachineIntegerType::UInt64)
+        } else if place.signed {
             MachineOperandView::Shared(&KernelTerm::machine_cast_folded(
                 crate::kernel::MachineCastSpelling::UInt64FromInt64,
                 MachineIntegerType::Int64,
