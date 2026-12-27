@@ -13810,8 +13810,8 @@ fn a_string_slice_raises_with_its_own_operations() {
     let _name = folds::Binding::enter(
         (folds::BinderCarrier::Program, variable),
         SurfaceBinder::Written("s".into()),
+        Some(string),
     );
-    let _slice = folds::PointerBinding::enter(variable, ProgramType::Str.ptr());
     let raise = |slice: &crate::kernel::Pointer| {
         slices::raise_slice(
             slice,

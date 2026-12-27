@@ -11,10 +11,14 @@ pub(in crate::surface::proof) enum BinderCarrier {
 #[derive(Default)]
 struct FoldNames {
     // Integer and program variables are separate namespaces even at the same ID.
-    names: BTreeMap<(BinderCarrier, Variable), SurfaceBinder>,
-    // Recover the stride of a displaced match payload and distinguish
-    // a slice binder from the data pointer it supplies.
-    pointers: BTreeMap<Variable, ProgramType>,
+    names: BTreeMap<(BinderCarrier, Variable), BoundName>,
+}
+
+/// A comparison can retain only the bits of a bound word. Keep the
+/// declaration's type with its spelling, just as for a slice or pointer.
+struct BoundName {
+    name: SurfaceBinder,
+    program_type: Option<ProgramType>,
 }
 
 thread_local! {
@@ -38,41 +42,28 @@ pub(in crate::surface::proof) fn binder_name(
 pub(in crate::surface::proof) fn slice_binder_type(
     variable: Variable,
 ) -> Option<crate::kernel::ProgramType> {
-    pointer_binder_type(variable).filter(|ty| ty.is_slice_pointer())
+    program_binder_type(variable).filter(|ty| ty.is_slice_pointer())
 }
 
-pub(super) fn pointer_binder_type(variable: Variable) -> Option<ProgramType> {
-    FOLD_NAMES.with(|slot| slot.borrow().pointers.get(&variable).copied())
-}
-
-/// Retain the pointer type for the lifetime of the program binder.
-pub(in crate::surface::proof) struct PointerBinding {
-    variable: Variable,
-    previous: Option<ProgramType>,
-}
-impl PointerBinding {
-    pub(in crate::surface::proof) fn enter(variable: Variable, element: ProgramType) -> Self {
-        let previous = FOLD_NAMES.with(|slot| slot.borrow_mut().pointers.insert(variable, element));
-        Self { variable, previous }
-    }
-}
-impl Drop for PointerBinding {
-    fn drop(&mut self) {
-        FOLD_NAMES.with(|slot| {
-            let mut names = slot.borrow_mut();
-            match self.previous.take() {
-                Some(previous) => names.pointers.insert(self.variable, previous),
-                None => names.pointers.remove(&self.variable),
-            };
-        });
-    }
+pub(super) fn program_binder_type(variable: Variable) -> Option<ProgramType> {
+    FOLD_NAMES.with(|slot| {
+        slot.borrow()
+            .names
+            .get(&(BinderCarrier::Program, variable))?
+            .program_type
+    })
 }
 
 pub(in crate::surface::proof) fn scoped_binder_name(
     carrier: BinderCarrier,
     variable: Variable,
 ) -> Option<SurfaceBinder> {
-    FOLD_NAMES.with(|slot| slot.borrow().names.get(&(carrier, variable)).cloned())
+    FOLD_NAMES.with(|slot| {
+        slot.borrow()
+            .names
+            .get(&(carrier, variable))
+            .map(|bound| bound.name.clone())
+    })
 }
 
 /// Whether an enclosing binder of this raise is spelled `name`, so a new
@@ -82,7 +73,7 @@ pub(in crate::surface::proof) fn written_name_in_scope(name: &str) -> bool {
         slot.borrow()
             .names
             .values()
-            .any(|binder| binder.written() == Some(name))
+            .any(|binder| binder.name.written() == Some(name))
     })
 }
 
@@ -107,14 +98,19 @@ pub(in crate::surface::proof) fn written_or_fresh(
 /// binder. Each guard restores just its own entry, even on early return.
 pub(in crate::surface::proof) struct Binding {
     key: (BinderCarrier, Variable),
-    previous: Option<SurfaceBinder>,
+    previous: Option<BoundName>,
 }
 impl Binding {
     pub(in crate::surface::proof) fn enter(
         key: (BinderCarrier, Variable),
         name: SurfaceBinder,
+        program_type: Option<ProgramType>,
     ) -> Self {
-        let previous = FOLD_NAMES.with(|slot| slot.borrow_mut().names.insert(key, name));
+        let previous = FOLD_NAMES.with(|slot| {
+            slot.borrow_mut()
+                .names
+                .insert(key, BoundName { name, program_type })
+        });
         Self { key, previous }
     }
 }
@@ -139,7 +135,7 @@ pub(in crate::surface::proof) fn raise_fold(
 ) -> Option<SyntaxTerm> {
     raise_parts(
         fold.index,
-        fold.result_type() == &KernelType::Integer,
+        fold.result_type(),
         fold.accumulator,
         fold.item,
         [fold.names[0].as_str(), fold.names[1].as_str()],
@@ -151,7 +147,7 @@ pub(in crate::surface::proof) fn raise_fold(
 
 fn raise_parts<T>(
     index: KernelFoldIndex,
-    integer_result: bool,
+    result_type: &KernelType,
     accumulator_id: Variable,
     item_id: Variable,
     written: [Option<&str>; 2],
@@ -159,6 +155,11 @@ fn raise_parts<T>(
     recurse: impl Fn(&T) -> Option<SyntaxTerm>,
     name_is_free: impl Fn(&str) -> bool,
 ) -> Option<SyntaxTerm> {
+    let integer_result = result_type == &KernelType::Integer;
+    let program_type = |ty: &KernelType| match ty {
+        KernelType::Program(ty) => Some(*ty),
+        _ => None,
+    };
     let [start, end, initial, body] = arguments;
     let bound = |term| {
         let expression = recurse(term)?;
@@ -194,6 +195,7 @@ fn raise_parts<T>(
                 accumulator_id,
             ),
             accumulator.clone(),
+            program_type(result_type),
         );
         let _item = Binding::enter(
             (
@@ -205,6 +207,7 @@ fn raise_parts<T>(
                 item_id,
             ),
             item.clone(),
+            program_type(&index.ty()),
         );
         recurse(body)?
     };

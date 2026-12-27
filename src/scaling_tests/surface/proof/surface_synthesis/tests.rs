@@ -1980,3 +1980,53 @@ fn a_footprint_resource_keeps_the_consuming_calls_entry() {
         "{samples:?}"
     );
 }
+
+/// The comparison sees the inner unsigned declaration even when the
+/// variable ID shadows a signed one. Its cost is independent of other
+/// bindings, and popping the quantifier restores the outer type.
+#[test]
+fn unsigned_index_equality_reads_its_scoped_binder() {
+    use crate::kernel::{CompareRelation as R, MachineIntegerType as T};
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().with_local("n", t::uint64_variable_value(10));
+    let k = Variable(20);
+    let sum = t::machine_binary(
+        T::UInt64,
+        crate::kernel::MachineBinaryOp::Add,
+        t::uint64_var(Variable(10)),
+        t::uint64_literal(1),
+    );
+    let proposition = crate::kernel::quantifiers::test_forall(
+        Default::default(),
+        k,
+        Sort::ProgramInteger(T::UInt64),
+        Proposition::condition_is(
+            raw_root_comparison(T::Int64, R::Equal, &t::uint64_var(k), &sum),
+            false,
+        ),
+    );
+    let mut baseline = None;
+    for size in [16, 32, 64, 128] {
+        let _other = (0..size)
+            .map(|i| {
+                folds::Binding::enter(
+                    (folds::BinderCarrier::Program, Variable(i + 20)),
+                    format!("outer{i}").into(),
+                    Some(ProgramType::Int64),
+                )
+            })
+            .collect::<Vec<_>>();
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+                .unwrap()
+        });
+        assert_eq!(
+            work,
+            *baseline.get_or_insert(work),
+            "{size} unrelated names"
+        );
+        let written = crate::surface::printing::source_click_proposition(&raised);
+        assert!(written.contains("((n + 1u64) as uint64)"), "{written}");
+        assert_eq!(folds::program_binder_type(k), Some(ProgramType::Int64));
+    }
+}
