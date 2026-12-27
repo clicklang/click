@@ -9887,22 +9887,53 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         mut visit: impl FnMut(ResourceEntryId, &ResourceFact) -> Option<()>,
     ) -> Option<()> {
+        self.walk_owned_chain(required, assumptions, &mut BTreeSet::new(), &mut visit)
+    }
+
+    /// [`Self::walk_symbolic_owned_partition`], sharing `visited` with the
+    /// walk of one element of an array. That inner walk asks for a single
+    /// element, whose own pieces lie at constant distances, so it starts no
+    /// further one.
+    fn walk_owned_chain(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+        visited: &mut BTreeSet<ResourceEntryId>,
+        visit: &mut dyn FnMut(ResourceEntryId, &ResourceFact) -> Option<()>,
+    ) -> Option<()> {
         let range = required.memory_own_range().expect("unit ownership query");
         let candidates = self.memory_fact_candidates(range, true, assumptions);
         let first = candidates.entries.single_supplier()?;
         let mut next = first;
-        let mut visited = BTreeSet::new();
         let mut joined: Option<ResourceFact> = None;
         let mut request_fits = None;
         loop {
-            if !visited.insert(next) {
+            let available = self.fact(next);
+            // Part of `a[i]` is no whole number of elements from `a`. Put
+            // that element together first; it is then `a[i..i + 1]`.
+            let element = available
+                .memory_own_range()
+                .and_then(|piece| element_window_apart(range, piece, assumptions));
+            let in_parts = element
+                .as_ref()
+                .is_some_and(|window| !window.is_whole_element());
+            if let Some(window) = element.as_ref().filter(|_| in_parts) {
+                if window.bytes[0] != 0 {
+                    return None;
+                }
+                let element =
+                    ResourceFact::own_memory(whole_element(&window.array, window.address.clone()));
+                self.walk_owned_chain(&element, assumptions, visited, visit)?;
+            } else if !visited.insert(next) {
                 return None;
             }
-            let available = self.fact(next);
             if available.owned_quantity() != Some(1) {
                 return None;
             }
-            let piece = candidates.supplier_at_base(next, range.base())?;
+            let piece = match element {
+                Some(window) => ResourceFact::own_memory(window.element),
+                None => candidates.supplier_at_base(next, range.base())?,
+            };
             // A selected cell such as (p + i)[0..1] must use the request's
             // coordinates before containment and adjacency. This restates one
             // supplied footprint; it never discovers another owner or alias.
@@ -9960,7 +9991,9 @@ impl ResourceContext {
             if !memory_range_covers(range, combined_range, assumptions) {
                 return None;
             }
-            visit(next, available)?;
+            if !in_parts {
+                visit(next, available)?;
+            }
             // A strict prefix cannot satisfy the entire request. Avoid
             // asking the general entailment checker at every boundary.
             if !memory_range_definitely_shorter(combined_range, range)
@@ -14077,6 +14110,242 @@ fn memory_range_covers_struct_array_field(
     assumptions.field_access_in_wide_struct_array(&required.start_pointer(), bytes, available)
 }
 
+/// Constant bytes of the element at a symbolic index of an array: `a[i].x` is
+/// bytes `4..20` of `a[i]`.
+struct ElementWindow {
+    /// The array counted in its elements: a heap block of `n * 8` bytes is
+    /// `n` elements of 8 bytes.
+    array: MemoryRange,
+    /// `a[i..i + 1]`, in the array's coordinates.
+    element: MemoryRange,
+    /// Where the element starts, as the window's own address spells it.
+    address: Address,
+    /// The window's bytes, counted from `address`.
+    bytes: [i32; 2],
+}
+
+impl ElementWindow {
+    fn is_whole_element(&self) -> bool {
+        self.bytes[0] == 0 && i64::from(self.bytes[1]) == i64::from(self.element.element_width())
+    }
+}
+
+/// `required` as constant bytes inside one element of `array`, whose index is
+/// symbolic and decided to be in the array. A constant index has a constant
+/// distance, which the byte routes handle.
+///
+/// The element is read off the address (`i * stride + field`), so this makes
+/// a fixed number of decisions and never searches for an element.
+fn element_window(
+    array: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<ElementWindow> {
+    if array.has_holes() || required.has_holes() {
+        return None;
+    }
+    let (first, last) = match required.wide_bound_operands() {
+        None => {
+            let (start, count) = constant_range_span(required)?;
+            (start, start.checked_add(count)?)
+        }
+        Some((start, end)) => (
+            i64::try_from(start.uint64_constant()?).ok()?,
+            i64::try_from(end.uint64_constant()?).ok()?,
+        ),
+    };
+    let offset = required.base().offset_from_base(array.base())?;
+    let place = crate::kernel::reasoning::scaled_element_offset(&offset)?;
+    let stride = place.stride;
+    let in_elements;
+    let array = if array.element_width() == 1 && array.has_wide_bounds() && stride >= 2 {
+        in_elements =
+            wide_memory_range_in_element_width(array, u32::try_from(stride).ok()?, assumptions)?;
+        &in_elements
+    } else {
+        array
+    };
+    if stride < 2 || stride != i64::from(array.element_width()) {
+        return None;
+    }
+    let scaled = match offset.view() {
+        OffsetView::Add(left, right) if matches!(right.view(), OffsetView::Constant(_)) => {
+            left.clone()
+        }
+        OffsetView::Add(_, right) => right.clone(),
+        _ => offset.clone(),
+    };
+    let byte = |index: i64| {
+        index
+            .checked_mul(i64::from(required.element_width()))?
+            .checked_add(place.field)
+    };
+    let bytes = [byte(first)?, byte(last)?];
+    if bytes[0] < 0 || bytes[0] >= bytes[1] || bytes[1] > stride {
+        return None;
+    }
+    let bytes = [i32::try_from(bytes[0]).ok()?, i32::try_from(bytes[1]).ok()?];
+    let address = array
+        .base()
+        .with_offset(AddressOffset::add(array.base().offset.clone(), scaled));
+    let element = if array.has_wide_bounds() {
+        let (_, end) = array.retained_bounds();
+        let end = end.operand_view();
+        let holds = |condition: StoredConditionTerm| {
+            assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+        };
+        // Below a count of at most `PTRDIFF_MAX / stride`, `i * stride` is
+        // the product and `i + 1` the sum.
+        let limit = uint64_literal_root((i64::MAX / stride) as u64);
+        if !holds(wide_index_comparison(
+            CompareRelation::LessEqual,
+            end,
+            MachineOperandView::Shared(&limit),
+        )) || !crate::kernel::reasoning::wide_index_bound_conditions(
+            &place.index,
+            place.signed,
+            end,
+            true,
+            assumptions,
+        )
+        .into_iter()
+        .all(holds)
+        {
+            return None;
+        }
+        let index = if place.signed {
+            MachineOperandView::Shared(&KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::UInt64FromInt64,
+                MachineIntegerType::Int64,
+                MachineIntegerType::UInt64,
+                place.index.operand_view(),
+            ))
+            .retain(MachineIntegerType::UInt64)
+        } else {
+            place.index
+        };
+        let (start, _) = array.retained_bounds();
+        let start = start.operand_view();
+        if start.uint64_constant() != Some(0)
+            && !start.same_predicate_operand(index.operand_view())
+            && !holds(wide_index_comparison(
+                CompareRelation::LessEqual,
+                start,
+                index.operand_view(),
+            ))
+        {
+            return None;
+        }
+        let next = wide_index_binary(
+            MachineBinaryOp::Add,
+            index.operand_view(),
+            MachineOperandView::Shared(&uint64_literal_root(1)),
+        );
+        MemoryRange::from_bound_operands(
+            array.base().clone(),
+            stored_range_endpoint(MachineIntegerType::UInt64, &index),
+            stored_range_endpoint(MachineIntegerType::UInt64, &next),
+            array.element_width(),
+            RangeIndexKind::UInt64,
+        )
+        .with_carrier_of(array)
+    } else {
+        let element = memory_range_rebased(
+            &whole_element(array, address.clone()),
+            array.base(),
+            assumptions,
+        )?;
+        memory_range_covers(array, &element, assumptions).then_some(element)?
+    };
+    Some(ElementWindow {
+        array: array.clone(),
+        element,
+        address,
+        bytes,
+    })
+}
+
+/// [`element_window`] for a range the array's own coordinates do not reach:
+/// one of another width, or a whole element whose 64-bit index is spelled in
+/// bytes, `a + (int64)i * 20`.
+fn element_window_apart(
+    array: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<ElementWindow> {
+    (array.element_width() != required.element_width()
+        || array.has_wide_bounds()
+            && assumptions
+                .shared_wide_element_index_of_access(
+                    required.base(),
+                    array.base(),
+                    array.element_width(),
+                )
+                .is_none())
+    .then(|| element_window(array, required, assumptions))
+    .flatten()
+}
+
+/// The one element of `array` that starts at `address`.
+fn whole_element(array: &MemoryRange, address: Address) -> MemoryRange {
+    MemoryRange::from_bound_operands(
+        address,
+        0u32.into(),
+        1u32.into(),
+        array.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(array)
+}
+
+/// What is left of an array without a window of one element: the elements
+/// before and after it, and the element's own bytes around the window.
+fn array_without_element_window(
+    window: &ElementWindow,
+    assumptions: &PureFactContext,
+) -> Option<Vec<MemoryRange>> {
+    let array = &window.array;
+    let mut residues = if array.has_wide_bounds() {
+        // The window was made only where `start <= i < end` is decided.
+        let [start, end] = array.stored_bounds();
+        let [index, next] = window.element.stored_bounds();
+        let equal = |left: &StoredMachineTerm, right: &StoredMachineTerm| {
+            let (left, right) = (left.operand_view(), right.operand_view());
+            left.same_predicate_operand(right)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(CompareRelation::Equal, left, right).producer_view(),
+                ) == Some(true)
+        };
+        [(start, index), (next, end)]
+            .into_iter()
+            .filter(|(first, last)| !equal(first, last))
+            .map(|(first, last)| {
+                array.with_stored_bounds(array.base().clone(), first.clone(), last.clone())
+            })
+            .collect()
+    } else {
+        split_memory_range(array, &window.element, assumptions)?
+    };
+    let [first, last] = window.bytes;
+    let width = i32::try_from(array.element_width()).ok()?;
+    residues.extend(
+        [(0, first), (last, width)]
+            .into_iter()
+            .filter(|(start, end)| start < end)
+            .map(|(start, end)| {
+                MemoryRange::from_bound_operands(
+                    window.address.clone(),
+                    (start as u32).into(),
+                    (end as u32).into(),
+                    1,
+                    RangeIndexKind::Int32,
+                )
+                .with_carrier_of(array)
+            }),
+    );
+    Some(residues)
+}
+
 /// Whether `available` holds every byte of `required`, by the indexed and
 /// structural routes below. A stated separation never vetoes a coverage
 /// they prove: one range covering a nonempty other and being disjoint from it
@@ -14094,6 +14363,7 @@ fn memory_range_covers_by_routes(
     if available.element_width() != required.element_width() {
         if memory_range_covers_interior_element(available, required, assumptions)
             || memory_range_covers_struct_array_field(available, required, assumptions)
+            || element_window_apart(available, required, assumptions).is_some()
         {
             return true;
         }
@@ -14148,6 +14418,7 @@ fn memory_range_covers_by_routes(
         return false;
     }
     memory_range_covered_by_some_route(available, required, assumptions)
+        || element_window_apart(available, required, assumptions).is_some()
 }
 
 /// Interpret a signed endpoint as a native coordinate only when its complete
@@ -15124,6 +15395,9 @@ pub(in crate::kernel) fn split_memory_range(
     }
     if available.has_holes() || required.has_holes() {
         return (available == required).then(Vec::new);
+    }
+    if let Some(window) = element_window_apart(available, required, assumptions) {
+        return array_without_element_window(&window, assumptions);
     }
     if available.has_wide_bounds() || required.has_wide_bounds() {
         if available.element_width() != required.element_width() {
