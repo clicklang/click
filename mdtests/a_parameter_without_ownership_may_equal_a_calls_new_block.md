@@ -39,5 +39,5 @@ int32 same(int32* old) {
 ```
 
 ```expect
-fail: ensures result == 0
+fail: comparison of a new allocation with a pointer that is not shown to point to a live object
 ```

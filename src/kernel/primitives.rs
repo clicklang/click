@@ -8212,6 +8212,10 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An allocation this function made or was handed by a call, compared with
+    /// a pointer to no object shown live. Were they equal, the pointer would be
+    /// one kept from a block since freed.
+    PossiblyStaleComparison,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8280,6 +8284,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
+                 is not shown to point to a live object: if they are equal, it may have been kept \
+                 from a freed block, and its value is then indeterminate; own or view its object, show \
+                 it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"
@@ -10193,6 +10202,10 @@ pub(super) struct HeapMemory {
     /// it waits for. An index of that map, so comparisons and hashes of heap
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The starts of blocks a call returned ownership of, or may have in a
+    /// resource it returned about them. An allocation this function makes itself has a heap
+    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
+    pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10212,6 +10225,10 @@ impl std::hash::Hash for HeapMemory {
         self.zeroed_prefix_allocations.hash(state);
         self.zeroed_pending_allocations.hash(state);
         self.pending_reallocations.hash(state);
+        if !self.returned_allocations.is_empty() {
+            "returned_allocations".hash(state);
+            self.returned_allocations.hash(state);
+        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -10255,6 +10272,7 @@ impl HeapMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks: _,
+            returned_allocations: _,
             effective_types: _,
         } = self;
         *live_allocations == other.live_allocations
@@ -10312,6 +10330,9 @@ impl HeapMemory {
             && self
                 .pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
+            && self
+                .returned_allocations
+                .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
