@@ -17,11 +17,26 @@ struct EndpointBounds {
     upper: PersistentSet<Bound>,
 }
 
+// Keep both directions under the same endpoint key without growing
+// the fact context carried through recursive expression evaluation.
+#[derive(Clone, Debug, Default)]
+struct UnsignedEndpointBounds {
+    upper: PersistentSet<(u64, StoredConditionTerm, bool)>,
+    below: StrictLowerIndex,
+}
+
+#[derive(Clone, Debug, Default)]
+enum StrictLowerIndex {
+    #[default]
+    Absent,
+    Unique(crate::kernel::SharedMachineIntegerTerm),
+    Ambiguous,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedOrderBounds {
     signed_wide: PersistentMap<MachineAtom, EndpointBounds>,
-    unsigned_wide_upper:
-        PersistentMap<MachineAtom, PersistentSet<(u64, StoredConditionTerm, bool)>>,
+    unsigned_wide: PersistentMap<MachineAtom, UnsignedEndpointBounds>,
     endpoints: [PersistentMap<MachineAtom, EndpointBounds>; 2],
     strict_upper: PersistentMap<MachineAtom, PersistentSet<(StoredConditionTerm, bool)>>,
 }
@@ -153,6 +168,23 @@ impl CheckedOrderBounds {
             };
             let [left, right] = &view.operands;
             if view.format == MachineIntegerType::UInt64 {
+                if strict && left.operand_view().uint64_constant().is_none() {
+                    let key = MachineAtom::from_numeric_operand(view.format, right.operand_view());
+                    let index = left.operand_view().retain(view.format);
+                    crate::instrumentation::record_deterministic_work(1);
+                    let mut bounds = self.unsigned_wide.get(&key).cloned().unwrap_or_default();
+                    match &bounds.below {
+                        StrictLowerIndex::Absent => {
+                            bounds.below = StrictLowerIndex::Unique(index);
+                            self.unsigned_wide.insert(key, bounds);
+                        }
+                        StrictLowerIndex::Unique(prior) if prior != &index => {
+                            bounds.below = StrictLowerIndex::Ambiguous;
+                            self.unsigned_wide.insert(key, bounds);
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(upper) = right.operand_view().uint64_constant()
                     && let Some(upper) = upper.checked_sub(u64::from(strict))
                 {
@@ -161,13 +193,9 @@ impl CheckedOrderBounds {
                         left.operand_view(),
                     );
                     crate::instrumentation::record_deterministic_work(1);
-                    let sources = self
-                        .unsigned_wide_upper
-                        .get(&key)
-                        .cloned()
-                        .unwrap_or_default()
-                        .with_value((upper, condition.clone(), value));
-                    self.unsigned_wide_upper.insert(key, sources);
+                    let mut bounds = self.unsigned_wide.get(&key).cloned().unwrap_or_default();
+                    bounds.upper = bounds.upper.with_value((upper, condition.clone(), value));
+                    self.unsigned_wide.insert(key, bounds);
                 }
                 return true;
             }
@@ -260,14 +288,27 @@ impl CheckedOrderBounds {
         ))
     }
 
+    pub(in crate::kernel) fn sole_unsigned_index_below(
+        &self,
+        end: MachineOperandView<'_>,
+    ) -> Option<&crate::kernel::SharedMachineIntegerTerm> {
+        let key = MachineAtom::from_numeric_operand(MachineIntegerType::UInt64, end);
+        crate::instrumentation::record_deterministic_work(1);
+        match &self.unsigned_wide.get(&key)?.below {
+            StrictLowerIndex::Unique(index) => Some(index),
+            _ => None,
+        }
+    }
+
     pub(super) fn unsigned_wide_upper_view(&self, term: MachineOperandView<'_>) -> Option<u64> {
-        if self.unsigned_wide_upper.is_empty() {
+        if self.unsigned_wide.is_empty() {
             return None;
         }
         crate::instrumentation::record_deterministic_work(1);
         let key = MachineAtom::from_numeric_operand(MachineIntegerType::UInt64, term);
-        self.unsigned_wide_upper
+        self.unsigned_wide
             .get(&key)?
+            .upper
             .iter()
             .next()
             .map(|bound| bound.0)

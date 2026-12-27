@@ -354,6 +354,31 @@ impl MemoryStateLabels {
                     labels.immutable_pointer_name(pointer.address(), &name);
                 }
             }
+            // By-value program enums have algebraic variables as their
+            // entry values. Their resource arguments keep the same names.
+            if matches!(
+                value.program_type(),
+                crate::kernel::ProgramType::Parameter(_)
+            ) {
+                let variable = match value.value() {
+                    crate::kernel::ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+                        match term.node {
+                            AlgebraicTermNode::Variable(variable) => Some(variable),
+                            _ => None,
+                        }
+                    }
+                    crate::kernel::ExecutionValue::Shared(root) => match root.node() {
+                        crate::kernel::KernelTermNode::Variable(variable) => Some(*variable),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(variable) = variable {
+                    labels.source_name(variable, parameter.name().to_string());
+                    labels.source_types.insert(variable, value.program_type());
+                }
+                continue;
+            }
             let numeric = value.retained().numeric_value();
             let float = numeric.value().float();
             let word = match numeric.value().written_machine() {
@@ -3453,8 +3478,9 @@ impl Renderer<'_> {
             return;
         }
         if let Some((name, words)) = operand.word_call() {
-            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-                self.push(&crate::languages::display_source_names(&layout));
+            if let Some(layout) = crate::surface::diagnostics::source_layout_term(name, words.len())
+            {
+                self.push(&layout);
             } else {
                 self.push(name);
                 self.push("(");
@@ -3986,6 +4012,11 @@ impl Renderer<'_> {
                 crate::kernel::program_type_spelling(p.program_type())
             ));
             self.pointer(p);
+            // Two pointers at one address can differ in provenance alone.
+            if let Some(provenance) = p.foreign_provenance() {
+                self.push(", provenance ");
+                self.pointer(provenance);
+            }
             self.push(")");
         } else {
             self.pointer(p);
@@ -4548,6 +4579,36 @@ mod tests {
         assert!(ordinary.contains("different provenance"), "{ordinary}");
         let trace = render_internal_proposition_labeled(&goal, &mut labels);
         assert!(trace.contains("different provenance"), "{trace}");
+    }
+
+    #[test]
+    fn a_traced_pointer_value_names_a_provenance_other_than_its_own() {
+        use crate::kernel::{Pointer, ProgramType};
+        let own = Pointer::new(
+            Address::symbolic(Variable(10993746)),
+            ProgramType::Int32.ptr(),
+        );
+        let other = crate::kernel::test_terms::pointer_with_provenance(
+            own.clone(),
+            Address::symbolic(Variable(10993747)),
+        );
+        let mut labels = MemoryStateLabels::ambient();
+        let mut render = |pointer: &Pointer| {
+            let mut renderer = Renderer {
+                output: String::new(),
+                nodes: 0,
+                depth: 0,
+                truncated: false,
+                labels: &mut labels,
+                bound_names: Vec::new(),
+                trace_facts: true,
+            };
+            renderer.cvalue_pointer(pointer);
+            renderer.output
+        };
+        let (own, other) = (render(&own), render(&other));
+        assert!(!own.contains("provenance"), "{own}");
+        assert!(other.contains(", provenance "), "{other}");
     }
 
     #[test]

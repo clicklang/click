@@ -82,6 +82,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
         }
         // Establish the paired state once. Subsequent queries and forks
         // must share its persistent index, rather than enumerate aliases.
+        resources.admit_memory_input(&assumptions);
         resources = resources
             .without_fact_incrementally(&ResourceFact::view_memory(cell(pointer(0))), &assumptions)
             .unwrap();
@@ -116,7 +117,7 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
             ));
         }
         let mut assumptions = PureFactContext::new();
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let (assumptions, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 1..=size {
                 assumptions = assumptions.assume_condition_field(
@@ -126,7 +127,7 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
                     ),
                     true,
                 );
-                resources.synchronize_memory_equalities(&assumptions);
+                resources.admit_memory_input(&assumptions);
             }
             assumptions
         });
@@ -173,7 +174,7 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
             true,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             alias,
             size as u32,
@@ -233,7 +234,7 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
                 true,
             )
             .assume_condition_field(root_condition::signed_less_than(index.clone(), limit), true);
-        symbolic.synchronize_memory_equalities(&facts);
+        symbolic.admit_memory_input(&facts);
         let query =
             at(size).offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
         let required = |base| {
@@ -277,12 +278,12 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
             ));
         }
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
             true,
         );
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let at = |offset| alias.with_offset(AddressOffset::constant(offset));
         let query = |offset| {
             crate::persistent::measure_persistent_work(|| {
@@ -342,7 +343,7 @@ fn owned_fragment_reservation_scales_with_fragments_not_ambient_memory() {
                 resources = resources.unchecked_with_fact(fact(8192 + i * 8, 8196 + i * 8));
             }
             let facts = PureFactContext::new();
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let required = fact(0, fragments * 4);
             let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -398,12 +399,12 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
             ));
         }
         let facts = PureFactContext::new();
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let facts = facts.assume_condition_field(
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
             true,
         );
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let at = |index| alias.with_offset(AddressOffset::constant(index * 4));
         let ((allowed, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -547,6 +548,9 @@ fn stored_child_arguments_require_owned_memory() {
     let mut samples = Vec::new();
     for size in [16, 32, 64, 128] {
         let mut framed = open.clone();
+        // Cloning detaches the builder. Publish the unrelated frame as it
+        // is constructed, so the measurement covers the child fold itself.
+        framed.resources.admit_memory_input(&assumptions);
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,
@@ -1414,7 +1418,7 @@ fn native_large_coordinate_insertion_uses_interval_neighbors() {
             let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts(
                 (0..size).map(|i| owned(origin + 4 + 2 * i as u64, origin + 5 + 2 * i as u64)),
             );
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             // A fixed disjoint insertion, then collisions with the first and last owners.
             for (next, accepted) in [
@@ -1485,7 +1489,7 @@ fn translated_owner_insertion_uses_interval_neighbors() {
                 };
                 let context = ResourceContext::new_with_equalities(&assumptions)
                     .unchecked_with_facts((0..size).map(|i| owned(8 * i as i64)));
-                context.synchronize_memory_equalities(&assumptions);
+                context.admit_memory_input(&assumptions);
                 let mut work = Vec::new();
                 for (next, accepted) in [
                     (owned(-8), true),
@@ -1553,7 +1557,7 @@ fn constant_neighbor_overlap_checks_do_not_walk_pointer_alias_pairs() {
             };
             let context =
                 ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(owned(0));
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             for (start, accepted) in [(1, true), (0, false)] {
                 for _ in 0..3 {
@@ -1608,7 +1612,7 @@ fn owner_insertion_does_not_walk_aliases_into_unowned_blocks() {
                 1,
             )),
         );
-        context.synchronize_memory_equalities(&assumptions);
+        context.admit_memory_input(&assumptions);
         let required =
             ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
         let mut work = Vec::new();
@@ -1678,7 +1682,7 @@ fn ownership_alias_checks_do_not_filter_read_only_views() {
                     int32_literal(5),
                 )));
             }
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let required = ResourceFact::own_memory(range(p, index, end));
             let mut work = Vec::new();
             for _ in 0..3 {
@@ -1734,7 +1738,7 @@ fn exact_pointer_alias_ownership_checks_select_interval_neighbors() {
             };
             let context = ResourceContext::new_with_equalities(&assumptions)
                 .unchecked_with_facts((0..size).map(|i| owned(q.clone(), 4 + 4 * i as u32)));
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             for (start, accepted) in [(0, true), (4, false), (4 * size as u32, false)] {
                 for _ in 0..3 {
@@ -1790,7 +1794,7 @@ fn unrelated_origin_does_not_disable_owned_interval_neighbors() {
             let context = ResourceContext::new_with_equalities(&assumptions)
                 .unchecked_with_facts((0..size).map(|i| owned(995_500, 8 * i as i64)))
                 .unchecked_with_fact(owned(995_501, 0));
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             for (required, accepted) in [
                 (owned(995_500, -8), true),
@@ -3585,7 +3589,7 @@ fn memory_owned_support_ignores_symbolic_range_bucket() {
         let assumptions = PureFactContext::new();
         let context = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_facts((0..count).map(|i| ResourceFact::own_memory(range(i))));
-        context.synchronize_memory_equalities(&assumptions);
+        context.admit_memory_input(&assumptions);
         let mut work = Vec::new();
         for query in [0, count - 1, count] {
             let required = ResourceFact::view_memory(range(query));
@@ -3632,7 +3636,7 @@ fn memory_owned_support_miss_ignores_fragment_frontier() {
         let assumptions = PureFactContext::new();
         let context = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_facts((0..count).map(|i| ResourceFact::own_memory(range(i))));
-        context.synchronize_memory_equalities(&assumptions);
+        context.admit_memory_input(&assumptions);
         let mut work = Vec::new();
         for query in [0, count - 1, count] {
             let required = ResourceFact::view_memory(if query == count {
@@ -3683,7 +3687,7 @@ fn memory_direct_support_miss_ignores_fragment_frontier() {
         let assumptions = PureFactContext::new();
         let context = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_facts((0..count).map(|i| ResourceFact::own_memory(range(i))));
-        context.synchronize_memory_equalities(&assumptions);
+        context.admit_memory_input(&assumptions);
         let mut work = Vec::new();
         for query in [0, count - 1, count] {
             let required = ResourceFact::view_memory(if query == count {
@@ -3739,7 +3743,7 @@ fn memory_view_query_miss_ignores_fragment_frontier() {
                     }
                 }),
             );
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             for query in [0, count - 1, count] {
                 let required = ResourceFact::view_memory(if query == count {
@@ -3795,7 +3799,7 @@ fn memory_view_consumption_miss_ignores_fragment_frontier() {
                     }
                 }),
             );
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let mut work = Vec::new();
             for query in [0, count - 1, count] {
                 let required = ResourceFact::view_memory(if query == count {
@@ -3874,7 +3878,7 @@ fn memory_split_origin_ignores_incident_bounds() {
             .unchecked_with_facts((0..count).map(|k| {
                 ResourceFact::own_memory(range(int32_literal(k + 1), int32_literal(k + 2)))
             }));
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         let original = context.occurrences_for_fact(&owner)[0];
         let mut origins = crate::kernel::primitives::MemorySplitOrigins::default();
         let removed = ResourceFact::own_memory(slice(1, 2));
@@ -3960,7 +3964,7 @@ fn explicit_constant_fold_stops_at_a_gap_and_joins_mixed_width_pieces() {
                 let start = if complete { 2048 } else { 100 } + 2 * index;
                 resources = resources.unchecked_with_fact(piece(start, start + 1, 4));
             }
-            resources.synchronize_memory_equalities(&assumptions);
+            resources.admit_memory_input(&assumptions);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4071,7 +4075,7 @@ fn native_fold_rejection_ignores_fragments_beyond_a_gap() {
                 let start = if complete { 2048 } else { 100 } + 2 * u64::from(index);
                 resources = resources.unchecked_with_fact(piece(start, start + 1));
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4155,7 +4159,7 @@ fn constant_ownership_query_stops_at_a_fixed_gap(native: bool) {
                     own(start, start + 1)
                 });
             }
-            context.synchronize_memory_equalities(&facts);
+            context.admit_memory_input(&facts);
             let required = own(0, 1024);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4216,7 +4220,7 @@ fn constant_ownership_query_scales_with_selected_pieces(native: bool) {
         for i in 0..count {
             context = context.unchecked_with_fact(own(i, i + 1));
         }
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         let required = own(0, count);
         let mut queries = Vec::new();
         for _ in 0..3 {
@@ -4297,7 +4301,7 @@ fn native_symbolic_partition_ignores_unrelated_fragments() {
                     c(65 + i * 2),
                 )));
             }
-            context.synchronize_memory_equalities(&facts);
+            context.admit_memory_input(&facts);
             let required = ResourceFact::own_memory(range(c(0), c(32)).with_typed_carrier());
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4411,7 +4415,7 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
                 let start = 2048 + 2 * u64::from(index);
                 resources = resources.unchecked_with_fact(piece(start, uint64_literal(start + 1)));
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4519,7 +4523,7 @@ fn symbolic_offset_fold_stops_at_first_gap() {
                 let start = if complete { 2048 } else { 100 } + 2 * u64::from(index);
                 resources = resources.unchecked_with_fact(piece(start, start + 1));
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4636,7 +4640,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
                     true,
                 );
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4700,7 +4704,7 @@ fn symbolic_consumption_scales_with_selected_pieces() {
         for i in 0..count {
             context = context.unchecked_with_fact(own(i, i + 1));
         }
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         let required = own(0, count);
         let mut queries = Vec::new();
         for _ in 0..3 {
@@ -4795,7 +4799,7 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
                     true,
                 );
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let required = piece(0, 1024);
             let mut queries = Vec::new();
             for _ in 0..3 {
@@ -4861,7 +4865,7 @@ fn symbolic_ownership_query_scales_with_selected_pieces() {
         for i in 0..count {
             context = context.unchecked_with_fact(own(i, i + 1));
         }
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         let required = own(0, count);
         let mut queries = Vec::new();
         for _ in 0..3 {
@@ -4920,7 +4924,7 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
                 .resources()
                 .clone()
                 .unchecked_with_fact(retained.clone());
-            resources.synchronize_memory_equalities(&assumptions);
+            resources.admit_memory_input(&assumptions);
             let state = state.with_resource_context(resources);
             let introduced = ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
@@ -4980,7 +4984,7 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             // geometry must not fall back to ambient alias discovery.
             let context =
                 ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(retained);
-            context.synchronize_memory_equalities(&assumptions);
+            context.admit_memory_input(&assumptions);
             let introduced = ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(pointer, 0, 1),
             );
@@ -5186,4 +5190,45 @@ fn iterated_views_check_each_member_independently_of_ambient_resources() {
     );
     let unrelated = [16, 64, 256].map(|n| measure(8, n));
     assert!(unrelated[2] <= 2 * unrelated[0] + 64, "{unrelated:?}");
+}
+
+/// Comparing resources unit for unit takes each unit off by its index, where
+/// both sides hold the same units and where one side is a unit short.
+#[test]
+fn unit_for_unit_equality_scales_with_the_units_held() {
+    let samples = [16, 32, 64, 128].map(|size| {
+        let unit = |index: usize| ResourceFact::own_token(format!("token{index}"), Vec::new());
+        let context = |units: Vec<ResourceFact>| ResourceContext::new().unchecked_with_facts(units);
+        let twice = |last: usize| {
+            context(
+                (0..size)
+                    .map(unit)
+                    .chain((0..last).rev().map(unit))
+                    .collect(),
+            )
+        };
+        let (left, same, short) = (twice(size), twice(size), twice(size - 1));
+        let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
+        let compare = |right: &ResourceContext| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                resource_contexts_definitionally_equal_with_definitions(
+                    &[],
+                    &point,
+                    &left,
+                    &point,
+                    right,
+                    &PureFactContext::new(),
+                )
+            })
+        };
+        let (equal, equal_work) = compare(&same);
+        let (unequal, unequal_work) = compare(&short);
+        assert!(equal);
+        assert!(!unequal);
+        (size, equal_work, unequal_work)
+    });
+    for pair in samples.windows(2) {
+        assert!(pair[1].1 <= 2 * pair[0].1 + 128, "{samples:?}");
+        assert!(pair[1].2 <= 2 * pair[0].2 + 128, "{samples:?}");
+    }
 }

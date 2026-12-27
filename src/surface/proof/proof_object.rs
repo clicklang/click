@@ -559,7 +559,33 @@ struct ProofLocals {
 
 pub(in crate::surface::proof) mod binding_names;
 
+/// The names one written proof scope binds, of every sort. A tactic kept for
+/// later runs in the scope it was written in, whichever proof runs it, so
+/// that scope is kept and restored whole.
+#[derive(Clone, Default)]
+pub(in crate::surface::proof) struct LexicalScope {
+    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
+    pub(in crate::surface::proof) integers:
+        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) algebraics:
+        PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
+}
+
 impl ProofLocals {
+    fn lexical_scope(&self) -> LexicalScope {
+        LexicalScope {
+            values: self.values.clone(),
+            integers: self.integer_values.clone(),
+            algebraics: self.algebraic_values.clone(),
+        }
+    }
+
+    fn set_lexical_scope(&mut self, scope: LexicalScope) {
+        self.set_values(scope.values);
+        self.set_integer_values(scope.integers);
+        self.set_algebraic_values(scope.algebraics);
+    }
+
     fn set_values(&mut self, values: PersistentBinderMap<SyntaxTerm>) {
         self.value_names.update_values(&self.values, &values);
         self.values = values;
@@ -598,8 +624,9 @@ struct MaintenanceResourceScope {
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Number of enclosing C arm boundaries privately crossed and still
-    /// awaiting their certificate. A nested split starts at zero and its
-    /// certificate accounts for exactly its own boundary.
+    /// awaiting their certificate. A nested split starts at zero. Its
+    /// certificate accounts for its own boundary only when the arm is
+    /// written as the shared suffix, not with `finish()`.
     private_arm_depth: usize,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
@@ -2048,6 +2075,30 @@ fn diagnostic_arithmetic_word(
     })
 }
 
+/// A complete word read through a match binder can outlive the arm
+/// that named its pointer. Its numeric read then has the name `result`.
+/// Keep other complete words on their ordinary address route, so a
+/// field read through a parameter still names the parameter and offset.
+fn synthesis_result_root(
+    value: &crate::kernel::StoredExecutionValue,
+) -> Option<&crate::kernel::KernelTerm> {
+    use crate::kernel::{AddressBase, KernelTermNode};
+
+    if let Some(root) = value.shared() {
+        return Some(root);
+    }
+    let word @ ProgramValue::PointerInteger(_) = value.native_payload()? else {
+        return None;
+    };
+    let (_, root) = word.numeric_value().written_integer_root()?;
+    let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+        return None;
+    };
+    matches!(address.atom(), AddressBase::Symbolic(variable)
+        if variable.algebraic_binder_index().is_some())
+    .then_some(root)
+}
+
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
     if let Some(root) = value.shared() {
         use crate::kernel::{KernelTermNode, KernelType};
@@ -3185,9 +3236,7 @@ type OutcomeMatchArms = PersistentMap<usize, OutcomeMatchSelection>;
 #[derive(Clone)]
 pub(in crate::surface::proof) struct OutcomeMatchSelection {
     pub(in crate::surface::proof) written: usize,
-    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
-    pub(in crate::surface::proof) integers:
-        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) scope: LexicalScope,
 }
 
 pub(in crate::surface::proof) type OutcomeProofData =
@@ -3804,6 +3853,27 @@ impl<'a> Proof<'a> {
         self.with_structural_raising(|site| site.machine_operand(operand))
     }
 
+    /// The goal `result == old(cell)` spelled by its cell, where a local
+    /// that holds the cell's entry value would otherwise name it.
+    pub(in crate::surface::proof) fn returned_entry_read_goal(
+        &self,
+        result: &SyntaxTerm,
+    ) -> Option<SyntaxProposition> {
+        let crate::kernel::KernelProposition::ConditionIs(condition, true) = self.goal()? else {
+            return None;
+        };
+        let (format, crate::kernel::CompareRelation::Equal, [_, saved]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        Some(SyntaxProposition::Comparison {
+            left: result.clone(),
+            operator: ComparisonOperator::Equal,
+            right: self.with_structural_raising(|site| site.entry_read(saved, format))?,
+        })
+    }
+
     /// Runs `raise` with the names, states and scopes that raise a kernel
     /// form at this proof's context.
     fn with_structural_raising<T>(
@@ -3930,7 +4000,8 @@ impl<'a> Proof<'a> {
                         .result
                         .map(crate::surface::FixedStateResult::to_stored)
                         .as_ref()
-                        .and_then(|value| value.shared().cloned())
+                        .and_then(synthesis_result_root)
+                        .cloned()
                         .map(|term| match term.node() {
                             crate::kernel::KernelTermNode::ProgramParameter { operand } => {
                                 operand.clone()
@@ -4112,6 +4183,20 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn execution(&self) -> Option<&ExecutionProofState> {
         self.branch_execution().map(Arc::as_ref)
+    }
+
+    /// At function exit the execution core can be the saved caller.
+    /// The selected outcome owns the returned resources.
+    pub(in crate::surface::proof) fn focused_resources(
+        &self,
+    ) -> Option<&crate::kernel::ResourceContext> {
+        match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal.data.core.state.resources()),
+            _ => self
+                .execution()
+                .filter(|execution| !execution.core.frontier.is_at_function_exit())
+                .map(|execution| execution.core.state.resources()),
+        }
     }
 
     /// This path's proof scope: the focused outcome's own, at a function
@@ -4813,6 +4898,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::CloseByFact => "close()",
+        ProofStep::CheckUintn(_) => "check_uintn",
         ProofStep::ArithmeticUsing(_) => "deduce",
 
         ProofStep::Intro
@@ -4874,6 +4960,7 @@ pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchI
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;
+pub(in crate::surface::proof) use match_cases::match_arm_group;
 mod execution_entry;
 mod execution_joins;
 pub(in crate::surface::proof) use execution_joins::StepUntilTarget;
@@ -5072,7 +5159,7 @@ impl ExecutionProofPresentation {
         tactic_index: usize,
         source_index: usize,
         tactic: PostExecutionTactic,
-        lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+        lexical_bindings: Option<LexicalScope>,
     ) {
         let reads_deferred_binding = tactic.reads_deferred_binding(&self.deferred_value_bindings);
         if let PostExecutionTactic::Leaf(leaf) = &tactic {

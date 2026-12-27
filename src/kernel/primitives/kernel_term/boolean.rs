@@ -404,7 +404,14 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub fn truth_claim(mut self, mut value: bool) -> Proposition {
+    pub fn truth_claim(self, value: bool) -> Proposition {
+        let (test, holds) = self.truth_test(value);
+        Proposition::condition_is(test, holds)
+    }
+
+    /// Read negations before turning a test into a proposition. In
+    /// particular an enum equality becomes an equation at that boundary.
+    pub(in crate::kernel) fn truth_test(mut self, mut value: bool) -> (StoredConditionTerm, bool) {
         while let Some([guard, yes, no]) = self.conditional() {
             if yes.constant() != Some(false) || no.constant() != Some(true) {
                 break;
@@ -412,7 +419,7 @@ impl<'a> BooleanOperandView<'a> {
             self = guard;
             value = !value;
         }
-        Proposition::condition_is(self.stored_field(), value)
+        (self.stored_field(), value)
     }
 
     pub fn call_name(self) -> Option<&'a str> {

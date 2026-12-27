@@ -221,6 +221,11 @@ width-specific promotion logic of their own.
 
 ### Library
 
+The subsequent [unsigned parameter design](integer-generality.md#unsigned-parameters-and-proofs)
+adds `T: uintn` for all five unsigned formats. The width matrix exercises
+the concrete operations. The library checks a generic proof once at a
+rigid unsigned parameter. The signed families still use concrete formats.
+
 Status (maintainer, 2026-11-09): neither option below is taken. There is no
 generic `T: intn` library mechanism and no per-format template. The kernel
 rules are stated once over a format (Stage 1) and the per-width library

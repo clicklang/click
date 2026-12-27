@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance() {
+fn specification_subtraction_measures_addresses_and_retains_the_stated_distance() {
     use crate::kernel::test_terms::int32_pointer;
 
     let external = |variable| {
@@ -33,33 +33,44 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     )
     .expect("pointer subtraction should stay within its specification budget");
     assert_eq!(paths.len(), 1);
-    let widened = |id| {
-        crate::kernel::test_terms::legacy_cast(
-            crate::kernel::MachineCastSpelling::Int64From32,
-            crate::kernel::test_terms::int32_var(Variable(id)),
-        )
+    let address = |pointer: &Address| {
+        KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, pointer, None)
     };
+    let bytes = KernelTerm::int64_from_uint64_bits(crate::kernel::MachineOperandView::Shared(
+        &KernelTerm::machine_binary_shared(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Subtract,
+            [address(&right), address(&left)],
+        ),
+    ));
     let difference = KernelTerm::machine_binary_shared(
         MachineIntegerType::Int64,
-        MachineBinaryOp::Subtract,
-        [widened(32_001), widened(32_000)],
+        MachineBinaryOp::Divide,
+        [
+            bytes,
+            KernelTerm::machine_word(MachineIntegerType::Int64, 4),
+        ],
     );
     assert_eq!(
         paths[0].value.clone().into_native(),
         ProgramValue::Int64(crate::kernel::RetainedInt64::from_exact_root(&difference).unwrap())
     );
-    assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
-        pointer_object_is_null_condition(&right),
-        false,
-    )));
-    assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
-        pointer_object_is_null_condition(&left),
-        false,
-    )));
-    // The precondition is one `same_allocation(right, left)` fact, which
-    // raises as written (`design/pointer-model.md`).
     assert!(paths[0].facts.iter().any(|fact| {
-        crate::kernel::assumptions::same_allocation_pointers(fact.proposition())
-            .is_some_and(|(r, l)| r.address() == &right && l.address() == &left)
+        *fact.proposition()
+            == Proposition::condition_is(pointer_object_is_null_condition(&right), false)
     }));
+    assert!(paths[0].facts.iter().any(|fact| {
+        *fact.proposition()
+            == Proposition::condition_is(pointer_object_is_null_condition(&left), false)
+    }));
+    // The precondition is one `defined(right - left)` fact, which raises as
+    // written and holds in this direction only.
+    let stated = |a: &Address, b: &Address| {
+        paths[0].facts.iter().any(|fact| {
+            crate::kernel::assumptions::pointer_distance_pointers(fact.proposition())
+                .is_some_and(|(l, r)| l.address() == a && r.address() == b)
+        })
+    };
+    assert!(stated(&right, &left));
+    assert!(!stated(&left, &right));
 }

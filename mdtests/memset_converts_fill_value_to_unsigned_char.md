@@ -26,18 +26,21 @@ verifying "fill.c";
 
 void fill_ff(uint8* p, size_t n) {
     requires n <= 1024u64;
+    requires n == 0u64 implies p != 0;
     owns uninitialized(p[0u64..n]);
     ensures (0u64..n).all(|k| { defined(p[k]) and p[k] == 255u8 });
 }
 
 void fill_300(uint8* p, size_t n) {
     requires n <= 1024u64;
+    requires n == 0u64 implies p != 0;
     owns uninitialized(p[0u64..n]);
     ensures (0u64..n).all(|k| { defined(p[k]) and p[k] == 44u8 });
 }
 
 void fill_any(uint8* p, int32 value, size_t n) {
     requires n <= 1024u64;
+    requires n == 0u64 implies p != 0;
     owns uninitialized(p[0u64..n]);
     ensures (0u64..n).all(|k| { defined(p[k]) and p[k] == (value as uint8) });
 }

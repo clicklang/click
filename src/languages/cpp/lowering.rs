@@ -212,10 +212,10 @@ fn lower_function(
         .filter(|id| Some(*id) != receiver)
         .collect::<BTreeSet<_>>();
     let function_name = names.require(&source.declaration_id)?;
-    let owner = LocalFunctionId::new(
-        Some(import.logical_source().to_owned()),
-        function_name.to_owned(),
-    );
+    // A header function's locals are the same in each source that includes it.
+    // One with internal linkage may be written alike in several files.
+    let file = (source.link_symbol.is_some()).then(|| source.span.file.clone());
+    let owner = LocalFunctionId::new(file, function_name.to_owned());
     let parameters = source
         .parameters
         .iter()
@@ -224,7 +224,7 @@ fn lower_function(
             if receiver == Some(parameter.declaration_id.as_str()) {
                 return lower_parameter(parameter, layouts, RECEIVER_NAME.into());
             }
-            let binding = if source.axiom.is_some() && parameter.name.is_empty() {
+            let binding = if parameter.name.is_empty() {
                 let ordinal = u32::try_from(index).map_err(|_| "too many C++ parameters")?;
                 BindingName::from(LocalBindingId::new(owner.clone(), true, ordinal, None))
             } else {
@@ -1247,7 +1247,7 @@ impl LoweringContext<'_> {
                 // 64-bit size.
                 let bytes = match self.layouts.get(name.as_str()).map(|layout| layout.size()) {
                     Some(crate::kernel::LayoutSize::Of(layout)) => layout.size_expression(),
-                    _ => crate::kernel::program_expression::int32_literal(source.size_bytes),
+                    _ => crate::kernel::program_expression::layout_bytes_literal(source.size_bytes),
                 };
                 // The allocation comes first and each field's value after it,
                 // as C++17 sequences a new-expression.

@@ -23,11 +23,11 @@
         "sources": {
           "closure.rs": {
             "artifact": {
-              "bytes": 128139,
+              "bytes": 128243,
               "path": ".click/captures/closures/closure.rs.ullbc",
-              "sha256": "078a6a2392a39ab89c7fff13a78878b927e1b2aaf65b0fc2ee59174402668f8c"
+              "sha256": "948ce725bb4812a7af4d796077f3104c95ca131fbdbd8d7e7e2bd4effd45ca53"
             },
-            "identity": "2abad1e7d275d6b21ee45b3eff6dd3ed2ea9fd750744e3ee09036c56f1ab0860",
+            "identity": "c6c10a6f7099780db23480ed06bdc8d484afc318fde7104755390489b35b7664",
             "inputs": {
               "closure.rs": "9d24ba900b780e5b0158bd0b689a05ead7cb17597e458b908463ab866bb24768"
             }

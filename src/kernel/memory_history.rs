@@ -62,6 +62,16 @@ pub(crate) fn resource_field_values_proven_equal(
     assumptions: &PureFactContext,
 ) -> bool {
     match (left, right) {
+        // A program enum carries the same algebraic value as a model
+        // field. Match its resource index with the same typed evidence.
+        (
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(left)),
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(right)),
+        ) => resource_field_values_proven_equal(
+            crate::kernel::ResourceFieldValue::Algebraic(left),
+            crate::kernel::ResourceFieldValue::Algebraic(right),
+            assumptions,
+        ),
         (
             crate::kernel::ResourceFieldValue::Program(left),
             crate::kernel::ResourceFieldValue::Program(right),
@@ -80,6 +90,10 @@ pub(crate) fn resource_field_values_proven_equal(
         ) => {
             left.algebraic_type == right.algebraic_type
                 && (left == right
+                    || matches!((&left.node, &right.node),
+                        (AlgebraicTermNode::MemoryLoad { point: a, pointer: pa },
+                         AlgebraicTermNode::MemoryLoad { point: b, pointer: pb })
+                            if pa == pb && same_algebraic_cell(a, b, pa, &left.algebraic_type, assumptions))
                     || assumptions.proves_exact(&Proposition::Equal(
                         Term::Algebraic(left.clone().into()),
                         Term::Algebraic(right.clone().into()),
@@ -138,6 +152,12 @@ pub fn resource_field_roots_proven_equal(
     use crate::kernel::ResourceFieldRoot as Field;
     match (left, right) {
         (Field::Program(left), Field::Program(right)) => {
+            if matches!(left.program_type(), ProgramType::Parameter(_))
+                && let (Some(left), Some(right)) =
+                    (left.value().algebraic(), right.value().algebraic())
+            {
+                return algebraic_roots_proven_equal(&left, &right, assumptions);
+            }
             retained_program_values_proven_equal_for_memory_resolution(left, right, assumptions)
         }
         (Field::Algebraic(left), Field::Algebraic(right)) => {
@@ -180,6 +200,36 @@ pub(crate) fn instance_field_roots_proven_equal(
     resource_field_roots_proven_equal(left, right, assumptions)
 }
 
+/// An unchanged resource argument may name a parameter cell before and
+/// after a call. Use the recorded call edge and the one value the caller
+/// held in the cell. Never infer preservation merely from an equal address.
+fn same_algebraic_cell(
+    a: &ProgramPoint,
+    b: &ProgramPoint,
+    cell: &Address,
+    ty: &AlgebraicType,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(width) = AccessExtent::of_algebraic(ty).bytes() else {
+        return false;
+    };
+    let framed = |old: &ProgramPoint, new: &ProgramPoint| {
+        let current = new.seen_memory();
+        let Some(step) = new.path_link().recorded_call_havoc(&current) else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let base = step.base();
+        let holds_old = old.seen_memory() == *base
+            || matches!(base.memory().known_value(cell),
+            Some(ProgramValue::Parameter(term)) if term.algebraic_type == *ty
+                && matches!(&term.node, AlgebraicTermNode::MemoryLoad { point, pointer }
+                    if point == old && pointer.as_ref() == cell));
+        holds_old && step_preserves_typed_read(&step, &current, cell, width, assumptions)
+    };
+    framed(a, b) || framed(b, a)
+}
+
 /// The algebraic comparison of [`resource_field_values_proven_equal`] over
 /// two retained roots of one algebraic type.
 fn algebraic_roots_proven_equal(
@@ -193,6 +243,17 @@ fn algebraic_roots_proven_equal(
     // Identity, then the context's equality. Interned roots of one syntax are
     // one root, so no structural comparison of the two terms is made.
     if left == right {
+        return true;
+    }
+    if let (
+        KernelType::Algebraic(ty),
+        KernelTermNode::AlgebraicRead(a),
+        KernelTermNode::AlgebraicRead(b),
+    ) = (left.ty(), left.node(), right.node())
+        && a.parts().1 == b.parts().1
+        && let Ok(cell) = a.parts().1.written()
+        && same_algebraic_cell(a.parts().0, b.parts().0, cell, ty, assumptions)
+    {
         return true;
     }
     let (Some(left), Some(right)) = (
@@ -1872,8 +1933,8 @@ fn call_havoc_version(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<SharedMemory> {
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-    let version = point.unchanged_since(pointer, bytes)?;
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
+    let version = point.unchanged_since_extent(pointer, extent)?;
     matches!(
         version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::CallHavoc { .. })
@@ -2609,9 +2670,9 @@ fn version_is_state(
     kind: LoadKind,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
     point
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, extent)
         .is_some_and(|version| version.seen_memory() == other.seen_memory())
 }
 
@@ -2623,8 +2684,8 @@ fn read_cell_version(
     kind: LoadKind,
 ) -> Option<crate::kernel::program_point::ProgramPointId> {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-    point.unchanged_since(pointer, bytes)?.id()
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
+    point.unchanged_since_extent(pointer, extent)?.id()
 }
 
 // The extended DAG bridging (crossing block-declaration and cell-forgetting
@@ -2766,6 +2827,31 @@ fn separation_index_blocks(pointer: &Address, assumptions: &PureFactContext) -> 
         blocks.push(alias.base.clone());
     }
     blocks
+}
+
+/// Discharge one call's writes against a whole abstract cell. An
+/// explicit separation must cover the exact access on each side. The
+/// prepared span index keys on both addresses and widths, independent
+/// of pointer carriers. One byte cannot stand for sizeof(T).
+pub(in crate::kernel) fn writes_miss_object(
+    writes: &[MemoryRange],
+    object: &MemoryRange,
+    facts: &PureFactContext,
+) -> bool {
+    writes.iter().all(|write| {
+        crate::instrumentation::record_deterministic_work(1);
+        if write.base().blocks_proven_distinct(object.base()) {
+            return true;
+        }
+        let (start, end) = write.retained_bounds();
+        if start == end {
+            return true;
+        }
+        facts.states_prepared_memory_separation(&Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(object.clone())),
+            right: Box::new(Resource::Memory(write.clone())),
+        })
+    })
 }
 
 /// Whether the `bytes` bytes at `pointer` can be shown to miss every byte of
@@ -2974,8 +3060,7 @@ pub(in crate::kernel) fn indexed_store_byte_separation_evidence(
         })
         .or_else(|| {
             assumptions
-                .separated_address_classes
-                .candidates(write, pointer, &assumptions.equality_graph)
+                .separated_address_candidates(write, pointer)
                 .iter()
                 .find_map(check_stated)
         })
@@ -3736,10 +3821,11 @@ fn version_read_value(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    if let Some(value) = crate::kernel::eval::memory_shown_cell_value(point, address, bytes) {
+    let extent = kind.access_extent(bytes);
+    if let Some(value) = crate::kernel::eval::memory_shown_cell_value(point, address, extent) {
         return kind.read_cell(&value.native());
     }
-    let version = point.unchanged_since(address, bytes)?;
+    let version = point.unchanged_since_extent(address, extent)?;
     let step = version.seen_memory().derivation()?;
     let MemoryDerivation::Store {
         pointer: write,
@@ -3786,7 +3872,7 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let (point, pointer, kind) = read.written_read_parts();
     let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let Some(ProgramValue::Pointer(stored)) =
-        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
+        crate::kernel::eval::memory_shown_cell_value(point, pointer, kind.access_extent(bytes))
             .and_then(|value| kind.read_cell(&value.native()))
     else {
         return false;
@@ -3834,32 +3920,42 @@ pub(super) fn typed_read_has_same_memory_source(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
+    let before = intern_memory_ref(before);
+    let current = intern_memory_ref(after);
+    crate::instrumentation::record_deterministic_work(1);
+    if current == before {
+        return true;
+    }
+    let Some(step) = current.derivation() else {
+        return false;
+    };
+    // Only the named adjacent transition is implicit. Longer arguments
+    // must provide explicit intermediate read-validity facts.
+    step.base() == &before
+        && step_preserves_typed_read(&step, &current, pointer, bytes, assumptions)
+}
+
+/// Check the typed range against the selected transition. Its caller
+/// supplies the edge from the memory DAG or from the executing path.
+fn step_preserves_typed_read(
+    step: &MemoryDerivation,
+    produced: &SharedMemory,
+    pointer: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
     // Complete pointer identity needs the explicit, whole-byte separation
     // premises too, rather than only the planner's address-distinctness rungs.
     let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
     with_extended_dag_bridging(|| {
-        let before = intern_memory_ref(before);
-        let current = intern_memory_ref(after);
-        crate::instrumentation::record_deterministic_work(1);
-        if current == before {
-            return true;
-        }
-        let Some(step) = current.derivation() else {
-            return false;
-        };
-        // Only the named adjacent transition is implicit. Longer arguments
-        // must provide explicit intermediate read-validity facts.
-        if step.base() != &before {
-            return false;
-        }
         let evidence = crate::kernel::resource_tracker::step_effect::Evidence {
             assumptions,
             cross_loop_havoc: true,
         };
         matches!(
             crate::kernel::resource_tracker::step_effect::affects(
-                &step,
-                &current,
+                step,
+                produced,
                 crate::kernel::resource_tracker::TrackedResource::Cell {
                     pointer,
                     bytes: bytes.into()
@@ -4224,7 +4320,7 @@ fn shown_cell_value(
     crate::kernel::eval::with_memory_shown_cell(
         point,
         pointer,
-        bytes,
+        kind.access_extent(bytes),
         |stored| {
             let carrier = narrow?;
             let read = stored.written_machine_read()?;
@@ -4535,7 +4631,7 @@ fn memory_load_is_directly_unchanged(
     before: &SymbolicMemory,
     after: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::assumptions::reasoning_interrupted() {
@@ -4548,9 +4644,10 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     if memories_match_for_pointer_load(left, right, pointer) {
         return true;
     }
@@ -4587,11 +4684,11 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                 || shared_pointer_byte_offset_from_base(&cell, pointer)
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
-                || assumptions.ranges_directly_disjoint_from_access(
+                || load_bytes.bytes().is_some_and(|load_bytes| assumptions.ranges_directly_disjoint_from_access(
                     &[MemoryRange::new(cell.clone(), &KernelTerm::int32_literal(0), &KernelTerm::int32_literal(1))],
                     pointer,
                     load_bytes,
-                )
+                ) )
                 // Last: the same composition rule the mutates-only arm above
                 // and the tracker's `Store` arm spend, so the three agree.
                 || owned_composition_store_separated_evidence(&cell, differing_cell_byte_width(left, right, &cell), pointer, load_bytes, assumptions).is_some())
@@ -7160,7 +7257,7 @@ fn framed_atomic_read_target(
                 memory.seen_memory().memory(),
                 after.seen_memory().memory(),
                 pointer,
-                crate::kernel::load_term_access_width_at(memory, pointer, kind),
+                crate::kernel::load_term_access_extent_at(memory, pointer, kind),
                 facts,
             )
         } else {

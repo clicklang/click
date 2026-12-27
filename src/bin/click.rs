@@ -69,8 +69,6 @@ fn main() {
 }
 
 fn report_error(message: String) -> ! {
-    // A Rust item prints as the path its sidecar writes.
-    let message = click::surface::display_source_names(&message);
     if click::surface::VerificationOutcome::ALL
         .iter()
         .any(|outcome| {
@@ -79,9 +77,14 @@ fn report_error(message: String) -> ! {
                 .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(" in `"))
         })
     {
+        // The proof renderer has already restored local type parameters.
+        // Only translate remaining item paths. Decoding binders twice can
+        // change a user name that happens to look like a private key.
+        let message = click::languages::rust::names::display_rust_names(&message);
+        let message = click::languages::cpp::names::display_cpp_names(&message);
         eprintln!("{message}");
     } else {
-        eprintln!("click: {message}");
+        eprintln!("click: {}", click::surface::display_source_names(&message));
     }
     std::process::exit(1);
 }
@@ -3207,7 +3210,7 @@ int main() { owns data: cell(&x); }
                 &sidecar,
                 format!(
                     r#"verifying "f.c";
-resource pair(node: struct node*) {{ owns node->left->left; }}
+resource pair(node: struct node*) {{ owns node->left; owns node->left->left; }}
 void probe(struct node *node) {{
     requires node != 0;
     {views}

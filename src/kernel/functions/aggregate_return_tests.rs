@@ -770,7 +770,6 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
         storage: Some(&function),
         evidence: None,
         framed_rule: None,
-        representation_copy: None,
         value_arguments: &[],
         statement_free: false,
         aggregate_result: None,

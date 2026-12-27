@@ -9,19 +9,19 @@ fn vec_values::single(x: u32) -> Vec<u32> {
 }
 
 fn vec_values::count(v: &Vec<u32>) -> usize {
-    views *v;
     ensures result == v.len();
 }
 
 // `v[0]` panics on an empty vector, so the caller shows it is not.
 fn vec_values::first(v: &Vec<u32>) -> u32 {
-    views *v;
     requires 0u64 < v.len();
     ensures result == v[0u64];
 }
 
 fn vec_values::append(v: &mut Vec<u32>, x: u32) {
     owns *v;
+    consumes Vec<u32>(*v);
+    produces Vec<u32>(*v);
     requires v.len() < 100u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures v.len() == old(v.len()) + 1;

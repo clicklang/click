@@ -791,6 +791,16 @@ impl PureFactStore {
             .filter(|fact| matches!(fact, Proposition::ForAll { .. }))
     }
 
+    // Only the selected body premises belong in this fork.
+    pub(in crate::kernel) fn from_entry_root(facts: &[Proposition], root: PureFactContext) -> Self {
+        let assumptions = facts
+            .iter()
+            .inspect(|_| crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1))
+            .map(crate::kernel::clone_proposition_iteratively)
+            .fold(root, PureFactContext::assume_proposition);
+        Self::index_source(facts, None, assumptions)
+    }
+
     pub fn from_ordered(facts: &[Proposition]) -> Self {
         Self::from_source(facts)
     }
@@ -1447,6 +1457,7 @@ impl PureFactStore {
         &self,
         goal: &Proposition,
         resources: &ResourceContext,
+        state: &crate::kernel::StateDescription,
     ) -> Self {
         let mut facts = self.clone();
         let mut pending = vec![goal];
@@ -1455,7 +1466,10 @@ impl PureFactStore {
                 Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
                 Proposition::ResourceSeparate { left, right }
                     if !facts.contains(part)
-                        && resources.proves_exact_partition_separation(left, right) =>
+                        && resources.proves_exact_partition_separation(
+                            &left.held_in(state),
+                            &right.held_in(state),
+                        ) =>
                 {
                     facts = facts.with_fact(part.clone());
                 }
@@ -1477,10 +1491,13 @@ impl PureFactStore {
         let Proposition::ResourceSeparate { left, right } = goal else {
             return self.clone();
         };
+        let described = state.description();
         if !self.contains(goal)
-            && self
-                .assumptions
-                .proves_held_resources_separate(state.resources(), left, right)
+            && self.assumptions.proves_held_resources_separate(
+                state.resources(),
+                &left.held_in(&described),
+                &right.held_in(&described),
+            )
         {
             self.with_fact(goal.clone())
         } else {
@@ -1520,7 +1537,7 @@ impl PureFactStore {
     /// by the body proof. This builds address indexes without changing facts
     /// or permissions, before any checked step can depend on that lineage.
     pub(super) fn prepare_entry_resources(&mut self, resources: &crate::kernel::ResourceContext) {
-        resources.synchronize_memory_equalities(&self.assumptions);
+        resources.admit_memory_input(&self.assumptions);
         self.assumptions = self
             .assumptions
             .clone()

@@ -205,6 +205,41 @@ fn shared_read_registration_visits_each_distinct_prefix_once() {
 }
 
 #[test]
+fn literal_shift_counts_keep_each_registration_local() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+    use crate::kernel::{MachineOperandView as V, test_terms::machine_variable};
+    use MachineIntegerType::{Int64, UInt64};
+    for size in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut graph = TermClasses::default();
+        let shifts = |i: u64| {
+            let x = machine_variable(UInt64, Variable(982100 + i));
+            [Int64, UInt64].map(|ty| {
+                KernelTerm::machine_binary_shared(
+                    UInt64,
+                    MachineBinaryOp::ShiftRight,
+                    [x.clone(), KernelTerm::machine_word(ty, 59)],
+                )
+            })
+        };
+        let mut register = |pair: &[KernelTerm; 2]| {
+            let [a, b] = graph.machine_classes(W::Bits64, pair.each_ref().map(V::Shared));
+            assert_eq!(graph.root(a), graph.root(b));
+        };
+        for i in 0..size {
+            register(&shifts(i));
+        }
+        let last = shifts(size);
+        let (_, fresh) = measure(|| register(&last));
+        let (_, warm) = measure(|| register(&last));
+        assert!(
+            fresh > 0 && fresh < 256 && warm < 32,
+            "{size} {fresh} {warm}"
+        );
+    }
+}
+
+#[test]
 fn shift_count_merge_fanout_and_warm_queries() {
     use crate::instrumentation::measure_deterministic_work as measure;
     use crate::kernel::{

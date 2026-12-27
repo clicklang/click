@@ -579,7 +579,7 @@ fn c_linux_sequential_access_primitives_lower_to_ordered_kernel_accesses() {
 #define WRITE_ONCE(x, value) ({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -3814,14 +3814,33 @@ fn c_typeof_preserves_pointer_tags_and_const_qualification() {
 }
 
 #[test]
-fn c_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
+fn c_builtin_expect_returns_its_value_as_long_and_unknown_builtins_fail() {
     let functions =
-        syntax::parse_functions("int32 run(int32 value) { return __builtin_expect(value, 1); }")
-            .expect("__builtin_expect should preserve the first operand");
+        syntax::parse_functions("long run(int32 value) { return __builtin_expect(value, 1); }")
+            .expect("__builtin_expect should convert the first operand");
     assert!(matches!(
         functions[0].body(),
-        syntax::CStatement::Return(syntax::CExpression::Variable(name), _) if name.source_name() == "value"
+        syntax::CStatement::Return(
+            syntax::CExpression::Cast {
+                expression,
+                interface_type: crate::languages::interface::InterfaceType::Int64(
+                    super::target::LongRank::Long
+                ),
+                ..
+            },
+            _
+        ) if matches!(&**expression, syntax::CExpression::Variable(name) if name.source_name() == "value")
     ));
+
+    let error = syntax::parse_functions(
+        "int32 run(int32 *value) { if (__builtin_expect(value, 1)) return 1; return 0; }",
+    )
+    .expect_err("a pointer does not convert to long");
+    assert!(
+        error.message().contains("a pointer does not convert"),
+        "{}",
+        error.message()
+    );
 
     let error = syntax::parse_functions(
         "int32 helper() { return 1; } int32 run(int32 value) { return __builtin_expect(value, helper()); }",
@@ -13463,7 +13482,7 @@ fn struct_constant_array_lengths_reject_invalid_values() {
 }
 
 #[test]
-fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups() {
+fn c_nothrow_and_leaf_attributes_accept_aliases_lists_and_repeated_groups() {
     for attributes in [
         "__attribute__((leaf))",
         "__attribute__((__leaf__))",
@@ -13474,9 +13493,6 @@ fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups(
         "__attribute__((__nothrow__))",
         "__attribute__((nothrow, __nothrow__))",
         "__attribute__((nothrow)) __attribute__((__nothrow__))",
-        "__attribute__((const))",
-        "__attribute__((__const__))",
-        "__attribute__((__nothrow__, __leaf__)) __attribute__((__const__))",
     ] {
         for (prefix, suffix) in [(attributes, ""), ("", attributes)] {
             let definition =
@@ -13502,6 +13518,117 @@ fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups(
         syntax::validate_header(&source, &source::ExpandedLineMap::empty()).unwrap();
         syntax::parse_functions(&source).unwrap();
     }
+}
+
+/// Compilers act on these promises and Click does not check them, so a file
+/// may declare such a function but not define, call or name it, whichever
+/// declaration carries the attribute.
+#[test]
+fn c_unchecked_promises_are_refused_on_defined_and_used_functions() {
+    for (attributes, name) in [
+        ("__attribute__((const))", "const"),
+        ("__attribute__((__const__))", "const"),
+        (
+            "__attribute__((__nothrow__, __leaf__)) __attribute__((__const__))",
+            "const",
+        ),
+        ("__attribute__((nonnull))", "nonnull"),
+        ("__attribute__((__nonnull__ (1)))", "nonnull"),
+        ("__attribute__((noreturn))", "noreturn"),
+        ("__attribute__((cold, __noreturn__))", "noreturn"),
+    ] {
+        let plain = "extern int f(int *p);";
+        let keep = "int keep(int x) { return x; }";
+        let call = "int caller(int *p) { return f(p); }";
+        let address =
+            "typedef int fn(int *); int take(fn *g); int caller(void) { return take(f); }";
+        let definition = "int f(int *p) { return 1; }";
+        for prototype in [
+            format!("extern {attributes} int f(int *p);"),
+            format!("extern int f(int *p) {attributes};"),
+        ] {
+            syntax::validate_header(&prototype, &source::ExpandedLineMap::empty()).unwrap();
+            for accepted in [
+                format!("{prototype} {keep}"),
+                format!("{prototype} int other(int *p); int caller(int *p) {{ return other(p); }}"),
+            ] {
+                syntax::parse_functions(&accepted)
+                    .unwrap_or_else(|error| panic!("{accepted}: {error}"));
+            }
+            for refused in [
+                format!("{prototype} {definition}"),
+                format!("{prototype} {call}"),
+                format!("{prototype} {address}"),
+                format!("{definition} {prototype}"),
+                format!("{plain} {call} {prototype}"),
+                format!("{plain} {address} {prototype}"),
+            ] {
+                let error = syntax::parse_functions(&refused)
+                    .expect_err(&refused)
+                    .to_string();
+                assert!(
+                    error.contains(&format!(
+                        "function `f` is declared with the GNU attribute `{name}`, and this file defines or uses it"
+                    )),
+                    "{refused}: {error}"
+                );
+            }
+        }
+        for definition in [
+            format!("{attributes} int f(int *p) {{ return 1; }}"),
+            format!("static {attributes} int f(int *p) {{ return 1; }}"),
+            format!("static inline {attributes} int f(int *p) {{ return 1; }}"),
+            format!("int f(int *p) {attributes} {{ return 1; }}"),
+        ] {
+            let error = syntax::parse_functions(&definition)
+                .expect_err(&definition)
+                .to_string();
+            assert!(error.contains("does not check the promise"), "{error}");
+        }
+    }
+    for accepted in [
+        "int f(int *restrict p); int f(int *p) { return 1; }",
+        "int f(int *restrict p); int g(int *p) { return f(p); }",
+    ] {
+        syntax::parse_functions(accepted).unwrap_or_else(|error| panic!("{accepted}: {error}"));
+    }
+    for refused in [
+        "int f(int *restrict p) { return 1; }",
+        "int f(int *p) { int *restrict q = p; return 1; }",
+        "int f(int x) { return *(int *restrict)&x; }",
+        "struct s { int *__restrict p; }; int f(int x) { return x; }",
+        "int *__restrict__ shared; int f(int x) { return x; }",
+        "typedef int *restrict alias; int f(alias p) { return 1; }",
+    ] {
+        let error = syntax::parse_functions(refused)
+            .expect_err(refused)
+            .to_string();
+        assert!(
+            error.contains("`restrict` is supported only in a prototype"),
+            "{refused}: {error}"
+        );
+    }
+}
+
+/// A library function's declaration may carry a promise that its Click
+/// contract implies, and no other.
+#[test]
+fn c_library_functions_may_carry_only_the_promises_their_contracts_imply() {
+    let memset = "void *memset(void *s, int c, unsigned long n)";
+    let call = "void f(char *p) { memset(p, 0, 1); }";
+    syntax::parse_functions(&format!("{memset} __attribute__((nonnull(1))); {call}")).unwrap();
+    for attribute in ["const", "noreturn"] {
+        syntax::parse_functions(&format!("{memset} __attribute__(({attribute})); {call}"))
+            .expect_err(attribute);
+    }
+    let fabs = "double fabs(double x)";
+    let call = "double f(double x) { return fabs(x); }";
+    syntax::parse_functions(&format!("{fabs} __attribute__((const)); {call}")).unwrap();
+    syntax::parse_functions(&format!("{fabs} __attribute__((noreturn)); {call}")).unwrap_err();
+    syntax::parse_functions(
+        "void free(void *p) __attribute__((nonnull)); void f(void *p) { free(p); }",
+    )
+    .unwrap_err();
 }
 
 #[test]
@@ -13684,7 +13811,7 @@ fn parse_import_with(source: &str, promises: syntax::PromiseAttributes) -> Resul
 
 /// Under an optimizing option profile, the attributes and qualifiers GCC's
 /// optimizer trusts as unchecked promises are refused with their location;
-/// without one they are accepted as before.
+/// without one they are accepted on declarations the file does not use.
 #[test]
 fn optimizing_imports_refuse_optimizer_promises() {
     use syntax::PromiseAttributes::{Accept, Refuse};
@@ -13707,7 +13834,7 @@ fn optimizing_imports_refuse_optimizer_promises() {
         ),
         (
             "noreturn",
-            "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { if (x) die(); return x; }\n",
+            "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { return x; }\n",
         ),
         (
             "returns_twice",
@@ -13715,7 +13842,7 @@ fn optimizing_imports_refuse_optimizer_promises() {
         ),
         (
             "__noreturn__",
-            "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    if (x) die();\n    return x;\n}\n",
+            "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    return x;\n}\n",
         ),
     ] {
         let error = parse_import_with(source, Refuse).expect_err(attribute);
@@ -13729,22 +13856,33 @@ fn optimizing_imports_refuse_optimizer_promises() {
             .unwrap_or_else(|error| panic!("{attribute} without optimization: {error}"));
     }
 
-    // A `noreturn` definition is refused too.
-    let error = parse_import_with(
+    // A definition or a call is refused at every level.
+    for source in [
         "__attribute__((noreturn)) void stop(void) { stop(); }\n",
-        Refuse,
-    )
-    .unwrap_err();
-    assert!(error.contains("`noreturn` is refused"), "{error}");
+        "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { if (x) die(); return x; }\n",
+        "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    if (x) die();\n    return x;\n}\n",
+    ] {
+        let error = parse_import_with(source, Refuse).unwrap_err();
+        assert!(
+            error.contains("noreturn__` is refused") || error.contains("`noreturn` is refused"),
+            "{error}"
+        );
+        let error = parse_import_with(source, Accept).unwrap_err();
+        assert!(
+            error.contains("with the GNU attribute `noreturn`"),
+            "{error}"
+        );
+    }
 
     // `restrict` is a promise about aliasing.
-    let restrict = "int32 first(int32 *restrict p) { return p[0]; }\n";
+    let restrict = "extern int32 first(int32 *restrict p);\nint32 keep(int32 x) { return x; }\n";
     let error = parse_import_with(restrict, Refuse).unwrap_err();
     assert!(
         error.contains("`restrict` is refused under an optimizing compiler-option profile"),
         "{error}"
     );
     parse_import_with(restrict, Accept).unwrap();
+    parse_import_with("int32 first(int32 *restrict p) { return p[0]; }\n", Accept).unwrap_err();
 }
 
 /// Attributes and builtins GCC trusts that the frontend refuses in every

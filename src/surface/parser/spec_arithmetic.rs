@@ -89,8 +89,13 @@ pub(super) struct LetOperand {
 pub(super) type LetOperands = BinderMap<LetOperand>;
 pub(super) type ShadowedLet = (SurfaceBinder, Option<LetOperand>);
 
+/// An array operand is the pointer to its first element.
 fn c_only_type(ty: InterfaceType) -> bool {
-    ty.is_pointer() || matches!(ty, InterfaceType::Float32 | InterfaceType::Float64)
+    ty.is_pointer()
+        || matches!(
+            ty,
+            InterfaceType::Array(..) | InterfaceType::Float32 | InterfaceType::Float64
+        )
 }
 
 impl Parser {
@@ -329,6 +334,12 @@ impl Parser {
     ) -> Result<SyntaxTerm, ClickError> {
         match ty {
             ClickType::Integer => Ok(SyntaxTerm::IntegerContext(Box::new(expression))),
+            // The enclosing binder determines signedness. Wait until
+            // declaration expansion before assigning a range to literals.
+            ClickType::Parameter(name) => Ok(SyntaxTerm::MachineContext(
+                InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)),
+                Box::new(expression),
+            )),
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
                 machine_context::annotate_in_scope(ty, expression, &|term| {
                     self.machine_operand_type(term)
@@ -479,7 +490,7 @@ impl Parser {
                     || self.integer_function_names.contains(name)
                     || (!arguments.types.is_empty()
                         && self
-                            .integer_parameters_of(name)
+                            .signature_positions_of(name)
                             .and_then(|positions| positions.result)
                             .and_then(|index| arguments.types.get(index))
                             == Some(&ClickType::Integer))
@@ -652,9 +663,11 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(_)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(_),
-            )) => self
-                .machine_operand_type(expression)
-                .is_some_and(c_only_type),
+            )) => {
+                self.machine_operand_type(expression)
+                    .is_some_and(c_only_type)
+                    || self.names_an_array_object(expression)
+            }
             SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
             | SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::CUnary {
@@ -666,7 +679,10 @@ impl Parser {
                 ..
             } => {
                 value_type.is_thin_pointer()
-                    || matches!(*value_type, ProgramType::Float32 | ProgramType::Float64)
+                    || matches!(
+                        *value_type,
+                        ProgramType::Array(..) | ProgramType::Float32 | ProgramType::Float64
+                    )
             }
             SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
                 self.address_casts.contains(cast)
@@ -680,6 +696,25 @@ impl Parser {
             },
             _ => false,
         }
+    }
+
+    /// Whether `operand` names a declared array object, such as a global, that
+    /// no parameter, binding or local of that name hides.
+    fn names_an_array_object(&self, operand: &SyntaxTerm) -> bool {
+        let (SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramBinding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        ))) = operand
+        else {
+            return false;
+        };
+        self.named_operand_type(name).is_none()
+            && self
+                .names
+                .object_declarations
+                .get(name)
+                .is_some_and(|object| object.array_element_type().is_some())
     }
 
     /// Whether an arithmetic operand of `expression` is a field whose type the
@@ -1015,18 +1050,20 @@ fn has_result_operation(expression: &SyntaxTerm, narrow: bool) -> bool {
     }
 }
 
-/// An Integer formal always selects exact arithmetic. A formal consisting
-/// of one type parameter selects its domain only when a call writes it.
-/// Keep positions, not expressions or a copy of the declaration.
+/// Index the parts of a signature needed before declaration expansion.
+/// Integer formals select exact arithmetic. A direct type parameter can
+/// select an argument's domain or the type of a call's result.
 #[derive(Clone, Default)]
-pub(in crate::surface) struct IntegerParameters {
+pub(in crate::surface) struct SignaturePositions {
     exact: Vec<usize>,
     arity: (usize, usize),
     generic: Vec<(usize, usize)>,
     result: Option<usize>,
+    /// For `f<T>(..., x: K<T>, ...) -> T`, the position of `x` and `K`.
+    element: Option<(usize, String)>,
 }
 
-impl IntegerParameters {
+impl SignaturePositions {
     /// Build the same position index for already parsed imports.
     pub(in crate::surface) fn imported(
         binders: &[String],
@@ -1045,6 +1082,13 @@ impl IntegerParameters {
                 ClickType::Parameter(name) if let Some(&binder) = indices.get(name) => {
                     positions.generic.push((index, binder))
                 }
+                ClickType::Algebraic(container)
+                    if positions.element.is_none()
+                        && let [element @ ClickType::Parameter(_)] = container.arguments()
+                        && Some(element) == result =>
+                {
+                    positions.element = Some((index, container.name.clone()));
+                }
                 _ => {}
             }
         }
@@ -1061,12 +1105,12 @@ impl IntegerParameters {
     }
 }
 
-/// Index only direct formals. Nested type arguments and callback parameters
-/// do not put an integer context on the expression passed to the call.
-pub(in crate::surface) fn written_integer_parameters(
+/// Only direct formals put an integer context on a call's arguments.
+/// A unary application can also determine the result's type.
+pub(in crate::surface) fn written_signature_positions(
     tokens: &[Token],
     start: usize,
-) -> Option<IntegerParameters> {
+) -> Option<SignaturePositions> {
     let open = start
         + tokens
             .get(start..)?
@@ -1077,25 +1121,38 @@ pub(in crate::surface) fn written_integer_parameters(
         if matches!(tokens[i], Token::LessThan | Token::Comma)
             && let Some(Token::Ident(name)) = tokens.get(i + 1)
         {
-            binders.insert(name, binders.len());
+            binders.insert(name, (binders.len(), None));
         }
     }
     let mut depth = 0usize;
     let mut index_in_list = 0usize;
     let mut parameter_start = Some(open + 1);
-    let mut positions = IntegerParameters::default();
+    let mut positions = SignaturePositions::default();
     for index in open + 1..tokens.len() {
         let token = &tokens[index];
         if parameter_start == Some(index) && *token != Token::RParen {
             if matches!(token, Token::Ident(_))
                 && tokens.get(index + 1) == Some(&Token::Colon)
                 && let Some(Token::Ident(name)) = tokens.get(index + 2)
-                && matches!(tokens.get(index + 3), Some(Token::Comma | Token::RParen))
             {
-                if name == "Integer" {
-                    positions.exact.push(index_in_list);
-                } else if let Some(&binder) = binders.get(name) {
-                    positions.generic.push((index_in_list, binder));
+                match &tokens[index + 3..] {
+                    [Token::Comma | Token::RParen, ..] => {
+                        if name == "Integer" {
+                            positions.exact.push(index_in_list);
+                        } else if let Some(&(binder, _)) = binders.get(name) {
+                            positions.generic.push((index_in_list, binder));
+                        }
+                    }
+                    [
+                        Token::LessThan,
+                        Token::Ident(parameter),
+                        Token::GreaterThan,
+                        Token::Comma | Token::RParen,
+                        ..,
+                    ] if let Some((_, element)) = binders.get_mut(parameter) => {
+                        element.get_or_insert((index_in_list, name));
+                    }
+                    _ => {}
                 }
             }
             index_in_list += 1;
@@ -1105,8 +1162,10 @@ pub(in crate::surface) fn written_integer_parameters(
             Token::RParen if depth == 0 => {
                 if let Some([Token::Arrow, Token::Ident(name)]) = tokens.get(index + 1..index + 3)
                     && tokens.get(index + 3) != Some(&Token::Star)
+                    && let Some(&(binder, element)) = binders.get(name)
                 {
-                    positions.result = binders.get(name).copied();
+                    positions.result = Some(binder);
+                    positions.element = element.map(|(index, name)| (index, name.clone()));
                 }
                 break;
             }
@@ -1121,10 +1180,54 @@ pub(in crate::surface) fn written_integer_parameters(
 }
 
 impl Parser {
-    fn integer_parameters_of(&self, name: &str) -> Option<&IntegerParameters> {
-        self.integer_parameter_positions
+    fn signature_positions_of(&self, name: &str) -> Option<&SignaturePositions> {
+        self.signature_positions
             .get(name)
-            .or_else(|| names::library_integer_parameters().get(name))
+            .or_else(|| names::library_signature_positions().get(name))
+    }
+
+    /// A Rust match arm needs the program carrier of the scrutinee before
+    /// parsing dereferences of its payload. A result declared as `T` can
+    /// take its type from the written argument or a formal `K<T>`. Leave
+    /// ambiguous carriers and general unification to declaration expansion.
+    pub(super) fn rust_call_value_type(
+        &self,
+        name: &str,
+        arguments: &CallArguments,
+    ) -> Option<InterfaceType> {
+        let signature = self.signature_positions_of(name)?;
+        let result = signature.result?;
+        if arguments.len() != signature.arity.1 {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        if arguments.types.is_empty() {
+            let (position, constructor) = signature.element.as_ref()?;
+            let InterfaceType::Parameter(actual) =
+                self.contract_place_type(arguments.get(*position)?)?
+            else {
+                return None;
+            };
+            if actual.algebraic_type().name() != constructor {
+                return None;
+            }
+            return self
+                .rust_element_types
+                .get(&actual)
+                .copied()
+                .map(InterfaceType::Parameter);
+        }
+        if arguments.types.len() != signature.arity.0 {
+            return None;
+        }
+        let ClickType::Algebraic(application) = arguments.types.get(result)? else {
+            return None;
+        };
+        self.rust_load_types
+            .get(application)
+            .copied()
+            .flatten()
+            .map(InterfaceType::Parameter)
     }
 
     /// Read each written argument in the same context as a typed binding.
@@ -1132,17 +1235,18 @@ impl Parser {
     pub(super) fn observe_integer_arguments(
         &self,
         name: &str,
-        types: &[ClickType],
+        types: Box<[ClickType]>,
         mut arguments: Vec<SyntaxTerm>,
-    ) -> Result<Vec<SyntaxTerm>, ClickError> {
-        let positions = self.integer_parameters_of(name);
+    ) -> Result<CallArguments, ClickError> {
+        let positions = self.signature_positions_of(name);
         let exact = if crate::surface::integer_truncation::is_integer_truncation(name) {
             &[0, 1][..]
         } else if let Some(positions) = positions {
             positions.exact.as_slice()
         } else {
-            return Ok(arguments);
+            return Ok(CallArguments::typed(types, arguments));
         };
+        let mut inferred = Vec::new();
         for &position in exact {
             if let Some(argument) = arguments.get_mut(position)
                 && integer_inference::contextual(argument)
@@ -1151,6 +1255,7 @@ impl Parser {
                 // have been resolved, just as for an explicit Integer let.
                 let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                 *argument = self.integer_type_context(written, ClickType::Integer)?;
+                inferred.push(position);
             }
         }
         // Declaration expansion reports arity before any argument can
@@ -1179,10 +1284,14 @@ impl Parser {
                 {
                     let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                     *argument = self.integer_type_context(written, ty.clone())?;
+                    if ty == &ClickType::Integer {
+                        inferred.push(position);
+                    }
                 }
             }
         }
-        Ok(arguments)
+        inferred.sort_unstable();
+        Ok(CallArguments::typed(types, arguments).with_integer_positions(inferred))
     }
 
     /// The arguments of a datatype constructor, each one for an `Integer`
@@ -1215,7 +1324,7 @@ mod tests {
 
     fn integer_parameters(source: &str) -> Option<Vec<usize>> {
         let (tokens, _) = tokenizer::tokenize(source, None).expect("tokenize");
-        written_integer_parameters(&tokens, 0).map(|parameters| parameters.exact)
+        written_signature_positions(&tokens, 0).map(|parameters| parameters.exact)
     }
 
     #[test]
@@ -1366,6 +1475,38 @@ mod tests {
         assert!(
             error.message().contains("`let byte: char` cannot hold 300"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn an_imported_projection_keeps_the_same_argument_and_result_positions() {
+        let source = "function select<A, T>(n: Integer, a: A, x: Envelope<T>) -> T {
+            match x { Envelope::Only(t) => t }
+        }";
+        let (tokens, _) = tokenizer::tokenize(source, None).unwrap();
+        let written = written_signature_positions(&tokens, 0).unwrap();
+        let file =
+            parse_file_items(&format!("spec enum Envelope<T> {{ Only(T), }}\n{source}")).unwrap();
+        let f = &file.click_function_definitions()[0];
+        let imported = SignaturePositions::imported(
+            f.type_parameters(),
+            f.parameters(),
+            Some(f.return_type()),
+        )
+        .unwrap();
+        for signature in [written, imported] {
+            assert_eq!(signature.exact, [0]);
+            assert_eq!(signature.generic, [(1, 0)]);
+            assert_eq!(signature.result, Some(1));
+            assert_eq!(signature.element, Some((2, "Envelope".into())));
+        }
+        let (tokens, _) =
+            tokenizer::tokenize("function other<A, T>(x: Envelope<A>) -> T", None).unwrap();
+        assert!(
+            written_signature_positions(&tokens, 0)
+                .unwrap()
+                .element
+                .is_none()
         );
     }
 

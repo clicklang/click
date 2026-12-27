@@ -21091,6 +21091,100 @@ bool read(const std::vector<unsigned char>& bytes) { ensures result or not resul
     );
 }
 
+// `vector_state` owns the vector's 24 bytes. A program that can write them
+// cannot also hold the state, so a recorded length does not go stale.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two imports of a system-header fixture"]
+fn byte_vector_state_owns_the_vector_object() {
+    let verify = |program: &str, sidecar: &str| {
+        let project = Project::with_fixture(
+            "driver.cpp",
+            "read",
+            &format!("#include \"vector_fixture.h\"\n{program}\n"),
+        );
+        fs::write(
+            project.directory.join("vector_fixture.h"),
+            BYTE_VECTOR_FIXTURE_HEADER,
+        )
+        .unwrap();
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!(
+            "import click::cpp::vector_state::{{vector_state}};\nverifying \"driver.cpp\";\n{sidecar}\n"
+        );
+        let path = project.directory.join("read.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .map(|_| ())
+            .map_err(|error| error.report())
+    };
+    let store = "unsigned long read(const std::vector<unsigned char>& bytes, unsigned char* raw) noexcept { raw[0] = 1; return bytes.size(); }";
+    let head = "unsigned long read(const std::vector<unsigned char>& bytes, unsigned char* raw)";
+    let claim = "owns state: vector_state(&bytes); ensures result == old(state.length);";
+    // The store is into other memory, which the state's ownership separates.
+    verify(store, &format!("{head} {{ owns raw[0..24]; {claim} }}"))
+        .unwrap_or_else(|report| panic!("{report}"));
+    let alias = "requires raw == (&bytes as (uint8*));";
+    for (clauses, expected) in [
+        ("", "missing resource fact `owns raw[0]`"),
+        (
+            "owns raw[0..24];",
+            "overlapping owned memory resource facts",
+        ),
+    ] {
+        let report = verify(store, &format!("{head} {{ {alias} {clauses} {claim} }}"))
+            .expect_err("the store changes the vector the state describes");
+        assert!(report.contains(expected), "{report}");
+    }
+    // Two vectors each have their own state.
+    verify(
+        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) noexcept { return a.size(); }",
+        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) { owns s: vector_state(&a); owns t: vector_state(&b); ensures result == old(s.length); } by { step(std::vector<unsigned char>::size, { state: s }); step(); }",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+}
+
+// A member call is given the vector's state, and leaves the array the caller
+// holds beside it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two imports of a system-header fixture"]
+fn an_array_keeps_its_values_across_a_byte_vector_member_call() {
+    for (program, sidecar) in [
+        (
+            "int read(const std::vector<unsigned char>& v, const int* p, int n) noexcept { int i = 0; while (i < n) { unsigned long k = v.size(); int e = p[i]; i = i + 1; } return 0; }",
+            "int read(const std::vector<unsigned char>& v, const int* p, int n) { owns state: vector_state(&v); views p[0..n]; ensures result == 0; } by { step_until(loop(0).entry); loop { decreases n - i; invariant 0 <= i; } step_until(function.exit); close(); }",
+        ),
+        (
+            "int read(const std::vector<unsigned char>& v, int* p, int n, int i) noexcept { p[i] = 3; unsigned long k = v.size(); return p[i]; }",
+            "int read(const std::vector<unsigned char>& v, int* p, int n, int i) { owns state: vector_state(&v); owns p[0..n]; requires 0 <= i and i < n; ensures result == 3; }",
+        ),
+    ] {
+        let project = Project::with_fixture(
+            "driver.cpp",
+            "read",
+            &format!("#include \"vector_fixture.h\"\n{program}\n"),
+        );
+        fs::write(
+            project.directory.join("vector_fixture.h"),
+            BYTE_VECTOR_FIXTURE_HEADER,
+        )
+        .unwrap();
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!(
+            "import click::cpp::vector_state::{{vector_state}};\nverifying \"driver.cpp\";\n{sidecar}\n"
+        );
+        let path = project.directory.join("read.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
 // The interface head of a system-header member function is its C++
 // declaration: the qualified member name, `const`, and an implicit `this`.
 // Writing `this` out is refused, as it is in a verified function's head.
@@ -22866,6 +22960,121 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             assert!(stderr.contains(refusal), "{name}: {stderr}");
         }
         let _ = fs::remove_dir_all(project);
+    }
+}
+
+/// An `inline` function of a shared header has the contract another sidecar
+/// proves of it, unless this program's captures show another function.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports eight C++ sources"]
+fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    for (theirs, ours, refused) in [
+        ("#define W 1\n", "#define W 1\n", None),
+        (
+            "#define W 1\n",
+            "#define W 2\n",
+            Some("define `h` differently"),
+        ),
+        (
+            "#define W 1\nstruct S { int x; };\n",
+            "#define W 1\nstruct S { int x; };\n",
+            None,
+        ),
+        (
+            "#define W 1\nstruct S { int x; };\n",
+            "#define W 1\nstruct S { int x; int y; };\n",
+            Some("declare `S` differently"),
+        ),
+        // Each file has its own copy of the functions.
+        ("// copy 1\n", "\n\n// copy 1\n", None),
+        ("// copy 1\n", "// copy 2\n", Some("define `h` differently")),
+    ] {
+        let header = "inline int h() noexcept { int v = W; return v; }\ninline int k() noexcept { return h(); }\n";
+        let included = |source: &str| {
+            if let Some((_, value)) = source.split_once("copy ") {
+                (header.replace("inline", "static")).replace("W", value.trim())
+            } else {
+                "#include \"k.h\"\n".to_string()
+            }
+        };
+        let project = scratch_copy("imported-contract");
+        let entry =
+            "import \"a.click\";\nverifying \"b.cpp\";\nint32 go() { ensures result == 1; }\n";
+        for (file, text) in [
+            (
+                "k.h",
+                header.to_string(),
+            ),
+            (
+                "a.cpp",
+                format!("{theirs}{}int use() noexcept {{ return k(); }}\n{}", included(theirs), if theirs.contains("struct") { "int size(S& s) noexcept { return s.x; }\n" } else { "" }),
+            ),
+            (
+                "b.cpp",
+                format!("{ours}{}int go() noexcept {{ return k(); }}\n{}", included(ours), if ours.contains("struct") { "int size2(S& s) noexcept { return s.x; }\n" } else { "" }),
+            ),
+            (
+                "a.click",
+                "verifying \"a.cpp\";\nint32 h() { ensures result == 1; }\nint32 k() { ensures result == 1; }\n"
+                    .to_string(),
+            ),
+            ("b.click", entry.to_string()),
+        ] {
+            fs::write(project.join(file), text).unwrap();
+        }
+        let functions = |function: &str, extra: &str, source: &str| {
+            let mut functions = vec![function.to_string()];
+            if source.contains("copy") {
+                functions.extend(["h".to_string(), "k".to_string()]);
+            }
+            if source.contains("struct") {
+                functions.push(extra.to_string());
+            }
+            functions
+        };
+        let dependencies: &[&str] = if ours.contains("copy") { &[] } else { &["k.h"] };
+        let unit = |source: &str, functions: Vec<String>| {
+            serde_json::json!({
+                "language": "c++",
+                "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                "sources": {source: {"functions": functions, "dependencies": dependencies}},
+            })
+        };
+        let project_file = project.join(click::project::FILE_NAME);
+        fs::write(
+            &project_file,
+            serde_json::json!({"units": {
+                "a": unit("a.cpp", functions("use", "size", theirs)),
+                "b": unit("b.cpp", functions("go", "size2", ours)),
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", "--locked", "b.click"])
+            .current_dir(&project)
+            .env_remove("CLICK_CPP_EXPORTER")
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(project);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            refused.is_none(),
+            "{ours}: {errors}"
+        );
+        assert!(
+            errors.contains(refused.unwrap_or_default()),
+            "{ours}: {errors}"
+        );
     }
 }
 
@@ -25782,7 +25991,7 @@ fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
             "",
             &["entry"][..],
             assumed,
-            None,
+            Some("requires a terminating contract"),
         ),
         (
             "assumed of fewer calls",

@@ -36,13 +36,6 @@ impl TermClasses {
         let id = self.intern_read(point.congruence_read_key(), ReadResult::Scalar(kind), cell);
         if !self.registered_scalar_reads.contains(&id) {
             self.registered_scalar_reads = self.registered_scalar_reads.with_value(id);
-            self.pending_call_kept_reads.push((
-                id,
-                point.clone(),
-                address.clone(),
-                kind,
-                kind.byte_width(),
-            ));
         }
         id
     }
@@ -63,6 +56,36 @@ impl TermClasses {
     ) -> u64 {
         let head = self.intern_node(Node::Read(version, result));
         self.apply(head, address)
+    }
+
+    /// Substituting a pointer witness into a quantified read leaves the
+    /// read at its written point. Relate it to the ordinary read without
+    /// changing either term. The point's touch index covers the entire
+    /// object of an unknown-size T, including bytes past the model width.
+    pub(super) fn intern_algebraic_read(
+        &mut self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: crate::kernel::AlgebraicType,
+    ) -> u64 {
+        let address = self.cell_address(pointer);
+        let key = point.congruence_read_key();
+        let id = self.intern_read(key, ReadResult::Algebraic(ty.clone()), address);
+        if ty.is_parameter()
+            && point.is_exact_read()
+            && point.has_certified_read_view()
+            && let Some(version) = point
+                .unchanged_since_extent(pointer, crate::kernel::AccessExtent::of_algebraic(&ty))
+            && version.congruence_read_key() != key
+        {
+            let source = self.intern_read(
+                version.congruence_read_key(),
+                ReadResult::Algebraic(ty),
+                address,
+            );
+            self.pending_parameter_reads.push((id, source));
+        }
+        id
     }
 
     /// A pointer's metadata is selected from the cell that supplied the
@@ -134,8 +157,6 @@ impl TermClasses {
         // The scalar atom is already an exact spelling of this application.
         // Reuse its id to retain load witnesses and avoid a forwarding union.
         self.register_application(id, Application::Apply(head, address));
-        self.pending_call_kept_reads
-            .push((id, point, pointer, kind, scalar_cell_bytes(kind)));
     }
 }
 

@@ -16,6 +16,10 @@ pub(in crate::surface) struct TerminationSourceNames {
 }
 
 impl TerminationSourceNames {
+    pub(in crate::surface) fn is_cpp(&self) -> bool {
+        self.cpp
+    }
+
     pub(in crate::surface) fn new<'a>(
         functions: impl Iterator<Item = &'a crate::languages::interface::ImportedFunction>,
     ) -> Self {
@@ -334,6 +338,7 @@ fn failure_error(proof: &Proof<'_>) -> Option<ClickError> {
             failure,
             &scope.declared_diverging,
             proof.termination_tactic_names(),
+            proof.termination_is_cpp(),
         )),
     )
 }

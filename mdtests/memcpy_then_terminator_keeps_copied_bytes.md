@@ -5,7 +5,9 @@ byte `dst[k]` with `k < n` unchanged. The source byte is separate from
 the write footprints of both the call and the store. The proof preserves
 those reads individually and instantiates `memcpy`'s postcondition at the
 chosen index. Casting the `char *` arguments to `uint8 *` names the same
-byte reads as the unfolded postcondition.
+byte reads as the unfolded postcondition. `dst` owns at least the terminator
+byte, so it is not null; `src[0..n]` may be empty, so the contract states that
+`src` is not null then, as `memcpy` requires.
 
 ```c filename=copy.c
 #include <string.h>
@@ -20,9 +22,11 @@ void copy_n(char* dst, const char* src, uint64 n) {
     views src[0u64..n];
     owns dst[0u64..n + 1u64];
     requires n < 32u64;
+    requires n == 0u64 implies src != 0;
     requires separate(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]));
     ensures bytes::equal(dst, 0u64, src, 0u64, n);
 } by {
+    apply(separation::viewable_offset_nonnull(dst, 0u64, n + 1u64, 0u64));
     reveal(bytes::equal(dst, 0u64, src, 0u64, n));
     step();
     step();

@@ -577,20 +577,18 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
                     binding.name
                 )));
             }
+            // An owned occurrence has no model fields. This holds for
+            // named memory even in a file that declares fielded resources.
+            if binding.identity.authority().is_some() {
+                bindings.insert(binding.identity, binding.clone());
+                continue;
+            }
             let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                 return Err(ClickError::new(
                     "named ownership requires a declared resource",
                 ));
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                 bindings.insert(binding.identity, binding.clone());
                 continue;
             }
@@ -612,21 +610,11 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             {
                 if let Some(entry) = bindings.get(&binding.identity) {
                     *binding = entry.clone();
-                } else {
+                } else if binding.identity.instance().is_some() {
                     let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                         unreachable!()
                     };
-                    if matches!(
-                        name.as_str(),
-                        "mutex_live"
-                            | "mutex_guard"
-                            | "mutex_use"
-                            | "authority"
-                            | "publisher"
-                            | "subscriber"
-                    ) {
-                        // Primitive authority binders have no model-field
-                        // schema, whether they are inputs or new outputs.
+                    if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                         continue;
                     }
                     binding.schema = Some(
@@ -784,7 +772,8 @@ fn contract_expression_is_algebraic(
         SyntaxTerm::ResourceField(access) => {
             matches!(access.click_type, Some(ClickType::Algebraic(_)))
         }
-        SyntaxTerm::Package { .. }
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(_), _)
+        | SyntaxTerm::Package { .. }
         | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::AlgebraicConstructor { .. }
@@ -1610,11 +1599,11 @@ pub(in crate::surface) fn annotated_loop_function_extending(
             &mut budget,
         ) {
             Ok(Ok(function)) => function.body().clone(),
-            Ok(Err(message)) => {
-                return Err(ClickError::new(format!(
-                    "could not establish resource-derived loop frames for `{}`: {message}",
-                    parsed_function.name()
-                )));
+            Ok(Err(refusal)) => {
+                return Err(resource_derived_loop_frame_error(
+                    refusal,
+                    parsed_function.name(),
+                ));
             }
             Err(limit) => {
                 return Err(ClickError::new(format!(
@@ -2107,6 +2096,14 @@ fn annotate_function(
             contract_claims,
             opaque_contract_supported,
         )
+        .with_dependent_transfers(
+            &function_block.dependent_transfers,
+            crate::surface::parser::transfers::transfer_runtime(
+                &function_block.dependent_transfers,
+            )?,
+        )
+        .map_err(ClickError::new)?
+        .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor
     // ranks calls to, and a function without an expression measure ranks
@@ -2163,11 +2160,11 @@ fn annotate_function(
                 &mut budget,
             ) {
                 Ok(Ok(function)) => function,
-                Ok(Err(message)) => {
-                    return Err(ClickError::new(format!(
-                        "could not establish resource-derived loop frames for `{}`: {message}",
-                        parsed_function.name()
-                    )));
+                Ok(Err(refusal)) => {
+                    return Err(resource_derived_loop_frame_error(
+                        refusal,
+                        parsed_function.name(),
+                    ));
                 }
                 Err(limit) => {
                     return Err(ClickError::new(format!(
@@ -2214,6 +2211,8 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     retained_states: &RecordedStates,
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2257,7 +2256,14 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     // The fact was elaborated with the C names in scope where the arms
     // rejoin, so its C locals are typed from those.
     lowerer
-        .lower_elaborated_proof_clause(elaborated, &SpecElaborationContext::default())
+        .lower_elaborated_proof_clause(
+            elaborated,
+            &SpecElaborationContext {
+                integer_values: integer_values.clone(),
+                algebraic_values: algebraic_values.clone(),
+                ..Default::default()
+            },
+        )
         .map_err(ClickError::new)
 }
 
@@ -3454,7 +3460,7 @@ fn function_contract_summary_with_source(
             local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: parsed_function.return_type().to_kernel_type(),
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: parsed_function
@@ -3559,6 +3565,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3614,6 +3621,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3659,10 +3667,12 @@ fn function_contract_summary_with_source(
     for clause in function_block.exceptional_ensures() {
         let Ensure::Proposition(proposition) = clause.ensure() else {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         };
         if !proposition_supported_in_opaque_contract(proposition) {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -4049,12 +4059,10 @@ fn elaborate_loop_invariants(
                 layout.site(head)?.source_bindings()
             });
         let context = SpecElaborationContext::for_loop_invariant(loop_index);
-        for (item_index, item) in clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
-            .enumerate()
-        {
+        let Some(clause) = clauses.for_loop(loop_index) else {
+            continue;
+        };
+        for (item_index, item) in clause.items().iter().enumerate() {
             elaborated.insert(
                 (loop_index, item_index),
                 elaborate_proof_clause(
@@ -4062,7 +4070,7 @@ fn elaborate_loop_invariants(
                     parsed_function,
                     bindings,
                     &context.integer_values,
-                    &Default::default(),
+                    &clause.algebraic_scope,
                     &Default::default(),
                     false,
                     None,
@@ -4286,12 +4294,13 @@ impl<'a> AnnotationLowerer<'a> {
             retained_states: None,
             reads_retired_instances: false,
             unfolding_predicates: None,
+            denied: false,
             loop_records: None,
         }
     }
 }
 
-struct AnnotationLowerer<'a> {
+pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// Local declarations shared by all clauses and loop annotations.
     local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
@@ -4356,6 +4365,9 @@ struct AnnotationLowerer<'a> {
     /// being unfolded, so a recursive one is refused. A composite resource
     /// lowers its condition and facts this way, as its primitive definition.
     unfolding_predicates: Option<UnfoldingPredicates>,
+    /// Whether the clause being lowered denies the part being lowered: an odd
+    /// number of `not`s and `implies` premises enclose it, or a condition does.
+    denied: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -5422,13 +5434,16 @@ impl AnnotationLowerer<'_> {
         &mut self,
         loop_index: usize,
     ) -> Result<Vec<LoopInvariantCheck>, ClickError> {
-        self.structural_clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
+        let Some(structural) = self.structural_clauses.for_loop(loop_index) else {
+            return Ok(Vec::new());
+        };
+        let mut context = SpecElaborationContext::for_loop_invariant(loop_index);
+        context.algebraic_values = structural.algebraic_scope.clone();
+        structural
+            .items()
+            .iter()
             .enumerate()
             .map(|(item_index, item)| {
-                let context = SpecElaborationContext::for_loop_invariant(loop_index);
                 // Every invariant was elaborated where it is written before
                 // the function was lowered (`elaborate_loop_invariants`).
                 let clause = self
@@ -5637,6 +5652,9 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
+            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+                crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
+            }
             program_type
                 if crate::kernel::MachineIntegerType::from_program_type(program_type).is_some() =>
             {
@@ -5674,6 +5692,24 @@ impl AnnotationLowerer<'_> {
             }
         }
         let body = Box::new(body?);
+        if let ProgramType::Parameter(parameter) = program_type {
+            let algebraic_type = parameter.algebraic_type();
+            return Ok(if all {
+                SpecProposition::ForAllAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            } else {
+                SpecProposition::ExistsAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            });
+        }
         let integer_type = crate::kernel::MachineIntegerType::from_program_type(program_type);
         Ok(
             match (all, program_type == ProgramType::Int32, integer_type) {
@@ -5718,8 +5754,8 @@ impl AnnotationLowerer<'_> {
     }
 
     /// A range over `item` between the lowered `start` and `end`: for all
-    /// (`all`) or some item in the range, the body holds. A `wide` range
-    /// ranges over `uint64` values, any other over `int32` ones.
+    /// (`all`) or some item in the range, the body holds. The item has
+    /// `item_type`, the type elaboration gives it from the endpoints.
     #[allow(clippy::too_many_arguments)]
     /// Binder numbering is a de Bruijn level: whatever this lowering binds,
     /// it hands the level back, so one written term lowers to one term
@@ -5728,14 +5764,14 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         self.binder_scope(|lowerer| {
-            lowerer.lower_range_binder_at_level(all, item, wide, start, end, body, environment)
+            lowerer.lower_range_binder_at_level(all, item, item_type, start, end, body, environment)
         })
     }
 
@@ -5743,7 +5779,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
@@ -5754,11 +5790,10 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let item_carrier = if wide {
-            crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
-        } else {
-            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
-        };
+        let integer_type = crate::kernel::MachineIntegerType::from_program_type(item_type)
+            .ok_or("a range's item is a machine integer")?;
+        let wide = integer_type != crate::kernel::MachineIntegerType::Int32;
+        let item_carrier = integer_type.symbolic_value(variable);
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(item);
@@ -5783,7 +5818,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ForAllMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     written_range: true,
                     body,
                 }
@@ -5801,7 +5836,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ExistsMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     body,
                 }
             } else {
@@ -5831,6 +5866,9 @@ impl AnnotationLowerer<'_> {
                 .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
             return self.lower_inlined_predicate(definition, arguments, &body, environment);
         }
+        let whole_state = self
+            .spec_definitions
+            .predicate_reads_whole_state(definition.name());
         let mut lowered_arguments = Vec::with_capacity(arguments.len());
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             lowered_arguments.push(match argument {
@@ -5845,6 +5883,7 @@ impl AnnotationLowerer<'_> {
                     SpecPredicateArgument::ArrayRef {
                         point: array_ref.point,
                         pointer,
+                        whole_state,
                     }
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
@@ -6482,7 +6521,7 @@ impl AnnotationLowerer<'_> {
         let typing = TypingEnvironment::in_scope(&scope);
         let surface = self.with_elaborator(|elaborator| {
             elaborator
-                .native_operand(expression, &typing)
+                .program_operand(expression, &typing)
                 .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
         })?;
         self.lower_surface_native(&surface, environment)
@@ -7291,6 +7330,11 @@ impl AnnotationLowerer<'_> {
                 Ok(ResolvedProgramPoint::FunctionEntry)
             }
             (CodeRegion::Loop(index), ProgramPointKind::Entry) => {
+                if let Some(refusal) = self.retained_states.and_then(|retained_states| {
+                    retained_states.unavailable_point_refusal(&program_point.clone().into())
+                }) {
+                    return Err(refusal);
+                }
                 Ok(ResolvedProgramPoint::LoopEntry(index))
             }
             // Each finished path reads its own exit state. Only a returning
@@ -8119,7 +8163,7 @@ impl AnnotationLowerer<'_> {
 
     /// Whether `name` is a name-table entry of the built-in slice or `str`
     /// type, which lowering reads as the kernel's slice operation.
-    pub(super) fn is_slice_operation(name: &str) -> bool {
+    pub(in crate::surface) fn is_slice_operation(name: &str) -> bool {
         matches!(
             generic_instance_source_name(name),
             crate::surface::RUST_STR_LEN
@@ -8489,7 +8533,7 @@ fn algebraic_kernel_type_arguments(
         .collect()
 }
 
-fn click_type_to_algebraic_value_type(
+pub(in crate::surface) fn click_type_to_algebraic_value_type(
     click_type: &ClickType,
 ) -> Result<AlgebraicValueType, String> {
     match click_type {
@@ -8498,10 +8542,7 @@ fn click_type_to_algebraic_value_type(
             Err("specification function datatype fields are not supported".into())
         }
         ClickType::Parameter(name) => Err(format!("unresolved type parameter `{name}`")),
-        ClickType::Program(ty) => Ok(match click_type.pointer_object_class() {
-            Some(class) => AlgebraicValueType::ObjectPointer(ty.to_kernel_type(), class),
-            None => AlgebraicValueType::Program(ty.to_kernel_type()),
-        }),
+        ClickType::Program(ty) => Ok(ty.algebraic_value_type()),
         ClickType::Integer => Ok(AlgebraicValueType::Integer),
         ClickType::Algebraic(application) if application.rigid => {
             Ok(AlgebraicValueType::Parameter(application.name.clone()))
@@ -8802,11 +8843,19 @@ mod quantifier_capture_scaling_tests {
 #[cfg(test)]
 mod old_aggregate_tests;
 
+#[derive(Clone)]
+enum OpaqueContractRefusal {
+    /// The clause has no meaning at the contract's types.
+    DoesNotLower(ClickError),
+    /// The clause means something, in a form a call cannot take.
+    UnusableAtACall(ClickError),
+}
+
 thread_local! {
     /// Why a function's contract could not be lowered for opaque use: the
     /// first clause's lowering error, by function name. A diagnostic only;
     /// the verdict is the contract's own.
-    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, ClickError>> =
+    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, OpaqueContractRefusal>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -8817,22 +8866,55 @@ fn clear_opaque_contract_refusal(function: &str) {
 }
 
 fn note_opaque_contract_refusal(function: &str, error: ClickError) {
+    note_first_refusal(function, OpaqueContractRefusal::DoesNotLower(error));
+}
+
+fn note_first_refusal(function: &str, refusal: OpaqueContractRefusal) {
     OPAQUE_CONTRACT_REFUSALS.with(|refusals| {
         refusals
             .borrow_mut()
             .entry(function.to_string())
-            .or_insert(error);
+            .or_insert(refusal);
     });
+}
+
+/// The error of `function`'s first refused clause, when that clause has no
+/// meaning at the contract's types.
+pub(in crate::surface) fn clause_lowering_refusal(function: &str) -> Option<ClickError> {
+    OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function)? {
+        OpaqueContractRefusal::DoesNotLower(error) => Some(error.clone()),
+        OpaqueContractRefusal::UnusableAtACall(_) => None,
+    })
+}
+
+/// Notes a clause no call can use, such as one
+/// `proposition_supported_in_opaque_contract` refuses.
+fn note_clause_unusable_at_a_call(function: &str) {
+    note_first_refusal(
+        function,
+        OpaqueContractRefusal::UnusableAtACall(ClickError::new(
+            "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
+        )),
+    );
 }
 
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
-    OPAQUE_CONTRACT_REFUSALS
-        .with(|refusals| match refusals.borrow().get(function) {
-            Some(reason) => reason.clone().with_context(message),
-            None => ClickError::new(message),
-        })
-        .at_declaration(function)
+    let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
+        Some(
+            OpaqueContractRefusal::DoesNotLower(reason)
+            | OpaqueContractRefusal::UnusableAtACall(reason),
+        ) => reason.clone().with_context(message),
+        None => ClickError::new(message),
+    });
+    // A clause's own classified error keeps its kind.
+    let error = match (error.kind(), error.proof_refusal()) {
+        (crate::surface::ClickErrorKind::Proof, None) => {
+            error.with_kind(crate::surface::ClickErrorKind::Unsupported)
+        }
+        _ => error,
+    };
+    error.at_declaration(function)
 }
 
 /// One step of a read through a call's parameter, `R.parameter(v).f[i]`.
@@ -8950,11 +9032,13 @@ fn declared_resource(
     kind: ResourceKind,
     name: &str,
     arguments: Vec<SpecExpression>,
+    moment: Option<crate::kernel::SpecResourceMoment>,
 ) -> SpecResource {
     match kind {
         ResourceKind::Composite => SpecResource::Composite {
             name: name.to_string(),
             arguments,
+            moment,
         },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),
@@ -9126,9 +9210,13 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 }
 
 /// A member offset as byte elements of a pointer offset: its number, or a
-/// symbolic layout's 64-bit `offsetof` term.
+/// symbolic layout's 64-bit `offsetof` term. A pointer offset reads an `int32`
+/// number as signed, so an offset of 2 GiB or more is a `uint64` one.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
+        crate::kernel::LayoutOffset::Bytes(bytes) if i32::try_from(bytes).is_err() => {
+            SpecExpression::uint64_literal(u64::from(bytes))
+        }
         crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
         crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }
@@ -9578,7 +9666,7 @@ pub(super) fn region_result_field(
     region: &CodeRegionRef,
     accesses: &[RegionParameterAccess<'_>],
     through_pointer: bool,
-) -> Result<(u32, ProgramType), String> {
+) -> Result<(crate::kernel::LayoutOffset, ProgramType), String> {
     let mut path = String::new();
     for access in accesses {
         match access {
@@ -9632,11 +9720,16 @@ pub(super) fn region_result_field(
                 return Err(format!("result array field has {count} elements"));
             }
             (
-                field.offset_bytes() + position * element.byte_width(),
+                field
+                    .offset()
+                    .bytes()
+                    .and_then(|base| base.checked_add(position.checked_mul(element.byte_width())?))
+                    .ok_or("aggregate result array element needs a concrete byte offset")?
+                    .into(),
                 element,
             )
         }
-        None => (field.offset_bytes(), field.program_type()),
+        None => (field.offset(), field.program_type()),
     };
     if value_type.array_parts().is_some() {
         return Err("read an element of the aggregate result array field".into());
@@ -9651,7 +9744,7 @@ pub(super) fn region_result_field(
 pub(super) fn region_result_field_load(
     retained_states: &RecordedStates,
     region: &CodeRegionRef,
-    offset_bytes: u32,
+    offset_bytes: crate::kernel::LayoutOffset,
     value_type: ProgramType,
     through_pointer: bool,
 ) -> Result<(ProgramExpression, Option<ProgramPointSelector>), String> {
@@ -9869,6 +9962,21 @@ fn resource_derived_loop_entry_error(refusal: Option<String>, function: &str) ->
         None => ClickError::new(format!(
             "could not construct the resource-derived loop entry for `{function}`"
         )),
+    }
+}
+
+fn resource_derived_loop_frame_error(
+    refusal: crate::kernel::LoopFrameRefusal,
+    function: &str,
+) -> ClickError {
+    let error = ClickError::new(format!(
+        "could not establish resource-derived loop frames for `{function}`: {}",
+        refusal.message
+    ));
+    if refusal.contract {
+        error.with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    } else {
+        error
     }
 }
 

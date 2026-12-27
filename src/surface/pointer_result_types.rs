@@ -25,7 +25,7 @@ fn nominal_return_class(definition: &ClickFunctionDefinition) -> Option<&CAccess
 
 impl ClickType {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
-        struct_pointer_class(self.interface_type()?)
+        self.interface_type()?.pointer_object_class()
     }
 
     pub(super) fn pointed_struct(&self) -> Option<&'static str> {
@@ -37,14 +37,31 @@ impl FunctionParameter {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
         self.click_type().pointer_object_class()
     }
-}
 
-/// The nominal class in a logical declaration constrains what can be
-/// passed to it. The actual value must still have the required provenance.
-fn struct_pointer_class(ty: InterfaceType) -> Option<CAccessClass> {
-    let pointee = ty.pointee()?;
-    pointee.base_type().struct_name()?;
-    pointee.access_class()
+    /// The type parameter `T` of a `T*` parameter.
+    pub(super) fn element_type_parameter(&self) -> Option<String> {
+        match self.click_type() {
+            ClickType::Program(InterfaceType::Pointer(
+                interned!(InterfaceType::Parameter(element)),
+            )) => Some(element.name().to_string()),
+            _ => None,
+        }
+    }
+
+    /// The type parameter `T` of a `T*`, `T**` or deeper pointer parameter.
+    pub(super) fn type_parameter_pointed_to(&self) -> Option<&'static str> {
+        let ClickType::Program(InterfaceType::Pointer(pointee)) = self.click_type() else {
+            return None;
+        };
+        let mut pointee = pointee.get();
+        while let InterfaceType::Pointer(next) = pointee {
+            pointee = next.get();
+        }
+        match pointee {
+            InterfaceType::Parameter(element) => Some(element.name()),
+            _ => None,
+        }
+    }
 }
 
 impl AlgebraicFieldType {
@@ -52,7 +69,7 @@ impl AlgebraicFieldType {
         let Self::C { interface_type, .. } = self else {
             return None;
         };
-        struct_pointer_class(*interface_type)
+        interface_type.pointer_object_class()
     }
 }
 

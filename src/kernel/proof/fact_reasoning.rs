@@ -2,6 +2,7 @@ mod computation;
 mod intervals;
 mod known_bridges;
 mod machine_ranges;
+pub(in crate::kernel) mod uintn;
 pub(in crate::kernel) use computation::{
     closed_algebraic_if_comparison, closed_integer_if_comparison, is_literal_value_if_guard_root,
     literal_value_if_guard, reduce_known_int32_match_comparison,
@@ -14,6 +15,7 @@ pub use known_bridges::{
 pub(in crate::kernel) use known_bridges::{
     known_initialized_index, known_uint32_from_defined_bytes,
 };
+pub use uintn::has_unsigned_operation;
 
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
@@ -129,6 +131,9 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
         && !fields.is_empty()
     {
         return fields.iter().all(normalizes_context_free);
+    }
+    if uintn::checks(goal, &[]) {
+        return true;
     }
     // No premises, so what remains is the atomic theory on the empty
     // context. The ambient legs of the relocated planner -- fact lookup,

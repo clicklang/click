@@ -1,0 +1,152 @@
+// Recover an exact position in the tree returned by propagation. A null
+// child alone cannot identify a gap, so keep its path and side as well.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_context_resources.click";
+import "rbtree_size_metadata.click";
+
+tactic identify_focus(n: struct rb_node*) {
+    consumes tree: sized_at(n);
+    produces same: sized_at(n);
+    ensures same.model == old(tree.model);
+    ensures sized_identity(same.model) == n;
+} by {
+    match tree.model {
+        SizedTree::Empty => {
+            unfold(tree);
+            reveal(sized_identity(SizedTree::Empty));
+            let same = fold(sized_at(n), { model: SizedTree::Empty });
+        },
+        SizedTree::Node(p, u, color, v, a, b) => {
+            let { metadata: m, left: x, right: y } = unfold(tree);
+            reveal(sized_identity(SizedTree::Node(p, u, color, v, a, b)));
+            let same = fold(sized_at(n), {
+                model: SizedTree::Node(p, u, color, v, a, b),
+                metadata: m, left: x, right: y
+            });
+        },
+    }
+}
+
+resource sized_position(child: struct rb_node*, value: int32) {
+    field context: SizedContext;
+    field sub: SizedTree;
+    fact sized_identity(sub) == child;
+    fact sized_value(sub) == value;
+}
+
+// Peel the ancestors from the root down. Each recursive call exposes
+// the parent, keeping the rest of the tree in the returned frames.
+tactic open_sized_position(child: struct rb_node*, root: struct rb_node*, value: int32) {
+    consumes position: sized_position(child, value);
+    consumes tree: sized_at(root);
+    requires tree.model == sized_plug(position.context, position.sub);
+    requires sized_parent_is(tree.model, 0) == 1;
+    decreases sized_context_depth(position.context);
+    produces path: sized_context_at(child, root, 0, value);
+    produces sub: sized_at(child);
+    ensures path.model == old(position.context);
+    ensures sub.model == old(position.sub);
+    ensures sized_value(sub.model) == value;
+    ensures sized_parent_is(sub.model, sized_context_parent(path.model, 0)) == 1;
+} by {
+    match position.context {
+        SizedContext::Top => {
+            unfold(position);
+            reveal(sized_plug(SizedContext::Top, old(position.sub)));
+            reveal(sized_context_parent(SizedContext::Top, 0));
+            let { same: sub } = identify_focus(root, { tree: tree });
+            have child == root by close();
+            let path = fold(sized_context_at(child, root, 0, value), { model: SizedContext::Top });
+            have sub.model == old(position.sub);
+            have sized_value(sub.model) == value;
+            have sized_parent_is(sub.model, 0) == 1;
+            have sized_parent_is(sub.model, sized_context_parent(path.model, 0)) == 1 by {
+                rewrite(path.model, SizedContext::Top);
+                rewrite(sized_context_parent(SizedContext::Top, 0), 0);
+                close();
+            }
+        },
+        SizedContext::Left(p, above, color, pv, sibling, up) => {
+            unfold(position);
+            reveal(sized_plug(SizedContext::Left(p, above, color, pv, sibling, up), old(position.sub)));
+            reveal(sized_context_parent(SizedContext::Left(p, above, color, pv, sibling, up), 0));
+            reveal(sized_identity(SizedTree::Node(p, above, color, pv, old(position.sub), sibling)));
+            reveal(sized_value(SizedTree::Node(p, above, color, pv, old(position.sub), sibling)));
+            let parent = fold(sized_position(p, pv), { context: up, sub: SizedTree::Node(p, above, color, pv, old(position.sub), sibling) });
+            apply(sized_context_depth_nonnegative(up));
+            reveal(sized_context_depth(SizedContext::Left(p, above, color, pv, sibling, up)));
+            have sized_context_depth(up) < sized_context_depth(old(position.context)) by {
+                rewrite(old(position.context), SizedContext::Left(p, above, color, pv, sibling, up));
+                rewrite(sized_context_depth(SizedContext::Left(p, above, color, pv, sibling, up)), ((sized_context_depth(up) + 1) : Integer));
+                close();
+            }
+            let { path: outer, sub: branch_tree } = open_sized_position(p, root, pv, {
+                position: parent, tree: tree
+            });
+            have outer.model == up;
+            have sized_parent_is(branch_tree.model, sized_context_parent(up, 0)) == 1;
+            have sized_parent_is(SizedTree::Node(p, above, color, pv, old(position.sub), sibling), sized_context_parent(up, 0)) == 1 by {
+                rewrite(SizedTree::Node(p, above, color, pv, old(position.sub), sibling), branch_tree.model);
+                close();
+            }
+            reveal(sized_parent_is(SizedTree::Node(p, above, color, pv, old(position.sub), sibling), sized_context_parent(up, 0)));
+            have above == sized_context_parent(up, 0) by close();
+            let { metadata: cache, left: inner, right: other } = unfold(branch_tree);
+            let { same: sub } = identify_focus(p->rb_left, { tree: inner });
+            have p->rb_left == child by close();
+            let path = fold(sized_context_at(child, root, 0, value), {
+                model: SizedContext::Left(p, above, color, pv, sibling, up), metadata: cache, sibling: other, up: outer
+            });
+            have sub.model == old(position.sub);
+            have sized_value(sub.model) == value;
+            have sized_parent_is(sub.model, p) == 1;
+            have sized_parent_is(sub.model, sized_context_parent(path.model, 0)) == 1 by {
+                rewrite(path.model, SizedContext::Left(p, above, color, pv, sibling, up));
+                rewrite(sized_context_parent(SizedContext::Left(p, above, color, pv, sibling, up), 0), p);
+                close();
+            }
+        },
+        SizedContext::Right(p, above, color, pv, sibling, up) => {
+            unfold(position);
+            reveal(sized_plug(SizedContext::Right(p, above, color, pv, sibling, up), old(position.sub)));
+            reveal(sized_context_parent(SizedContext::Right(p, above, color, pv, sibling, up), 0));
+            reveal(sized_identity(SizedTree::Node(p, above, color, pv, sibling, old(position.sub))));
+            reveal(sized_value(SizedTree::Node(p, above, color, pv, sibling, old(position.sub))));
+            let parent = fold(sized_position(p, pv), { context: up, sub: SizedTree::Node(p, above, color, pv, sibling, old(position.sub)) });
+            apply(sized_context_depth_nonnegative(up));
+            reveal(sized_context_depth(SizedContext::Right(p, above, color, pv, sibling, up)));
+            have sized_context_depth(up) < sized_context_depth(old(position.context)) by {
+                rewrite(old(position.context), SizedContext::Right(p, above, color, pv, sibling, up));
+                rewrite(sized_context_depth(SizedContext::Right(p, above, color, pv, sibling, up)), ((sized_context_depth(up) + 1) : Integer));
+                close();
+            }
+            let { path: outer, sub: branch_tree } = open_sized_position(p, root, pv, {
+                position: parent, tree: tree
+            });
+            have outer.model == up;
+            have sized_parent_is(branch_tree.model, sized_context_parent(up, 0)) == 1;
+            have sized_parent_is(SizedTree::Node(p, above, color, pv, sibling, old(position.sub)), sized_context_parent(up, 0)) == 1 by {
+                rewrite(SizedTree::Node(p, above, color, pv, sibling, old(position.sub)), branch_tree.model);
+                close();
+            }
+            reveal(sized_parent_is(SizedTree::Node(p, above, color, pv, sibling, old(position.sub)), sized_context_parent(up, 0)));
+            have above == sized_context_parent(up, 0) by close();
+            let { metadata: cache, right: inner, left: other } = unfold(branch_tree);
+            let { same: sub } = identify_focus(p->rb_right, { tree: inner });
+            have p->rb_right == child by close();
+            let path = fold(sized_context_at(child, root, 0, value), {
+                model: SizedContext::Right(p, above, color, pv, sibling, up), metadata: cache, sibling: other, up: outer
+            });
+            have sub.model == old(position.sub);
+            have sized_value(sub.model) == value;
+            have sized_parent_is(sub.model, p) == 1;
+            have sized_parent_is(sub.model, sized_context_parent(path.model, 0)) == 1 by {
+                rewrite(path.model, SizedContext::Right(p, above, color, pv, sibling, up));
+                rewrite(sized_context_parent(SizedContext::Right(p, above, color, pv, sibling, up), 0), p);
+                close();
+            }
+        },
+    }
+}

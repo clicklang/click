@@ -1888,7 +1888,8 @@ same rule, and entry escrow recovery uses the resulting partition token.
 Targeted verification and expansion use the same Hoare frame rule under a
 scoped source-contract hypothesis. That capability remains conditional, is
 retired with the verification selection, and never certifies the unselected
-body.
+body. An external declaration has no body to select. It keeps its external
+rule and its output separation checks in every selection.
 Named and callback application retains an `EstablishedFunctionContract`: the
 instantiated interface plus the actual contract predicate premise selected for
 that function value. That premise supplies the conditional Hoare frame rule

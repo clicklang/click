@@ -161,3 +161,27 @@ fn owned_generics::boxed_wrap_nested(x: u32) -> u32 {
     fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
     step_until(function.exit);
 }
+
+// Copying a T in these functions leaves discard<T>'s ownership unchanged.
+fn owned_generics::duplicate<T: Copy>(x: T, out: &mut T) -> T {
+    owns *out;
+    ensures *out == x;
+    ensures result == x;
+}
+
+fn owned_generics::copy_box<T: Copy>(x: T) -> Box<T> {
+    produces Box<T>(result);
+    ensures *result == x;
+}
+
+impl<T: Copy> owned_generics::Wrap<T> {
+    fn get(&self) -> T {
+        views self.value;
+        ensures result == self.value;
+    }
+}
+
+fn owned_generics::through_box<T: Copy>(x: T) -> Box<T> {
+    produces Box<T>(result);
+    ensures *result == x;
+}

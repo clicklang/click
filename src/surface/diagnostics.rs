@@ -54,8 +54,8 @@ use cpp_model::describe_model_accessor;
 pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScope};
 pub(in crate::surface) use object_fields::CapturedObjectFields;
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
-pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 use rust_spelling::rust_scalar_spelling;
+pub(in crate::surface) use rust_spelling::{CapturedRustSpelling, source_layout_term};
 pub(crate) use rust_spelling::{
     LoopPhaseSpelling, citable_local_spelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
@@ -311,7 +311,9 @@ impl Drop for ParameterPlaceScope {
 /// A pointer expression with the constant byte offsets added to it
 /// stripped: a field of a nested struct is one offset inside another.
 /// A member's subobject narrowing moves no address, so it is stripped too.
-fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpression, u32)> {
+pub(in crate::surface) fn strip_byte_offsets(
+    mut pointer: &ProgramExpression,
+) -> Option<(&ProgramExpression, u32)> {
     let mut offset_bytes = 0u32;
     loop {
         match pointer {
@@ -330,7 +332,7 @@ fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpres
 
 /// The field a typed read at `offset_bytes` into a struct with `fields`
 /// finds.
-fn field_at(
+pub(in crate::surface) fn field_at(
     fields: &[crate::surface::FieldPlace],
     offset_bytes: u32,
     value_type: ProgramType,
@@ -1925,6 +1927,9 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::ElementAddressDefinedness => {
             crate::kernel::RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        crate::kernel::RuntimeError::FoldStepDefinedness => {
+            crate::kernel::RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         crate::kernel::RuntimeError::ThinPointerRequired { operation } => {
             crate::kernel::RuntimeError::thin_pointer_required_message(operation)
         }
@@ -2508,15 +2513,22 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             arguments,
             whole_iterated,
             ..
-        } => format!(
-            "{name}({}){}",
-            arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>()
-                .join(", "),
-            if *whole_iterated { "[..]" } else { "" }
-        ),
+        } => {
+            // A separated resource uses the same type application as a fold.
+            let instance = rust_spelling()
+                .then(|| crate::languages::rust::names::resource_instance_display(name))
+                .flatten();
+            format!(
+                "{}({}){}",
+                instance.as_deref().unwrap_or(name),
+                arguments
+                    .iter()
+                    .map(describe_contract_expression)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *whole_iterated { "[..]" } else { "" }
+            )
+        }
         ResourceSubject::Authority(protected) => match protected.as_ref() {
             crate::surface::ResourceClause::Declared { name, .. } => format!(
                 "authority({name}({}))",
@@ -3687,7 +3699,7 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
         LoadKind::UInt16 => "an unsigned two-byte integer",
         LoadKind::Int32 | LoadKind::UInt32 => "a four-byte word",
         LoadKind::Bits64 => "an eight-byte word",
-        LoadKind::Algebraic(parameter) if parameter.has_abstract_size() => {
+        LoadKind::Algebraic(parameter) if parameter.is_type_parameter() => {
             "a value of an abstract type"
         }
         LoadKind::Algebraic(_) => "a value of an algebraic type",
@@ -5024,6 +5036,11 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         let Some(layout) = layout else {
             continue;
         };
+        // A layout that depends on a type parameter has no field at a known
+        // byte.
+        if layout.symbolic_layout().is_some() {
+            continue;
+        }
         let Some(base) = argument.pointer_literal() else {
             continue;
         };
@@ -6562,9 +6579,9 @@ pub(super) fn describe_execution_value(
         return format!("{bits}u32");
     }
     if let Some((name, arguments)) = word.word_call()
-        && let Some(spelling) = crate::kernel::layout_term_spelling(name, arguments.len())
+        && let Some(spelling) = source_layout_term(name, arguments.len())
     {
-        return crate::languages::display_source_names(&spelling).into_owned();
+        return spelling;
     }
     let spelled = describe_machine_word(word, format, parameter_binding);
     let suffix = match format {
@@ -6591,6 +6608,12 @@ fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> S
         T::Int64 => format!("{value}i64"),
         T::UInt64 => format!("{value}u64"),
         T::Int128 => format!("{value}i128"),
+        // `u128` is a type in Rust sidecars, but is not a literal suffix
+        // in the proof language. Emit the same checked context as the parser.
+        T::UInt128 if PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) => {
+            let name = describe_let_type(&ClickType::Program(InterfaceType::UInt128));
+            format!("({value} : {name})")
+        }
         T::UInt128 => format!("{value}u128"),
     }
 }
@@ -6601,7 +6624,7 @@ fn describe_machine_word(
     format: crate::kernel::MachineIntegerType,
     names: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::MachineOperandView;
+    use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as T, MachineOperandView};
     let written = word.written_input_view();
     if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
         return describe_written_machine_literal(format, bits);
@@ -6650,12 +6673,33 @@ fn describe_machine_word(
         {
             return difference;
         }
-        return format!(
+        if binary_format == T::Int64
+            && operator == Op::Divide
+            && let Some((_, width)) = right.written_literal_bits()
+            && width > 1
+            && let Some(difference) = describe_parameter_byte_distance(left, width, names)
+        {
+            return difference;
+        }
+        if let Some(difference) = describe_parameter_byte_distance(word, 1, names) {
+            return if format == T::Int64 {
+                difference
+            } else {
+                format!("({})", click_cast(&difference, format.name()))
+            };
+        }
+        let operation = format!(
             "({} {} {})",
             describe(left),
             operator.program_symbol(),
             describe(right)
         );
+        // The signed reading of an unsigned operation names another value.
+        return if (binary_format, format) == (T::UInt64, T::Int64) {
+            format!("({})", click_cast(&operation, format.name()))
+        } else {
+            operation
+        };
     }
     if let Some((_, _, child)) = word.unary() {
         return format!("~{}", describe(child));
@@ -6694,6 +6738,36 @@ fn describe_parameter_pointer_difference(
     let (left, left_width) = parameter(left)?;
     let (right, right_width) = parameter(right)?;
     (left_width == right_width).then(|| format!("({left} - {right})"))
+}
+
+/// `(e - p)` for two pointer parameters whose elements are `width` bytes wide,
+/// given the byte distance of their addresses.
+fn describe_parameter_byte_distance(
+    distance: MachineOperandView<'_>,
+    width: u128,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    use crate::kernel::{MachineBinaryOp, MachineIntegerType, OffsetTree, OffsetView};
+    let (MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [left, right]) =
+        distance.binary()?
+    else {
+        return None;
+    };
+    let parameter = |view: MachineOperandView<'_>| {
+        let address = view.integer_address()?.export().ok()?;
+        let OffsetView::Int32Scaled { index, byte_width } = OffsetTree::view(&address.offset)
+        else {
+            return None;
+        };
+        if u128::try_from(byte_width) != Ok(width) {
+            return None;
+        }
+        let (name, named) =
+            parameter_pointer_with_coordinate(*index.operand_view().variable()?, names)?;
+        (*named == address).then_some(name)
+    };
+    let (left, right) = (parameter(left)?, parameter(right)?);
+    Some(format!("({left} - {right})"))
 }
 
 /// The pointer parameter whose argument address has `variable` as its
@@ -6972,6 +7046,17 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
         {
             referent
         }
+        ContractSegmentSurface::Range { base, .. } if segment.is_abstract_object() => {
+            // A reference names what it refers to.
+            reference_referent_place(base).unwrap_or_else(|| {
+                let base = describe_contract_expression(base);
+                if is_place_spelling(&base) || is_parenthesized(&base) {
+                    format!("*{base}")
+                } else {
+                    format!("*({base})")
+                }
+            })
+        }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::RecordRange {
             base, start, end, ..
@@ -7084,6 +7169,7 @@ pub(in crate::surface) fn describe_callback_source(expression: &syntax::CExpress
 thread_local! {
     static REFERENCE_RESULT_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROOF_LITERAL_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WRITTEN_PROOF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Spell null pointers and narrow integers as typed, parseable proof source.
@@ -7098,6 +7184,22 @@ impl ProofLiteralSourceScope {
 impl Drop for ProofLiteralSourceScope {
     fn drop(&mut self) {
         PROOF_LITERAL_SOURCE.with(|slot| slot.set(self.0));
+    }
+}
+
+/// Print proof text for a file, without the parentheses its parser does not
+/// need. Messages keep them: a reader is helped by `(a + 1) & b`.
+pub(super) struct WrittenProofScope(bool);
+
+impl WrittenProofScope {
+    pub(super) fn enter() -> Self {
+        Self(WRITTEN_PROOF.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for WrittenProofScope {
+    fn drop(&mut self) {
+        WRITTEN_PROOF.with(|slot| slot.set(self.0));
     }
 }
 
@@ -7267,6 +7369,13 @@ pub(in crate::surface) fn typed_load_type_argument(
     pointee_constant: bool,
 ) -> String {
     let spelled = match value_type {
+        ProgramType::Parameter(ty)
+            if let Some(application) =
+                AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
+                && !application.arguments.is_empty() =>
+        {
+            describe_click_type(&ClickType::Algebraic(application))
+        }
         ProgramType::Pointer(interned!(ProgramType::Function(signature))) => {
             super::validation::describe_callback_signature(*signature)
         }
@@ -7393,8 +7502,33 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Negate(expression) | ProgramExpression::FloatNegate(expression) => {
             format!("-{}", describe_program_expression(expression))
         }
-        ProgramExpression::Pack { value, .. } => {
-            format!("pack({})", describe_program_expression(value))
+        ProgramExpression::Pack { observation, value } => {
+            let text = describe_program_expression(value);
+            // `pack` gives its operand no type, so a bare number would read
+            // back as an `Integer` and bare arithmetic would be ambiguous.
+            // Every other C argument carries its own machine type.
+            let flexible = match value.as_ref() {
+                ProgramExpression::Value(_) => {
+                    let magnitude = text.strip_prefix('-').unwrap_or(&text);
+                    magnitude.bytes().all(|digit| digit.is_ascii_digit())
+                }
+                ProgramExpression::Negate(_)
+                | ProgramExpression::Add(..)
+                | ProgramExpression::Subtract(..)
+                | ProgramExpression::Multiply(..)
+                | ProgramExpression::Ternary { .. } => true,
+                _ => false,
+            };
+            match observation.arguments() {
+                [crate::kernel::AlgebraicValueType::Program(ty)]
+                    if flexible
+                        && crate::kernel::MachineIntegerType::from_program_type(*ty).is_some() =>
+                {
+                    let ty = describe_let_type(&machine_context::lexical_type((*ty).into()));
+                    format!("pack(({text} : {ty}))")
+                }
+                _ => format!("pack({text})"),
+            }
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -7937,12 +8071,12 @@ pub(super) fn object_at_address(rendered: &str) -> Option<&str> {
 }
 
 fn indexed_local_address(base: &ProgramExpression) -> bool {
-    // An indexed read through a C local's address can lower differently
-    // from a read of the bare local. Keep the explicit place in source.
+    // An indexed read through a C variable's address can lower differently
+    // from a read of the bare variable. Keep the explicit place in source,
+    // whether or not the name is resolved to its declaration yet.
     !rust_spelling()
         && matches!(base, ProgramExpression::AddressOf(object)
-            if matches!(object.as_ref(), ProgramExpression::Variable(name)
-                if name.local_id().is_some_and(|local| !local.is_parameter())))
+            if matches!(object.as_ref(), ProgramExpression::Variable(_)))
 }
 
 /// The place a reference names, when `base` is that reference's carrier
@@ -8117,11 +8251,116 @@ pub(super) fn describe_binary_program_expression(
     operator: &str,
     right: &ProgramExpression,
 ) -> String {
-    format!(
-        "({} {operator} {})",
-        describe_program_expression(left),
-        describe_program_expression(right)
+    let level = left_associative_level(operator);
+    let mut first = left;
+    let mut operations = vec![(operator, right)];
+    while let Some((next, operator, right)) = binary_program_operation(first)
+        && level.is_some()
+        && left_associative_level(operator) == level
+    {
+        operations.push((operator, right));
+        first = next;
+    }
+    let operand = |operand| {
+        chain_operand(
+            describe_program_expression(operand),
+            program_operation_level(operand),
+            level,
+        )
+    };
+    describe_left_associative_chain(
+        operand(first),
+        operations
+            .into_iter()
+            .rev()
+            .map(|(operator, right)| (operator, operand(right))),
     )
+}
+
+fn program_operation_level(expression: &ProgramExpression) -> Option<u8> {
+    binary_program_operation(expression)
+        .and_then(|(_, operator, _)| left_associative_level(operator))
+}
+
+fn contract_operation_level(expression: &SyntaxTerm) -> Option<u8> {
+    match expression {
+        SyntaxTerm::ProgramExpression(expression) => program_operation_level(expression),
+        SyntaxTerm::Add(..) => left_associative_level("+"),
+        SyntaxTerm::Subtract(..) => left_associative_level("-"),
+        _ => binary_contract_operation(expression, None)
+            .and_then(|(_, operator, ..)| left_associative_level(operator)),
+    }
+}
+
+/// `text`, an operand of a chain of `chain` operators. An operation of a
+/// tighter level carries its own parentheses, which proof text written to a
+/// file leaves out: `(a >> 1 | b)` nested in itself would otherwise print
+/// twice as deep as its source and could exceed the parser's limit.
+fn chain_operand(text: String, level: Option<u8>, chain: Option<u8>) -> String {
+    let tighter = chain.is_some() && level > chain;
+    match text
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    {
+        Some(inner) if tighter && WRITTEN_PROOF.with(std::cell::Cell::get) => inner.to_string(),
+        _ => text,
+    }
+}
+
+/// The precedence level of a left-associative operator, which is the same in
+/// a contract expression and a C fragment
+/// (`docs/reference/language/grammar.md`). Comparisons are written with their
+/// parentheses, so they have none here.
+fn left_associative_level(operator: &str) -> Option<u8> {
+    Some(match operator {
+        "|" => 0,
+        "^" => 1,
+        "&" => 2,
+        "<<" | ">>" => 3,
+        "+" | "-" => 4,
+        "*" | "/" | "%" => 5,
+        _ => return None,
+    })
+}
+
+/// `(first op a op b ...)`, with one pair of parentheses however long the chain is.
+/// The parser associates operators of one level to the left, so grouping each
+/// prefix again adds nothing, and a chain in a generated proof would exceed
+/// the parser's parenthesis limit.
+fn describe_left_associative_chain<'a>(
+    first: String,
+    operations: impl IntoIterator<Item = (&'a str, String)>,
+) -> String {
+    let mut output = format!("({first}");
+    for (operator, right) in operations {
+        output.push(' ');
+        output.push_str(operator);
+        output.push(' ');
+        output.push_str(&right);
+    }
+    output.push(')');
+    output
+}
+
+fn binary_program_operation(
+    expression: &ProgramExpression,
+) -> Option<(&ProgramExpression, &'static str, &ProgramExpression)> {
+    let (left, operator, right) = match expression {
+        ProgramExpression::Add(left, right) => (left, "+", right),
+        ProgramExpression::Subtract(left, right) => (left, "-", right),
+        ProgramExpression::Multiply(left, right) => (left, "*", right),
+        ProgramExpression::Divide(left, right) => (left, "/", right),
+        ProgramExpression::Remainder(left, right) => (left, "%", right),
+        ProgramExpression::ShiftLeft(left, right)
+        | ProgramExpression::RustShiftLeft(left, right) => (left, "<<", right),
+        ProgramExpression::ShiftRight(left, right)
+        | ProgramExpression::RustShiftRight(left, right) => (left, ">>", right),
+        ProgramExpression::BitwiseAnd(left, right) => (left, "&", right),
+        ProgramExpression::BitwiseOr(left, right) => (left, "|", right),
+        ProgramExpression::BitwiseXor(left, right) => (left, "^", right),
+        _ => return None,
+    };
+    Some((left, operator, right))
 }
 
 /// How much of one statement's own C spelling a diagnostic may carry.
@@ -8514,7 +8753,7 @@ fn describe_expression_in_context(
     match expression {
         SyntaxTerm::MachineContext(ty, value) => {
             let operand = describe_expression_in_context(value, true, Some(*ty));
-            let name = describe_let_type(&ClickType::Program(*ty));
+            let name = describe_let_type(&machine_context::lexical_type(*ty));
             // The annotation supplies the parentheses for the outermost
             // operation. Grouping inside it still fixes evaluation order.
             let text = match value.as_ref() {
@@ -8671,8 +8910,11 @@ fn describe_expression_in_context(
         SyntaxTerm::AlgebraicVariable { name, .. } => name.to_string(),
         SyntaxTerm::Binding(name) => name.clone(),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+            // Keep the pattern for retained results. It supplies the arity
+            // before the result's type is available at the proof point.
+            let retained = matches!(scrutinee.as_ref(), SyntaxTerm::RegionResult(_));
             let scrutinee = describe_contract_expression(scrutinee);
-            if let Some(index) = crate::surface::tuples::projected_index(arms) {
+            if !retained && let Some(index) = crate::surface::tuples::projected_index(arms) {
                 return crate::surface::tuples::spell_projection(&scrutinee, index);
             }
             let arms = arms
@@ -8891,29 +9133,17 @@ fn describe_expression_in_context(
         SyntaxTerm::Add(_, _) | SyntaxTerm::Subtract(_, _) => {
             unreachable!("addition and subtraction are rendered iteratively above")
         }
-        SyntaxTerm::Multiply(left, right) => describe_binary_in_context(left, "*", right, context),
-        SyntaxTerm::Divide(left, right) => describe_binary_contract_expression(left, "/", right),
-        SyntaxTerm::Remainder(left, right) => describe_binary_contract_expression(left, "%", right),
-        SyntaxTerm::ShiftLeft(left, right) => {
-            describe_binary_contract_expression(left, "<<", right)
-        }
-        SyntaxTerm::RustShiftLeft(left, right) => {
-            describe_binary_contract_expression(left, "<<", right)
-        }
-        SyntaxTerm::ShiftRight(left, right) => {
-            describe_binary_contract_expression(left, ">>", right)
-        }
-        SyntaxTerm::RustShiftRight(left, right) => {
-            describe_binary_contract_expression(left, ">>", right)
-        }
-        SyntaxTerm::BitwiseAnd(left, right) => {
-            describe_binary_in_context(left, "&", right, bitwise_context)
-        }
-        SyntaxTerm::BitwiseOr(left, right) => {
-            describe_binary_in_context(left, "|", right, bitwise_context)
-        }
-        SyntaxTerm::BitwiseXor(left, right) => {
-            describe_binary_in_context(left, "^", right, bitwise_context)
+        SyntaxTerm::Multiply(..)
+        | SyntaxTerm::Divide(..)
+        | SyntaxTerm::Remainder(..)
+        | SyntaxTerm::ShiftLeft(..)
+        | SyntaxTerm::RustShiftLeft(..)
+        | SyntaxTerm::ShiftRight(..)
+        | SyntaxTerm::RustShiftRight(..)
+        | SyntaxTerm::BitwiseAnd(..)
+        | SyntaxTerm::BitwiseOr(..)
+        | SyntaxTerm::BitwiseXor(..) => {
+            format!("({})", describe_contract_chain(expression, context))
         }
         SyntaxTerm::BitwiseNot(expression) => {
             format!(
@@ -9065,10 +9295,7 @@ fn describe_expression_in_context(
         }
         SyntaxTerm::Call { name, arguments } => {
             let suffix = arguments.type_suffix();
-            let arguments = arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>();
+            let arguments = arguments.spellings().collect::<Vec<_>>();
             let name = lambdas::callback_source_name(name).unwrap_or(name);
             if !suffix.is_empty() {
                 return format!("{name}{suffix}({})", arguments.join(", "));
@@ -9079,22 +9306,83 @@ fn describe_expression_in_context(
     }
 }
 
-/// Products and casts bind more tightly than addition and subtraction.
-/// Grouping each product again can exceed the parser's depth limit when
-/// expanding a decimal recurrence. Its operands still keep their own
-/// grouping, including casts to the left of a `*` and nested quotients.
-fn describe_additive_operand(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
-    let (left, op, right, context) = match expression {
+/// One operation of a left-associative chain other than a sum: its operands,
+/// its operator, and the numeric context its operands are written in.
+#[allow(clippy::type_complexity)]
+fn binary_contract_operation(
+    expression: &SyntaxTerm,
+    context: Option<InterfaceType>,
+) -> Option<(
+    &SyntaxTerm,
+    &'static str,
+    &SyntaxTerm,
+    Option<InterfaceType>,
+)> {
+    let bitwise = context.filter(|ty| machine_context::is_narrow(*ty));
+    let (left, operator, right, context) = match expression {
         SyntaxTerm::Multiply(left, right) => (left, "*", right, context),
         SyntaxTerm::Divide(left, right) => (left, "/", right, None),
         SyntaxTerm::Remainder(left, right) => (left, "%", right, None),
-        _ => return describe_expression_in_context(expression, false, context),
+        SyntaxTerm::ShiftLeft(left, right) | SyntaxTerm::RustShiftLeft(left, right) => {
+            (left, "<<", right, None)
+        }
+        SyntaxTerm::ShiftRight(left, right) | SyntaxTerm::RustShiftRight(left, right) => {
+            (left, ">>", right, None)
+        }
+        SyntaxTerm::BitwiseAnd(left, right) => (left, "&", right, bitwise),
+        SyntaxTerm::BitwiseOr(left, right) => (left, "|", right, bitwise),
+        SyntaxTerm::BitwiseXor(left, right) => (left, "^", right, bitwise),
+        _ => return None,
     };
-    format!(
-        "{} {op} {}",
-        describe_expression_in_context(left, true, context),
-        describe_expression_in_context(right, true, context)
-    )
+    Some((left, operator, right, context))
+}
+
+/// A chain of operators of one precedence level, without the parentheses
+/// around it. The parser associates the operators to the left, so only the
+/// first operand and each right operand keep a grouping of their own.
+fn describe_contract_chain(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
+    let (mut first, operator, right, mut context) =
+        binary_contract_operation(expression, context).expect("the caller matched an operation");
+    let level = left_associative_level(operator);
+    let operand = |operand, context| {
+        chain_operand(
+            describe_expression_in_context(operand, true, context),
+            contract_operation_level(operand),
+            level,
+        )
+    };
+    let mut operations = vec![(operator, operand(right, context))];
+    while let Some((next, operator, right, operands)) = binary_contract_operation(first, context)
+        && left_associative_level(operator) == level
+    {
+        operations.push((operator, operand(right, operands)));
+        (first, context) = (next, operands);
+    }
+    let mut output = operand(first, context);
+    for (operator, right) in operations.into_iter().rev() {
+        output.push(' ');
+        output.push_str(operator);
+        output.push(' ');
+        output.push_str(&right);
+    }
+    output
+}
+
+/// Products and casts bind more tightly than addition and subtraction.
+/// Grouping each product again can exceed the parser's depth limit when
+/// expanding a decimal recurrence. Its operands still keep their own
+/// grouping, including casts to the left of a `*` and sums inside a product.
+fn describe_additive_operand(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
+    match expression {
+        SyntaxTerm::Multiply(..) | SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..) => {
+            describe_contract_chain(expression, context)
+        }
+        _ => chain_operand(
+            describe_expression_in_context(expression, false, context),
+            contract_operation_level(expression),
+            left_associative_level("+"),
+        ),
+    }
 }
 
 fn describe_additive_contract_expression(
@@ -9170,27 +9458,6 @@ fn describe_let_value(value: &SyntaxTerm, context: Option<InterfaceType>) -> Str
         output.push_str(&describe_expression_in_context(right, true, context));
     }
     output
-}
-
-pub(super) fn describe_binary_contract_expression(
-    left: &SyntaxTerm,
-    operator: &str,
-    right: &SyntaxTerm,
-) -> String {
-    describe_binary_in_context(left, operator, right, None)
-}
-
-fn describe_binary_in_context(
-    left: &SyntaxTerm,
-    operator: &str,
-    right: &SyntaxTerm,
-    context: Option<InterfaceType>,
-) -> String {
-    format!(
-        "({} {operator} {})",
-        describe_expression_in_context(left, true, context),
-        describe_expression_in_context(right, true, context)
-    )
 }
 
 /// The `aligned(p, n)` sugar behind `address(p) & (n - 1) == 0`, so a
@@ -9416,7 +9683,15 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 SourcePathStep::Statement(index) => format!("statement({index})"),
                 SourcePathStep::Loop(index) => format!("loop({index})"),
                 SourcePathStep::Region(index) => format!("region({index})"),
-                SourcePathStep::Call(function, index) => format!("call({function}, {index})"),
+                SourcePathStep::Call(function, index) => {
+                    // A path that omits part of the name reads back as another
+                    // function, so such a selector keeps the exact name.
+                    let path = (rust_spelling()
+                        && crate::languages::rust::names::call_path_is_whole(function))
+                    .then(|| crate::languages::rust::names::rust_display_name(function))
+                    .flatten();
+                    format!("call({}, {index})", path.as_deref().unwrap_or(function))
+                }
                 SourcePathStep::AnyCall(index) => format!("call({index})"),
                 SourcePathStep::ClosureArgument(index) => format!("argument({index})"),
                 SourcePathStep::ClosureInitializer => "initializer".to_owned(),
@@ -9437,6 +9712,7 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 }
                 SourcePathStep::Read(index) => format!("read({index})"),
                 SourcePathStep::ReadEvent(index) => format!("read_event({index})"),
+                SourcePathStep::Completion => "completion".to_string(),
             })
             .collect::<Vec<_>>()
             .join("."),
@@ -9567,8 +9843,8 @@ pub(super) fn describe_machine_operand(
         );
     }
     if let Some((name, words)) = operand.word_call() {
-        if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-            return crate::languages::display_source_names(&layout).into_owned();
+        if let Some(layout) = source_layout_term(name, words.len()) {
+            return layout;
         }
         return format!(
             "{}({})",

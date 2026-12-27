@@ -80,7 +80,10 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         root.insert(target.clone(), state.clone());
         root.insert(mark.clone(), state.clone());
         let mut results = RecordedCallResults::default();
-        results.insert(1, RetainedProgramValue::from(int32_literal_value(42)));
+        results.calls.insert(
+            1,
+            RetainedProgramValue::from(int32_literal_value(42)).into(),
+        );
         root.set_call_result_snapshot(&shared_point.clone().into(), Some(results.clone()));
         root.set_call_result_snapshot(&mark, Some(results));
         for index in 0..count {
@@ -126,6 +129,43 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         assert_eq!(
             records.call_results_at(&mark).unwrap().get(&1).unwrap(),
             &RetainedProgramValue::from(int32_literal_value(42))
+        );
+    }
+}
+
+#[test]
+fn a_named_loop_argument_only_reads_the_selected_count() {
+    use crate::kernel::{IntegerTerm, Variable};
+    use crate::persistent::measure_persistent_work;
+
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let mut recorded = RecordedStates::new();
+        for index in 0..count {
+            recorded.record_loop_iterations(
+                index,
+                &IntegerTerm::Variable(Variable(8_320_000 + index as u64)),
+            );
+        }
+        let (term, work) = measure_persistent_work(|| {
+            assert!(
+                recorded
+                    .loop_iterations_named("loop(1024).iterations")
+                    .is_none()
+            );
+            recorded
+                .loop_iterations_named("loop(0).iterations")
+                .unwrap()
+        });
+        assert_eq!(term.as_variable(), Some(Variable(8_320_000)));
+        samples.push((count, work));
+    }
+    let (small, baseline) = samples[0];
+    for &(count, work) in &samples {
+        let extra_levels = (count.ilog2() - small.ilog2()) as usize;
+        assert!(
+            work <= baseline + 4 * extra_levels,
+            "two indexed lookups: {samples:?}"
         );
     }
 }
@@ -2268,6 +2308,45 @@ fn named_unfold_and_refold_witness_ignore_unrelated_facts() {
     );
 }
 
+/// Entry facts quote the state recorded at the entry, not the setup view that
+/// holds a cell for every owner. Quoting that view makes each owner's facts
+/// walk every other owner's cells. The control has the same parameters and one
+/// owner, so the difference is what the owners cost the whole verification.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-verification owner scaling"]
+fn owners_at_function_entry_cost_linear_verification_work() {
+    let work = |count: usize, owned: usize| {
+        let parameters = (0..count)
+            .map(|i| format!("int32* p{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let c = format!("void check({parameters}) {{}}");
+        let owners = lines(owned, |i| format!("owns cell(p{i});"));
+        let proof = format!(
+            r#"
+            resource cell(p: int32*) {{ owns p[0..1]; }}
+            verifying "hunt.c";
+            void check({parameters}) {{ {owners} }} by {{ observe(cell(p0)); step(); }}
+        "#
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{owned} of {count}: {}", error.message()));
+        work
+    };
+    // The first verification also parses the prelude.
+    work(1, 1);
+    let per_owner = [16usize, 128].map(|count| (work(count, count) - work(count, 1)) / (count - 1));
+    // Each added owner costs the same however many there are, within a
+    // sixteenth: one walk over the others' cells at entry exceeds that.
+    assert!(
+        per_owner[1] <= per_owner[0] + per_owner[0] / 16,
+        "work per added owner with 16 and 128 owners: {per_owner:?}"
+    );
+}
+
 /// Compare the same explicit observations and C parameters, with and without
 /// other same-shaped owners. Parameter/lowering cost is shared by the control;
 /// this regression isolates owner selection, also measured directly in the kernel.
@@ -2989,4 +3068,514 @@ fn a_call_that_produces_memory_ignores_unrelated_stored_cells() {
         samples.iter().all(|work| work.abs_diff(samples[0]) <= 64),
         "forgetting produced memory should not visit unrelated cells: {samples:?}"
     );
+}
+
+#[test]
+fn a_call_that_moves_a_produced_resource_ignores_unrelated_stored_cells() {
+    // Naming a place read from the memory a call hands back costs a little per
+    // stored cell for a plain range too, so compare with one. The first call
+    // builds the ownership index over the stores; measure the next.
+    let work = |count: u32, produced: &str| {
+        let stores = (0..count)
+            .map(|index| format!("    a[{index}] = {index};\n"))
+            .collect::<String>();
+        let c = format!(
+            "void give(int **p);\nvoid take(int **p);\n\
+             int f(int **p, int *a) {{\n{stores}    give(p);\n    take(p);\n    give(p);\n    return 0;\n}}\n"
+        );
+        let proof = format!(
+            "verifying \"give.c\";\n\
+             resource box(q: int32*) {{ owns *q; }}\n\
+             extern void give(int32** p) {{ owns *p; produces {produced}; }}\n\
+             extern void take(int32** p) {{ owns *p; consumes {produced}; }}\n\
+             int32 f(int32** p, int32* a) {{\n    owns *p;\n    owns a[0..64];\n    produces {produced};\n\
+                 requires separate(memory(*p), memory(a[0..64]));\n    ensures result == 0;\n\
+             }} by {{ step_until(call(give, 1).entry); step(); step_until(function.exit); close(); }}\n"
+        );
+        last_step_work(&proof, &c)
+    };
+    let extra =
+        [4, 16, 64].map(|count| work(count, "box(*p)").saturating_sub(work(count, "(*p)[0..1]")));
+    assert!(
+        extra.iter().all(|work| *work <= extra[0] + 64),
+        "forgetting a moved resource should not visit unrelated cells: {extra:?}"
+    );
+}
+
+#[test]
+fn placing_lent_resources_by_unchanged_fields_is_linear_in_the_contract() {
+    // `give` lends `lent` windows and states `filler` ensures about nothing
+    // they are placed by. Every ensure is read once however many are lent.
+    let work = |lent: usize, filler: usize| {
+        let list = |piece: &dyn Fn(usize) -> String, separator: &str| {
+            (0..lent).map(piece).collect::<Vec<_>>().join(separator)
+        };
+        let c = format!(
+            "struct s {{ int *d; int n; }};\nvoid give({0}, int *q);\n\
+             int f({0}, int *q) {{\n    give({1}, q);\n    return 0;\n}}\n",
+            list(&|i| format!("struct s *a{i}"), ", "),
+            list(&|i| format!("a{i}"), ", "),
+        );
+        let parameters = list(&|i| format!("struct s* a{i}"), ", ");
+        let owned = list(&|i| format!("owns r{i}: win(a{i});"), " ");
+        let unchanged = list(
+            &|i| {
+                format!(
+                    "ensures r{i}.lo == old(r{i}.lo); ensures r{i}.hi == old(r{i}.hi); \
+                     ensures a{i}->d == old(a{i}->d);"
+                )
+            },
+            " ",
+        );
+        let fillers = (0..filler)
+            .map(|i| format!("ensures *q != {i};"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let proof = format!(
+            "verifying \"give.c\";\n\
+             resource win(a: struct s*) {{ field lo: int32; field hi: int32; \
+             owns a->d; owns a->d[lo..hi]; fact 0 <= lo; fact lo < hi; }}\n\
+             extern void give({parameters}, int32* q) {{ owns *q; {owned} {unchanged} {fillers} }}\n\
+             int32 f({parameters}, int32* q) {{ owns *q; {owned} ensures result == 0; }} by {{\n    \
+             step_until(call(give, 0).entry); step(give, {{ {} }}); step_until(function.exit); close(); }}\n",
+            list(&|i| format!("r{i}: r{i}"), ", "),
+        );
+        last_step_work(&proof, &c)
+    };
+    let ensures = [8, 32, 128].map(|filler| work(2, filler));
+    let lent = [2, 4, 8].map(|lent| work(lent, 8));
+    assert!(
+        ensures[2] - ensures[1] <= 5 * (ensures[1] - ensures[0]),
+        "each ensure should cost the same: {ensures:?}"
+    );
+    assert!(
+        lent[2] - lent[1] <= 3 * (lent[1] - lent[0]),
+        "each lent resource should cost about the same: {lent:?}"
+    );
+}
+
+#[test]
+fn placing_resources_at_passed_record_fields_is_linear_in_outputs_plus_fields() {
+    // `give` hands back the memory at the last `outputs` of the `fields`
+    // pointers its record argument holds. Each is looked up once by address
+    // class, so growing both together does not multiply.
+    let work = |outputs: usize, fields: usize| {
+        let list = |piece: &dyn Fn(usize) -> String, separator: &str| {
+            (0..fields).map(piece).collect::<Vec<_>>().join(separator)
+        };
+        let returned = |piece: &dyn Fn(usize) -> String| {
+            (fields - outputs..fields)
+                .map(piece)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let c = format!(
+            "struct s {{ {} }};\nstruct s give(struct s x);\n\
+             int f({}) {{\n    struct s u;\n    struct s r;\n{}    \
+             r = give(u);\n    return 0;\n}}\n",
+            list(&|i| format!("int *p{i};"), " "),
+            list(&|i| format!("int *q{i}"), ", "),
+            list(&|i| format!("    u.p{i} = q{i};\n"), ""),
+        );
+        let proof = format!(
+            "abstract resource stash();\nverifying \"give.c\";\n\
+             resource cell(p: int32*) {{ owns *p; }}\n\
+             extern struct s give(struct s x) {{ consumes stash(); {} {} }}\n\
+             int32 f({}) {{ consumes stash(); {} ensures result == 0; }} by {{\n    \
+             step_until(call(give, 0).entry); step(); step_until(function.exit); close(); }}\n",
+            returned(&|i| format!("produces cell(result.p{i});")),
+            returned(&|i| format!("ensures result.p{i} == x.p{i};")),
+            list(&|i| format!("int32* q{i}"), ", "),
+            returned(&|i| format!("produces cell(q{i});")),
+        );
+        last_step_work(&proof, &c)
+    };
+    let fields = [4, 16, 64].map(|fields| work(2, fields));
+    let both = [2, 4, 8].map(|size| work(size, size));
+    assert!(
+        fields[2] - fields[1] <= 5 * (fields[1] - fields[0]),
+        "each field should cost about the same: {fields:?}"
+    );
+    assert!(
+        both[2] - both[1] <= 3 * (both[1] - both[0]),
+        "outputs and fields should add, not multiply: {both:?}"
+    );
+}
+
+/// `n` calls that each return a record and hand back moved memory, with a
+/// read of the folded global `s` after each. The caller keeps `s`, so every
+/// read is carried back over the call before it.
+fn record_calls_beside_a_folded_global(n: usize) -> (String, String) {
+    let calls = lines(n, |_| {
+        "    hide(b);\n    r = give(b);\n    t = s;".to_string()
+    });
+    let c = format!(
+        "int s;
+struct slot {{ int *p; }};
+void hide(int *d);
+struct slot give(int *x);
+int caller(int *b) {{
+    struct slot r;
+    int t;
+    t = 0;
+{calls}
+    return t;
+}}"
+    );
+    let steps = lines(n, |_| {
+        "    step();\n    step();\n    with (box(&file::s)) { step(); }".to_string()
+    });
+    let click = format!(
+        "verifying \"hunt.c\" as file;
+
+abstract resource stash(d: int32*);
+resource box(q: int32*) {{ owns *q; }}
+
+extern void hide(int32* d) {{ consumes box(d); produces stash(d); }}
+extern struct slot give(int32* x) {{ consumes stash(x); produces box(x); ensures 0 == 0; }}
+
+int32 caller(int32* b) {{
+    owns box(b);
+    owns box(&file::s);
+    requires file::s == 0;
+    ensures result == 0;
+}} by {{
+    step_until(call(hide, 0).entry);
+{steps}
+    step_until(function.exit);
+    close();
+}}"
+    );
+    (c, click)
+}
+
+#[test]
+fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work() {
+    // `close` reads `s` at the exit back to the entry, over every call.
+    let work = [2, 4, 8, 16, 32].map(|n| {
+        let (c, click) = record_calls_beside_a_folded_global(n);
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("size {n}: {}", error.report()));
+        tactics
+            .iter()
+            .rfind(|sample| sample.tactic.tactic_name == "close")
+            .expect("the final close is measured")
+            .work
+    });
+    let added = work
+        .windows(2)
+        .map(|sizes| sizes[1] - sizes[0])
+        .collect::<Vec<_>>();
+    assert!(
+        added
+            .windows(2)
+            .all(|pair| pair[1] <= 2 * pair[0] + band(pair[0])),
+        "each call should add the same work: {work:?}"
+    );
+}
+
+/// `N` cells the caller keeps, each under the clause `held` writes for it,
+/// beside three calls given an abstract owner.
+fn abstract_owner_calls_beside_kept_cells(
+    n: usize,
+    held: impl Fn(usize) -> String,
+) -> (String, String) {
+    let list = |item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let c = format!(
+        "void use(int *p);
+int f(int *p, {}) {{
+    use(p);
+    use(p);
+    use(p);
+    return 0;
+}}",
+        list(&|index| format!("int *a{index}"))
+    );
+    let click = format!(
+        "verifying \"hunt.c\";
+
+abstract resource held(p: int32*);
+resource cell(p: int32*) {{ owns *p; }}
+extern void use(int32* p) {{ owns held(p); }}
+
+int32 f(int32* p, {}) {{
+    owns held(p);
+{}
+    ensures result == 0;
+}} by {{
+    step_until(call(use, 0).entry);
+{}
+    step_until(function.exit);
+    close();
+}}",
+        list(&|index| format!("int32* a{index}")),
+        lines(n, |index| format!("    {}", held(index))),
+        steps(3)
+    );
+    (c, click)
+}
+
+/// A call that may write memory no clause names visits none of what the caller
+/// keeps folded or owned. A view beside it costs what a call writing nothing
+/// already pays to compare live borrows, at most three units.
+#[test]
+fn an_abstract_owner_call_ignores_kept_cells_and_views() {
+    let shapes: [(&str, usize, fn(usize) -> String); 3] = [
+        ("owned", 0, |index| format!("owns *a{index};")),
+        ("folded", 0, |index| format!("owns cell(a{index});")),
+        ("viewed", 3, |index| format!("views *a{index};")),
+    ];
+    for (name, each, held) in shapes {
+        let sizes = [4, 16];
+        let work = sizes.map(|n| {
+            let (c, click) = abstract_owner_calls_beside_kept_cells(n, held);
+            let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&click, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{name} {n}: {}", error.report()));
+            tactics
+                .iter()
+                .rfind(|sample| sample.tactic.tactic_name == "step")
+                .expect("the last call is measured")
+                .work
+        });
+        for (size, work_at) in sizes.iter().zip(work) {
+            assert!(
+                work_at <= work[0] + each * (size - sizes[0]) + 32,
+                "{name}: {work:?}"
+            );
+        }
+    }
+}
+
+/// The closing work for `return p[i]` after `calls` calls that may write
+/// memory no clause names, beside `cells` cells the caller also holds.
+fn read_past_calls_work(calls: usize, cells: usize) -> usize {
+    let c_cells = (0..cells)
+        .map(|index| format!(", int *b{index}"))
+        .collect::<String>();
+    let parameters = c_cells.replace("int *", "int32* ");
+    let c = format!(
+        "void look(int *h);\nint f(int *h, int *p, int i{c_cells}) {{ {}return p[i]; }}",
+        "look(h); ".repeat(calls)
+    );
+    let held = lines(cells, |index| format!("    owns *b{index};"));
+    let click = format!(
+        "verifying \"hunt.c\";
+abstract resource held(h: int32*);
+extern void look(int32* h) {{ owns held(h); }}
+int32 f(int32* h, int32* p, int32 i{parameters}) {{
+    owns held(h);
+    owns p[0..2];
+{held}
+    requires 0 <= i and i < 2;
+    ensures result == old(p[i]);
+}} by {{ step_until(function.exit); close(); }}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("hunt.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{calls} calls, {cells} cells: {}", error.report()));
+    tactics
+        .iter()
+        .filter(|sample| sample.tactic.tactic_name != "step_until")
+        .map(|sample| sample.work)
+        .sum()
+}
+
+/// A read after a run of calls that kept its cell goes back over them one
+/// link at a time. Each link is proved from the separation stated for it,
+/// not by comparing it with every earlier link.
+#[test]
+fn a_read_past_a_run_of_calls_costs_the_same_for_each_call() {
+    let work = [8, 16, 32].map(|calls| read_past_calls_work(calls, 0));
+    let added = [work[1] - work[0], work[2] - work[1]];
+    // Indexes over the links add a logarithmic part, below 1% here.
+    assert!(added[1] <= 2 * added[0] + added[0] / 50, "{work:?}");
+}
+
+/// Resolving a read asks about each cell it may alias, so it is not done at
+/// each link.
+#[test]
+fn a_read_past_a_run_of_calls_ignores_other_cells_at_each_call() {
+    let [few, many] = [4, 16].map(|calls| {
+        let work = [0, 16].map(|cells| read_past_calls_work(calls, cells));
+        work[1].saturating_sub(work[0])
+    });
+    assert!(
+        many <= few + 12 * 16 * 2,
+        "work 16 cells add to 4 and to 16 calls: {few}, {many}"
+    );
+}
+
+/// The tactic work of an exit that returns `clauses` for each of `returned`
+/// resources, beside `unrelated` tokens and `cells` boxes it only holds.
+fn exit_work_beside(
+    clauses: impl Fn(usize) -> String,
+    returned: usize,
+    unrelated: usize,
+    cells: usize,
+) -> usize {
+    let clauses = lines(returned, clauses);
+    let held = lines(unrelated, |index| format!("    owns u({});", 1000 + index));
+    let boxes = lines(cells, |index| format!("    owns cell(a{index});"));
+    let c_cells = (0..cells)
+        .map(|index| format!(", int *a{index}"))
+        .collect::<String>();
+    let cells = (0..cells)
+        .map(|index| format!(", int32* a{index}"))
+        .collect::<String>();
+    let c = format!("int g(int n{c_cells}) {{ return n; }}");
+    let click = format!(
+        "verifying \"exit.c\";
+abstract resource t(k: int32);
+abstract resource u(k: int32);
+resource w(k: int32) {{ owns t(k); }}
+resource cell(p: int32*) {{ owns *p; }}
+int32 g(int32 n{cells}) {{
+{held}
+{boxes}
+{clauses}
+    ensures result == n;
+}} by {{
+    step_until(function.exit);
+    close();
+}}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("exit.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| {
+        panic!("{returned} returned, {unrelated} held: {}", error.report())
+    });
+    tactics.iter().map(|sample| sample.work).sum()
+}
+
+fn exit_work(clauses: impl Fn(usize) -> String, returned: usize, unrelated: usize) -> usize {
+    exit_work_beside(clauses, returned, unrelated, 0)
+}
+
+#[test]
+fn an_exit_that_folds_missing_units_scales_with_the_resources_returned() {
+    let one_of_two = |k| format!("    consumes w({k}); consumes t({k}); produces 2 of w({k});");
+    let both = |k| format!("    consumes 2 of t({k}); produces 2 of w({k});");
+    let one = [2, 4, 8, 16].map(|count| exit_work(one_of_two, count, 0));
+    let two = [2, 4, 8, 16].map(|count| exit_work(both, count, 0));
+    assert!(
+        one.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "folding one of two units: {one:?}"
+    );
+    assert!(
+        two.windows(2).all(|pair| 2 * pair[1] <= 5 * pair[0]),
+        "folding both units: {two:?}"
+    );
+}
+
+#[test]
+fn an_exit_folds_a_missing_unit_without_working_over_unrelated_resources() {
+    // Holding more costs every exit something. What the fold adds to an exit
+    // with nothing to fold must not grow faster than what is held.
+    let added = [8, 16, 32, 64].map(|unrelated| {
+        let folds = exit_work(
+            |_| "    consumes w(0); consumes t(0); produces 2 of w(0);".to_string(),
+            1,
+            unrelated,
+        );
+        folds - exit_work(|_| "    owns 2 of w(0);".to_string(), 1, unrelated)
+    });
+    assert!(
+        added.windows(2).all(|pair| pair[1] <= 2 * pair[0]),
+        "the fold's own work beside 8 to 64 tokens: {added:?}"
+    );
+    let beside_memory = [4, 8, 16].map(|cells| {
+        exit_work_beside(
+            |k| format!("    consumes w({k}); consumes t({k}); produces 2 of w({k});"),
+            8,
+            0,
+            cells,
+        )
+    });
+    assert!(
+        beside_memory
+            .windows(2)
+            .all(|pair| 2 * pair[1] <= 5 * pair[0]),
+        "eight folds beside 4 to 16 boxes: {beside_memory:?}"
+    );
+}
+
+/// Every read of `a[i]` after a call asks whether the caller kept that cell
+/// across it. The call's record places a cell once, not once for each read.
+#[test]
+fn reads_of_a_cell_after_a_call_cost_about_what_they_cost_before_it() {
+    let work = |rounds: usize, call_first: bool| {
+        let body = lines(rounds, |_| "    r = a[i] == q;".to_string());
+        let (first, last) = if call_first {
+            ("look(q);", "")
+        } else {
+            ("", "look(q);")
+        };
+        let c = format!(
+            "extern void look(int *q);
+void f(int *q, int **a, int n, int i) {{ int r = 0; {first}
+{body}
+{last} }}"
+        );
+        let click = "verifying \"a.c\";
+extern void look(int32* q) { owns *q; }
+void f(int32* q, int32** a, int32 n, int32 i) {
+    owns *q; views a[0..n]; requires 0 <= i and i < n; requires n <= 1000;
+} by { step_until(function.exit); close(); }";
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(click, &[("a.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{rounds} reads: {}", error.report()));
+        tactics.iter().map(|sample| sample.work).sum::<usize>()
+    };
+    let costs = [8, 16, 32].map(|rounds| (work(rounds, true), work(rounds, false)));
+    assert!(
+        costs.iter().all(|(after, before)| *after <= 2 * before),
+        "work after and before the call: {costs:?}"
+    );
+}
+
+/// Reads of `a[i]` after a free are followed back across the stores and
+/// calls between them. The cell is placed in `a` once a read, not again for
+/// each step, and each step is taken once.
+#[test]
+fn a_read_at_an_index_after_a_free_costs_about_what_it_costs_before_one() {
+    let work = |step: &str, rounds: usize, freed_first: bool| {
+        let body = lines(rounds, |_| format!("    {step} r = a[i] == q;"));
+        let (first, last) = if freed_first {
+            ("free(b);", "")
+        } else {
+            ("", "free(b);")
+        };
+        let c = format!(
+            "#include <stdlib.h>
+extern void look(int *q);
+void f(int *b, int *q, int **a, int n, int i) {{ {first} int r = 0;
+{body}
+{last} }}"
+        );
+        let click = "verifying \"a.c\";
+extern void look(int32* q) { owns *q; }
+void f(int32* b, int32* q, int32** a, int32 n, int32 i) {
+    consumes allocation(b, 4); consumes b[0..1]; owns *q; views a[0..n];
+    requires 0 <= i and i < n; requires n <= 1000;
+} by { step_until(function.exit); close(); }";
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(click, &[("a.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{rounds} rounds: {}", error.report()));
+        tactics.iter().map(|sample| sample.work).sum::<usize>()
+    };
+    for (step, times) in [("*q = 1;", 3), ("look(q);", 1)] {
+        let costs = [4, 8, 16].map(|rounds| (work(step, rounds, true), work(step, rounds, false)));
+        assert!(
+            costs.iter().all(|(after, before)| *after <= times * before),
+            "`{step}`: work after and before the free: {costs:?}"
+        );
+    }
 }

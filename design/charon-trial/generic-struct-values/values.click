@@ -35,9 +35,6 @@ fn generic_struct_values::copy_pair(dst: &mut generic_struct_values::Pair, src: 
     owns *dst;
     views *src;
     ensures *dst == *src;
-} by {
-    step_until(function.exit);
-    have *dst == *src;
 }
 
 // Copying one field makes that field equal, not the structs.

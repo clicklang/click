@@ -57,7 +57,7 @@ mod planned_steps;
 pub(in crate::surface) use planned_steps::PlannedStep;
 pub(in crate::surface) mod program_termination;
 mod pure_theorems;
-pub(in crate::surface) use pure_theorems::kernel_law_index_types;
+pub(in crate::surface) use pure_theorems::{kernel_law_index_types, same_law_statement};
 mod raise_lower_audit;
 #[cfg(test)]
 pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;
@@ -1716,6 +1716,7 @@ impl SharedOpenedClaimEntry {
 
 #[derive(Clone)]
 pub(super) struct InitialClaimContext {
+    pub(super) surface_root: Arc<crate::kernel::SurfaceEntryRoot>,
     pub(super) opened_entry: SharedOpenedClaimEntry,
     pub(super) state: ExecutionState,
     pub(super) arguments: Vec<ProgramExpression>,
@@ -2351,7 +2352,11 @@ pub(super) fn initial_claim_context_with_caller_owner(
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     // From here the entry facts only grow, so every context read of them
     // below extends one built context.
-    let mut requirement_pure_facts = PureFactList::from(requirement_pure_facts);
+    let surface_root = Arc::new(crate::kernel::SurfaceEntryRoot::register_surface_entry(
+        state.resources(),
+    ));
+    let mut requirement_pure_facts =
+        PureFactList::from_produced_store(surface_root.surface_facts(&requirement_pure_facts));
     for requirement in function_block.requires() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -2403,22 +2408,15 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Publishing an arm fact can also materialize consequences of entry
     // requirements. Both the published facts and their consequences are derived.
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
-    // Export the selected function-entry input in the final execution lineage.
-    // Clause evaluation used a separate context with projection-derived read
-    // facts excluded; its prepared index cannot stand in for this one. Entry
-    // construction owns this whole-input boundary, once before proof steps.
-    // Permission lookup must only advance its checked resource/equality deltas.
-    state
-        .resources()
-        .synchronize_memory_equalities(&requirement_pure_facts.context());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,
         &state,
         &arguments,
-        &requirement_pure_facts.context(),
+        requirement_pure_facts.store().assumptions(),
     )?;
     Ok(InitialClaimContext {
+        surface_root,
         opened_entry: SharedOpenedClaimEntry::default(),
         state,
         arguments,
@@ -2456,8 +2454,11 @@ fn refuse_overlapping_returned_places(
         if clause.condition().is_some() {
             continue;
         }
-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
-        else {
+        let Ensure::Resource(resource) = clause.ensure() else {
+            continue;
+        };
+        let resource = resource.without_name();
+        let ResourceClause::OwnMemory(segment) = resource else {
             continue;
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]
@@ -2852,9 +2853,13 @@ fn evaluate_entry_resource_context(
     // same facts from the same clause list, so the two entry contexts agree.
     separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
     for clause in &entry_clauses {
-        if let Some((index, range)) = clause.memory_section()
-            && let Some(source) = range_sources.remove(&index)
-        {
+        let Some((index, range)) = clause.memory_section() else {
+            continue;
+        };
+        if let Some((name, _)) = resource_specs[index].authority_binding() {
+            separation_sources.named_ranges.push((name, range.clone()));
+        }
+        if let Some(source) = range_sources.remove(&index) {
             separation_sources.ranges.insert(range.clone(), source);
         }
     }

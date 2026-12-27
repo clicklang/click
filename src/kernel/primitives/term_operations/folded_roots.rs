@@ -114,10 +114,13 @@ impl KernelTerm {
             (Ty::Int32 | Ty::UInt32, _) => Self::machine_binary_folded32(format, op, operands),
             (Ty::Int64, _) => Self::int64_binary_folded(op, operands),
             (Ty::UInt64, _) => Self::uint64_binary_folded(op, operands),
+            (Ty::UInt128, op) if op.is_uint128_operator() => {
+                Self::modular_binary_folded(format, op, operands)
+            }
             (Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16, op)
                 if crate::kernel::primitives::is_native_narrow_operator(op) =>
             {
-                Self::narrow_binary_folded(format, op, operands)
+                Self::modular_binary_folded(format, op, operands)
             }
             _ => panic!("no {format:?} machine binary operator yet"),
         }
@@ -385,15 +388,15 @@ impl KernelTerm {
         }
     }
 
-    /// `left op right` at an 8- or 16-bit `format`: two constants of the
-    /// format fold modulo 2^N, a shift by a constant 32-bit count folds.
-    fn narrow_binary_folded(
+    /// Literal pairs fold modulo 2^N at a narrow format or uint128.
+    /// A narrow left shift also accepts a constant 32-bit count.
+    fn modular_binary_folded(
         format: MachineIntegerType,
         op: MachineBinaryOp,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        let narrow = |view: MachineOperandView<'_>| match view.written_literal_bits() {
+        let literal = |view: MachineOperandView<'_>| match view.written_literal_bits() {
             Some((found, bits)) if found == format => Some(bits),
             _ => None,
         };
@@ -403,8 +406,8 @@ impl KernelTerm {
                 .then(|| right.word32_constant().map(u128::from))
                 .flatten()
         };
-        let folded =
-            narrow(left).and_then(|a| op.evaluate_narrow(format, a, narrow(right).or_else(count)?));
+        let folded = literal(left)
+            .and_then(|a| op.evaluate_modular(format, a, literal(right).or_else(count)?));
         match folded {
             Some(bits) => Self::machine_word(format, bits & format.mask()),
             None => Self::written_node(format, op, operands),
@@ -449,12 +452,14 @@ impl KernelTerm {
                 Some(value) => Self::machine_word(format, u128::from(!value)),
                 None => written(Self::written_machine_operand_view(format, operand)),
             },
-            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 => match operand.written_literal_bits() {
-                Some((found, bits)) if found == format => {
-                    Self::machine_word(format, !bits & format.mask())
+            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::UInt128 => {
+                match operand.written_literal_bits() {
+                    Some((found, bits)) if found == format => {
+                        Self::machine_word(format, !bits & format.mask())
+                    }
+                    _ => written(Self::written_machine_operand_view(format, operand)),
                 }
-                _ => written(Self::written_machine_operand_view(format, operand)),
-            },
+            }
             _ => panic!("no {format:?} machine unary operator yet"),
         }
     }
@@ -695,9 +700,11 @@ mod tests {
     fn binary_results_and_residual_operations_keep_the_declared_width() {
         use crate::kernel::test_terms::machine_variable;
         use MachineBinaryOp::*;
-        use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64};
+        use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64, UInt128};
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] {
+        for format in [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, UInt128,
+        ] {
             let literal = |bits| KernelTerm::machine_word(format, bits);
             let [x, y] = [1_018_001, 1_018_002].map(|id| machine_variable(format, Variable(id)));
             let narrow = format.bits() < 32;
@@ -713,7 +720,9 @@ mod tests {
                 (BitwiseOr, 3),
                 (BitwiseXor, 1),
             ] {
-                if narrow && matches!(op, Divide | Remainder | ShiftRight) {
+                if (narrow && matches!(op, Divide | Remainder | ShiftRight))
+                    || (format == UInt128 && !op.is_uint128_operator())
+                {
                     continue;
                 }
                 assert_eq!(

@@ -373,7 +373,7 @@ fn inverse_operation_mapping_preserves_constant_operation_structure() {
                         .exact(IntegerTerm::constant_i64(a), IntegerTerm::constant_i64(b))
                         .into();
                     let mapped = machine_operation_of_integer_value_shared(&exact, ty);
-                    if ty.bits() == 128 || !fits(a) || !fits(b) {
+                    if ty == MachineIntegerType::Int128 || !fits(a) || !fits(b) {
                         assert!(mapped.is_none(), "{ty:?} {exact:?}");
                         continue;
                     }

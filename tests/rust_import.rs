@@ -178,6 +178,22 @@ impl Project {
             _ => Err("expected a prepared Rust unit".into()),
         }
     }
+    /// The project's one unit, whose source the sidecar names `spelling`.
+    fn prepared_as(&self, spelling: &str) -> click::languages::rust::PreparedRustImport {
+        let (project, unit) = self.project_json();
+        let sources = project["units"][&unit]["sources"].as_object().unwrap();
+        let path = fs::canonicalize(self.root.join(sources.keys().next().unwrap())).ok();
+        let prepared = click::project::Project::load(&self.project_file())
+            .unwrap()
+            .prepared_sources(&[(spelling.into(), path)])
+            .unwrap();
+        match prepared {
+            Some(click::project::UnitSelection::Program(
+                click::languages::PreparedProgram::Rust(import),
+            )) => import,
+            _ => panic!("expected a prepared Rust unit"),
+        }
+    }
     /// Whether a unit of the project lists the source at `path`.
     fn lists(&self, path: &Path) -> bool {
         let Ok(path) = fs::canonicalize(path) else {
@@ -268,6 +284,133 @@ impl Drop for Project {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.scratch);
     }
+}
+
+/// `sizeof` of a struct of 2 GiB or more is its size. An `int32` literal read
+/// it as negative.
+#[test]
+fn a_struct_of_two_gibibytes_has_its_own_size() {
+    let project = Project::new(
+        "#[repr(C)] pub struct B { pub x: i32, pub y: [u8; 1100000000], pub z: [u8; 1100000000], pub w: i32 }
+pub fn f(b: &B) -> i32 { 1 }",
+    );
+    let unit = serde_json::json!({"units": {"borrow": {
+        "language": "rust",
+        "sources": {"borrow.rs": {}},
+        "crate": {"name": "borrow", "edition": "2024", "features": [],
+            "roots": ["borrow::f"], "files": ["borrow.rs"]},
+    }}});
+    fs::write(project.project_file(), unit.to_string()).unwrap();
+    project.refresh().unwrap();
+    let import = project.prepared().unwrap();
+    let path = project.root.join("borrow.click");
+    let verify = |claim: &str| {
+        let sidecar = format!("verifying \"borrow.rs\";\ntheorem size() {{ ensures {claim}; }}\n");
+        fs::write(&path, &sidecar).unwrap();
+        let sidecar = click::cli::read_click_project(&path, &sidecar).unwrap();
+        click::surface::verify_program_prepared_project(&sidecar, &import)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    verify("sizeof(borrow::B) == 2200000008u64").unwrap();
+    let error = verify("sizeof(borrow::B) < 0").unwrap_err();
+    assert!(error.contains("`2200000008u64 < 0`"), "{error}");
+}
+
+/// Two crates of one project can each have a `Packet`, or a `count`. What is
+/// proved for one is used in the other only when the captures agree.
+#[test]
+fn an_import_is_compared_between_two_rust_programs() {
+    let verify_copy =
+        |copy: Option<&str>, theirs: (&str, &str), ours: (&str, &str)| -> Result<(), String> {
+            let prepare = |(fixture, sidecar): (&str, &str)| {
+                let project = Project::from_fixture(fixture);
+                fs::write(project.root.join("borrow.click"), sidecar).unwrap();
+                let prepared = project.prepared().unwrap();
+                (project, prepared)
+            };
+            let (their_project, mut their_import) = prepare(theirs);
+            if let Some(copy) = copy {
+                their_import = their_project.prepared_as(copy);
+            }
+            let (project, our_import) = prepare(ours);
+            fs::create_dir(project.root.join("other")).unwrap();
+            fs::write(project.root.join("other/theirs.click"), theirs.1).unwrap();
+            let entry = format!("import \"other/theirs.click\";\n{}", ours.1);
+            let path = project.root.join("borrow.click");
+            let project =
+                click::cli::read_click_project(&path, &entry)?.with_imported_captures([(
+                    "other/theirs.click".to_string(),
+                    Ok(click::project::UnitSelection::Program(
+                        (&their_import).into(),
+                    )),
+                )]);
+            click::surface::verify_program_prepared_project(&project, &our_import)
+                .map(|_| ())
+                .map_err(|error| error.message().to_string())
+        };
+    let verify = |theirs, ours| verify_copy(None, theirs, ours);
+    let states = (
+        "design/charon-trial/array-states",
+        "verifying \"states.rs\";\ntheorem size() { ensures sizeof(struct Packet) == 24u64; }\n",
+    );
+    let packets = "design/charon-trial/plain-record-loop";
+    let packet = (
+        packets,
+        "verifying \"loop.rs\";\ntheorem size() { ensures sizeof(struct Packet) == 4u64; }\n",
+    );
+    let error = verify(
+        states,
+        (
+            packets,
+            "verifying \"loop.rs\";\ntheorem absurd() { ensures 0 == 1 by { apply(size()); close(); } }\n",
+        ),
+    )
+    .unwrap_err();
+    assert!(error.contains("declare `Packet` differently"), "{error}");
+    verify(
+        packet,
+        (
+            packets,
+            "verifying \"loop.rs\";\ntheorem again() { ensures sizeof(struct Packet) == 4u64 by { apply(size()); close(); } }\n",
+        ),
+    )
+    .unwrap();
+
+    let loops = "design/charon-trial/gate-fixtures/loops";
+    let shadowed = "design/charon-trial/gate-fixtures/shadowed-parameters";
+    let count = "verifying \"borrow.rs\";\nfn count(n: i32) -> i32 { requires n == 0; ensures result == 0; }\n";
+    let accumulate = "verifying \"borrow.rs\";\nfn accumulate(n: i32, value: i32) -> i32 { requires n == 0; ensures result == 0; }\n";
+    let rebind = "verifying \"borrow.rs\";\nfn rebind(x: i32) -> i32 { requires x == 1; ensures result == 4; }\n";
+    let error = verify((loops, count), (shadowed, rebind)).unwrap_err();
+    assert!(error.contains("define `count` differently"), "{error}");
+    verify((loops, count), (loops, accumulate)).unwrap();
+
+    // Their crate can sit at another path, which their locals and literals name.
+    let copy = Some("copy.rs");
+    let error = verify_copy(copy, (loops, count), (shadowed, rebind)).unwrap_err();
+    assert!(error.contains("define `count` differently"), "{error}");
+    verify_copy(copy, (loops, count), (loops, accumulate)).unwrap();
+    let refs = "design/charon-trial/generic-refs";
+    verify_copy(
+        copy,
+        (
+            refs,
+            "verifying \"refs.rs\";\nfn generic_refs::peek<T: Copy>(value: &T) -> T { views *value; ensures result == *value; }\n",
+        ),
+        (refs, "verifying \"refs.rs\";\ntheorem t() { ensures 0 == 0; }\n"),
+    )
+    .unwrap();
+    let literal = "design/charon-trial/expression-temporaries";
+    verify_copy(
+        copy,
+        (
+            literal,
+            "verifying \"temporaries.rs\";\nfn checked_message(o: Option<u32>, a: u32, b: u32) -> u32 { requires o != Option<u32>::None; requires b <= a; ensures o == Option<u32>::Some(result); }\n",
+        ),
+        (literal, "verifying \"temporaries.rs\";\ntheorem t() { ensures 0 == 0; }\n"),
+    )
+    .unwrap();
 }
 
 const CHARON_SOURCE: &str = include_str!("../design/charon-trial/trial.rs");
@@ -3548,8 +3691,9 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
     let p = Project::from_fixture("design/charon-trial/boxes");
     fs::write(p.root.join("borrow.click"), BOX_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    ProgramVerificationSession::new_program_prepared(BOX_SIDECAR, &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // Expanding `boxed` leaves `maybe`'s named call-result field intact
+    // even when the original and replay parse use different spellings.
+    verify_and_replay_rust_contract(BOX_SIDECAR, &prepared, "ensures result == x + 1;\n} ‸by {");
     // A box parameter's and a box result's type grant what these clauses
     // state, so the contracts verify without them.
     let derived = BOX_SIDECAR
@@ -3777,8 +3921,8 @@ fn charon_return_expression_result_survives_cleanup() {
 
 const OPTION_BOX_SIDECAR: &str = include_str!("../design/charon-trial/option-boxes/options.click");
 
-// An `Option<Box<R>>` is the box's address or null: `Some` and `None` make
-// it, a `match` reads its payload, and its drop frees a `Some`. A call's
+// An `Option<Box<R>>` owns the active variant's payload. A `match` reads
+// it and dropping a `Some` frees its box. A call's
 // returned one is matched, or tested by `?`, as the call step's result.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -3982,6 +4126,60 @@ fn charon_a_nested_call_result_is_named_by_its_call() {
     let rendered =
         click::languages::rust::names::display_rust_names(&format!("{error}")).into_owned();
     assert!(rendered.contains("1 time(s)"), "{rendered}");
+}
+
+// A call has no result at the function's entry. Opening a definition there
+// is refused, for a scalar and for an enum value.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refreshes a Charon capture"]
+fn a_call_result_is_refused_in_a_definition_opened_at_entry() {
+    let p = Project::new(
+        "pub enum Choice { Some(u32), None }
+         fn same(x: u32) -> u32 { x }
+         pub fn scalar(x: u32) -> u32 { let r = same(x); r }
+         fn keep(x: Choice) -> Choice { x }
+         pub fn choice(x: Choice) -> Choice { let r = keep(x); r }",
+    );
+    p.refresh().unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+function same_value(a: u32) -> u32 { a }
+function same_choice(a: Choice) -> Choice { a }
+fn same(x: u32) -> u32 { ensures result == x; }
+fn scalar(x: u32) -> u32 { ensures result == x; } by {
+    step_until(function.exit);
+    reveal(same_value(statement(0).call(0).result));
+    close();
+}
+fn keep(x: Choice) -> Choice { ensures result == x; }
+fn choice(x: Choice) -> Choice { ensures result == x; } by {
+    step_until(function.exit);
+    reveal(same_choice(statement(0).call(0).result));
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    for (function, call, refusal) in [
+        (
+            "scalar",
+            "same_value(statement(0).call(0).result)",
+            "has no recorded non-void result at `function.entry`",
+        ),
+        (
+            "choice",
+            "same_choice(statement(0).call(0).result)",
+            "has no recorded non-void result at `function.entry`",
+        ),
+    ] {
+        verify_rust_function(sidecar, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+        let at_entry = sidecar.replacen(call, &format!("old({call})"), 1);
+        assert_ne!(at_entry, sidecar);
+        let error = verify_rust_function(&at_entry, &prepared, function)
+            .expect_err("a call has no result at the function's entry");
+        assert!(error.message().contains(refusal), "{function}: {error:?}");
+    }
 }
 
 #[test]
@@ -4431,13 +4629,1203 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: every returned half needs a recoverable midpoint"]
+fn charon_returned_splits_reject_unknown_midpoints() {
+    for (root, source) in [
+        (
+            "ranges::shifted",
+            "pub fn shifted<T>(v: &Vec<T>, n: usize) -> &[T] { v.split_at(n + 1).1 }",
+        ),
+        (
+            "ranges::mixed",
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>, n: usize) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(n + 1).1)
+        }",
+        ),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        fs::write(p.root.join("ranges.rs"), source).unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!([root]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let error = p.refresh().unwrap_err();
+        assert!(
+            error.contains("each returned split field must have a vector origin"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested split bounds, siblings and writeback"]
+fn charon_nested_split_loans_follow_the_original_vector() {
+    check_split_claims(
+        "design/charon-trial/nested-splits",
+        include_str!("../design/charon-trial/nested-splits/ranges.click"),
+        [
+            ("halves", "result.1) == mid;", "result.1) == 0u64;"),
+            ("exchange", "cut < v.len() - mid", "cut < v.len()"),
+            ("exchange", "mid + cut, old(v[mid])", "cut, old(v[mid])"),
+            ("inspect", "cut < v.len() - mid", "cut <= v.len() - mid"),
+            ("take", "result == old(v[mid])", "result == old(v[0u64])"),
+            (
+                "take",
+                "vec::set(old(*v), mid, Option<Box<T>>::None)",
+                "old(*v)",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned descendants preserve the root and every split bound"]
+fn charon_deep_split_returns_preserve_the_selected_range() {
+    check_split_claims(
+        "design/charon-trial/deep-splits",
+        include_str!("../design/charon-trial/deep-splits/ranges.click"),
+        [
+            ("window", "width <= v.len() - start", "width <= v.len()"),
+            ("window_mut", "skip <= width", "skip <= v.len()"),
+            ("pair", "result.0) == start", "result.0) == 0u64"),
+            ("pair_mut", "start + cut", "cut"),
+            ("present", "skip < width", "skip <= width"),
+            (
+                "take",
+                "vec::set(old(*v), start + skip",
+                "vec::set(old(*v), skip",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: each returned split field follows its own backing"]
+fn charon_returned_halves_keep_independent_vectors() {
+    check_split_claims(
+        "design/charon-trial/multi-splits",
+        include_str!("../design/charon-trial/multi-splits/ranges.click"),
+        [
+            ("select", "result.1) == *b", "result.1) == *a"),
+            ("select_mut", "j <= b.len()", "j <= a.len()"),
+            ("inspect", "i < a.len()", "i <= a.len()"),
+            ("exchange", "0u64 < j", "0u64 <= j"),
+            ("exchange", "i, old(b[0u64])", "i, old(a[i])"),
+            ("exchange", "0u64, old(a[i])", "0u64, old(b[0u64])"),
+            (
+                "take_second",
+                "vec::set(old(*b), i, Option<Box<T>>::None)",
+                "old(*b)",
+            ),
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_split_claims<'a>(
+    fixture: &str,
+    source: &str,
+    mutations: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) {
+    let p = Project::from_fixture(fixture);
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in mutations {
+        let head = format!("fn ranges::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the split must retain its relative bounds and absolute offset");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay projections of the saved split result"]
+fn charon_split_loan_tuple_projections_replay() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, vec::get(old(*v), old(v.len()) - 1));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: disjoint generic slice bounds and exact writeback"]
+fn charon_split_loans_preserve_both_updates() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("exchange", "i < mid", "i <= mid"),
+        ("exchange", "j < v.len() - mid", "j < v.len()"),
+        ("exchange", "mid + j, old(v[i])", "j, old(v[i])"),
+        (
+            "swap_ends",
+            "vec::set(old(*v), old(v.len()) - 1, old(v[0u64]))",
+            "old(*v)",
+        ),
+        (
+            "swap_ends",
+            "0u64, vec::get(old(*v), old(v.len()) - 1)",
+            "0u64, old(v[0u64])",
+        ),
+        ("inspect", "mid < v.len()", "mid <= v.len()"),
+    ] {
+        let head = format!("fn halves::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("each index needs its own bound and each slot its own writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: optional returned loans selected by a boolean argument"]
+fn charon_conditional_loans_write_back_only_the_selected_slot() {
+    let source = include_str!("../design/charon-trial/conditional-loans/pick.click");
+    let p = Project::from_fixture("design/charon-trial/conditional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "take",
+            "result == vec::get(old(*v), old(v.len()) - 1)",
+            "result == vec::get(old(*v), 0u64)",
+        ),
+        (
+            "take_from",
+            "left == true implies *b == old(*b)",
+            "left == true implies *b != old(*b)",
+        ),
+        (
+            "take_from",
+            "left == false implies *a == old(*a)",
+            "left == false implies *a != old(*a)",
+        ),
+    ] {
+        let head = format!("fn pick::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the other endpoint or vector cannot supply this writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned optional element loans and bounds"]
+fn charon_optional_vector_loans_keep_bounds_and_backing() {
+    let source = include_str!("../design/charon-trial/optional-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/optional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "occupied",
+            "v.len() <= i implies result == false",
+            "v.len() <= i implies result == true",
+        ),
+        (
+            "take",
+            "old(v.len()) <= i implies *v == old(*v)",
+            "old(v.len()) <= i implies *v != old(*v)",
+        ),
+        ("lookup", "ensures", "views *v; ensures"),
+        ("lookup_mut", "ensures", "owns *v; ensures"),
+    ] {
+        let head = format!("fn slots::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("an incorrect result or missing backing must not verify");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+
+    // Integer slices use the native wide reference representation.
+    assert_native_boundary_proof(
+        "pub fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> { v.get(i) }",
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> {
+               ensures (match result { Option::None => true, Option::Some(p) => false })
+                   implies v.len() <= i;
+           } by { step_until(function.exit); }"#,
+    );
+
+    let ambiguous = Project::new(
+        "pub fn bad(v: &Vec<Option<Box<u32>>>, flag: bool) -> Option<&Option<Box<u32>>> {
+            if flag { v.first() } else { None }
+        }",
+    );
+    let error = ambiguous.refresh().unwrap_err();
+    assert!(error.contains("forwarded optional element loan"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: borrowed generic iterator values and their element loans"]
+fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
+    let source = include_str!("../design/charon-trial/iterator-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/iterator-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (name, authority) in [
+        ("shared", "views *v;"),
+        ("exclusive", "owns *v;"),
+        // A verified wrapper forwards these same obligations to its caller.
+        ("occupied", "views *v;"),
+        ("exchange", "owns *v;"),
+    ] {
+        let head = format!("fn loans::{name}<");
+        let start = source.find(&head).unwrap();
+        let at = start + source[start..].find('{').unwrap() + 1;
+        let mut missing = source.to_string();
+        missing.insert_str(at, authority);
+        let error = verify_rust_proof_after(&missing, &prepared, &head)
+            .expect_err("a vector header cannot grant access to its contents");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains("Vec"), "{report}");
+    }
+
+    // An exhausted cursor cannot yield a second element. Check a false
+    // claim independently of the positive two-call proof.
+    let wrong = source.replacen("ensures result == true;", "ensures result == false;", 1);
+    let error = verify_rust_proof_after(&wrong, &prepared, "fn loans::shared_one<")
+        .expect_err("a second successful next on a singleton must not verify");
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{}",
+        error.report()
+    );
+
+    // Rust permits the choice, but the caller has no unique backing
+    // receiver to capture for a conditional return.
+    let choice = Project::new(
+        "pub fn choose<'a>(a: &'a Vec<Option<Box<u32>>>, b: &'a Vec<Option<Box<u32>>>, flag: bool) -> std::slice::Iter<'a, Option<Box<u32>>> {
+            if flag { a.iter() } else { b.iter() }
+        }",
+    );
+    let error = choice.refresh().unwrap_err();
+    assert!(error.contains("must forward a single loan"), "{error}");
+
+    let escaping = Project::new(
+        "pub fn escape(v: &mut Vec<Option<Box<u32>>>) -> Option<&mut Option<Box<u32>>> { v.iter_mut().next() }",
+    );
+    let error = escaping.refresh().unwrap_err();
+    assert!(error.contains("returning a loan inside a value"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: generic removal and nested vector ownership"]
+fn charon_vector_removal_preserves_order_and_moves_one_owner() {
+    let source = include_str!("../design/charon-trial/vector-removal/slots.click");
+    let p = Project::from_fixture("design/charon-trial/vector-removal");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after, reason) in [
+        // An index equal to the length would panic.
+        (
+            "remove",
+            "requires i < v.len();",
+            "requires i <= v.len();",
+            "Vec::remove",
+        ),
+        // The header alone does not cover the initialized elements.
+        (
+            "remove",
+            "requires i < v.len();",
+            "owns *v; requires i < v.len();",
+            "Vec<T>",
+        ),
+        // Neither operation can duplicate the selected element.
+        (
+            "remove_slot",
+            "requires i < v.len();",
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            "must return",
+        ),
+        (
+            "pop_slot",
+            "ensures old(v.len())",
+            "produces Option<Option<Box<T>>>(result); produces Option<Option<Box<T>>>(result); ensures old(v.len())",
+            "must return",
+        ),
+    ] {
+        let head = format!("fn removal::{function}<");
+        let start = source.find(&head).unwrap();
+        let offset = start + source[start..].find(before).unwrap();
+        let mut invalid = source.to_owned();
+        invalid.replace_range(offset..offset + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("invalid vector removal");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const OWNED_VECTORS: &str = include_str!("../design/charon-trial/owned-vectors/vecs.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector ownership and negative contracts"]
+fn charon_vectors_transfer_each_element_once() {
+    let p = Project::from_fixture("design/charon-trial/owned-vectors");
+    fs::write(p.root.join("borrow.click"), OWNED_VECTORS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VECTORS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // With both calls under state selectors neither side supplies an
+    // explicit enum type. Infer the element from the vector at that point.
+    let selected = OWNED_VECTORS.replace(
+        "    have 0u64 < vec::len(*from);",
+        "    have old(from[0u64]) == at(function.entry, from[0u64]);\n    have 0u64 < vec::len(*from);",
+    );
+    assert_ne!(selected, OWNED_VECTORS);
+    verify_rust_proof_after(&selected, &prepared, "fn owned_vectors::move_one<")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, clauses) in [
+        // Holding only the slot cannot authorize a push or pop.
+        ("append", "owns *v;"),
+        ("remove", "owns *v;"),
+        ("length", "views *v;"),
+        // Neither a view of x nor one retained copy of its owner suffices.
+        ("append", "views T(x);"),
+        ("append", "owns T(x);"),
+        // Returning from a push cannot duplicate the buffer or element.
+        (
+            "single",
+            "produces Vec<T>(result); produces Vec<T>(result);",
+        ),
+        ("single", "produces T(x);"),
+        // A single pop produces at most one active element.
+        (
+            "remove",
+            "produces Option<T>(result); produces Option<T>(result);",
+        ),
+        // Dropping the vector also consumes its unpopped payload.
+        ("discard", "owns Option<Box<T>>(x);"),
+        ("nested", "owns Option<Box<T>>(x);"),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let at = OWNED_VECTORS.find(&head).unwrap();
+        let mut invalid = OWNED_VECTORS.to_string();
+        invalid.insert_str(
+            at + invalid[at..].find('{').unwrap() + 1,
+            &format!("\n    {clauses}"),
+        );
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector ownership contract must fail");
+        let report = error.report();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{clauses}: {report}"
+        );
+        assert!(report.contains(function), "{clauses}: {report}");
+    }
+
+    for (function, before, after, reason) in [
+        (
+            "append",
+            "    requires v.len() < 18446744073709551615u64;\n",
+            "",
+            "Vec::push",
+        ),
+        (
+            "last",
+            "    requires 0u64 < v.len();\n",
+            "",
+            "Option::unwrap",
+        ),
+        // Knowing the sequence cannot manufacture another vector owner.
+        (
+            "round_trip",
+            "have vec::len(v) == 0u64;",
+            "fold(Vec<T>(v));",
+            "abstract token",
+        ),
+        // A saved address does not let the caller open a pushed box.
+        (
+            "boxed",
+            "have 0u64 < vec::len(v);",
+            "unfold(Box<T>(ptr));",
+            "owns Box<T>",
+        ),
+        // The first value stays in the vector when the second one is popped.
+        (
+            "owners",
+            "ensures result == y;",
+            "ensures result == x;",
+            "owners",
+        ),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let mut invalid = OWNED_VECTORS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let at = start + invalid[start..].find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector contract or proof must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const RETURNED_ELEMENTS: &str =
+    include_str!("../design/charon-trial/returned-elements/slots.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and compiler diagnostics for returned references"]
+fn charon_returned_vector_loans_require_a_single_live_origin() {
+    const ORIGIN: &str = "a returned reference must forward a single loan";
+    for (source, diagnostic) in [
+        // Valid Rust with no single supported loan and argument map.
+        (
+            "pub fn choose(v: &Vec<u32>, i: usize, j: usize, flag: bool) -> &u32 {
+                 if flag { &v[i] } else { &v[j] }
+             }",
+            ORIGIN,
+        ),
+        (
+            "pub fn next(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i + 1] }",
+            ORIGIN,
+        ),
+        ("pub fn identity(v: &u32) -> &u32 { v }", ORIGIN),
+        // Rustc checks lifetime and aliasing before import.
+        (
+            "pub fn bad<'a>(v: Vec<u32>, i: usize) -> &'a u32 { &v[i] }",
+            "cannot return value referencing function parameter",
+        ),
+        (
+            "fn slot(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) {
+                 let first = slot(v, i);
+                 let second = slot(v, i);
+                 *first = *second;
+             }",
+            "cannot borrow `*v` as mutable more than once",
+        ),
+        (
+            "fn slot(v: &Vec<u32>, i: usize) -> &u32 { &v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) -> u32 {
+                 let r = slot(v, i);
+                 v.push(3);
+                 *r
+             }",
+            "cannot borrow `*v` as mutable because it is also borrowed as immutable",
+        ),
+    ] {
+        let error = Project::new(source).refresh().unwrap_err();
+        assert!(error.contains(diagnostic), "{source}: {error}");
+    }
+}
+
+/// A cursor behind a mutable reference may not come to hold another
+/// vector's loan: writes through it would be charged to the first vector.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon for exchanged iterator loans"]
+fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
+    const HELPERS: &str = "use std::slice::{Iter, IterMut};
+        pub fn step<T>(it: &mut IterMut<'_, Option<Box<T>>>, n: &mut u32) { *n = 1; }
+        pub fn count<T>(v: &mut Vec<Option<Box<T>>>, n: &mut usize) { *n = v.len(); }
+        pub fn exchange<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
+        pub fn put<T>(a: &mut T, b: T) { *a = b; }
+        pub fn around<T, U>(a: &mut T, _u: &mut U, b: &mut T) { std::mem::swap(a, b); }
+        pub fn apart<T, U>(_a: &mut T, _b: &mut U) {}
+    ";
+    let import = |source: &str| {
+        let p = Project::isolated(source);
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::f", "borrow::step", "borrow::count", "borrow::exchange", "borrow::put",
+                    "borrow::around", "borrow::apart"],
+                    "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        p.refresh()
+    };
+    let both = "let mut a = v.iter_mut(); let mut b = w.iter_mut();";
+    let caller = |body: &str| {
+        format!(
+            "{HELPERS} pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body} if let Some(s) = a.next() {{ std::mem::swap(s, x); }}
+             }}"
+        )
+    };
+    let halves = |body: &str| {
+        format!(
+            "{HELPERS} pub fn suffix<T>(v: &mut Vec<T>, mid: usize) -> &mut [T] {{
+                 let (_, r) = v.split_at_mut(mid);
+                 r
+             }}
+             pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body}
+             }}"
+        )
+    };
+    for source in [
+        caller(&format!("{both} std::mem::swap(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let r = &mut a; *r = w.iter_mut();"),
+        caller(
+            "let mut a = v.iter_mut(); let o = Some(&mut a);
+             if let Some(r) = o { *r = w.iter_mut(); }",
+        ),
+        // The slices exchanged before either cursor exists.
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             std::mem::swap(&mut p, &mut q); let mut a = p.iter_mut();",
+        ),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let q: &mut [Option<Box<T>>] = w;
+             { let r = &mut p; *r = q; } let mut a = p.iter_mut();",
+        ),
+        // A generic body shows no loan in its `T`, so its caller is refused.
+        caller(&format!("{both} exchange(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let b = w.iter_mut(); put(&mut a, b);"),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             exchange(&mut p, &mut q); let mut a = p.iter_mut();",
+        ),
+        caller(&format!("{both} let mut n = 1; around(&mut a, &mut n, &mut b);")),
+        // Halves of two vectors, alone and in the tuple a split returns.
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                exchange(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (m, _) = w.split_at_mut(1);
+                { let r = &mut l; *r = m; } std::mem::swap(&mut l[0], x);"),
+        halves("let mut p = v.split_at_mut(1); { let r = &mut p; *r = w.split_at_mut(1); }
+                std::mem::swap(&mut p.0[0], x);"),
+        // A half split again, and a half another function returned.
+        halves("let (_, r) = v.split_at_mut(1); let (mut l, _) = r.split_at_mut(1);
+                let (_, r) = w.split_at_mut(1); let (mut m, _) = r.split_at_mut(1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let mut l = suffix(v, 1); let mut m = suffix(w, 1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        // Only one side's loan is opened here.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 let mut a = v.iter_mut(); std::mem::swap(&mut a, b);
+             }}"
+        ),
+        // A function that exchanges its caller's loans, or returns the wrong one.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 std::mem::swap(a, b);
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: IterMut<'a, Option<Box<T>>>) {{ *a = b; }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) {{
+                 *a = w.iter_mut();
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) -> IterMut<'a, Option<Box<T>>> {{
+                 {both} std::mem::swap(&mut a, &mut b); a
+             }}"
+        ),
+    ] {
+        let error = import(&source).unwrap_err();
+        assert!(
+            error.contains("ambiguous loan through a reference assignment"),
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        caller(both),
+        caller("let mut a = v.iter_mut(); let mut n = 0; step(&mut a, &mut n);"),
+        caller("let mut n = 1; let mut m = 2; exchange(&mut n, &mut m); let mut a = v.iter_mut();"),
+        // Values of two type parameters cannot be exchanged.
+        caller("let mut a = v.iter_mut(); let mut n = 1; apart(&mut a, &mut n);"),
+        caller(&format!("{both} apart(&mut a, &mut b);")),
+        // Halves of one vector share its loan, and each keeps its own offset.
+        halves(
+            "let (mut l, mut r) = v.split_at_mut(1); std::mem::swap(&mut l, &mut r);
+                std::mem::swap(&mut l[0], x);",
+        ),
+        halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
+        // Rust freezes both vectors until the last shared cursor ends.
+        format!(
+            "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
+                 let mut a = v.iter(); let mut b = w.iter(); exchange(&mut a, &mut b);
+                 match a.next() {{ Some(_) => true, None => false }}
+             }}"
+        ),
+    ] {
+        import(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+/// Storing the right half behind a reference to the left moves its offset too,
+/// so a write through the left local is a write to the right half.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and proofs for a stored vector half"]
+fn charon_a_stored_vector_half_keeps_its_offset() {
+    let p = Project::isolated(
+        "pub fn f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    let (mut l, r) = v.split_at_mut(1);
+    { let q = &mut l; *q = r; }
+    std::mem::swap(&mut l[0], x);
+}
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"import click::rust::vec;
+verifying "borrow.rs";
+resource payload<T>(x: T) { owns T(x); }
+fn borrow::f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    requires v.len() == 2u64;
+    ensures *v == vec::set(old(*v), 1u64, old(*x));
+} by {
+    step_until(statement(2).call(0).entry);
+    let { result: a } = step();
+    step_until(statement(2).call(1).entry);
+    have separate(memory(*v), memory(*a));
+    have separate(memory(*x), memory(*a));
+    step();
+    have *x == at(statement(2).call(0).effect, *a);
+    fold(payload<Option<Box<T>>>(*x));
+    unfold(payload<Option<Box<T>>>(*x));
+    fold(payload<Option<Box<T>>>(*a));
+    unfold(payload<Option<Box<T>>>(*a));
+    step_until(function.exit);
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let left = sidecar.replace("set(old(*v), 1u64", "set(old(*v), 0u64");
+    assert!(ProgramVerificationSession::new_program_prepared(&left, &prepared).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loans and negative contracts"]
+fn charon_returned_vector_loans_keep_their_origin_and_authority() {
+    use click::surface::ClickErrorKind::{Proof, Syntax};
+    let p = Project::from_fixture("design/charon-trial/returned-elements");
+    fs::write(p.root.join("borrow.click"), RETURNED_ELEMENTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(RETURNED_ELEMENTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    const BOUND: &str = "requires i < v.len();";
+    for (function, before, after, kind, reason) in [
+        // Bounds are obligations at each boundary, including a literal in a wrapper.
+        ("element", BOUND, "", Proof, "Vec::index<"),
+        ("element_mut", BOUND, "", Proof, "Vec::index_mut<"),
+        ("forward", BOUND, "", Proof, "returned_elements::element<"),
+        ("take", BOUND, "", Proof, "returned_elements::element_mut<"),
+        ("occupied", BOUND, "", Proof, "returned_elements::element<"),
+        (
+            "first_mut",
+            "requires 0u64 < v.len();",
+            "",
+            Proof,
+            "returned_elements::at_mut",
+        ),
+        (
+            "element",
+            "ensures *result == v[i];",
+            "ensures *result != v[i];",
+            Proof,
+            "ensures *result !=",
+        ),
+        (
+            "element_mut",
+            "ensures *result == old(v[i]);",
+            "ensures *result != old(v[i]);",
+            Proof,
+            "ensures *result != old(",
+        ),
+        // A header alone cannot grant access to its buffer.
+        (
+            "element",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        (
+            "slot_mut",
+            "requires n < items.len();",
+            "owns *items; requires n < items.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "take",
+            BOUND,
+            "owns *v; requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        // A shared view grants neither a write nor a fresh owner.
+        (
+            "take",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns v[",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); produces Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        // Taking a slot replaces its old value and transfers the option once.
+        (
+            "take",
+            "ensures v[i] == Option<Box<T>>::None;",
+            "ensures v[i] == old(v[i]);",
+            Proof,
+            "ensures click::rust::vec::get(*v, i) ==",
+        ),
+        (
+            "take",
+            BOUND,
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            Proof,
+            "must return `Option<Box<T>>(result)`",
+        ),
+        // The loan follows its actual input and the saved index.
+        (
+            "second",
+            "ensures *result == b[i];",
+            "requires i < _a.len(); ensures *result == _a[i];",
+            Proof,
+            "click::rust::vec::get(*_a, i)",
+        ),
+        (
+            "snapshot",
+            "ensures v[old(i)] == x;",
+            "ensures v[j] == x;",
+            Proof,
+            "click::rust::vec::get(*v, j) == x",
+        ),
+        (
+            "read",
+            "result == old(*b)",
+            "result == other",
+            Proof,
+            "if result == other",
+        ),
+        (
+            "touch",
+            "ensures **result == 7u32;",
+            "ensures **result == 3u32;",
+            Proof,
+            "ensures **result == 3u32",
+        ),
+        // A write before return invalidates the previous payload.
+        (
+            "changed",
+            "have **ptr == 7u32;",
+            "unfold(Box<u32>(*ptr));\n    have *p == 3u32;\n    fold(Box<u32>(*ptr));",
+            Proof,
+            "could not establish `*p == 3u32`",
+        ),
+        // The implicit contract does not make these keywords available to a body.
+        (
+            "element",
+            BOUND,
+            "views *v; views Vec<T>(*v) as backing; projects element_view<Vec<T>, T>(result, old(*v)) from backing; requires i < v.len();",
+            Syntax,
+            "projects requires an assumed function interface",
+        ),
+        (
+            "element_mut",
+            BOUND,
+            "moves_out T(*result); requires i < v.len();",
+            Syntax,
+            "moves_in and moves_out require an assumed function interface",
+        ),
+    ] {
+        let head = format!("fn returned_elements::{function}");
+        let mut invalid = RETURNED_ELEMENTS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let body = invalid[start..].split("\nfn ").next().unwrap();
+        let at = start + body.find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid returned loan must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(error.kind(), kind, "{function}: {report}");
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loan certificates"]
+fn charon_returned_vector_loan_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "returned-elements",
+        RETURNED_ELEMENTS,
+        &[
+            "element",
+            "element_mut",
+            "take",
+            "occupied",
+            "slot",
+            "slot_mut",
+            "forward",
+            "forward_mut",
+            "take_if_full",
+            "read",
+            "update",
+            "snapshot",
+            "dual",
+            "bypass",
+            "edit_cell",
+            "read_cell",
+            "flag",
+            "extract",
+            "touch",
+            "changed",
+            "first",
+            "at_mut",
+            "first_mut",
+            "replace_first",
+            "inspect",
+            "inspect_then_write",
+            "second",
+            "second_read",
+            "choose_mut",
+            "update_right",
+            "set",
+            "set_again",
+            "take_next",
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const BORROWED_VECTORS: &str = include_str!("../design/charon-trial/borrowed-vectors/slots.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust element loans and negative contracts"]
+fn charon_vector_loans_require_authority_and_restore_one_slot() {
+    let p = Project::from_fixture("design/charon-trial/borrowed-vectors");
+    fs::write(p.root.join("borrow.click"), BORROWED_VECTORS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(BORROWED_VECTORS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    const BOUND: &str = "requires i < v.len();";
+    for (function, before, after, reason) in [
+        ("read", BOUND, "", "Vec::index"),
+        ("write", BOUND, "", "Vec::index_mut"),
+        (
+            "read_cell",
+            "requires j < vec::len(v[i]);",
+            "",
+            "Vec::index",
+        ),
+        (
+            "edit_cell",
+            "requires j < vec::len(v[i]);",
+            "",
+            "Vec::index_mut",
+        ),
+        // A later mutation must not change the value read on the shared loan.
+        (
+            "replace_word",
+            "ensures result == old(vec::get(v[i], j));",
+            "ensures result == x;",
+            "ensures result ==",
+        ),
+        (
+            "replace_copy",
+            "ensures result == old(v[i]);",
+            "ensures result == b;",
+            "ensures result ==",
+        ),
+        // A reference to the vector header carries no permission to index its buffer.
+        (
+            "occupied",
+            BOUND,
+            "views *v; requires i < v.len();",
+            "views Vec<",
+        ),
+        ("take", BOUND, "owns *v; requires i < v.len();", "owns Vec<"),
+        // A shared loan cannot manufacture an owner or replace the mutable one.
+        (
+            "occupied",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); produces Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            "owns Vec<",
+        ),
+        (
+            "take",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            "write ownership required",
+        ),
+        // When i == j, taking the first slot also changes the second.
+        (
+            "pair",
+            "ensures v.len() == old(v.len());",
+            "ensures v[j] == old(v[j]);",
+            "ensures click::rust::vec::get(*v, j) ==",
+        ),
+        // Extraction transfers the previous contents exactly once.
+        (
+            "take",
+            BOUND,
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            "must return `Option<Box<T>>(result)`",
+        ),
+        (
+            "take",
+            "ensures v[i] == Option<Box<T>>::None;",
+            "ensures v[i] == old(v[i]);",
+            "ensures click::rust::vec::get(*v, i) ==",
+        ),
+        (
+            "read",
+            "ensures result == v[i];",
+            "ensures result != v[i];",
+            "ensures result !=",
+        ),
+        // A shared read returns the box payload in the Some arm. The write
+        // changes that payload even though the slot still holds the same box.
+        (
+            "inline_read",
+            "result == old(*b)",
+            "result == other",
+            "if result == other",
+        ),
+        ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        (
+            "read_right",
+            "result == old(p.right)",
+            "result == old(p.left)",
+            "old(p.left)",
+        ),
+        ("write_right", "p.right == x", "p.left == x", "p.left"),
+        (
+            "write_right",
+            "p.left == old(p.left)",
+            "p.right == old(p.right)",
+            "old(p.right)",
+        ),
+        // The nested box moved to the callee. Preserving the vector
+        // header cannot give the caller back a second owner of x.
+        (
+            "update_boxed",
+            "consumes Box<u32>(x);",
+            "owns Box<u32>(x);",
+            "owns Box<u32>(x)",
+        ),
+        // The input has either moved into the box or been dropped.
+        (
+            "update",
+            BOUND,
+            "owns T(x); requires i < v.len();",
+            "owns T(x)",
+        ),
+        (
+            "exchange",
+            BOUND,
+            "views Option<Box<T>>(x); requires i < v.len();",
+            "owns Option<Box<T>>(x)",
+        ),
+        (
+            "held",
+            "ensures *_p == old(*_p);",
+            "ensures *o == old(*o);",
+            "ensures *o == old(*o)",
+        ),
+    ] {
+        let head = format!("fn borrowed_vectors::{function}");
+        let mut invalid = BORROWED_VECTORS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let at = start + invalid[start..].find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector loan must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector loan certificates"]
+fn charon_vector_loan_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "borrowed-vectors",
+        BORROWED_VECTORS,
+        &[
+            "read",
+            "write",
+            "copy",
+            "replace",
+            "occupied",
+            "take",
+            "extract",
+            "flag",
+            "dual",
+            "bypass",
+            "snapshot",
+            "reborrow",
+            "through_helper",
+            "shared_then_mut",
+            "exchange",
+            "held",
+            "write_box",
+            "overwrite",
+            "retain",
+            "get_box",
+            "through_box",
+            "pick",
+            "borrow_any",
+            "replace_with",
+            "replace_slot",
+            "store_any",
+            "inline_read",
+            "update",
+            "update_boxed",
+            "assign",
+            "read_cell",
+            "edit_cell",
+            "pair",
+            "set_flag",
+            "replace_word",
+            "replace_copy",
+            "replace_marker",
+            "read_right",
+            "write_right",
+        ],
+    );
+}
+
 const VEC_VALUE_SIDECAR: &str = include_str!("../design/charon-trial/vec-values/vecs.click");
 
 // A `Vec<u32>` is the library's `Vec<uint32>`: `Vec::new`, `with_capacity`,
 // `push`, `len` and `v[i]` call externs whose contracts state each with the
 // library's `vec` functions, a contract reads `v.len()` and `v[i]`, and a
-// drop has no effect. Each claim mutated false is refused, and `v[0]` without
-// the caller showing the vector is nonempty is refused as Rust's panic.
+// drop consumes the vector. False claims are refused, including `v[0]` without
+// the caller showing the vector is nonempty.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.3s in the parallel gate"]
@@ -4481,6 +5869,47 @@ fn charon_vec_values_read_as_the_library_vec() {
         // A bounded search refusal names the whole contract root, while a
         // direct failed check can name its individual ensures clause.
         assert!(rendered.contains(&function), "{rendered}");
+    }
+}
+
+// `bump` takes the box out of the vector, writes 7 and pushes it back. Its
+// contract keeps the vector's length and pointer and says nothing about what
+// the box holds, so `go` returns 7, not the 5 it pushed. `plain` calls only the
+// library, and reads its 5. `beside` and `inner` drop a vector and then read
+// a slice the caller kept, which needs no proof step. `boxed` does the same
+// with a boxed value of a type parameter. `visited` is `go` with the write
+// made through `iter_mut`, and returns 7 too.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
+    let source = include_str!("fixtures/rust-verification/vec-owner-contents/vecs.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/vec-owner-contents");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    for function in [
+        "fn vb::bump",
+        "fn vb::plain",
+        "fn vb::beside",
+        "fn vb::inner",
+        "fn vb::wide",
+        "fn vb::array",
+        "fn vb::maybe",
+        "fn vb::either",
+        "fn vb::arm",
+        "fn vb::popped",
+        "fn vb::boxed",
+        "fn vb::poke",
+        "fn vb::set",
+    ] {
+        verify_rust_proof_after(source, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+    }
+    for function in ["fn vb::go", "fn vb::visited"] {
+        let error = verify_rust_proof_after(source, &prepared, function)
+            .expect_err("the boxed value may have changed");
+        assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+        assert!(format!("{error:?}").contains("5"), "{function}: {error:?}");
     }
 }
 
@@ -5363,12 +6792,8 @@ fn charon_option_take_moves_out_and_leaves_none() {
 
 const BOX_FIELD_SIDECAR: &str = include_str!("../design/charon-trial/box-fields/holder.click");
 
-// A struct's `Option<Box<Cell>>` field is owned through its type resource,
-// with no proof: `self.slot.take()` moves the box out and leaves `None`, and
-// assigning the field drops the old value in place. The closer splits on
-// whether the field held a box at entry where a claim reads its contents
-// there. False claims fail, and a field the function does not own cannot be
-// taken.
+// Owning an `Option<Box<Cell>>` field grants its type resource. Match
+// before unfolding to expose the active arm's resources for drop.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.0s in the parallel gate"]
@@ -5380,9 +6805,9 @@ fn charon_box_fields_take_and_assign_through_self() {
         .unwrap_or_else(|error| panic!("{error:?}"));
     for (before, after, expected) in [
         (
-            "implies result == old(self.slot.value);",
-            "implies result == 0u32;",
-            "ensures old(self.slot) != Option<Box<box_fields::Cell>>::None implies result == 0u32;",
+            "ensures result == old(match self.slot { Option::Some(b) => b.value, Option::None => 0u32 });",
+            "ensures result == 0u32;",
+            "ensures result == 0u32;",
         ),
         (
             "ensures self.slot == Option<Box<box_fields::Cell>>::None;",
@@ -5390,16 +6815,14 @@ fn charon_box_fields_take_and_assign_through_self() {
             "ensures self.slot == old(self.slot);",
         ),
         (
-            "ensures self.slot.value == x;",
-            "ensures self.slot.value == 0u32;",
-            "ensures self.slot.value == 0u32;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == x;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == 0u32;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == 0u32;",
         ),
         (
             "    fn read(&mut self) -> u32 {\n        owns self.slot;\n",
             "    fn read(&mut self) -> u32 {\n",
-            // Holder contains only slot. Its full byte range is *self,
-            // and the operation still identifies the field being taken.
-            "message: missing resource fact `views *self`\n  C operation: value self.slot",
+            "message: missing resource fact `owns Option<Box<box_fields::Cell>>(old(*self))`",
         ),
     ] {
         assert!(BOX_FIELD_SIDECAR.contains(before), "{before}");
@@ -5429,15 +6852,18 @@ fn charon_a_library_call_is_selected_as_a_diagnostic_prints_it() {
     let p = Project::from_fixture("design/charon-trial/box-fields");
     fs::write(p.root.join("borrow.click"), BOX_FIELD_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    let clauses = "        ensures self.slot.value == x;\n    }";
-    let start = BOX_FIELD_SIDECAR
-        .find(clauses)
-        .expect("put ensures clause in holder.click");
+    // `put`'s own proof, stepping to the selected call before the exit.
+    let put = BOX_FIELD_SIDECAR
+        .find("fn put(")
+        .expect("put in holder.click");
     let proof = |selector: &str| {
         format!(
-            "{}{} by {{\n        step_until(call({selector}).entry);\n    }}\n}}\n",
-            &BOX_FIELD_SIDECAR[..start],
-            clauses,
+            "{}{}",
+            &BOX_FIELD_SIDECAR[..put],
+            BOX_FIELD_SIDECAR[put..].replace(
+                "step_until(function.exit);",
+                &format!("step_until(call({selector}).entry); step_until(function.exit);"),
+            )
         )
     };
     for selector in [
@@ -5513,10 +6939,11 @@ fn charon_recursive_drop_frees_every_node() {
     // The returned stack's list is the one its struct holds: a proof that
     // folds another is refused, checked alone in the retained session.
     let invalid = RECURSIVE_DROP_SIDECAR.replacen(
-        "let after = fold(nodes(result.head), { values: List<u32>::Nil });",
-        "let after = fold(nodes(result.head), { values: List::Cons(0u32, List<u32>::Nil) });",
+        "values: List<u32>::Nil,",
+        "values: List::Cons(0u32, List<u32>::Nil),",
         1,
     );
+    assert_ne!(invalid, RECURSIVE_DROP_SIDECAR);
     let proof = invalid.find("fn new(").unwrap();
     let proof = proof + invalid[proof..].find("} by {").unwrap() + "} by {".len();
     let offset = proof + invalid[proof..].find(|c: char| !c.is_whitespace()).unwrap();
@@ -5544,7 +6971,7 @@ fn charon_recursive_drop_glue_needs_ownership_and_a_measure() {
         &prepared,
         "            owns allocation(p, sizeof(recursive_drop::Node));\n",
         "",
-        "missing resource fact `owns allocation(old(self.next), 16)`",
+        "missing resource fact `owns allocation(<pointer A>, 16)`",
     );
     assert_recursive_drop_refused(
         &prepared,
@@ -5697,8 +7124,13 @@ fn generic_container_prepared() -> click::languages::rust::PreparedRustImport {
 #[ignore = "nightly: whole generic-container verification takes 17.9s locally and exceeded the gate's 30s CI limit"]
 fn charon_generic_container_verifies_through_a_dyn_container() {
     let prepared = generic_container_prepared();
-    ProgramVerificationSession::new_program_prepared(GENERIC_CONTAINER_SIDECAR, &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // Reuse size's verified contract when count passes it the resource
+    // indexed by the optional head of the list.
+    verify_and_replay_rust_contract(
+        GENERIC_CONTAINER_SIDECAR,
+        &prepared,
+        "fn count(&self) -> usize {\n    } ‸by {",
+    );
 }
 
 /// The stack's `put` requiring more of the list's length than the
@@ -5862,8 +7294,8 @@ pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; w
 fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
-fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
-fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == old(b.n); }
+fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
 }
@@ -5879,7 +7311,11 @@ fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; }
             "result.n == 9u32",
             "fn borrow::written<",
         ),
-        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        (
+            "result.n == old(b.n)",
+            "result.n == 9u32",
+            "fn borrow::second<",
+        ),
         ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
     ] {
         assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");
@@ -6112,16 +7548,885 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     }
 }
 
+// The compiler uses raw pointers to dereference boxes. A source pointer
+// with the same representation cannot be imported as an owning payload.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of raw pointer payloads"]
+fn charon_raw_pointer_fields_cannot_acquire_a_box_resource() {
+    for ty in [
+        "Option<*const u32>",
+        "Option<*mut u32>",
+        "Result<*mut u32, u8>",
+    ] {
+        let p = Project::new(&format!("pub fn pass(input: {ty}) -> {ty} {{ input }}"));
+        let error = p
+            .refresh()
+            .expect_err("a raw pointer cannot be imported as a box");
+        assert!(error.contains("raw pointer type"), "{ty}: {error}");
+        assert!(!p.artifact("borrow.rs").exists());
+    }
+}
+
+// An address can survive a write to a box. Equal box *values* at the
+// two states would require the old contents to have survived it too.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust quantified owner values"]
+fn charon_quantified_owner_equality_includes_entry_contents() {
+    let p = Project::new("pub fn change(mut b: Box<u32>) -> Box<u32> { *b = 0; b }");
+    let source = r#"verifying "borrow.rs";
+fn change(b: Box<u32>) -> Box<u32> {
+    consumes Box<u32>(b);
+    produces Box<u32>(result);
+    requires *b == 1u32;
+    ensures forall (v: Box<u32>) { b == old(v) implies result == old(v) };
+} by {
+    unfold(Box<u32>(b));
+    step_until(function.exit);
+    have *result == 0u32;
+    fold(Box<u32>(result));
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = verify_rust_proof_after(source, &prepared, "fn change(")
+        .expect_err("the payload changed even though the address is the same");
+    let report = error.report();
+    assert!(
+        report.contains("ensures forall") && report.contains("old(*v)"),
+        "{report}"
+    );
+}
+
+const OWNED_OPTIONS_SIDECAR: &str = include_str!("../design/charon-trial/owned-options/slot.click");
+
+// A generic body sees an opaque `v: T` and cannot change what it owns. The
+// same clause at `T = Box<u32>` speaks of the box's contents too, which a
+// function not holding `v` may have written.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_generic_contract_cannot_keep_a_quantified_owner_unchanged() {
+    let p = Project::new(
+        "pub fn g<T>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = Box::new(5u32); let k = Box::new(1u32); let _r = g(k, &mut b); *b }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(x: T, y: &mut u32) -> T {
+    ensures result == x;
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 {
+    ensures result == 0u32;
+} by {
+    step_until(statement(2).call(0).entry);
+    fold(Box<u32>(k));
+    step();
+    unfold(Box<u32>(statement(2).call(0).result));
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // The caller would conclude that `b` still holds 5.
+    let invalid = source
+        .replace(
+            "ensures *y == 0u32;",
+            "ensures forall (v: T) { v == old(v) };",
+        )
+        .replace("ensures result == 0u32;", "ensures result == 5u32;")
+        .replace(
+            "    unfold(",
+            "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
+        );
+    // A `Copy` bound the Rust source does not have is refused for itself.
+    let bounded = invalid.replace("fn borrow::g<T>", "fn borrow::g<T: Copy>");
+    assert_ne!(bounded, invalid);
+    for (invalid, expected) in [
+        (invalid, "reads a quantified value at another program point"),
+        (
+            bounded,
+            "`T: Copy` is not a bound of `borrow::g` in the Rust source",
+        ),
+    ] {
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a generic function cannot keep every value unchanged");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+
+    // Where the source does have the bound, it does not lift the rule.
+    fs::write(
+        p.root.join("borrow.rs"),
+        "pub fn g<T: Copy>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = 5u32; let _r = g(1u32, &mut b); b }",
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T: Copy>(x: T, y: &mut u32) -> T {
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 { ensures result == 0u32; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let invalid = source.replace(
+        "ensures *y == 0u32;",
+        "ensures forall (v: T) { v == old(v) };",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("a `Copy` bound does not lift the rule");
+    let report = error.report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
+}
+
+// A call can drop the value `*p` held, and the allocator can give its address
+// to the box the call returns: the address says nothing of the contents.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_dropped_owner_is_not_unchanged_at_a_reused_address() {
+    let p = Project::new(
+        "pub fn g<T>(p: &mut T, x: T, n: u32) -> Box<u32> { *p = x; Box::new(n) }\n\
+         pub fn f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> { g(a, x, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(p: &mut T, x: T, n: u32) -> Box<u32> {
+    owns *p;
+    consumes T(*p);
+    produces T(*p);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures *p == x;
+} by {
+    step_until(function.exit);
+    fold(Box<u32>(result));
+    close();
+}
+fn borrow::f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> {
+    owns *a;
+    consumes Box<u32>(*a);
+    consumes Box<u32>(x);
+    produces Box<u32>(*a);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    step_until(statement(0).call(0).entry);
+    step();
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let invalid = source.replace(
+        "    ensures *p == x;",
+        "    ensures *p == x;\n    ensures forall (v: T) { old(*p) == v implies v == old(v) };",
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the old value was dropped")
+        .report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
+}
+
+// An arm's `==` compares a box by address, so a generic clause may match on an
+// option the call drops. If that `==` ever compared contents, the caller below
+// would learn them, and the clause would need the rule for quantified values.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_match_on_a_dropped_option_gives_a_caller_no_contents() {
+    let p = Project::new(
+        "pub fn g<T>(o: Option<T>, n: u32) -> Box<u32> { drop(o); Box::new(n) }\n\
+         pub fn f(o: Option<Box<u32>>, n: u32) -> Box<u32> { g(o, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(o: Option<T>, n: u32) -> Box<u32> {
+    consumes Option<T>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures match o { Option::None => true, Option::Some(v) => (v == old(v)) };
+}
+fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
+    consumes Option<Box<u32>>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    match o {
+        Option::None => { step_until(function.exit); close(); },
+        Option::Some(b) => {
+            step_until(statement(0).call(0).entry);
+            step();
+            have match Option<Box<u32>>::Some(b) {
+                Option::None => true,
+                Option::Some(v) => (v == at(statement(0).call(0).entry, v))
+            };
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let fact = "at(statement(0).call(0).entry, v))\n            };";
+    let invalid = source.replace(
+        fact,
+        &format!(
+            "{fact}\n            have *b == at(statement(0).call(0).entry, *b) by {{\n\
+             if *b == at(statement(0).call(0).entry, *b) {{ close(); }} else {{ close(); }}\n}}"
+        ),
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the box was dropped")
+        .report();
+    assert!(
+        report.contains("could not establish") && report.contains("*b == at("),
+        "{report}"
+    );
+}
+
+// The value a clause reads at another point needs an origin in the entry
+// state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
+// clause does not read the value itself, which the call may have dropped.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner contracts"]
+fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let head = "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {";
+    let with = |definitions: &str, clause: &str| {
+        let written = source
+            .replacen(head, &format!("{head}\n    ensures {clause};"), 1)
+            .replacen(
+                "verifying \"slot.rs\";",
+                &format!("verifying \"slot.rs\";\n{definitions}"),
+                1,
+            );
+        assert_ne!(written, source);
+        verify_rust_proof_after(&written, &prepared, "fn owned_options::forward<")
+            .map_err(|error| error.report())
+    };
+    for clause in [
+        "forall (v: U) { slot == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
+        "forall (v: U) { old(slot) == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
+        // `forward` also states `result == slot`.
+        "forall (v: U) { result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }",
+        "forall (i: uint32) { i == old(i) }",
+    ] {
+        with("", clause).unwrap_or_else(|report| panic!("{clause}: {report}"));
+    }
+    for clause in [
+        "forall (v: U) { v == old(v) }",
+        "forall (v: U) { v == at(function.entry, v) }",
+        "forall (v: U) { v != old(v) implies false }",
+        "forall (p: Box<U>) { representation((p as (uint8*)), 0u64, 4u64) == old(representation((p as (uint8*)), 0u64, 4u64)) }",
+        "forall (v: Option<U>) { v == old(v) }",
+        // The call may drop a value it took, and a new box have its address.
+        "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies old(at(function.exit, v)) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v == old(v)) }",
+        "at(function.exit, forall (v: U) { v == old(v) })",
+        "true implies at(function.exit, forall (v: U) { v == old(v) })",
+        "forall (i: int32) { at(function.exit, forall (v: U) { v == old(v) }) }",
+        "at(function.exit, at(function.exit, forall (v: U) { v == old(v) }))",
+        "exists (v: U) { v != old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) and result == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
+        // These premises say nothing of where the value read came from.
+        "forall (v: U) { slot != Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) implies w == old(w) }",
+        "forall (v: U) { slot == Option<U>::Some(v) or true implies v == old(v) }",
+        // A quantifier hides the parameter of its name.
+        "forall (slot: Option<U>) { slot == old(slot) }",
+    ] {
+        let report = with("", clause).expect_err(clause);
+        assert!(
+            report.contains("reads a quantified value at another program point"),
+            "{clause}: {report}"
+        );
+    }
+
+    // At one point a snapshot of a box's bytes is an ordinary read.
+    let dispose = "fn owned_options::dispose<T>(slot: Option<Box<T>>) {";
+    let snapshot = "representation((p as (uint8*)), 0u64, 4u64)";
+    let written = source.replacen(
+        dispose,
+        &format!("{dispose}\n    ensures forall (p: Box<T>) {{ {snapshot} == {snapshot} }};"),
+        1,
+    );
+    assert_ne!(written, source);
+    ProgramVerificationSession::new_program_prepared(&written, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // Without that clause, `result` may be a value the call made.
+    let from_result = source.replacen(
+        &format!("{head}\n    ensures result == slot;"),
+        &format!(
+            "{head}\n    ensures forall (v: U) {{ result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }};"
+        ),
+        1,
+    );
+    assert_ne!(from_result, source);
+    let report = verify_rust_proof_after(&from_result, &prepared, "fn owned_options::forward<")
+        .expect_err("a result of unknown origin")
+        .report();
+    assert!(report.contains("reads a quantified value"), "{report}");
+
+    // `old(*slot)` is a value the reference borrows. `slot[1]` is a place the
+    // call does not hold, which another parameter may write through.
+    let take = "    ensures *slot == Option<Box<T>>::None;";
+    for (place, accepted) in [("*slot", true), ("slot[1]", false), ("*(slot + 1)", false)] {
+        let written = source.replacen(
+            take,
+            &format!(
+                "{take}\n    ensures forall (v: Option<Box<T>>) {{ old({place}) == v implies result == old(v) }};"
+            ),
+            1,
+        );
+        assert_ne!(written, source);
+        let result = ProgramVerificationSession::new_program_prepared(&written, &prepared);
+        let report = result.err().map(|error| error.report()).unwrap_or_default();
+        assert_eq!(
+            report.contains("reads a quantified value at another program point"),
+            !accepted,
+            "{place}: {report}"
+        );
+        assert!(!accepted || report.is_empty(), "{place}: {report}");
+    }
+
+    // A predicate cannot hide the read from the contract that calls it.
+    with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, v) implies same(v, v) }",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    for definition in [
+        "predicate same<T>(v: T) { v == old(v) }",
+        "predicate same<T>(v: T) { at(function.entry, v) == v }",
+    ] {
+        let report = with(definition, "forall (v: U) { same(v) }").expect_err(definition);
+        assert!(
+            report.contains("predicate `same` reads `v` at another program point"),
+            "{definition}: {report}"
+        );
+    }
+    let report = with(
+        "predicate all<T>(d: T) { forall (v: Option<T>) { v == old(v) } }",
+        "forall (v: U) { all(v) }",
+    )
+    .expect_err("a quantifier in a predicate");
+    assert!(report.contains("predicate `all` reads `v`"), "{report}");
+    let report = with(
+        "predicate part<T>(d: Option<T>) { match d { Option::None => true, Option::Some(w) => (w == old(w)) } }",
+        "forall (v: U) { part(Option<U>::Some(v)) }",
+    )
+    .expect_err("a part of a predicate's parameter");
+    assert!(report.contains("predicate `part` reads `w`"), "{report}");
+    let report = with(
+        "predicate same<T>(v: Option<T>) { v == old(v) }",
+        "forall (v: U) { same(Option<U>::Some(v)) }",
+    )
+    .expect_err("a payload's owner");
+    assert!(report.contains("predicate `same` reads `v`"), "{report}");
+    let report = with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, old(v)) }",
+    )
+    .expect_err("an argument read at entry");
+    assert!(report.contains("reads a quantified value"), "{report}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner contracts"]
+fn charon_owned_options_transfer_the_payload_once() {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // A mutable reference grants the slot and the active payload. Writing
+    // just the storage permission opts out of that second grant.
+    let take = include_str!("fixtures/rust-verification/owned_option_take.click");
+    let head = "fn owned_options::take";
+    verify_rust_proof_after(take, &prepared, head)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let storage_only = take.replace("    ensures result", "    owns *slot;\n    ensures result");
+    let error = verify_rust_proof_after(&storage_only, &prepared, head)
+        .expect_err("owning the slot alone cannot supply the returned payload");
+    let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+    assert!(
+        report.contains("produces Option<Box<T>>(result)"),
+        "{report}"
+    );
+
+    for (before, after, function) in [
+        // Moving ownership into Some cannot leave another T with the caller.
+        (
+            "    produces Option<Box<T>>(result);",
+            "    owns T(x);\n    produces Option<Box<T>>(result);",
+            "full",
+        ),
+        // The result is the only owner of T after two takes.
+        (
+            "fn owned_options::round_trip<T>(x: T) -> T {",
+            "fn owned_options::round_trip<T>(x: T) -> T {\n    owns T(x);\n    produces T(result);",
+            "round_trip",
+        ),
+        // An abstract option can be instantiated with a box. Forwarding it
+        // cannot both retain and return the same resource.
+        (
+            "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {",
+            "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {\n    owns Option<U>(slot);\n    produces Option<U>(result);",
+            "forward",
+        ),
+        // Unwrap moves a payload. The caller cannot keep ownership of
+        // the enclosing option on top of the box it receives.
+        (
+            "fn owned_options::extract<T>(slot: Option<Box<T>>) -> Box<T> {",
+            "fn owned_options::extract<T>(slot: Option<Box<T>>) -> Box<T> {\n    owns Option<Box<T>>(slot);",
+            "extract",
+        ),
+        ("    requires slot != Option<Box<T>>::None;", "", "extract"),
+        (
+            "    consumes Box<T>(fallback);",
+            "    owns Box<T>(fallback);",
+            "or_default",
+        ),
+        (
+            "    requires exists (v: T) { input == Result<T, u32>::Ok(v) };",
+            "",
+            "extract_ok",
+        ),
+        // The Some arm drops the allocation and cannot also return it.
+        (
+            "fn owned_options::discard<T>(slot: Option<Box<T>>) {",
+            "fn owned_options::discard<T>(slot: Option<Box<T>>) {\n    owns Option<Box<T>>(slot);",
+            "discard",
+        ),
+        // The empty constructor really returns the empty variant.
+        (
+            "    ensures result == Option<Box<T>>::None;",
+            "    ensures result != Option<Box<T>>::None;",
+            "empty",
+        ),
+        (
+            "    ensures *slot == Option<Box<T>>::None;",
+            "    ensures *slot == old(*slot);",
+            "take",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(source, invalid);
+        let error = verify_rust_proof_after(
+            &invalid,
+            &prepared,
+            &format!("fn owned_options::{function}"),
+        )
+        .expect_err("an invalid optional ownership contract must be refused");
+        let report =
+            click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+        assert!(
+            report.contains(&format!("owned_options::{function}")),
+            "{report}"
+        );
+    }
+
+    // A constructor must have the type the resource declares.
+    let wrong_index = source.replace(
+        "fold(Option<Box<T>>(Option<Box<T>>::Some(ptr)));",
+        "fold(Option<Box<T>>(Option<Box<u32>>::Some(ptr)));",
+    );
+    let error = verify_rust_proof_after(&wrong_index, &prepared, "fn owned_options::direct<")
+        .expect_err("a mismatched enum type cannot supply an owning resource");
+    assert!(
+        error
+            .report()
+            .contains("constructor does not match the resource's enum type"),
+        "{}",
+        error.report()
+    );
+
+    // An explicit output with no input grants no authority to unfold the
+    // argument. The diagnostic must name the source slot and its type.
+    let no_input = source.replacen(
+        "fn owned_options::discard<T>(slot: Option<Box<T>>) {",
+        "fn owned_options::discard<T>(slot: Option<Box<T>>) {\n    produces Option<Box<T>>(slot);",
+        1,
+    );
+    let error = verify_rust_proof_after(&no_input, &prepared, "fn owned_options::discard<")
+        .expect_err("the caller must supply the option resource");
+    let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+    assert!(report.contains("unfold(Option<Box<T>>(slot))"), "{report}");
+    assert!(report.contains("owns Option<Box<T>>(slot)"), "{report}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: quantified Rust option payloads"]
+fn charon_owned_option_proof_binders_keep_the_program_type() {
+    // The payload has the same type inside a constructor, as an opened
+    // witness, and as the argument of a universal fact.
+    let source = r#"verifying "slot.rs";
+fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {
+    requires exists (x: U) { slot == Option<U>::Some(x) };
+    ensures exists (x: U) { result == Option<U>::Some(x) and slot == Option<U>::Some(x) };
+} by {
+    let payload = obtain(exists (x: U) { slot == Option<U>::Some(x) });
+    have slot == Option<U>::Some(payload);
+    step_until(function.exit);
+    have forall (x: U) { slot == Option<U>::Some(x) implies result == Option<U>::Some(x) } by {
+        intro(v) {
+            intro() {
+                have result == Option<U>::Some(v);
+            }
+        }
+    }
+    instantiate(forall (x: U) { slot == Option<U>::Some(x) implies result == Option<U>::Some(x) }, payload);
+    have exists (x: U) { result == Option<U>::Some(x) and slot == Option<U>::Some(x) } by {
+        witness(payload);
+    }
+}
+"#;
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "and slot == Option<U>::Some(x) };\n} ‸by {",
+    );
+    for (before, after) in [
+        ("}, payload);", "}, 0u32);"),
+        ("witness(payload);", "witness(0u32);"),
+    ] {
+        let invalid = source.replace(before, after);
+        let error = verify_rust_proof_after(&invalid, &prepared, "fn owned_options::forward")
+            .expect_err("a u32 cannot stand in for an arbitrary U");
+        assert!(
+            error.report().contains("expected a value of `U`"),
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner certificates"]
+fn charon_owned_option_proofs_expand_and_replay() {
+    // Full's certificate names the abstract pointer in both the
+    // existential binder and the logical Option constructor.
+    replay_owned_options(&[
+        "full",
+        "discard",
+        "take",
+        "round_trip",
+        "nested",
+        "owner_trip",
+    ]);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust enum method certificates"]
+fn charon_owned_option_methods_expand_and_replay() {
+    replay_owned_options(&["dispose", "direct", "or_default", "drop_result", "box_some"]);
+
+    // In isolation only the enum names its nested owner. Expansion
+    // mentions Box<T> directly, which must leave the derived declarations
+    // in the same order for the retained verification session.
+    let start = OWNED_OPTIONS_SIDECAR
+        .find("fn owned_options::unbox_some")
+        .unwrap();
+    let contract = OWNED_OPTIONS_SIDECAR[start..].split_once("\n}").unwrap().0;
+    let source = format!("verifying \"slot.rs\";\n{contract}\n}}\n");
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    fs::write(p.root.join("borrow.click"), &source).unwrap();
+    verify_and_replay_rust_contract_at(&source, &p.prepared().unwrap(), "};\n‸}", "\n} ‸by {");
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn replay_owned_options(functions: &[&str]) {
+    replay_rust_functions("owned-options", OWNED_OPTIONS_SIDECAR, functions);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector certificates"]
+fn charon_vector_proofs_expand_and_replay() {
+    replay_rust_functions("vec-values", VEC_VALUE_SIDECAR, &["append"]);
+    let prepared = replay_rust_functions(
+        "owned-vectors",
+        OWNED_VECTORS,
+        &[
+            "append",
+            "remove",
+            "round_trip",
+            "nested",
+            "boxed",
+            "owners",
+            "pop_wrap",
+            "move_one",
+        ],
+    );
+    // Expanding a single claim attaches its proof to the clause. The
+    // Marker instance must get the claim alone, just as for grouped proofs.
+    verify_and_replay_rust_contract(
+        OWNED_VECTORS,
+        &prepared,
+        "fn owned_vectors::twice<C: Copy>(x: C) -> usize {\n    ‸ensures result == 2u64",
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn replay_rust_functions(
+    fixture: &str,
+    source: &str,
+    functions: &[&str],
+) -> click::languages::rust::PreparedRustImport {
+    let p = Project::from_fixture(&format!("design/charon-trial/{fixture}"));
+    let module = fixture.replace('-', "_");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let inputs = click::surface::ProgramInputs::program(&prepared);
+    for &function in functions {
+        let declaration = format!("fn {module}::{function}");
+        let start = source.find(&declaration).unwrap();
+        let end = start + source[start..].find("\n}").unwrap() + 2;
+        let contract = &source[start..end];
+        let location = if source[end..].starts_with(" by {") {
+            format!("{contract} ‸by {{")
+        } else {
+            // The clause selects either its own proof or the implicit
+            // group that proves it. An empty body-safety contract has
+            // no clause, so select its group at the closing brace.
+            let at = contract.find("ensures ").unwrap_or(contract.len() - 1);
+            format!("{}‸{}", &contract[..at], &contract[at..])
+        };
+        let claim = claims::claim_prepared(source, &prepared, &location);
+        let expanded = click::surface::expand_program_prepared_claim_source_by_label(
+            source, &prepared, &claim,
+        )
+        .unwrap_or_else(|error| panic!("{function}: {}", error.report()));
+        // A single postcondition gains a proof on the clause itself,
+        // whereas a grouped proof moves from the closing brace to by.
+        let rewritten =
+            click::surface::claim_in_rewritten_source(None, source, &expanded, &inputs, &claim)
+                .unwrap_or_else(|error| panic!("{function}: {}", error.report()));
+        let claim = rewritten.as_str();
+        click::surface::without_proof_search_for_claim(claim, || {
+            let at = click::surface::tactic_source_position(&expanded, &inputs, claim, 0)
+                .map_err(|error| error.report())?;
+            click::surface::verify_sources_at(&expanded, &inputs, at.line, at.column)
+                .map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{function}: {error}"));
+    }
+    prepared
+}
+
 const OWNED_GENERICS_SIDECAR: &str =
     include_str!("../design/charon-trial/owned-generics/owned.click");
+
+/// Verify the fixture and replay the rewritten proof in the same session,
+/// with the original verified contracts of all its callees.
+#[cfg(not(feature = "fast-gate"))]
+fn verify_and_replay_rust_contract(
+    source: &str,
+    prepared: &click::languages::rust::PreparedRustImport,
+    site: &str,
+) {
+    verify_and_replay_rust_contract_at(source, prepared, site, site);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn verify_and_replay_rust_contract_at(
+    source: &str,
+    prepared: &click::languages::rust::PreparedRustImport,
+    site: &str,
+    expanded_site: &str,
+) {
+    let claim = claims::claim_prepared(source, prepared, site);
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        !["Box_A", "Option_A", "Result_A", "__rust_q_", "__rust_copy_"]
+            .iter()
+            .any(|name| expanded.contains(name)),
+        "expanded proof exposed importer names: {expanded}"
+    );
+    let claim = claims::claim_prepared(&expanded, prepared, expanded_site);
+    let (line, column) = claims::position(&expanded, expanded_site);
+    // Claim discovery and expansion use their own kernel state. Retain
+    // the original contracts only after those operations have finished.
+    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    click::surface::without_proof_search_for_claim(&claim, || {
+        session
+            .verify_at_prepared(&expanded, line, column)
+            .map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+// The source contains both duplicate<T: Copy> and discard<T>. Neither
+// the other function nor a concrete owner may borrow duplicate's evidence.
+#[test]
+fn charon_resource_bounds_are_local_to_the_binder() {
+    let project = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = project.prepared().unwrap();
+    for (bound, argument) in [
+        ("Copy", "T"),
+        ("TrivialDrop", "T"),
+        ("TrivialDrop", "Option<Box<u32>>"),
+    ] {
+        let source = format!(
+            "verifying \"owned.rs\";\nabstract resource marker<X: {bound}>();\n\
+             fn owned_generics::discard<T>(x: T) {{ views marker<{argument}>(); }}"
+        );
+        let error = ProgramVerificationSession::new_program_prepared(&source, &prepared)
+            .err()
+            .expect("an unbounded parameter or owner cannot satisfy the resource bound");
+        let message = error.report();
+        assert!(
+            message.contains(&format!("resource `marker` requires `{argument}: {bound}`")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: scoped type parameters and checked expansion"]
+fn charon_copy_bound_is_local_to_the_binder() {
+    let p = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        OWNED_GENERICS_SIDECAR,
+        &prepared,
+        "fn owned_generics::through_box<T: Copy>(x: T) -> Box<T> {\n    produces Box<T>(result);\n    ‸ensures *result == x;",
+    );
+    // The renamed controls have identical ownership and use the same
+    // Rust declarations and sidecar, with only the type names changed.
+    for (bounded, owning, value) in [
+        ("C", "T", "x"),
+        ("T", "U", "x"),
+        ("T", "T", "x"),
+        ("T", "T", "T"),
+        ("T", "__rust_copy_1_T", "x"),
+    ] {
+        let copy = format!(
+            "pub fn duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ *out = {value}; {value} }}"
+        );
+        let discard = format!("pub fn discard<{owning}>(x: {owning}) {{ let _ = x; }}");
+        let project = Project::isolated(&format!("{copy}\n{discard}"));
+        fs::write(
+            project.project_file(),
+            r#"{"units":{"borrow":{"language":"rust","sources":{"borrow.rs":{}},
+                "crate":{"name":"borrow","edition":"2021","features":[],
+                "roots":["borrow::duplicate","borrow::discard"],"files":["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        let source = format!(
+            "verifying \"borrow.rs\";\nfn borrow::duplicate<{bounded}: Copy>({value}: {bounded}, out: &mut {bounded}) -> {bounded} {{ owns *out; ensures result == {value}; ensures *out == {value}; }}\nfn borrow::discard<{owning}>(x: {owning}) {{}}"
+        );
+        fs::write(project.root.join("borrow.click"), &source).unwrap();
+        project.refresh().unwrap();
+        ProgramVerificationSession::new_program_prepared(&source, project.prepared().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        if owning == "__rust_copy_1_T" {
+            let invalid = source.replace(
+                "(x: __rust_copy_1_T) {}",
+                "(x: __rust_copy_1_T) { owns __rust_copy_1_T(x); }",
+            );
+            fs::write(project.root.join("borrow.click"), invalid).unwrap();
+            let result = project.cli(&["verify"]);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && error.contains("owns __rust_copy_1_T(x)"),
+                "{error}"
+            );
+        }
+    }
+    let error = Project::new(
+        "pub fn duplicate<T: Copy>(x: T) -> T { x }
+        pub fn discard<T>(x: T) { drop(x); drop(x); }",
+    )
+    .refresh()
+    .unwrap_err();
+    assert!(error.contains("use of moved value"), "{error}");
+}
 
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
 // Dropping a value of `T`, or the value in a box, is the abstract drop
 // `mem::drop<T>`, which consumes `T(x)`: a box of a box frees both.
-// A contract that also keeps `T(x)` for the caller is refused, and so is a
-// sidecar that bounds `T` by `Copy` in one function and not another.
+// A contract that also keeps `T(x)` for the caller is refused even beside
+// `duplicate<T: Copy>`, which can store x and return x.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust owned generics fixture"]
@@ -6140,8 +8445,13 @@ fn charon_owned_generics_move_what_a_value_owns() {
         )
     };
     fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
-    ProgramVerificationSession::new_program_prepared(OWNED_GENERICS_SIDECAR, p.prepared().unwrap())
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // The inner box is already in the return place during cleanup.
+    // Its resource argument must have a source expression in the proof.
+    verify_and_replay_rust_contract(
+        OWNED_GENERICS_SIDECAR,
+        &p.prepared().unwrap(),
+        "ensures result == old(*b);\n} ‸by {",
+    );
     let (verified, output) = verify(OWNED_GENERICS_SIDECAR);
     assert!(verified, "{output}");
     let produced = "    produces Box<T>(result);\n";
@@ -6162,11 +8472,18 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
     );
-    let (verified, output) = verify(&format!(
-        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"
+    let (before, bounded) =
+        OWNED_GENERICS_SIDECAR.split_at(OWNED_GENERICS_SIDECAR.find("// Copying a T").unwrap());
+    let (header, owning) = before.split_at(before.find("// A value of").unwrap());
+    let reversed = format!("{header}{bounded}\n{owning}");
+    let (verified, output) = verify(&reversed);
+    assert!(verified, "{output}");
+    let (verified, output) = verify(&reversed.replace(
+        "fn owned_generics::discard<T>(x: T) {",
+        "fn owned_generics::discard<T>(x: T) { owns T(x);",
     ));
     assert!(
-        !verified && output.contains("is `Copy` in one function and not in another"),
+        !verified && output.contains("owned_generics::discard"),
         "{output}"
     );
     // `==` on two boxes compares the values in them: `wrap`'s
@@ -6300,8 +8617,8 @@ const BORROWED_BOX_SIDECAR: &str =
 // A reference to a box points at the box's address: a sidecar reads the
 // struct the box holds as `b.value`, a callee reads and writes it through
 // `&Box<R>` and `&mut Box<R>`, and a caller lends its own box. A reference
-// to an option of a box is the box's address or null: storing `None` or a
-// new box through it drops the box it held.
+// to an option of a box points at the enum slot. Replacing its contents
+// drops the old box exactly when the previous variant was `Some`.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust box borrow fixture"]
@@ -6329,13 +8646,13 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
         ),
         (
             "    ensures *o == Option<Box<borrowed_boxes::Cell>>::None;",
-            "    ensures *o != 0;",
-            "fn borrowed_boxes::clear(o: &mut Option<Box<borrowed_boxes::Cell>>) {\n    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ‸ensures *o != 0;",
+            "    ensures *o != Option<Box<borrowed_boxes::Cell>>::None;",
+            "fn borrowed_boxes::clear(o: &mut Option<Box<borrowed_boxes::Cell>>) {\n    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ‸ensures *o != Option<Box<borrowed_boxes::Cell>>::None;",
         ),
         (
-            "    ensures o.value == x;",
-            "    ensures o.value == x + 1u32;",
-            "ensures o.value == x + 1u32;",
+            "    ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x;",
+            "    ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x + 1u32;",
+            "ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x + 1u32;",
         ),
     ] {
         assert!(BORROWED_BOX_SIDECAR.contains(before), "{before}");
@@ -9195,6 +11512,8 @@ mod array_lengths;
 mod array_values;
 #[path = "rust_import/assignment_order.rs"]
 mod assignment_order;
+#[path = "rust_import/bool_references.rs"]
+mod bool_references;
 #[path = "rust_import/capturing_closures.rs"]
 mod capturing_closures;
 #[path = "rust_import/closures.rs"]
@@ -9211,6 +11530,8 @@ mod expression_temporaries;
 mod extern_functions;
 #[path = "rust_import/function_pointers.rs"]
 mod function_pointers;
+#[path = "rust_import/generic_layouts.rs"]
+mod generic_layouts;
 #[path = "rust_import/generic_traits.rs"]
 mod generic_traits;
 #[path = "rust_import/impl_fn.rs"]
@@ -9237,6 +11558,8 @@ mod refusals;
 mod scalar_slices;
 #[path = "rust_import/signed_arithmetic.rs"]
 mod signed_arithmetic;
+#[path = "rust_import/struct_vectors.rs"]
+mod struct_vectors;
 #[path = "rust_import/trait_methods.rs"]
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
@@ -9245,6 +11568,11 @@ mod trait_objects;
 mod tuples;
 #[path = "rust_import/user_iterators.rs"]
 mod user_iterators;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "rust_import/value_sizes.rs"]
+mod value_sizes;
+#[path = "rust_import/vector_fields.rs"]
+mod vector_fields;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;
@@ -10258,4 +12586,47 @@ fn m::beside() -> i32 {{ ensures {beside}; }}
     verify("result == 5", "result == 7").unwrap();
     assert!(verify("result == 7", "result == 7").is_err());
     assert!(verify("result == 5", "result == 5").is_err());
+}
+
+// `T` has a size, so the generic contract may view it as bytes. At a box the
+// operand is a pointer to a pointer, which has no byte view: the caller's
+// refusal is an ordinary one, not an internal error.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_byte_view_refused_at_a_type_argument_is_unsupported() {
+    let p = Project::new(
+        "pub fn g<T>(b: Box<T>) -> Box<T> { b }\n\
+         pub fn f(b: Box<Box<u32>>) -> Box<Box<u32>> { g(b) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(b: Box<T>) -> Box<T> {
+    ensures representation((b as (uint8*)), 0u64, 4u64)
+        == representation((b as (uint8*)), 0u64, 4u64);
+}
+fn borrow::f(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures true; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .err()
+        .expect("a pointer has no byte view");
+    let report = error.report();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Unsupported,
+        "{report}"
+    );
+    assert!(
+        report.contains("byte-view cast expects a scalar object pointer"),
+        "{report}"
+    );
 }

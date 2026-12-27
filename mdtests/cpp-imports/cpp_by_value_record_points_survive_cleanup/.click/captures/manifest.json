@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "b692fa5bcce6c0ada4ed2a45a88153a168f73115d7320fd2bfe3763be67abe00",
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/copy_points.cpp.click-cpp.json",
               "sha256": "071c2ad45b27ffdb8a0d1abda50302896dc989af6a3f43bb7ee3186f71888ad5"
             },
-            "identity": "4074d159acb325491db55c3ffc1715edfd66fe27e795bea16d690668fb10c81c",
+            "identity": "fc4a52cb15a72785e4feca62c7d5d339e23e133c281cc4fd8e131e67cf0f1154",
             "inputs": {
               "$unit/copy_points.cpp": "1cf0468277734d77cc5c526180eff7c31e0ce854de06b0b53bde5cd19a725915"
             }

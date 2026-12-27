@@ -32,7 +32,7 @@ verifying "address.c";
 verifying "read.c";
 
 extern void use(int32* d, uint64 n) {
-    requires n == 0u64 implies d != 0;
+    requires n == 8u64 implies d != 0;
     ensures 0 == 0;
 }
 

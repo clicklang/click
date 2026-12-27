@@ -6,6 +6,58 @@ use super::*;
 use crate::kernel::CompareRelation;
 
 #[test]
+fn native_equality_rewrites_only_matching_predicate_arguments_in_linear_work() {
+    let samples = [4usize, 16, 64, 256].map(|size| {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let x = roots::machine_variable(format, Variable(991_871));
+        let bits = 0x8000_0013;
+        let y = KernelTerm::machine_word(format, u128::from(bits));
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [
+                    x.clone(),
+                    KernelTerm::comparison_uint32_literal(format, bits),
+                ],
+            ))
+            .unwrap(),
+            true,
+        );
+        let predicate = |word: &KernelTerm| Proposition::Predicate {
+            name: "marked".into(),
+            arguments: (0..size)
+                .map(|i| {
+                    let value = if i % 2 == 0 {
+                        word.clone()
+                    } else {
+                        KernelTerm::machine_word(MachineIntegerType::UInt64, i as u128)
+                    };
+                    Term::ProgramValue(ExecutionValue::Shared(value).into())
+                })
+                .collect(),
+        };
+        let facts = PureFactStore::from_ordered(std::slice::from_ref(&equality));
+        let goal = predicate(&x);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.check_equality_rewrite(&goal, &equality).unwrap()
+        });
+        assert_eq!(result.proposition(), &predicate(&y));
+        assert!(
+            facts
+                .check_equality_rewrite(&predicate(&y), &equality)
+                .is_err()
+        );
+        work
+    });
+    assert!(samples[0] > 0);
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 4 + 64, "{samples:?}");
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {

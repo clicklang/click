@@ -213,44 +213,47 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
     }
 }
 
-/// Only extending a shared prefix needs a checkpoint, regardless of how
-/// many terms each branch then registers before the next fork.
+/// A fork inherits its own merge cursor. Registering new terms in either
+/// order adds no deltas. Each actual union is visible only on its branch.
 #[test]
-fn registration_checkpoints_follow_forks() {
+fn fork_cursors_follow_merges_without_registration_checkpoints() {
     for count in [8, 32, 128] {
         let mut terms = TermClasses::default();
-        assert!(terms.merges_since(&TermClasses::default()).is_none());
-        let empty = terms.clone();
+        let (a, b, c, d) = (var(1), var(2), var(3), var(4));
+        terms.add_equality(&a, &b);
+        let cursor = terms.merge_depth();
+        assert!(cursor > 0);
         for i in 0..count {
             terms.intern_node(Node::Constant(i));
         }
-        assert_eq!(terms.registration_prefixes.len(), 1);
-        assert!(terms.merges_since(&empty).unwrap().is_empty());
+        assert!(terms.merges_after(cursor).is_empty());
         let mut branch = terms.clone();
-        branch.intern_node(Node::Constant(0));
-        assert!(branch.merges_since(&terms).unwrap().is_empty());
-        assert_eq!(branch.registration_prefixes.len(), 1);
-
-        // The only other reference to the old tip after this extension
-        // lives in the child's prefix index. It still forces a fresh tip.
         for i in count..2 * count {
             branch.intern_node(Node::Constant(i));
         }
-        assert!(branch.merges_since(&terms).unwrap().is_empty());
-        assert!(terms.merges_since(&branch).is_none());
-        for i in count..2 * count {
+        for i in (count..2 * count).rev() {
             terms.intern_node(Node::Constant(i));
         }
-        assert_eq!(branch.registration_prefixes.len(), 2);
-        assert_eq!(terms.registration_prefixes.len(), 2);
-        assert!(terms.merges_since(&branch).is_none());
-        assert!(branch.merges_since(&terms).is_none());
+        assert!(branch.merges_after(cursor).is_empty());
+        assert!(terms.merges_after(cursor).is_empty());
+        branch.add_equality(&b, &c);
+        assert_eq!(branch.merges_after(cursor).len(), 1);
+        assert!(terms.merges_after(cursor).is_empty());
+        terms.add_equality(&b, &d);
+        assert_eq!(terms.merges_after(cursor).len(), 1);
+        assert!(terms.are_equal(&a, &d));
+        assert!(!terms.are_equal(&a, &c));
+        assert!(branch.are_equal(&a, &c));
+        assert!(!branch.are_equal(&a, &d));
 
-        let checkpoint = branch.clone();
-        branch.intern_node(Node::Constant(2 * count));
-        assert!(branch.merges_since(&checkpoint).unwrap().is_empty());
-        assert!(branch.merges_since(&terms).is_none());
-        assert!(branch.merges_since(&empty).unwrap().is_empty());
-        assert_eq!(branch.registration_prefixes.len(), 3);
+        let mut child = branch.clone();
+        let next = child.merge_depth();
+        child.intern_node(Node::Constant(2 * count));
+        assert!(child.merges_after(next).is_empty());
+        child.add_equality(&c, &d);
+        assert_eq!(child.merges_after(next).len(), 1);
+        assert_eq!(child.merges_after(cursor).len(), 2);
+        assert!(branch.merges_after(next).is_empty());
+        assert!(!branch.are_equal(&a, &d));
     }
 }

@@ -171,7 +171,11 @@ Review frontend and lowering changes against these checks.
   integer and Boolean synthesis uses a reverse term index, and algebraic
   synthesis (a Rust enum a call returned) an index from the value to the
   first call that returned it (`algebraic_call_results`). Replacing or removing
-  the recorded exit replaces or removes its result name too. A step's result
+  the recorded exit replaces or removes its result name too. A call that
+  collects a suspended invocation records its return alongside the status.
+  The address index selects its collecting call and the named-call index
+  gives the spelling `<region>.completion.result`. Its program point remains
+  `<region>.exit` (`mdtests/completion_result.md`). A step's result
   is also named from the state that holds it (`ExecutionState::step_results`, by step
   number; `SourceExecutionLayout::step_region` maps the number to its step).
   A postfix update's result, the value it replaced, is
@@ -726,6 +730,9 @@ family without exporting arithmetic DAGs or using ambient facts to select an arm
 A Boolean or 32/64-bit machine conditional can retain identical arms after an
 exact rewrite. Logical lowering keeps that conditional when its guard is
 representable and symbolic. Checking can then use the common value.
+For an algebraic conditional, rewriting both arms to the same interned
+term returns that term, as ordinary lowering does. Explicitly retained
+closed guards keep their arms. See `mdtests/rewrite_equal_constructor_arms.md`.
 Closed machine equality guards keep the comparison and both arms when
 the result is a retained scalar. A 32-bit equality retains a conditional
 whose arms have the same 32-bit or 64-bit machine integer type. Introducing
@@ -869,6 +876,12 @@ Normalization selects the arm and compares the resulting Integer values.
 Pure, obligation-free algebraic-valued matches in comparisons also retain
 their scrutinee and arms with a known constructor. Algebraic equality
 rewriting keeps the match available for reduction during normalization.
+A single-arm projection of an algebraic or type-parameter field from a
+written constructor retains its match even when the constructor contains
+program results. For example, substituting two slice handles into
+`result.1` can leave `(left, right).1` in a fact. Replaying that spelling
+must preserve the projection and the obligations of both components.
+Checking can then identify the selected field.
 Equality, disequality, and standalone order comparisons over a pure `int32`
 match with literal arms or direct `int32` payload selections keep the machine
 comparison and scoped match. Exact rewriting preserves the match.

@@ -17,6 +17,7 @@ resource region_body(region: struct region*) {
     field start: int32;
     field end: int32;
     owns *region;
+    owns region->arena->data;
     owns region->arena->data[start..end];
     fact region->start == start;
     fact region->end == end;

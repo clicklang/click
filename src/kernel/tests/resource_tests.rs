@@ -500,7 +500,7 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
     let shifted = owner.with_offset(AddressOffset::constant(8));
     let resources = ResourceContext::new().unchecked_with_fact(cell(shifted.clone()));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     // Force the graph to retain the alias representative, while the heavier
     // resource payload retains its own independent address coordinates.
     let mut assumptions = empty.clone();
@@ -512,13 +512,13 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
             ),
             true,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
     }
     assumptions = assumptions.assume_condition_field(
         StoredConditionTerm::address_equal(&alias.clone(), &shifted),
         true,
     );
-    resources.synchronize_memory_equalities(&assumptions);
+    resources.admit_memory_input(&assumptions);
     let required = cell(alias.clone());
     let consumed = resources
         .clone()
@@ -619,7 +619,7 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
         .unchecked_with_fact(field.clone())
         .unchecked_with_fact(bytes(12, 16));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     assert!(
         resources
             .clone()
@@ -689,7 +689,7 @@ fn owned_fragment_reservation_preserves_native_supplier_bounds() {
     ));
     let facts = PureFactContext::new();
     let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let (remaining, supports) = resources
         .clone()
         .reserve_owned_memory_fragments(&required, &facts)
@@ -740,7 +740,7 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         let whole = memory(0, 2, 4);
         let context = |fields: Vec<ResourceFact>| {
             let resources = ResourceContext::new().unchecked_with_facts(fields);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             resources
         };
         let resources = context(fields.to_vec());
@@ -2594,8 +2594,11 @@ fn normalization_preserves_support_through_unrelated_merge() {
         .unchecked_with_fact(authority.clone())
         .unchecked_with_supported_facts(&authority, [view.clone()])
         .unchecked_with_fact(unit.clone())
-        .unchecked_with_fact(unit)
-        .normalized(&PureFactContext::new());
+        .unchecked_with_fact(unit);
+    let views = context.occurrences_for_fact(&view);
+    assert_eq!(views.len(), 1);
+    let context = context.normalized(&PureFactContext::new());
+    assert_eq!(context.occurrences_for_fact(&view), views);
 
     assert_eq!(
         context
@@ -2604,6 +2607,29 @@ fn normalization_preserves_support_through_unrelated_merge() {
         Some(&authority),
         "an unrelated normalization must not detach an observation",
     );
+}
+
+#[test]
+fn normalization_retires_only_projections_of_consumed_occurrences() {
+    let owner = ResourceFact::own_token("unit".to_string(), Vec::new());
+    let view = ResourceFact::view_token("derived".to_string(), vec![int32(7)]);
+    let expanded = ResourceFact::own_token("expanded".to_string(), vec![int32(9)]);
+    let input = ResourceContext::new()
+        .unchecked_with_fact(owner.clone())
+        .unchecked_with_supported_facts(&owner, [view.clone()])
+        .with_cached_supported_expansion(&owner, vec![expanded])
+        .unchecked_with_fact(owner.clone());
+    let normalized = input.clone().normalized(&PureFactContext::new());
+    assert_eq!(normalized.fact_count(), 1);
+    assert!(normalized.occurrences_for_fact(&view).is_empty());
+    assert!(
+        normalized
+            .storage
+            .expansions_by_support_occurrence
+            .is_empty()
+    );
+    assert_eq!(input.occurrences_for_fact(&view).len(), 1);
+    assert_eq!(input.storage.expansions_by_support_occurrence.len(), 1);
 }
 
 #[test]
@@ -6766,7 +6792,7 @@ fn a_wide_respelling_refusal_names_the_undecided_product() {
         true,
     );
     let refusal = |facts: &PureFactContext| {
-        ResourceContext::new()
+        ResourceContext::new_with_equalities(facts)
             .unchecked_with_fact(ResourceFact::own_memory(held.clone()))
             .normalized(facts)
             .wide_range_respelling_refusal(&required, facts)
@@ -6817,6 +6843,111 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!count.has_cached_native_argument());
+}
+
+/// `a[i + 1..n]` is found for the cell after `a[i]` by an edge that reads
+/// `i + 1` as exact. Whether it holds that cell is still checked: where the
+/// sum can wrap, `a[i + 1..n]` starts far below `a + i` and is refused.
+#[test]
+fn a_piece_beside_a_symbolic_index_supplies_only_where_its_edge_is_exact() {
+    use crate::kernel::test_terms::root_condition::{signed_less_equal, signed_less_than};
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::symbolic(Variable(983_460));
+    let index = int32_variable(983_461);
+    let sum = |count: u32| folded_add(index.clone(), int32_literal(count));
+    let after = ResourceFact::own_memory(int32_width_range(
+        base.clone(),
+        sum(1),
+        int32_literal(4u32),
+        4,
+    ));
+    let at_index = int32_width_range(base.clone(), index.clone(), sum(1), 4).start_pointer();
+    let cell = |start: u32| {
+        ResourceFact::view_memory(int32_width_range(
+            at_index.clone(),
+            int32_literal(start),
+            int32_literal(start + 1),
+            4,
+        ))
+    };
+    let unknown = PureFactContext::new();
+    let bounded = unknown
+        .clone()
+        .assume_condition_field(signed_less_equal(int32_literal(0u32), index.clone()), true)
+        .assume_condition_field(signed_less_than(index.clone(), int32_literal(2u32)), true);
+    let supplies = |facts: &PureFactContext, start| {
+        let held = ResourceContext::new_with_equalities(facts).unchecked_with_fact(after.clone());
+        held.directly_supporting_owned_entry(&cell(start), facts)
+            .is_some()
+    };
+    assert!(supplies(&bounded, 1));
+    assert!(!supplies(&bounded, 0), "the cell taken");
+    assert!(!supplies(&bounded, 3), "past the end when `i` is 1");
+    assert!(!supplies(&unknown, 1), "`i + 1` can wrap");
+}
+
+/// An owner counted in `int32` elements covers a `uint64` byte window inside
+/// it, at its own base or at a member's, and the pieces left by a split cover
+/// the rest of the member. Nothing past either end is covered.
+#[test]
+fn an_int32_struct_owner_covers_wide_byte_windows_of_its_members() {
+    use crate::kernel::primitives::{memory_range_covers, split_memory_range};
+    let _session = crate::kernel::VerificationSession::enter();
+    let facts = PureFactContext::new();
+    let base = Address::symbolic(Variable(983_450));
+    let member = base.with_offset(AddressOffset::constant(4));
+    let owner =
+        |start, end| int32_width_range(base.clone(), int32_literal(start), int32_literal(end), 20);
+    let bytes = |at: &Address, start, end| {
+        wide_range(at.clone(), uint64_literal(start), uint64_literal(end), 1)
+    };
+    let one = owner(0u32, 1u32);
+    for window in [
+        bytes(&base, 0, 20),
+        bytes(&base, 16, 20),
+        bytes(&member, 0, 4),
+        bytes(&member, 12, 16),
+    ] {
+        assert!(memory_range_covers(&one, &window, &facts), "{window:?}");
+    }
+    for window in [
+        bytes(&base, 16, 21),
+        bytes(&member, 12, 17),
+        // `4 + (2^64 - 4)` is 0 in 64 bits.
+        bytes(&member, u64::MAX - 3, u64::MAX),
+    ] {
+        assert!(!memory_range_covers(&one, &window, &facts), "{window:?}");
+    }
+    // An owner that starts later does not cover what precedes it, and one
+    // whose signed start is negative has no `uint64` reading.
+    assert!(!memory_range_covers(
+        &owner(1, 2),
+        &bytes(&member, 12, 16),
+        &facts
+    ));
+    assert!(memory_range_covers(
+        &owner(1, 2),
+        &bytes(&member, 16, 20),
+        &facts
+    ));
+    assert!(!memory_range_covers(
+        &owner(u32::MAX, 1),
+        &bytes(&member, 12, 16),
+        &facts
+    ));
+
+    let pieces = split_memory_range(&one, &bytes(&member, 0, 12), &facts).expect("a split");
+    assert_eq!(pieces.len(), 2);
+    let covering = |window: &MemoryRange| {
+        pieces
+            .iter()
+            .filter(|piece| memory_range_covers(piece, window, &facts))
+            .count()
+    };
+    assert_eq!(covering(&bytes(&member, 12, 16)), 1);
+    assert_eq!(covering(&bytes(&base, 0, 4)), 1);
+    assert_eq!(covering(&bytes(&member, 11, 16)), 0);
+    assert_eq!(covering(&bytes(&member, 0, 4)), 0);
 }
 
 /// A field of a struct in a held range of `k`-byte structs, and its element

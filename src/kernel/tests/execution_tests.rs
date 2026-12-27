@@ -1799,8 +1799,10 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         Vec::new(),
         Vec::new(),
         &[],
-        Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
-        Some(&|_, _, _, facts, check_interface| {
+        Some(&mut |_, _, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
+        Some(&|_, _, _, _, facts, check_interface, cells_differ| {
+            // These exits write no memory, so no invariant is owed per exit.
+            assert!(!cells_differ);
             checked_interfaces.borrow_mut().push(check_interface);
             (vec![true; facts.iter().count()], Vec::new())
         }),

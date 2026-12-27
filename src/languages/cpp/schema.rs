@@ -780,7 +780,7 @@ pub struct CppConstantReference {
 #[serde(deny_unknown_fields)]
 pub struct CppPlace {
     pub declaration_id: String,
-    /// Written spelling, empty for an unnamed standard-library parameter.
+    /// Written spelling, empty for an unnamed parameter.
     pub name: String,
     pub value_type: CppType,
     pub span: CppSpan,
@@ -3179,6 +3179,7 @@ impl CppFunction {
                 ));
             }
             if !receiver.is_some_and(|receiver| std::ptr::eq(receiver, parameter))
+                && !parameter.name.is_empty()
                 && !places.insert_name(parameter.name.clone())
             {
                 return Err(format!("duplicate C++ parameter name `{}`", parameter.name));

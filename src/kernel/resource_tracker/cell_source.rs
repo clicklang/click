@@ -101,6 +101,9 @@ pub(in crate::kernel) enum MemoryDagHopJustification {
     CallHavocRanges {
         ranges: Vec<RangeDisjointFromPointerEvidence>,
     },
+    /// The caller kept the read's whole object, a value of a type of
+    /// abstract size, under that object's own range.
+    CallHavocKeptObject,
     CallHavocKeptRange {
         range: MemoryRange,
         first: PointerInRangeEvidence,
@@ -814,31 +817,46 @@ pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
     retired_allocation_inside_call_havoc(base, allocation_base, bytes)
 }
 
-fn retired_allocation_inside_call_havoc(
+/// The call havoc that retirements recorded from `base` belong to, if any.
+/// A batch of them asks once: each only adds a step this walk passes over.
+pub(in crate::kernel) fn call_havoc_retiring_from(
     base: &SharedMemory,
-    allocation_base: &Address,
-    bytes: MachineOperandView<'_>,
-) -> bool {
+) -> Option<std::sync::Arc<MemoryDerivation>> {
     let mut current = base.clone();
     loop {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(derivation) = current.derivation() else {
-            return false;
-        };
+        let derivation = current.derivation()?;
         match derivation.as_ref() {
             // Retirements and claim records of the same call, which write
             // no byte the havoc did not.
             MemoryDerivation::ContractAllocationRetired { base, .. }
             | MemoryDerivation::HeapFreed { base, .. }
             | MemoryDerivation::ContractAllocationClaimsChanged { base } => current = base.clone(),
-            MemoryDerivation::CallHavoc { mutable_ranges, .. } => {
-                return mutable_ranges.iter().any(|range| {
-                    range_structurally_covers_allocation(range, allocation_base, bytes)
-                });
-            }
-            _ => return false,
+            MemoryDerivation::CallHavoc { .. } => return Some(derivation),
+            _ => return None,
         }
     }
+}
+
+/// Whether `havoc`, found by [`call_havoc_retiring_from`], covers the block.
+pub(in crate::kernel) fn call_havoc_covers_allocation(
+    havoc: &MemoryDerivation,
+    allocation_base: &Address,
+    bytes: MachineOperandView<'_>,
+) -> bool {
+    matches!(havoc, MemoryDerivation::CallHavoc { mutable_ranges, .. }
+    if mutable_ranges.iter().any(|range| {
+        range_structurally_covers_allocation(range, allocation_base, bytes)
+    }))
+}
+
+fn retired_allocation_inside_call_havoc(
+    base: &SharedMemory,
+    allocation_base: &Address,
+    bytes: MachineOperandView<'_>,
+) -> bool {
+    call_havoc_retiring_from(base)
+        .is_some_and(|havoc| call_havoc_covers_allocation(&havoc, allocation_base, bytes))
 }
 
 fn range_structurally_covers_allocation(
@@ -1113,6 +1131,45 @@ mod separated_range_frame_tests {
             ),
             "a four-byte store into the upper pointer half cannot preserve an eight-byte read"
         );
+    }
+
+    #[test]
+    fn a_call_must_clear_the_entire_abstract_object() {
+        use crate::kernel::{ProgramType, TypeParameterName, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let read = Address::symbolic(Variable(19));
+        let write =
+            crate::kernel::test_terms::int32_literal_range(Address::symbolic(Variable(21)), 0, 1);
+        let t = TypeParameterName::intern("T");
+        let object = |ty| MemoryRange::access(read.clone(), ProgramType::Parameter(ty));
+        let separate = |access| {
+            PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(write.clone())),
+                right: Box::new(Resource::Memory(access)),
+            })
+        };
+        let whole = separate(object(t));
+        let part = separate(crate::kernel::test_terms::int32_literal_range(
+            read.clone(),
+            0,
+            1,
+        ));
+        let proves = |ty, facts: &PureFactContext| {
+            crate::kernel::memory_history::writes_miss_object(
+                std::slice::from_ref(&write),
+                &object(ty),
+                facts,
+            )
+        };
+        assert!(proves(t, &whole));
+        assert!(!proves(TypeParameterName::intern("U"), &whole));
+        assert!(!proves(t, &part));
+        assert!(!proves(t, &PureFactContext::new()));
+        assert!(!crate::kernel::memory_history::writes_miss_object(
+            &[write, object(t)],
+            &object(t),
+            &whole,
+        ));
     }
 
     #[test]

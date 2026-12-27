@@ -19,6 +19,59 @@ fn distinct_indices(
     Proposition::condition_is(equal, false)
 }
 
+/// `(to_integer(end) - to_integer(start) + extra) * width <= 2^64`: the bytes
+/// from element `start` to `extra` elements past `end` go round the 64-bit
+/// address space at most once. An element's offset is exact and its address is
+/// that offset modulo 2^64, so elements farther apart can share addresses.
+fn spans_one_address_space(
+    format: MachineIntegerType,
+    width: u32,
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
+    extra: i64,
+) -> Proposition {
+    let observe = |operand: MachineOperandView<'_>| {
+        operand
+            .observe(format)
+            .expect("separation laws admit machine integer indices")
+    };
+    let elements = IntegerTerm::add(
+        IntegerTerm::subtract(observe(end), observe(start)),
+        IntegerTerm::constant_i64(extra),
+    );
+    Proposition::condition_is(
+        IntegerComparisonOperator::LessEqual.condition(
+            IntegerTerm::multiply(elements, IntegerTerm::constant_i64(i64::from(width))),
+            IntegerTerm::constant((1u128 << 64).into()),
+        ),
+        true,
+    )
+}
+
+/// The premises of the element laws: the indices differ, and both elements
+/// lie within one 2^64-byte span, whichever comes first.
+fn under_distinct_nearby_indices(
+    format: MachineIntegerType,
+    width: u32,
+    i: MachineOperandView<'_>,
+    j: MachineOperandView<'_>,
+    conclusion: Proposition,
+) -> Theorem {
+    let premises = [
+        distinct_indices(format, i, j),
+        spans_one_address_space(format, width, j, i, 1),
+        spans_one_address_space(format, width, i, j, 1),
+    ];
+    Theorem::new(
+        premises
+            .into_iter()
+            .rev()
+            .fold(conclusion, |body, premise| {
+                Proposition::Implies(Box::new(premise), Box::new(body))
+            }),
+    )
+}
+
 fn interval(
     base: &Pointer,
     width: u32,
@@ -58,8 +111,9 @@ fn under_ordered_bounds<'a, const N: usize>(
     )
 }
 
-/// Distinct indices of one typed array describe disjoint complete elements.
-/// Pointer offsets use exact scaled coordinates, not modular byte arithmetic.
+/// Distinct indices of one typed array describe disjoint complete elements,
+/// when both lie within 2^64 bytes. Pointer offsets use exact scaled
+/// coordinates; the premises rule out two that name one address.
 pub fn prove_separation_elements(
     base: Pointer,
     width: u32,
@@ -86,21 +140,23 @@ pub fn prove_separation_elements(
             width,
         ))
     };
-    Theorem::new(Proposition::Implies(
-        Box::new(distinct_indices(format, i, j)),
-        Box::new(Proposition::ResourceSeparate {
+    under_distinct_nearby_indices(
+        format,
+        width,
+        i,
+        j,
+        Proposition::ResourceSeparate {
             left: Box::new(element(i)),
             right: Box::new(element(j)),
-        }),
-    ))
+        },
+    )
 }
 
 /// Distinct indices of one typed array give distinct element addresses:
 /// `i != j` implies `&p[i] != &p[j]`. Like [`prove_separation_elements`], the
 /// addresses are the exact scaled offsets `p + i * width` and `p + j * width`,
-/// which are equal exactly when the indices are (memory resolution reads
-/// scaled offsets the same way), and the premise is the index disequality in
-/// the index format.
+/// under the same premises: the index disequality in the index format, and
+/// both elements within one 2^64-byte span.
 pub fn prove_separation_distinct_elements(
     base: Pointer,
     width: u32,
@@ -123,13 +179,16 @@ pub fn prove_separation_distinct_elements(
         base.address()
             .offset_by_typed_elements(index, width, unsigned, wide)
     };
-    Theorem::new(Proposition::Implies(
-        Box::new(distinct_indices(format, i, j)),
-        Box::new(Proposition::condition_is(
+    under_distinct_nearby_indices(
+        format,
+        width,
+        i,
+        j,
+        Proposition::condition_is(
             StoredConditionTerm::address_equal(&address(i), &address(j)),
             false,
-        )),
-    ))
+        ),
+    )
 }
 
 pub fn prove_separation_restrict(
@@ -189,7 +248,8 @@ pub fn prove_separation_subrange(
     )
 }
 
-/// Adjacent ordered intervals are disjoint and cover their concatenation. Exact coordinates avoid
+/// Adjacent ordered intervals cover their concatenation, and are disjoint when
+/// it spans at most 2^64 bytes. Exact coordinates avoid
 /// endpoint subtraction and wrapping; the constructor inspects no proof state.
 pub fn prove_separation_adjacent_ranges(
     base: Pointer,
@@ -209,17 +269,26 @@ pub fn prove_separation_adjacent_ranges(
     let range = |start, end| interval(&base, width, format, start, end);
     let first = Resource::Memory(range(lo, mid));
     let second = Resource::Memory(range(mid, hi));
-    let conclusion = if join {
-        Proposition::ResourceContains {
+    if join {
+        let conclusion = Proposition::ResourceContains {
             parent: Box::new(Resource::star(first, second)),
             child: Box::new(Resource::Memory(range(lo, hi))),
-        }
-    } else {
-        Proposition::ResourceSeparate {
+        };
+        return under_ordered_bounds(format, [(lo, mid), (mid, hi)], conclusion);
+    }
+    let conclusion = Proposition::Implies(
+        Box::new(spans_one_address_space(
+            format,
+            width,
+            lo.into(),
+            hi.into(),
+            0,
+        )),
+        Box::new(Proposition::ResourceSeparate {
             left: Box::new(first),
             right: Box::new(second),
-        }
-    };
+        }),
+    );
     under_ordered_bounds(format, [(lo, mid), (mid, hi)], conclusion)
 }
 

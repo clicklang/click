@@ -31,9 +31,9 @@ int32 caller(struct node* p, const int32* slot) {
     step() {
         requires p != 0 implies separate(list(p), memory(*slot)) by close();
     }
-    have contains(list(p), statement(0).footprint) by close();
+    have contains(at(statement(0).entry, list(p)), statement(0).footprint) by close();
     apply(separation::contains_refl(memory(*slot)));
-    apply(separation::separate_restrict(list(p), memory(*slot), statement(0).footprint, memory(*slot)));
+    apply(separation::separate_restrict(at(statement(0).entry, list(p)), memory(*slot), statement(0).footprint, memory(*slot)));
     have *slot == at(statement(0).entry, *slot) by {
         close();
     }

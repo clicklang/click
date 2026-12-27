@@ -448,14 +448,14 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 // equal argument) observes as the root that identity holds.
                 // That root is its own observation, so a re-import of the
                 // observed term spells the same call again.
+                // Only a machine-integer call has such a root. An `Integer`
+                // call is a mathematical argument and stays as written, like
+                // the other mathematical leaves below.
                 KernelTermNode::Call { .. }
-                    if term.ty() != &KernelType::Bool
+                    if let KernelType::Program(ty) = term.ty()
                         && term.call_application_identity().is_some()
                         && !term.mentions_binder() =>
                 {
-                    let KernelType::Program(ty) = term.ty() else {
-                        unreachable!("a Click call root has a program type")
-                    };
                     let ty = MachineIntegerType::from_program_type(*ty)
                         .expect("a Click call root has a machine integer type");
                     SharedMachineIntegerTerm::from_shared(ty, term.clone())

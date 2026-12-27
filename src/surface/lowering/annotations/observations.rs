@@ -50,6 +50,9 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
+        if let SyntaxTerm::MachineContext(ty, _) = operand {
+            return Ok(Some(machine_context::rigid_type(*ty)));
+        }
         integer_inference::infer(operand, integer_inference::Context::Value, &|leaf| {
             self.observed_leaf_type(leaf, typing)
         })
@@ -150,7 +153,7 @@ impl Elaborator<'_> {
             generics::check_packable(
                 ty,
                 self.definitions.functions.datatypes()?,
-                self.definitions.packable_parameters,
+                self.definitions.type_bounds,
             )?;
             let key = super::click_type_to_algebraic_value_type(ty)?;
             let declarations = self.definitions.functions.datatypes()?;

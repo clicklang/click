@@ -1,7 +1,8 @@
 //! The contracts Click supplies for the Rust core methods an import calls.
 //! They are knowns, as an `fn` contract is. The `Vec`, slice,
 //! slice-iterator, `ChunksExact`, `Option::unwrap` and `Result::unwrap`
-//! methods are generic `fn` blocks in `library/rust/core.interface.click`,
+//! methods are generic `fn` blocks in `library/rust/core.interface.click`
+//! and `library/rust/index.interface.click`,
 //! written out at each instance as a sidecar's generic functions are. The
 //! integer methods are one-line `fn` contracts in
 //! `library/rust/integers.interface.click`, `u32::min`, each stating its result with
@@ -31,6 +32,9 @@ pub(super) const VEC: &str = "Vec::";
 /// the core types, `type Box<T> { ... }`.
 const CORE_LIBRARY: &str = include_str!("../../../library/rust/core.interface.click");
 
+const BORROWED_LIBRARY: &str = include_str!("../../../library/rust/borrowed.interface.click");
+const INDEX_LIBRARY: &str = include_str!("../../../library/rust/index.interface.click");
+
 /// The library text declaring the Rust core types' type resources.
 pub fn type_resource_library() -> &'static str {
     CORE_LIBRARY
@@ -42,11 +46,63 @@ pub fn type_resource_library() -> &'static str {
 /// that function, written out at the types its name carries, `Vec::push<u32>`
 /// of `Vec::push<T>`.
 const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["SliceRef", "split_at"], BORROWED_LIBRARY),
+    (&["SliceRef", "split_at", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceRef", "split_at", "end_half"], BORROWED_LIBRARY),
+    (&["SliceMut", "split_at_mut"], BORROWED_LIBRARY),
+    (&["SliceMut", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceMut", "split_at_mut", "end_half"], BORROWED_LIBRARY),
+    (&["Vec", "split_at", "end_half"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut", "end_half"], BORROWED_LIBRARY),
+    (&["Vec", "split_at", "half"], BORROWED_LIBRARY),
+    (&["Vec", "split_at", "half", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut", "half"], BORROWED_LIBRARY),
+    (
+        &["Vec", "split_at_mut", "half", "on_expiry"],
+        BORROWED_LIBRARY,
+    ),
+    (&["Vec", "split_at"], BORROWED_LIBRARY),
+    (&["Vec", "split_at", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceRef", "index"], BORROWED_LIBRARY),
+    (&["SliceRef", "index", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceMut", "index_mut"], BORROWED_LIBRARY),
+    (&["SliceMut", "index_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "get"], BORROWED_LIBRARY),
+    (&["Vec", "get", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "first_mut"], BORROWED_LIBRARY),
+    (&["Vec", "first_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "last_mut"], BORROWED_LIBRARY),
+    (&["Vec", "last_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "first"], BORROWED_LIBRARY),
+    (&["Vec", "first", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "last"], BORROWED_LIBRARY),
+    (&["Vec", "last", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "deref"], BORROWED_LIBRARY),
+    (&["Vec", "deref", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "deref_mut"], BORROWED_LIBRARY),
+    (&["Vec", "deref_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["slice", "iter"], BORROWED_LIBRARY),
+    (&["slice", "iter_mut"], BORROWED_LIBRARY),
+    (&["Iter", "into_iter"], BORROWED_LIBRARY),
+    (&["IterMut", "into_iter"], BORROWED_LIBRARY),
+    (&["Iter", "next"], BORROWED_LIBRARY),
+    (&["Iter", "next", "on_expiry"], BORROWED_LIBRARY),
+    (&["IterMut", "next"], BORROWED_LIBRARY),
+    (&["IterMut", "next", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "new"], CORE_LIBRARY),
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
+    (&["Vec", "pop"], CORE_LIBRARY),
+    (&["Vec", "remove"], CORE_LIBRARY),
     (&["Vec", "len"], CORE_LIBRARY),
-    (&["Vec", "index"], CORE_LIBRARY),
+    (&["Vec", "index"], INDEX_LIBRARY),
+    (&["Vec", "index", "on_expiry"], INDEX_LIBRARY),
+    (&["Vec", "index_mut"], INDEX_LIBRARY),
+    (&["Vec", "index_mut", "on_expiry"], INDEX_LIBRARY),
     (&["slice", "swap"], CORE_LIBRARY),
     (&["slice", "split_at"], CORE_LIBRARY),
     (&["slice", "split_at_mut"], CORE_LIBRARY),
@@ -60,6 +116,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Box", "new"], CORE_LIBRARY),
     (&["Box", "drop"], CORE_LIBRARY),
     (&["mem", "drop"], CORE_LIBRARY),
+    (&["mem", "swap"], CORE_LIBRARY),
 ];
 
 /// The `core_method` of `Box::new`, which moves a value into a new box.
@@ -104,6 +161,100 @@ fn library_function(function: &super::schema::Function) -> Option<(String, &'sta
 /// importer name ([`library_function`]).
 pub(super) fn library_generic(function: &super::schema::Function) -> Option<String> {
     library_function(function).map(|(generic, _)| generic)
+}
+
+/// A library operation returning a reference can also declare the
+/// transition at the end of that loan. Only a resolved library instance
+/// can have a companion. A similarly named crate item has no effect.
+pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
+    let mut companion = library_generic(function)?;
+    super::names::push_path_segment(&mut companion, "on_expiry");
+    if !is_library_generic(&companion) {
+        return None;
+    }
+    for argument in super::names::split_type_arguments(&function.name).1 {
+        super::names::push_type_argument(&mut companion, &argument);
+    }
+    Some(companion)
+}
+
+/// These resolved library operations change the handle while preserving
+/// the single loan of their receiver.
+pub(super) fn forwards_range(function: &super::schema::Function) -> bool {
+    matches!(
+        function.core_method.as_deref(),
+        Some("slice::iter" | "slice::iter_mut" | "Iter::into_iter" | "IterMut::into_iter")
+    )
+}
+
+/// A range can be forwarded as a different handle (slice to iterator).
+/// Its expiry uses the captured receiver, independent of the handle.
+pub(super) fn expiry_uses_slot(function: &super::schema::Function) -> bool {
+    !matches!(function.return_type, super::schema::Type::Borrowed { .. })
+        || matches!(
+            function.core_method.as_deref(),
+            Some("Vec::split_at::half" | "Vec::split_at_mut::half")
+        )
+}
+
+/// The expiry of a detached result cannot use its receiver's address.
+/// Both the result and any receiver snapshot survive moves of the receiver.
+pub(super) fn detached_result(function: &super::schema::Function) -> bool {
+    matches!(
+        function.core_method.as_deref(),
+        Some("Iter::next" | "IterMut::next")
+    )
+}
+
+/// The last contract input comes from the parent loan, not the MIR.
+/// A child write must observe the current vector, including sibling writes.
+pub(super) fn backing_input(function: &super::schema::Function) -> Option<&super::schema::Type> {
+    if matches!(
+        function.core_method.as_deref(),
+        Some("SliceMut::index_mut" | "SliceMut::split_at_mut")
+    ) {
+        Some(&function.parameters.last()?.value_type)
+    } else {
+        None
+    }
+}
+
+/// Additional parameter in the library ABI for a detached loan which
+/// updates its backing. It is the original, already captured receiver.
+pub(super) fn expiry_backing(function: &super::schema::Function) -> Option<super::schema::Type> {
+    use super::schema::Type;
+    if function.core_method.as_deref() != Some("IterMut::next") {
+        return None;
+    }
+    let Type::Reference { pointee, .. } = &function.parameters.first()?.value_type else {
+        return None;
+    };
+    let Type::Borrowed { element, .. } = pointee.as_ref() else {
+        return None;
+    };
+    Some(Type::Reference {
+        mutable: true,
+        pointee: Box::new(Type::Vec {
+            element: element.clone(),
+        }),
+    })
+}
+
+/// A loan of a mutable receiver suspends the receiver's value. Pass the
+/// value saved before the call to the companion as its last argument.
+/// This is an observation, so it transfers no ownership by itself.
+pub(super) fn expiry_snapshot(function: &super::schema::Function) -> Option<&super::schema::Type> {
+    use super::schema::Type;
+    if detached_result(function) && expiry_backing(function).is_none() {
+        return None;
+    }
+    match &function.parameters.first()?.value_type {
+        Type::Reference {
+            mutable: true,
+            pointee,
+        } => Some(pointee),
+        _ => None,
+    }
 }
 
 /// Whether `generic`, a function's importer name, is a Click library
@@ -272,6 +423,7 @@ mod tests {
             logical_source: String::new(),
             records: vec![],
             enums: vec![],
+            value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),
                 name: "__rust_q_I3_u32_I11_checked_add".into(),
@@ -284,6 +436,7 @@ mod tests {
                 external: true,
                 captures: 0,
                 implements: None,
+                copy_parameters: Default::default(),
                 instance_of: None,
                 core_method: Some("click::rust::u32::checked_add".into()),
                 span,

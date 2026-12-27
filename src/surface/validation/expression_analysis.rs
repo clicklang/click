@@ -478,7 +478,7 @@ pub(in crate::surface) fn proposition_names_a_point_after_entry(
     )
 }
 
-fn contains_at_expression_where(
+pub(in crate::surface) fn contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
     expression: &SyntaxTerm,
 ) -> bool {
@@ -518,7 +518,7 @@ fn search_resource_subject(resource: &ResourceSubject, search: ExpressionSearch<
     }
 }
 
-fn proposition_contains_at_expression_where(
+pub(in crate::surface) fn proposition_contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
 
     proposition: &SyntaxProposition,

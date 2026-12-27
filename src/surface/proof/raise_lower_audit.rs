@@ -608,6 +608,40 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
     }
 
     #[test]
+    fn a_match_or_fold_keeps_the_enclosing_binder_for_the_next_operand() {
+        let source = r#"spec enum Flag { Off, On, }
+theorem preserve() {
+    requires forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+    ensures true by {
+        have forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+        close();
+    }
+}
+theorem preserve_fold() {
+    requires forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+    ensures true by {
+        have forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+        close();
+    }
+}
+"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        for operand in ["match f", ".fold("] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.starts_with("same\t") && row.contains(operand)),
+                "{rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().all(|row| row.starts_with("same\t")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -980,7 +1014,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
         assert!(
             distance
                 .iter()
-                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+                .all(|row| row[0] == "same" && row[7].contains("address(e) - address(p)")),
             "{distance:#?}"
         );
     }
@@ -2294,6 +2328,28 @@ void check(struct link* node, struct sized* other) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.76s in the merge queue auditing the complete empty-input worker proof"]
+    fn a_collected_worker_pointer_round_trips_through_the_join() {
+        let records = round_trip_records(
+            "worker_empty_input.md",
+            include_str!("../../../mdtests/worker_empty_input.md"),
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().any(|fields| {
+                fields[1] == "fact"
+                    && fields[2] == "condition:PointerEqual"
+                    && fields[7].contains("call(pthread_join, 0).completion.result")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn displaced_match_payload_and_local_byte_view_round_trip() {
         for (name, text, needle) in [
             (
@@ -2516,21 +2572,93 @@ void check(struct link* node, struct sized* other) {
                 "model_pointer_fold_rejects_wrong_back_link.md",
                 include_str!("../../../mdtests/model_pointer_fold_rejects_wrong_back_link.md"),
             ),
-            (
-                "a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
-                include_str!(
-                    "../../../mdtests/a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md"
-                ),
-            ),
+            ("cell.md", CELL_REWRITTEN_THROUGH_A_BOUND_POINTER),
         ] {
             let records = round_trip_records(name, text);
+            let rewritten = |goal: &str| {
+                records
+                    .iter()
+                    .any(|row| row[4] == "rewrite" && row[6].starts_with(goal))
+            };
             assert!(
-                records.iter().any(|row| row[2] == "condition:PointerEqual"),
-                "{records:#?}"
+                rewritten("*((char *)"),
+                "no goal reads the cell through the pointer's bound name: {records:#?}"
             );
+            if name == "cell.md" {
+                assert!(
+                    rewritten("*((char *)nn + 8) == old(")
+                        && rewritten("*((char *)nn + 8) == at(loop(0).head, "),
+                    "no goal reads an earlier version of the cell: {records:#?}"
+                );
+            }
             assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
         }
     }
+
+    /// The false claim makes `close()` rewrite the cell's address through `nn`,
+    /// at the function's entry and at the loop's head. One owned cell keeps that
+    /// search short; the mdtest for a store after a call spends its whole budget.
+    const CELL_REWRITTEN_THROUGH_A_BOUND_POINTER: &str = r#"# A cell rewritten through a bound pointer
+
+```c filename=cell.c
+struct node { unsigned long word; struct node *right; };
+void f(struct node *n) {
+    while (1) {
+        n->right = 0;
+        n = 0;
+        break;
+    }
+}
+```
+
+```click
+verifying "cell.c";
+
+spec enum Anchor {
+    At(struct node*, struct node*)
+}
+
+resource frame(n: struct node*) {
+    field anchor: Anchor;
+    match anchor {
+        Anchor::At(nn, saved) => {
+            fact n == nn;
+            fact n->right == saved;
+            owns n->right;
+        },
+    }
+}
+
+void f(struct node* n) {
+    consumes state: frame(n);
+    ensures true;
+} by {
+    match state.anchor {
+        Anchor::At(nn, saved) => {
+            loop {
+                owns state: frame(n);
+                invariant state.anchor == Anchor::At(nn, saved);
+                invariant n == old(n);
+                decreases 0;
+                initialize by { close(); }
+                maintain by {
+                    unfold(state);
+                    step();
+                    have n->right == saved by close();
+                    step(); step();
+                }
+            }
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+```
+
+```expect
+fail: `have` failed for `n->right == saved`
+```
+"#;
 
     #[test]
     fn an_opened_witness_can_name_the_address_of_an_entry_read() {
@@ -4607,10 +4735,150 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn viewability_from_unfolds_at_function_entry_quotes_one_entry_memory() {
+        // The first unfold names cells of the entry memory; the second one
+        // must still quote the entry, not the view the first one left.
+        let records = round_trip_records(
+            "entry_unfolds.md",
+            r#"
+```c filename=entry_unfolds.c
+struct table { int32* data; int32* used; int32 size; };
+struct pair { struct table* a; struct table* b; };
+void touch(struct pair* p) { p->a->used[0] = 1; }
+```
+
+```click
+resource table(t: struct table*) {
+    field size: int32;
+    owns t->data;
+    owns t->used;
+    owns t->size;
+    owns t->used[0..t->size];
+    fact t->size == size;
+    fact 0 < size;
+}
+verifying "entry_unfolds.c";
+void touch(struct pair* p) {
+    owns *p;
+    consumes x: table(old(p->a));
+    consumes y: table(old(p->b));
+} by {
+    let { size: m } = unfold(x);
+    let { size: n } = unfold(y);
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let views = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(views.len() >= 2, "{records:#?}");
+        assert!(views.iter().all(|fields| fields[0] == "same"), "{views:#?}");
+    }
+
+    #[test]
+    fn a_range_and_a_cell_past_a_pointer_field_round_trip() {
+        let records = round_trip_records(
+            "field_pointer_range.md",
+            r#"# A range and a cell through a pointer a resource field holds
+
+```c filename=field_pointer_range.c
+struct slice { int start; int end; int *data; };
+void put(struct slice *s, int value) { s->data[s->start] = value; }
+```
+
+```click
+resource slice(s: struct slice*) {
+    field data: int32*;
+    field start: int32;
+    field end: int32;
+    owns *s;
+    owns data[start..end];
+    fact s->start == start;
+    fact s->end == end;
+    fact s->data == data;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "field_pointer_range.c";
+
+void put(struct slice* s, int32 value) {
+    owns r: slice(s);
+    ensures r.data == old(r.data);
+} by {
+    let { data: d, start: a, end: e } = unfold(r);
+    step();
+    have d[a] == value by { close(); }
+    let r = fold(slice(s), { data: d, start: a, end: e });
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for spelling in ["r.data[a..e]", "r.data + a", "r.data + old(s->start)"] {
+            assert!(
+                records.iter().any(|fields| fields[7].contains(spelling)),
+                "{spelling}: {records:#?}"
+            );
+        }
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
         let records = round_trip_records(
-            "arena_prefix_free_reads_region_arena.md",
-            include_str!("../../../mdtests/arena_prefix_free_reads_region_arena.md"),
+            "saved_pointer_range.md",
+            r#"# A range through a pointer its resource owns
+
+```c filename=saved_pointer_range.c
+struct arena { int* data; };
+struct region { struct arena* arena; int start; int end; };
+int idle(struct region* region) { return 0; }
+```
+
+```click
+resource region_body(region: struct region*) {
+    field start: int32;
+    field end: int32;
+    owns *region;
+    owns region->arena->data;
+    owns region->arena->data[start..end];
+    fact region->start == start;
+    fact region->end == end;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "saved_pointer_range.c";
+
+int32 idle(struct region* region) {
+    owns r: region_body(region);
+    ensures result == 0;
+} by {
+    let { start: s, end: e } = unfold(r);
+    have region->start == s;
+    step();
+    let r = fold(region_body(region), { start: s, end: e });
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
         );
         let range = records.iter().find(|fields| {
             fields[2] == "MemoryLoadable"
@@ -5329,7 +5597,7 @@ int32 keep(int32* p) {
     }
 
     /// A pure theorem's array names an index added to a pointer that
-    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
     #[test]
     fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
@@ -5354,7 +5622,7 @@ int32 keep(int32* p) {
              ```\n\
              ```expect\npass\n```\n",
         );
-        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+        for spelling in ["(bytes + prefix + suffix)", "(xs + first(xs)"] {
             assert!(
                 lines
                     .iter()
@@ -5369,10 +5637,40 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn viewability_over_a_recorded_call_result_round_trips() {
+    fn viewability_of_an_opened_pointer_field_uses_its_binder() {
         let records = round_trip_records(
-            "result.md",
+            "point.md",
             r#"
+```c filename=point.c
+void consume(int32 x) {}
+```
+
+```click
+verifying "point.c";
+resource buffer(x: int32) {
+    field cell: int32*;
+    owns cell[0..1];
+}
+void consume(int32 x) {
+    consumes b: buffer(x);
+} by {
+    unfold(b);
+    step_until(function.exit);
+}
+```
+"#,
+        );
+        let view = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "unfold"
+        });
+        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(view[0], "same", "{view:#?}");
+        assert!(view[7].contains("b.cell"), "{view:#?}");
+    }
+
+    #[test]
+    fn viewability_over_a_recorded_call_result_round_trips() {
+        let source = r#"
 ```c filename=result.c
 int32* echo(int32 *p) { return p; }
 void caller(int32 *p) {
@@ -5392,15 +5690,19 @@ void caller(int32 *p) {
     close();
 }
 ```
-"#,
-        );
-        let view = records.iter().find(|fields| {
-            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
-        });
-        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
-        assert_eq!(view[0], "same", "{view:#?}");
-        assert!(view[7].contains("memory(at("), "{view:#?}");
-        assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+"#;
+        // A pointer to a pointer has an eight-byte cell. It must still
+        // name one element of the returned type.
+        for source in [source.to_owned(), source.replace("int32", "int32*")] {
+            let records = round_trip_records("result.md", &source);
+            let view = records.iter().find(|fields| {
+                fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
+            });
+            let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+            assert_eq!(view[0], "same", "{view:#?}");
+            assert!(view[7].contains("memory(at("), "{view:#?}");
+            assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+        }
     }
 
     #[test]
@@ -6452,6 +6754,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         for raised in [
             "(if flag == true { x } else { 3u64 }) == x",
             "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if flag == true { x } else { (y & 1u64) }) == x",
+            "(if flag == true { x } else { ((y as int32) as uint64) }) == x",
+            "(if flag == true { x } else { ~y }) == x",
             "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
         ] {
             assert!(
@@ -6994,6 +7299,57 @@ pass
         assert!(
             !lines.contains(&("unraised".to_string(), goal.to_string())),
             "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_representation_of_an_allocation_round_trips_as_its_byte_view() {
+        let records = round_trip_records(
+            "allocation_representation.md",
+            r#"# A byte copy between two allocated records
+
+```c filename=allocation_representation.c
+void *malloc(unsigned long size);
+void free(void *ptr);
+void *memcpy(void *dest, const void *src, unsigned long n);
+struct box { unsigned int x; };
+int copy(void) {
+    struct box *src = malloc(sizeof(struct box));
+    if (src == 0) { return -1; }
+    struct box *dst = malloc(sizeof(struct box));
+    if (dst == 0) { free(src); return -1; }
+    src->x = 7u;
+    memcpy((unsigned char *)(void *)dst, (unsigned char *)(void *)src, sizeof(struct box));
+    int out = (int)dst->x;
+    free(src);
+    free(dst);
+    return out;
+}
+```
+
+```click
+verifying "allocation_representation.c";
+
+int copy() {
+    ensures result == 7 or result == -1;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|fields| fields[7].contains("representation(")
+                    && fields[7].contains(".allocation")),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
         );
     }
 

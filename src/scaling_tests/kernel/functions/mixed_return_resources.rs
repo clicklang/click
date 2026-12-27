@@ -64,9 +64,9 @@ fn executed_body_return_axis(axis: &str) {
         let body = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts(outputs.iter().cloned())
             .unchecked_with_facts(extra_body);
-        body.synchronize_memory_equalities(&facts);
+        body.admit_memory_input(&facts);
         let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(extra_frame);
-        frame.synchronize_memory_equalities(&facts);
+        frame.admit_memory_input(&facts);
         let state = ExecutionState::new().with_resource_context(body.clone());
         let function = program_function(ProgramType::Void, "body_return", vec![], program_skip());
         let consumed = ConsumedCellReturns::default();
@@ -156,7 +156,7 @@ fn executed_body_return_construction_scales_with_selected_splits() {
         ));
         let source =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
-        source.synchronize_memory_equalities(&facts);
+        source.admit_memory_input(&facts);
         let state = ExecutionState::new().with_resource_context(source);
         let frame = ResourceContext::new_with_equalities(&facts);
         let consumed = ConsumedCellReturns::default();
@@ -330,7 +330,7 @@ fn mixed_return_composition_ignores_related_aliases_and_retained_owners() {
                     _ => frame = frame.unchecked_with_fact(owner(other(index), 0)),
                 }
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let borrowed = owner(pointer, 0);
             let produced = owner(other(1_000), 0);
             let evaluated = EvaluatedReturnResources::new(&facts)
@@ -496,8 +496,8 @@ fn consumed_scalar_return_ignores_aliases_and_retained_owners() {
                     }
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let selected = transfer
                 .consumed_cell_returns
                 .get(0)
@@ -583,8 +583,8 @@ fn mixed_occurrence_transfers_ignore_ambient_aliases_and_owners() {
                     );
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let evaluated =
                 super::tests::evaluate_mixed_scalar(&function, &state, &transfer, &facts).unwrap();
             let ((destination, mappings), work) =
@@ -838,8 +838,8 @@ fn fixed_range_transfer_work_ignores_length_aliases_and_retained_owners() {
                     _ => {}
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let segment = MemorySegment::new(variable("p"), int32_literal(2), int32_literal(end))
                 .with_element_width(8);
             let function = super::tests::fixed_range_contract(
@@ -934,7 +934,7 @@ fn fresh_allocation_returns_ignore_creation_history_aliases_and_retained_owners(
                     }
                 }
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let outputs = super::fresh_allocation_tests::fresh_return_facts(&pointer, 4);
             let mut evaluated = EvaluatedReturnResources::new(&facts);
             for fact in &outputs {
@@ -1119,7 +1119,7 @@ fn flat_return_body_consumers_scale_with_output_and_ignore_ambient_state() {
                 }
             }
             definitions.sort_by(|a, b| a.name().cmp(b.name()));
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let evaluated = EvaluatedReturnResources::new(&facts)
                 .admit(
                     ResourceFact::own_composite("selected".into(), vec![]),
@@ -1219,7 +1219,7 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                     ));
                 }
                 if axis != "cold" {
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                 }
                 let (evaluated, bodies) =
                     super::tests::constructed_flat_return(&pointer, 1, &facts);
@@ -1275,7 +1275,7 @@ fn flat_body_admission_scales_with_the_constructed_frontier() {
                 1001,
             )),
         );
-        frame.synchronize_memory_equalities(&facts);
+        frame.admit_memory_input(&facts);
         let (evaluated, bodies) = super::tests::constructed_flat_return(&pointer, count, &facts);
         let body = bodies.get(evaluated.occurrences[0].source).unwrap();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1361,7 +1361,7 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
                     crate::kernel::test_terms::int32_literal_value(index),
                 );
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let (evaluated, _) = super::tests::constructed_flat_return(&pointer, 1, &facts);
             let definition = super::tests::flat_body_definition("boundary_return", &pointer, 1);
             let mode = if fresh {
@@ -1622,7 +1622,7 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -1836,7 +1836,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                         crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
                     ));
                 }
-                frame.synchronize_memory_equalities(&facts);
+                frame.admit_memory_input(&facts);
                 let state = ExecutionState::new().with_resource_context(frame.clone());
                 let evaluated = recursive_output(
                     pointer,
@@ -2020,7 +2020,7 @@ fn specialized_return_producers_ignore_retained_state_and_scale_with_their_bodie
                     state = state.with_resource_context(frame.clone());
                     definitions.push(definition);
                     definitions.sort_by(|a, b| a.name().cmp(b.name()));
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                     let outputs = EvaluatedReturnResources::new(&facts)
                         .admit(head.clone(), ReturnOwnershipOrigin::Description, &facts)
                         .unwrap();
@@ -2356,7 +2356,7 @@ fn summary_transfer_construction_scales_with_clauses_not_retained_owners_or_alia
             }
             let resources =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_facts(owners);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             state = state.with_resource_context(resources);
             let function = program_function(
                 ProgramType::Void,
@@ -2528,7 +2528,7 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
             .with_composite_resource_definitions(vec![definition]);
             let resources =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_facts(owners);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             state = state.with_resource_context(resources);
             let transfer = super::tests::prepare_mixed_scalar(&function, &state, &facts);
             assert_eq!(
@@ -2757,7 +2757,7 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -2865,7 +2865,7 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
                     t::int32_literal(1002 + index * 4),
                 ));
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let _fast = crate::kernel::search::FastOperationScope::enter(
                     "bounded output partition delta",
@@ -3201,7 +3201,7 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             }
             let whole = memory(pointer.clone(), 0, 4);
             let context = context.with_cached_supported_expansion(&head, vec![whole.clone()]);
-            context.synchronize_memory_equalities(&facts);
+            context.admit_memory_input(&facts);
             let at = ExecutionState::new().program_point();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let _fast =

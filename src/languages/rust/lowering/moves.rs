@@ -4,6 +4,7 @@
 //! of the lowering's own recording which values are live.
 use super::*;
 mod flow;
+mod loans;
 use crate::languages::rust::names::RustDestructor;
 use crate::languages::rust::schema::{
     Destructor, MirBody, MirStatement as S, MirTerminator as T, ValueDrop,
@@ -173,6 +174,7 @@ pub(super) fn lower(
         cx.scalar_operands
             .insert(name, (cx.result_step(), last_use, ty));
     }
+    let loans = loans::Loans::analyze(cx, mir, &flow, &local_types)?;
     // Index storage starts once. Locals without a compiler storage event
     // retain their function-entry backing (including return-place arrays).
     let storage_starts: BTreeSet<&MirLocalId> = mir
@@ -212,10 +214,12 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
-    // A scalar parameter has an entry binding rather than a local
-    // declaration. Taking its address uses the same storage as &local.
+    // The kernel gives an address-taken parameter a private stack slot.
+    // A direct datatype uses that same slot, including its initial value.
     for parameter in &f.parameters {
-        if parameter.value_type.is_scalar() && borrowed.contains(&parameter.name) {
+        if (parameter.value_type.is_scalar() || parameter.value_type.is_algebraic_value())
+            && borrowed.contains(&parameter.name)
+        {
             cx.addressable_locals.insert(parameter.name.clone());
         }
     }
@@ -375,8 +379,9 @@ pub(super) fn lower(
                     !mutable,
                 )
             }
-            t @ (Type::Enum { .. } | Type::Parameter { .. } | Type::Vec { .. })
-                if borrowed.contains(&local.name) =>
+            t if (t.is_algebraic_value()
+                || matches!(t, Type::Parameter { .. } | Type::Borrowed { .. }))
+                && borrowed.contains(&local.name) =>
             {
                 let value_type = scalar_type(t)?.to_kernel_type();
                 cx.memory_values.insert(local.name.clone(), value_type);
@@ -395,8 +400,7 @@ pub(super) fn lower(
                 // borrowed as a scalar is: `&mut b` points at the box's
                 // address.
                 if t.is_scalar()
-                    || (matches!(t, Type::Box { .. } | Type::OptionBox { .. })
-                        && borrowed.contains(&local.name))
+                    || (matches!(t, Type::Box { .. }) && borrowed.contains(&local.name))
                 {
                     cx.addressable_locals.insert(local.name.clone());
                 }
@@ -443,7 +447,7 @@ pub(super) fn lower(
         cx.mir_point = matches!(
             terminator,
             T::ReturnValue { .. }
-                | T::BoxFree { .. }
+                | T::DropValue { .. }
                 | T::Call {
                     function: MirCallee::Direct(_) | MirCallee::Binding { .. },
                     ..
@@ -455,6 +459,7 @@ pub(super) fn lower(
         });
         cx.mir_nodes.clear();
         let mut binding_call = None;
+        let mut expiry = loans.end(block, mir.blocks[block].statements.len() + 1);
         let terminal = match terminator {
             T::Goto { .. } | T::If { .. } | T::Switch { .. } => program_skip(),
             T::Return => {
@@ -477,54 +482,42 @@ pub(super) fn lower(
             T::ReturnValue { value } => {
                 let (checks, value) = cx.prepared_expr(value)?;
                 let return_type = scalar_type(&f.return_type)?.to_kernel_type();
-                program_seq(
-                    checks,
-                    program_return(crate::kernel::program_expression::cast(value, return_type)),
-                )
+                let value = crate::kernel::program_expression::cast(value, return_type);
+                if let Some(end) = expiry.take() {
+                    // Evaluate the return expression while the loan is still live.
+                    let (capture, saved) = cx.capture_operand(value, &f.return_type)?;
+                    program_seq(
+                        program_seq(checks, capture),
+                        program_seq(end, program_return(saved)),
+                    )
+                } else {
+                    program_seq(checks, program_return(value))
+                }
             }
             T::Unreachable => program_assert(crate::kernel::program_expression::int32_literal(0)),
             T::Panic { message } => program_labeled_assert(
                 crate::kernel::program_expression::int32_literal(0),
                 format!("Rust panic `{message}`"),
             ),
-            // Rust's drop of a box: the drop of the value in it, then the
-            // library's `Box::drop`; a `None` box, null, drops nothing.
-            T::BoxFree {
-                local,
-                record,
-                contents,
-                optional,
-                ..
-            } => {
-                let local = E::Local {
+            T::DropValue { local, action, .. } => {
+                let place = E::Local {
                     name: local.clone(),
                 };
-                let boxed = cx.expr(&local)?;
-                let drop = box_drop(
-                    cx,
-                    &local,
-                    boxed.clone(),
-                    record,
-                    contents,
-                    (owner, block, 0),
-                )?;
-                if *optional {
-                    // The free ends the capture on the non-null path.
-                    // A null box must end it without invoking drop.
-                    let none = if matches!(&boxed, ProgramExpression::StepResult { ends: true, .. })
-                    {
-                        typed_value_step(
-                            Vec::new(),
-                            boxed.clone(),
-                            ProgramType::struct_type(record).ptr(),
-                            false,
-                        )
-                    } else {
-                        program_skip()
-                    };
-                    crate::kernel::program_if(observe_operand(boxed), drop, none)
-                } else {
-                    drop
+                // Each arm may read the captured value more than once,
+                // or not at all. Retire it at the join, after the last
+                // projection, even when the variant has no destructor.
+                let retained = cx.scalar_operands.get(local).map(|(step, _, _)| *step);
+                cx.mir_point = None;
+                let drop = value_drop(cx, &place, action, (owner, block, 0))?;
+                match retained {
+                    Some(step) => program_seq(
+                        drop,
+                        ProgramStatement::EndAutomaticLifetimes {
+                            names: Vec::new(),
+                            steps: vec![step],
+                        },
+                    ),
+                    None => drop,
                 }
             }
             T::Drop { local, record, .. } => {
@@ -609,6 +602,12 @@ pub(super) fn lower(
                 };
                 program_seq(prefix, call)
             }
+            T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                destination: Some(destination),
+                ..
+            } if loans.opens(block) => loans.begin(cx, block, function, arguments, destination)?,
             T::Call {
                 function: MirCallee::Direct(function),
                 arguments,
@@ -769,12 +768,6 @@ pub(super) fn lower(
                             layout,
                         );
                         program_seq(call, copy)
-                    } else if let Some(&value_type) = cx.memory_values.get(destination) {
-                        let (call, result) = cx.call_value(function, arguments_values);
-                        let address = cx.address(&E::Local {
-                            name: destination.clone(),
-                        })?;
-                        program_seq(call, program_typed_store(address, result, value_type))
                     } else {
                         cx.call_then_assign(destination, function, arguments_values)?
                     }
@@ -799,7 +792,7 @@ pub(super) fn lower(
         // The source statement the block's statements come from, as its
         // `Site` statements name it.
         let mut site = None;
-        let mut statements = Sited::unsited(program_skip());
+        let mut statements = Sited::unsited(loans.end(block, 0).unwrap_or_else(program_skip));
         for (statement_index, s) in mir.blocks[block].statements.iter().enumerate() {
             cx.mir_point = Some(super::super::borrow_frontiers::MirPoint {
                 block,
@@ -889,10 +882,15 @@ pub(super) fn lower(
                     target: E::Local { name },
                     value,
                 } if cx.scalar_operands.contains_key(name) => {
-                    let (prefix, value) = cx.prepared_expr(value)?;
+                    let (prefix, operand) = cx.prepared_expr(value)?;
                     let (step, last_use, ty) = cx.scalar_operands[name];
-                    let steps = last_use.map(|_| step).into_iter().collect();
-                    program_seq(prefix, typed_value_step(steps, value, ty, false))
+                    let capture = if let E::Borrow { value_type, .. } = value {
+                        cx.capture_operand_at(step, operand, value_type)?.0
+                    } else {
+                        let steps = last_use.map(|_| step).into_iter().collect();
+                        typed_value_step(steps, operand, ty, false)
+                    };
+                    program_seq(prefix, capture)
                 }
                 S::Assign {
                     target: E::Local { name },
@@ -1081,6 +1079,9 @@ pub(super) fn lower(
                 {
                     program_skip()
                 }
+                S::BeginStorage { local } if cx.scalar_operands.contains_key(local) => {
+                    program_skip()
+                }
                 S::BeginStorage { local } if cx.is_local_array(local) => {
                     let (length, element, _) = cx.array_parts(local).expect("local array");
                     // Mint checked fresh automatic storage at the compiler's
@@ -1112,7 +1113,15 @@ pub(super) fn lower(
                 S::EndStorage { .. } => program_skip(),
             };
             statements = statements.then(Sited::at(site, statement));
+            if let Some(end) = loans.end(block, statement_index + 1) {
+                statements = statements.then(Sited::at(site, end));
+            }
         }
+        let terminal = if let Some(end) = expiry {
+            program_seq(terminal, end)
+        } else {
+            terminal
+        };
         let mut terminal = Sited::at(mir.blocks[block].terminator_site, terminal);
         terminal.binding_calls.extend(binding_call);
         // Each block keeps its leading unsited step, so proofs' region
@@ -1126,6 +1135,7 @@ pub(super) fn lower(
         &nodes,
         &flow,
         &escape_flags,
+        &loans,
         &mut emitted,
         0..mir.blocks.len(),
         None,
@@ -1183,8 +1193,6 @@ fn write_fields(
 fn successors(t: &T, exit: usize) -> Vec<usize> {
     t.successors(Some(exit))
 }
-// A reverse topological pass builds the postdominator tree. Binary lifting
-// keeps each merge logarithmic; no path enumeration or graph-wide set clones.
 fn iterator_reference(ty: &Type) -> bool {
     match ty {
         Type::Reference { pointee, .. } => {
@@ -1287,11 +1295,11 @@ fn loop_iterator(
     };
     // A crate's own iterator: the header calls its `next(&mut iter)` and
     // tests the `Option` that call returns.
-    if let T::If {
-        condition: E::VariantIs { value, .. },
-        ..
-    } = &mir.blocks[loop_.test].terminator
-    {
+    let test = match &loop_.condition {
+        E::Not { value } => value.as_ref(),
+        condition => condition,
+    };
+    if let E::VariantIs { value, .. } = test {
         // The call whose result the test reads: by its destination, or by
         // its step when its result is the test's own.
         let reads = |terminator: &T| match (value.as_ref(), terminator) {
@@ -1379,6 +1387,7 @@ fn region(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     bounds: std::ops::Range<usize>,
     exits: Option<&LoopExits<'_>>,
@@ -1393,7 +1402,17 @@ fn region(
             result = result.then(Sited::unsited(leave));
             break;
         }
-        if std::mem::replace(&mut emitted[block], true) && !flow.exit_tails[block] {
+        // Two failed tests of one pattern can share a terminal panic.
+        // Emit its assertion in each arm without copying a shared region
+        // of code that runs before the panic.
+        if std::mem::replace(&mut emitted[block], true)
+            && !flow.exit_tails[block]
+            && !(mir.blocks[block].statements.is_empty()
+                && matches!(
+                    mir.blocks[block].terminator,
+                    T::Panic { .. } | T::Unreachable
+                ))
+        {
             return Err("unstructured shared MIR region outside move/drop slice".into());
         }
         if let Some(loop_) = flow.loops.get(&block) {
@@ -1416,6 +1435,7 @@ fn region(
                 nodes,
                 flow,
                 escape_flags,
+                loans,
                 emitted,
                 loop_.body..block,
                 loop_.breaks.then_some(&inner),
@@ -1446,6 +1466,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     loop_.after..mir.blocks.len(),
                     Some(&inner),
@@ -1454,13 +1475,23 @@ fn region(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
                     header.then(
-                        Sited::branch(loop_site, condition, Sited::unsited(program_skip()), exit)
-                            .then(body),
+                        Sited::branch(
+                            loop_site,
+                            condition,
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(loop_.test, loop_.after, loop_site, exit),
+                        )
+                        .then(body),
                     ),
                 )
             } else if loop_.header_calls {
-                // The test reads what the header's call returned, so the
-                // header runs at the top of each pass and its test leaves.
+                // The test reads what the header's call returned. Release
+                // unused payloads on the selected edge, including exhaustion.
                 Sited::looping(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
@@ -1468,8 +1499,18 @@ fn region(
                         Sited::branch(
                             loop_site,
                             condition,
-                            Sited::unsited(program_skip()),
-                            Sited::unsited(program_break()),
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(
+                                loop_.test,
+                                loop_.after,
+                                loop_site,
+                                Sited::unsited(program_break()),
+                            ),
                         )
                         .then(body),
                     ),
@@ -1528,47 +1569,30 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *then_target..join,
                     exits,
                 )?;
-                let mut no = region(
+                let no = region(
                     cx,
                     mir,
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *else_target..join,
                     exits,
                 )?;
-                // The unwrapped payload ends the retained box on the Some
-                // arm. On the None arm it can end immediately after the test.
-                if let Some(name) = super::super::charon::tested_option_box_local(condition)
-                    && cx
-                        .scalar_operands
-                        .get(name)
-                        .and_then(|(_, last, _)| last.as_ref())
-                        .is_some_and(|last| last.block == *then_target)
-                {
-                    let mut operand = cx.expr(&E::Local { name: name.clone() })?;
-                    if let ProgramExpression::StepResult { ends, .. } = &mut operand {
-                        *ends = true;
-                    }
-                    no = Sited::unsited(typed_value_step(
-                        Vec::new(),
-                        operand,
-                        cx.scalar_operands[name].2,
-                        false,
-                    ))
-                    .then(no);
-                }
                 cx.mir_point = Some(super::super::borrow_frontiers::MirPoint {
                     block,
                     statement: mir.blocks[block].statements.len(),
                 });
                 let condition = cx.condition(condition)?;
                 cx.mir_point = None;
+                let yes = loans.enter(block, *then_target, site, yes);
+                let no = loans.enter(block, *else_target, site, no);
                 result = result.then(Sited::branch(site, condition, yes, no));
                 block = join;
             }
@@ -1588,20 +1612,21 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     scrutinee,
                     cases,
                     *otherwise,
                     join,
                     exits,
-                    site,
+                    block,
                 )?);
                 block = join;
             }
             T::Goto { target }
             | T::Drop { target, .. }
             | T::Call { target, .. }
-            | T::BoxFree { target, .. } => block = *target,
+            | T::DropValue { target, .. } => block = *target,
             _ => break,
         }
     }
@@ -1619,15 +1644,17 @@ fn switch(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     scrutinee: &E,
     cases: &[crate::languages::rust::schema::SwitchCase],
     otherwise: Option<usize>,
     join: usize,
     exits: Option<&LoopExits<'_>>,
-    site: Option<u32>,
+    from: usize,
 ) -> Result<Sited, String> {
     use crate::languages::rust::schema::SwitchLabel;
+    let site = mir.blocks[from].terminator_site;
     let mut groups: Vec<(usize, Vec<&SwitchLabel>)> = Vec::new();
     for case in cases {
         match groups.iter_mut().find(|(target, _)| *target == case.target) {
@@ -1642,16 +1669,18 @@ fn switch(
     }
     let mut bodies = Vec::with_capacity(groups.len());
     for (target, _) in &groups {
-        bodies.push(region(
+        let body = region(
             cx,
             mir,
             nodes,
             flow,
             escape_flags,
+            loans,
             emitted,
             *target..join,
             exits,
-        )?);
+        )?;
+        bodies.push(loans.enter(from, *target, site, body));
     }
     let capture_type = match scrutinee {
         E::EnumField {
@@ -1798,6 +1827,58 @@ fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Lower drop glue in the same way as an ordinary match. An inactive
+/// variant never projects its fields or runs their destructors.
+fn value_drop(
+    cx: &mut Context<'_>,
+    place: &E,
+    action: &ValueDrop,
+    point: (&LocalFunctionId, usize, u32),
+) -> Result<ProgramStatement, String> {
+    match action {
+        ValueDrop::Nothing => Ok(program_skip()),
+        ValueDrop::Box {
+            record, contents, ..
+        } => {
+            let boxed = cx.expr(place)?;
+            box_drop(cx, place, boxed, record, contents, point)
+        }
+        ValueDrop::Abstract { value_type } => {
+            let name = super::super::charon::boxed_type_name(value_type);
+            let function = super::super::standard_library::box_function(
+                super::super::standard_library::MEM_DROP,
+                &name,
+            );
+            Ok(program_call(function, vec![cx.expr(place)?]))
+        }
+        ValueDrop::Enum { name, variants } => {
+            let mut otherwise = program_skip();
+            for (variant, fields) in variants.iter().rev() {
+                if fields.iter().all(ValueDrop::is_nothing) {
+                    continue;
+                }
+                let mut body = program_skip();
+                for (index, field) in fields.iter().enumerate() {
+                    let payload = E::EnumField {
+                        name: name.clone(),
+                        base: Box::new(place.clone()),
+                        variant: variant.clone(),
+                        index,
+                    };
+                    body = program_seq(body, value_drop(cx, &payload, field, point)?);
+                }
+                let test = ProgramExpression::EnumIs {
+                    value: Box::new(cx.expr(place)?),
+                    variant: variant.clone(),
+                };
+                otherwise = crate::kernel::program_if(test, body, otherwise);
+            }
+            Ok(otherwise)
+        }
+        ValueDrop::Destructor { .. } => Err("a record destructor needs a place".into()),
+    }
+}
+
 /// Rust's drop of the box `place`, whose value is `boxed`: the drop of the
 /// value in it, `contents`, the same drop a local of its type has, then the
 /// library's free, `Box::drop<R>(b)`.
@@ -1818,6 +1899,7 @@ fn box_drop(
     );
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
+        ValueDrop::Enum { .. } => return Err("an enum in a box needs a typed place".into()),
         ValueDrop::Destructor { record } => {
             let missing = "box contents' destructor missing from prepared Rust input";
             let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
@@ -1964,6 +2046,7 @@ mod tests {
                 logical_source: "scale.rs".into(),
                 records: vec![record.clone()],
                 enums: vec![],
+                value_layouts: vec![],
                 functions: vec![owned.clone()],
             };
             for i in 0..size {
@@ -2066,6 +2149,8 @@ mod tests {
                 layouts: &layouts,
                 records: &records,
                 functions: &functions,
+                returned_loans: &BTreeMap::new(),
+                loan_carriers: &BTreeSet::new(),
             };
             let nodes = (0..mir.blocks.len())
                 .map(|i| {
@@ -2086,6 +2171,7 @@ mod tests {
                     loops: BTreeMap::new(),
                 },
                 &BTreeMap::new(),
+                &loans::Loans::default(),
                 &mut emitted,
                 0..mir.blocks.len(),
                 None,

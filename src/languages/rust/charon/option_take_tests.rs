@@ -32,8 +32,8 @@ fn take(krate: &mut a::TranslatedCrate) -> &mut a::FunDecl {
         .unwrap()
 }
 
-/// `take` of an option of a box is rewritten, and of a scalar calls the
-/// library's `Option::take<T>`, only for the library's own `Option::take` at
+/// Both boxed and scalar payloads use the library's `Option::take<T>`
+/// contract, only for the library's own `Option::take` at
 /// its declared signature: an unsafe, re-signed or regenericized declaration
 /// is refused rather than read as the library's.
 #[test]
@@ -53,18 +53,30 @@ fn charon_option_take_rejects_forged_library_declarations() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(
-        calls
+    let payloads = calls
+        .iter()
+        .filter_map(|name| {
+            crate::languages::rust::names::instance_type_arguments(name, &library_take)
+        })
+        .collect::<Vec<_>>();
+    let cell = crate::languages::rust::names::path_name(&["option_take", "Cell"]);
+    let mut boxed = String::from("Box");
+    crate::languages::rust::names::push_type_argument(&mut boxed, &cell);
+    assert_eq!(
+        payloads
             .iter()
-            .any(|function| function.starts_with(&library_take)),
-        "a scalar `take` calls the library's contract: {calls:?}"
+            .filter(|args| args.as_slice() == [boxed.as_str()])
+            .count(),
+        3,
+        "{calls:?}"
     );
-    // The box's free names its record's crate, `option_take`.
-    assert!(
-        calls.iter().all(|function| !function.contains("take")
-            || function.contains("Box")
-            || function.starts_with(&library_take)),
-        "no other `take` call remains: {calls:?}"
+    assert_eq!(
+        payloads
+            .iter()
+            .filter(|args| args.as_slice() == ["u32"])
+            .count(),
+        2,
+        "{calls:?}"
     );
     for mutation in 0..4 {
         let mut artifact: ExtractionArtifact = serde_json::from_slice(ARTIFACT).unwrap();

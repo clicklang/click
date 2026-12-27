@@ -1487,6 +1487,15 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok((opened, opening))
     }
 
+    pub fn apply_preserve_call_read(&self) -> Option<Self> {
+        let (goal, facts) = self.focused_proposition()?;
+        super::preservation::separate_call_read(
+            goal.proposition(),
+            facts.implicit_transport_assumptions(),
+        )
+        .then(|| self.closed_focused())
+    }
+
     pub fn apply_preserve(
         &self,
         separation: &Proposition,
@@ -1682,6 +1691,26 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         (matches!(branch.obligation, ProofObligation::Frontier(_))
             && branch.state.facts.holds_false())
         .then(|| self.closed_focused())
+    }
+
+    /// A single unsigned comparison closed using only the focused goal
+    /// and the explicitly cited, available comparisons.
+    pub fn apply_uintn(&self, premises: &[Proposition]) -> Result<Self, &'static str> {
+        let (goal, facts) = self
+            .focused_proposition()
+            .ok_or("`check_uintn` needs a proposition goal")?;
+        if premises.len() > 4 {
+            return Err("`check_uintn` takes at most four premises");
+        }
+        for premise in premises {
+            if !facts.listed_premise_available(premise, &[], false) {
+                return Err("`check_uintn` cited an unavailable premise");
+            }
+        }
+        if !super::fact_reasoning::uintn::checks(goal.proposition(), premises) {
+            return Err("the listed comparisons do not establish this unsigned claim");
+        }
+        Ok(self.closed_focused())
     }
 
     /// Modus ponens with an explicitly selected implication and evidence.
@@ -2755,16 +2784,16 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         added_facts: Vec<Proposition>,
         checked_facts: Vec<Proposition>,
     ) -> Result<Self, ExecutionUpdateError> {
-        let branch = self
-            .state
-            .open_branches
-            .get(self.focused_branch)
-            .ok_or(ExecutionUpdateError::NotFrontier)?;
-        if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
-            return Err(ExecutionUpdateError::NotFrontier);
-        }
-        if branch.state.execution.is_none() {
-            return Err(ExecutionUpdateError::MissingExecution);
+        let (_, previous) = self.focused_frontier_execution()?;
+        // A loop can close a local scope in its private successor, then
+        // export just the checked exit facts. Keep the resource revision
+        // on the branch that will check the following statement.
+        if !execution.core.frontier.is_at_function_exit() {
+            execution
+                .core
+                .state
+                .resources()
+                .publish_memory_changes_from(previous.core.state.resources(), facts.assumptions());
         }
         let open_branches =
             self.state

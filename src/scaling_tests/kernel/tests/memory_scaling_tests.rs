@@ -586,7 +586,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
             ),
             allocate,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
@@ -689,7 +689,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             ),
             allocate,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
@@ -1996,7 +1996,7 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         let ranges = [external_range(ALIAS, 4, 5)];
         let pointer = external_field(OBJECT, 16);
         let (disjoint, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.ranges_proven_disjoint_from_pointer(&ranges, &pointer)
+            assumptions.ranges_proven_disjoint_from_access(&ranges, &pointer, 4)
         });
         assert!(
             !disjoint,
@@ -2010,6 +2010,190 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         );
     }
     assert_constant_plus_log_growth("an aliased field inside a queried range", &samples, 16.0);
+}
+
+/// Placing a whole access, not its address, against a call's written bytes
+/// adds work for the access alone: whatever a one-byte query costs, a wide one
+/// costs a constant more at every number of unrelated separations.
+#[test]
+fn placing_a_wide_access_against_a_written_byte_ignores_unrelated_separations() {
+    const OBJECT: u64 = 5_000_000;
+    let byte = |offset| {
+        [crate::kernel::test_terms::int32_width_range(
+            external_field(OBJECT, offset),
+            int32_literal(0),
+            int32_literal(1),
+            1,
+        )]
+    };
+    for size in [8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        for index in 0..size as u64 {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(external_range(2 * index + 1, 0, 4))),
+                right: Box::new(Resource::Memory(external_range(2 * index + 2, 0, 4))),
+            });
+        }
+        let pointer = external_object(OBJECT);
+        let ask = |width| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                [3, 4].map(|offset| {
+                    assumptions.ranges_proven_disjoint_from_access(&byte(offset), &pointer, width)
+                })
+            })
+        };
+        let (narrow, narrow_work) = ask(1);
+        let (wide, wide_work) = ask(4);
+        assert_eq!((narrow, wide), ([true, true], [false, true]));
+        assert!(
+            wide_work <= narrow_work + 16,
+            "{size} separations: {wide_work} units for four bytes, {narrow_work} for one"
+        );
+    }
+}
+
+/// A call asks of each cached cell whether its written range misses it. The
+/// separations stated among pieces of the written block, or among pieces of
+/// the cell's block, cannot answer, so they cost nothing there, whether their
+/// bounds are 32-bit or 64-bit, and whether or not another fact separates the
+/// cell.
+#[test]
+fn asking_a_cell_against_a_written_range_ignores_separations_within_either_block() {
+    let written_base = Address::symbolic(Variable(97_100));
+    let record = Address::symbolic(Variable(97_101));
+    let cell = record.offset_by_bytes(8);
+    let pieces = |base: &Address, wide: bool, index: u32| {
+        let piece = |start: u32, end: u32| {
+            if wide {
+                MemoryRange::new_wide(
+                    base.clone(),
+                    &uint64_literal(start.into()),
+                    &uint64_literal(end.into()),
+                    1,
+                )
+            } else {
+                crate::kernel::test_terms::int32_width_range(
+                    base.clone(),
+                    int32_literal(start),
+                    int32_literal(end),
+                    1,
+                )
+            }
+        };
+        [piece(0, index + 1), piece(index + 1, index + 2)]
+    };
+    let separate = |[left, right]: [MemoryRange; 2]| Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(left)),
+        right: Box::new(Resource::Memory(right)),
+    };
+    let written = [crate::kernel::test_terms::int32_width_range(
+        written_base.clone(),
+        int32_literal(0),
+        int32_literal(1),
+        1,
+    )];
+    for base in [&written_base, &record] {
+        for wide in [false, true] {
+            for separated in [false, true] {
+                let mut samples = Vec::new();
+                for size in [8, 32, 128, 512] {
+                    let _session = crate::kernel::VerificationSession::enter();
+                    let mut assumptions = PureFactContext::new();
+                    if separated {
+                        assumptions = assumptions.assume_proposition(separate([
+                            crate::kernel::test_terms::int32_width_range(
+                                written_base.clone(),
+                                int32_literal(0),
+                                int32_literal(200),
+                                1,
+                            ),
+                            crate::kernel::test_terms::int32_width_range(
+                                record.clone(),
+                                int32_literal(0),
+                                int32_literal(4),
+                                8,
+                            ),
+                        ]));
+                    }
+                    for index in 0..size {
+                        assumptions =
+                            assumptions.assume_proposition(separate(pieces(base, wide, index)));
+                    }
+                    let (answers, work) =
+                        crate::instrumentation::measure_deterministic_work(|| {
+                            [
+                                assumptions
+                                    .ranges_directly_disjoint_from_access(&written, &cell, 8),
+                                assumptions.ranges_proven_disjoint_from_access(&written, &cell, 8),
+                            ]
+                        });
+                    assert_eq!(answers, [separated; 2], "wide {wide}, {size} separations");
+                    samples.push((size as usize, work));
+                }
+                assert_constant_plus_log_growth(
+                    "a cell against a range whose block has many separations",
+                    &samples,
+                    16.0,
+                );
+            }
+        }
+    }
+}
+
+/// The same question among a function's pointer parameters, which all share
+/// one block, so selecting separations by block keeps every one of them. The
+/// pair of addresses names the one that answers. The cell is a struct's
+/// second field, where no whole field-sized element of the struct's range
+/// starts, and the written range may be under another name of its object.
+#[test]
+fn asking_a_parameters_field_against_a_written_parameter_reads_one_separation() {
+    let object = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_root(int32_var(Variable(id)), 4),
+        )
+    };
+    let whole = |base: &Address| {
+        crate::kernel::test_terms::int32_width_range(
+            base.clone(),
+            int32_literal(0),
+            int32_literal(1),
+            8,
+        )
+    };
+    let (written, renamed) = (object(97_200), object(97_201));
+    for name in [&written, &renamed] {
+        let mut samples = Vec::new();
+        for size in [8, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut assumptions = PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::address_equal(&renamed, &written),
+                true,
+            );
+            for index in 0..size {
+                assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                    left: Box::new(Resource::Memory(whole(&written))),
+                    right: Box::new(Resource::Memory(whole(&object(98_000 + index)))),
+                });
+            }
+            let field = object(98_000 + size / 2).offset_by_bytes(4);
+            let (apart, work) = crate::instrumentation::measure_deterministic_work(|| {
+                assumptions.ranges_directly_disjoint_from_access(&[whole(name)], &field, 4)
+            });
+            assert!(apart, "{size} separations");
+            assert!(
+                !assumptions.ranges_directly_disjoint_from_access(
+                    &[whole(name)],
+                    &object(98_000 + size).offset_by_bytes(4),
+                    4,
+                ),
+                "no fact names this object"
+            );
+            samples.push((size as usize, work));
+        }
+        assert_constant_plus_log_growth("a field against a written parameter", &samples, 16.0);
+    }
 }
 
 /// A fact context's stated propositions are a persistent set: a clone shares
@@ -3905,11 +4089,15 @@ fn kept_call_read_equality_work_from(
             &assumptions,
             kept_by_caller.then_some(&kept),
         ));
-    let left = Address::loaded_value_at(&before.program_point(), &cell);
-    let right = Address::loaded_value_at(&after.program_point(), &cell);
-    assert_ne!(left, right, "the call ends the read's version");
     let context = unrelated_condition_facts(fact_count);
     crate::instrumentation::measure_deterministic_work(|| {
+        let left = Address::loaded_value_at(&before.program_point(), &cell);
+        let right = Address::loaded_value_at(&after.program_point(), &cell);
+        assert_eq!(
+            left == right,
+            kept_by_caller,
+            "only retained cells keep their version"
+        );
         context.pointers_known_equal(&left, &right)
     })
 }
@@ -3957,11 +4145,17 @@ fn kept_call_scalar_read_equality_work(
             read.written_read(LoadKind::Int32),
         )
     };
-    let (left, right) = (read(&before), read(&after));
-    assert_ne!(left, right, "the call ends the read's version");
-    let equal = Proposition::condition_is(root_condition::int32_equal(left, right), true);
     let context = unrelated_condition_facts(fact_count);
-    crate::instrumentation::measure_deterministic_work(|| context.contains_known(&equal))
+    crate::instrumentation::measure_deterministic_work(|| {
+        let (left, right) = (read(&before), read(&after));
+        assert_eq!(
+            left == right,
+            kept_by_caller,
+            "only retained cells keep their version"
+        );
+        let equal = Proposition::condition_is(root_condition::int32_equal(left, right), true);
+        context.contains_known(&equal)
+    })
 }
 
 /// A scalar read across a call of memory its caller kept owning is the same
@@ -4047,4 +4241,59 @@ fn a_read_across_a_call_is_kept_only_by_kept_ownership() {
 fn a_read_across_a_call_from_a_viewed_point_is_kept() {
     assert!(kept_call_read_equality_work_from(2, 2, true, true).0);
     assert!(!kept_call_read_equality_work_from(2, 2, false, true).0);
+}
+
+#[test]
+fn a_stored_heap_byte_is_defined_without_checking_other_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = memory_with_unrelated_allocations(size);
+        let byte = heap_cell(TARGET_HEAP, 4);
+        assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+        let memory = memory.store(
+            byte.clone(),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(10)),
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+            assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt32));
+            assert!(
+                !memory.indexed_read_is_defined(&heap_cell(TARGET_HEAP, 5), ProgramType::UInt8)
+            );
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("heap cell definedness", &samples, 32.0);
+}
+
+#[test]
+fn a_seeded_argument_cell_stays_defined_beside_fresh_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(910_000)),
+        );
+        let mut memory = SymbolicMemory::new().with_seeded_cells(
+            base.clone(),
+            4,
+            ProgramType::UInt32,
+            0,
+            1,
+            crate::kernel::intern_memory(SymbolicMemory::new()),
+        );
+        for identity in 0..size as u64 {
+            memory = with_initialized_allocation(memory, identity, 0);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&base, ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&base, ProgramType::UInt64));
+            assert!(!memory.indexed_read_is_defined(&base.offset_by_bytes(4), ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&heap_cell(0, 4), ProgramType::UInt32));
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("argument cell definedness", &samples, 32.0);
 }

@@ -1159,21 +1159,24 @@ fn wrap_spec_negation_path(path: SpecPropositionPath) -> SpecPropositionPath {
 
 /// Lowers the parser's left-associated `and` chain iteratively. Each right
 /// operand still sees the accumulated path context from the complete prefix,
-/// exactly as it does in the recursive binary case.
+/// exactly as it does in the recursive binary case. Each path carries that
+/// context along the chain and extends it by the facts one conjunct adds, so
+/// no conjunct assumes the prefix's facts again.
 fn lower_spec_conjunction_left_spine_in(
     scope: SpecScope<'_>,
     proposition: &SpecProposition,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
-    let mut right_operands = Vec::new();
-    let mut leftmost = proposition;
-    while let SpecProposition::And(left, right) = leftmost {
-        right_operands.push(right.as_ref());
-        leftmost = left;
-    }
-    if right_operands.is_empty() {
+    // Outermost first, so the last operand of the chain is taken off first.
+    let SpecProposition::And(leftmost, last) = proposition else {
         return Ok(None);
+    };
+    let mut leftmost = leftmost;
+    let mut middle_operands = Vec::new();
+    while let SpecProposition::And(left, right) = leftmost.as_ref() {
+        middle_operands.push(right.as_ref());
+        leftmost = left;
     }
 
     let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
@@ -1181,13 +1184,20 @@ fn lower_spec_conjunction_left_spine_in(
         leftmost,
         assumptions,
         budget,
-    )?;
-    for right in right_operands.into_iter().rev() {
+    )?
+    .into_iter()
+    .map(|path| {
+        let context = assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
+        (path, context)
+    })
+    .collect::<Vec<_>>();
+    for right in middle_operands.into_iter().rev() {
         let mut combined = Vec::new();
-        for left_path in paths {
-            lower_guarded_conjunct_in(
+        for (left_path, context) in &paths {
+            lower_extending_conjunct_in(
                 scope,
-                &left_path,
+                left_path,
+                context,
                 right,
                 assumptions,
                 budget,
@@ -1196,7 +1206,19 @@ fn lower_spec_conjunction_left_spine_in(
         }
         paths = combined;
     }
-    Ok(Some(paths))
+    let mut complete = Vec::new();
+    for (left_path, context) in &paths {
+        lower_guarded_conjunct_in(
+            scope,
+            left_path,
+            context,
+            last,
+            assumptions,
+            budget,
+            &mut complete,
+        )?;
+    }
+    Ok(Some(complete))
 }
 
 /// Lowers the right operand of `and` where its left operand holds, as C's
@@ -1208,18 +1230,100 @@ fn lower_spec_conjunction_left_spine_in(
 fn lower_guarded_conjunct_in(
     scope: SpecScope<'_>,
     left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
     right: &SpecProposition,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     paths: &mut Vec<SpecPropositionPath>,
 ) -> ExecutionResult<()> {
-    let right_assumptions =
-        assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+    for guarded in lower_guarded_right_in(scope, left_path, left_context, right, budget)? {
+        if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+            &left_path.facts,
+            &left_path.obligations,
+            &guarded.facts,
+            &guarded.obligations,
+            assumptions,
+            left_context,
+        ) {
+            paths.push(guarded.joined(left_path, facts, obligations));
+        }
+    }
+    Ok(())
+}
+
+/// [`lower_guarded_conjunct_in`] where another conjunct follows: each path
+/// comes with the context that conjunct is lowered under, `left_context`
+/// extended by what this one added.
+fn lower_extending_conjunct_in(
+    scope: SpecScope<'_>,
+    left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
+    right: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    paths: &mut Vec<(SpecPropositionPath, PureFactContext)>,
+) -> ExecutionResult<()> {
+    for guarded in lower_guarded_right_in(scope, left_path, left_context, right, budget)? {
+        if let Some(merged) = merge_prepared_execution_path_under(
+            &left_path.facts,
+            &left_path.obligations,
+            &guarded.facts,
+            &guarded.obligations,
+            assumptions,
+            left_context,
+            [assumptions, left_context],
+        ) {
+            paths.push((
+                guarded.joined(left_path, merged.facts, merged.obligations),
+                merged.assumptions,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One path of a right operand, with what it owes and knows guarded by the
+/// left operand, before the two are merged.
+struct GuardedRight {
+    proposition: Proposition,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    conjuncts: usize,
+}
+
+impl GuardedRight {
+    fn joined(
+        self,
+        left_path: &SpecPropositionPath,
+        facts: ExecutionFacts,
+        obligations: Vec<ProofObligation>,
+    ) -> SpecPropositionPath {
+        SpecPropositionPath {
+            conjuncts: Some(self.conjuncts),
+            introductions: Vec::new(),
+            proposition: Proposition::And(
+                Box::new(left_path.proposition.clone()),
+                Box::new(self.proposition),
+            ),
+            facts,
+            obligations,
+        }
+    }
+}
+
+fn lower_guarded_right_in(
+    scope: SpecScope<'_>,
+    left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
+    right: &SpecProposition,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<GuardedRight>> {
     let left_conjuncts = path_conjuncts(left_path);
+    let mut guarded = Vec::new();
     for right_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         right,
-        &right_assumptions,
+        left_context,
         budget,
     )? {
         if (!right_path.obligations.is_empty() || right_path.facts.has_path_conditions())
@@ -1229,34 +1333,17 @@ fn lower_guarded_conjunct_in(
         }
         let conjuncts = (left_conjuncts + path_conjuncts(&right_path))
             .min(crate::kernel::GUARDED_CONJUNCTION_LIMIT + 1);
-        let mut guarded_right_obligations =
+        let mut obligations =
             guard_right_obligations(&left_path.proposition, right_path.obligations);
-        let right_facts = guard_right_facts(
-            &left_path.proposition,
-            &right_path.facts,
-            &mut guarded_right_obligations,
-        );
-        if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-            &left_path.facts,
-            &left_path.obligations,
-            &right_facts,
-            &guarded_right_obligations,
-            assumptions,
-            &right_assumptions,
-        ) {
-            paths.push(SpecPropositionPath {
-                conjuncts: Some(conjuncts),
-                introductions: Vec::new(),
-                proposition: Proposition::And(
-                    Box::new(left_path.proposition.clone()),
-                    Box::new(right_path.proposition),
-                ),
-                facts,
-                obligations,
-            });
-        }
+        let facts = guard_right_facts(&left_path.proposition, &right_path.facts, &mut obligations);
+        guarded.push(GuardedRight {
+            proposition: right_path.proposition,
+            facts,
+            obligations,
+            conjuncts,
+        });
     }
-    Ok(())
+    Ok(guarded)
 }
 
 /// The conjuncts of `path`'s proposition, to one past
@@ -1289,7 +1376,8 @@ fn path_conjuncts(path: &SpecPropositionPath) -> usize {
 /// The path facts of a side read only where `guard` holds. Its logical read
 /// equations stay facts, being consequences of the values read; every other
 /// condition its evaluation selected is owed where the guard holds, as its
-/// obligations are.
+/// obligations are. A certified consequence of those conditions is neither
+/// owed nor kept, since it holds only where they do.
 fn guard_right_facts(
     guard: &Proposition,
     facts: &ExecutionFacts,
@@ -1301,7 +1389,7 @@ fn guard_right_facts(
     obligations.extend(
         facts
             .iter()
-            .filter(|fact| !fact.is_logical_read_equation())
+            .filter(|fact| !fact.is_logical_read_equation() && !fact.is_certified())
             .map(|fact| {
                 ProofObligation::evaluation_domain(Proposition::Implies(
                     Box::new(guard.clone()),
@@ -1621,6 +1709,11 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 lower_guarded_conjunct_in(
                     scope,
                     &left_path,
+                    &assumptions_with_path_context(
+                        assumptions,
+                        &left_path.facts,
+                        &left_path.obligations,
+                    ),
                     right,
                     assumptions,
                     budget,
@@ -1789,10 +1882,14 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             if checked.budget.unevaluated_spec_paths != unevaluated_before {
                 return Ok(Vec::new());
             }
+            let Some(claim) = definedness_claim(paths) else {
+                checked.budget.count_unevaluated_spec_path();
+                return Ok(Vec::new());
+            };
             Ok(vec![SpecPropositionPath {
                 conjuncts: None,
                 introductions: Vec::new(),
-                proposition: definedness_claim(paths),
+                proposition: claim,
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
             }])
@@ -1819,8 +1916,12 @@ fn definedness_context(assumptions: &PureFactContext) -> PureFactContext {
 /// every condition the path owes or selects. Certified consequences
 /// (including read equations and ledger bounds) describe the value; they are
 /// not additional conditions for evaluating it.
+///
+/// `None` when no path reaches a value. Evaluation also ends without one where
+/// it cannot decide, so this is not the claim `false`: entry would assume it
+/// and a negation prove it. The caller must refuse the clause.
 #[inline(never)]
-fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
+fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Option<Proposition> {
     let mut normal_paths = paths.into_iter().map(|path| {
         proposition_and_all(
             path.facts
@@ -1829,20 +1930,30 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .filter_map(|fact| {
                     drop_verified_load_definition_conjuncts(fact.proposition().clone())
                 })
-                .chain(path.obligations.into_iter().filter_map(|obligation| {
-                    drop_verified_load_definition_conjuncts(obligation.proposition().clone())
-                }))
+                .chain(
+                    path.obligations
+                        .into_iter()
+                        // An opaque pointer distance is owed and then kept as a
+                        // path fact; the claim states it once.
+                        .filter(|obligation| {
+                            crate::kernel::assumptions::pointer_distance_pointers(
+                                obligation.proposition(),
+                            )
+                            .is_none()
+                        })
+                        .filter_map(|obligation| {
+                            drop_verified_load_definition_conjuncts(
+                                obligation.proposition().clone(),
+                            )
+                        }),
+                )
                 .collect(),
         )
     });
-    normal_paths.next().map_or_else(
-        || Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
-        |first| {
-            normal_paths.fold(first, |left, right| {
-                Proposition::Or(Box::new(left), Box::new(right))
-            })
-        },
-    )
+    let first = normal_paths.next()?;
+    Some(normal_paths.fold(first, |left, right| {
+        Proposition::Or(Box::new(left), Box::new(right))
+    }))
 }
 
 /// Combines alternative evaluation paths without moving an existential across
@@ -3327,6 +3438,61 @@ fn evaluate_spec_algebraic_call_in(
     Ok(paths
         .into_iter()
         .map(|(arguments, facts, mut obligations)| {
+            use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+            if let Some((Unsigned::ShiftLeft | Unsigned::ShiftRight, parameter)) =
+                Unsigned::from_name(name)
+                && let [_, count] = arguments.as_slice()
+            {
+                // The count is an unsigned word of this exact format.
+                // Its lower bound follows from the type. Its upper bound
+                // remains an obligation even for a shift of zero.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let count = count.clone().into_typed_call_operand().0;
+                let reading = |op: Unsigned, operands| {
+                    let signature = op.signature(parameter).expect("unsigned observation");
+                    SharedIntegerTerm::from_root(
+                        KernelTerm::call(&signature, operands).expect("typed unsigned observation"),
+                    )
+                };
+                let valid = StoredConditionTerm::integer_comparison(
+                    IntegerComparisonOperator::LessThan,
+                    reading(Unsigned::Observe, vec![count]),
+                    reading(Unsigned::Bits, Vec::new()),
+                );
+                retain_required_integer_obligation(
+                    &mut obligations,
+                    assumptions,
+                    Proposition::condition_is(valid, true),
+                );
+            }
+            if let Some((Unsigned::Exact, parameter)) = Unsigned::from_name(name)
+                && let [SpecCallArgument::Native(PureFunctionArgument::Integer(value))] =
+                    arguments.as_slice()
+            {
+                // As for concrete conversions, retain both range obligations.
+                // Knowing the carrier never discharges either side by itself.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let signature = Unsigned::Modulus
+                    .signature(parameter)
+                    .expect("modulus signature");
+                let modulus = SharedIntegerTerm::from_root(
+                    KernelTerm::call(&signature, Vec::new()).expect("nullary modulus"),
+                );
+                for (op, bound) in [
+                    (
+                        IntegerComparisonOperator::GreaterEqual,
+                        IntegerTerm::constant_i64(0).into(),
+                    ),
+                    (IntegerComparisonOperator::LessThan, modulus),
+                ] {
+                    let claim = StoredConditionTerm::integer_comparison(op, value.clone(), bound);
+                    retain_required_integer_obligation(
+                        &mut obligations,
+                        assumptions,
+                        Proposition::condition_is(claim, true),
+                    );
+                }
+            }
             if name == "to_nat"
                 && let Some(SpecCallArgument::Native(PureFunctionArgument::Integer(value))) =
                     arguments.first()
@@ -3561,6 +3727,29 @@ fn evaluate_spec_algebraic_non_call_in(
                 let retain_known = known_constructor
                     && (budget.in_pure_algebraic_match
                         || *pure_match.get_or_insert_with(|| {
+                            if matches!(
+                                scrutinee.node,
+                                SpecAlgebraicExpressionNode::Constructor { .. }
+                            ) && let [arm] = arms.as_slice()
+                            {
+                                match &arm.body.node {
+                                    SpecAlgebraicExpressionNode::Binding(name)
+                                        if arm.bindings.contains(name) =>
+                                    {
+                                        return true;
+                                    }
+                                    SpecAlgebraicExpressionNode::ProgramValue(body)
+                                        if parameter_projection(
+                                            body,
+                                            &arm.bindings,
+                                            &arm.binding_types,
+                                        ) =>
+                                    {
+                                        return true;
+                                    }
+                                    _ => {}
+                                }
+                            }
                             super::functions::spec_algebraic_match_can_retain_arms(expression)
                                 && super::functions::spec_algebraic_expression_is_state_independent(
                                     expression,
@@ -4118,6 +4307,23 @@ pub(crate) fn scalar_match_has_pure_int32_arms(arms: &[SpecAlgebraicMatchArm]) -
                 binding == name && *ty == AlgebraicValueType::Program(ProgramType::Int32)
             }),
         _ => false,
+    })
+}
+
+/// A written projection can be the spelling of a retained match whose
+/// scrutinee became a constructor on substitution. Evaluating that
+/// scrutinee already carries its reads and obligations. Selecting a
+/// parameter binder needs no further state, so keep the match itself.
+fn parameter_projection(
+    body: &SpecExpression,
+    bindings: &[BindingName],
+    types: &[AlgebraicValueType],
+) -> bool {
+    let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) = body else {
+        return false;
+    };
+    bindings.iter().zip(types).any(|(binding, ty)| {
+        binding == name && matches!(ty, AlgebraicValueType::Program(ProgramType::Parameter(_)))
     })
 }
 
@@ -5019,10 +5225,31 @@ fn evaluate_spec_resource_at_state_in(
         })
         .collect());
     }
-    if let SpecResource::Composite { name, arguments } | SpecResource::Token { name, arguments } =
-        resource
+    if let SpecResource::Composite {
+        name, arguments, ..
+    }
+    | SpecResource::Token { name, arguments } = resource
     {
         let token = matches!(resource, SpecResource::Token { .. });
+        let moment = match resource {
+            SpecResource::Composite {
+                moment: Some(moment),
+                ..
+            } => Some((
+                match &moment.point {
+                    SpecPoint::Current => scope.state.description(),
+                    SpecPoint::FunctionEntry | SpecPoint::LoopEntry => scope
+                        .loop_entry_state
+                        .ok_or(ExecutionLimit::Paths)?
+                        .description(),
+                    SpecPoint::At(point) => {
+                        crate::kernel::StateDescription::with_record(point, Some(&moment.held))
+                    }
+                },
+                moment.while_held,
+            )),
+            _ => None,
+        };
         return Ok(evaluate_spec_retained_values_at_state_in(
             scope,
             arguments,
@@ -5042,9 +5269,15 @@ fn evaluate_spec_resource_at_state_in(
                     arguments,
                 }
             } else {
-                Resource::Composite {
+                let plain = Resource::Composite {
                     name: name.clone(),
                     arguments,
+                };
+                match &moment {
+                    Some((state, while_held)) => {
+                        plain.with_moment(Some(state.moment_of(&plain, *while_held)))
+                    }
+                    None => plain,
                 }
             };
             (resource, path.facts, path.obligations)
@@ -6069,14 +6302,18 @@ fn lower_spec_predicate_proposition_at_state_in(
                 )?,
                 None,
             ),
-            SpecPredicateArgument::ArrayRef { point, pointer } => (
+            SpecPredicateArgument::ArrayRef {
+                point,
+                pointer,
+                whole_state,
+            } => (
                 evaluate_spec_expression_paths_with_algebraic_bindings_in(
                     scope,
                     pointer,
                     assumptions,
                     budget,
                 )?,
-                Some(point),
+                Some((point, *whole_state)),
             ),
         };
         let mut next_paths = Vec::new();
@@ -6103,7 +6340,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                 else {
                     unreachable!("predicate lowering should carry predicate propositions")
                 };
-                if let Some(source) = memory {
+                if let Some((source, whole_state)) = memory {
                     let source = match source {
                         SpecPoint::Current => state.program_point(),
                         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
@@ -6115,7 +6352,11 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = predicate_array_read_point(source, argument_path.value.pointer());
+                    let point = if whole_state {
+                        source.for_whole_state_read()
+                    } else {
+                        predicate_array_read_point(source, argument_path.value.pointer())
+                    };
                     arguments.push(Term::ArrayReadPoint(point));
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
@@ -6998,6 +7239,22 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    if matches!(
+                        (&left, &right),
+                        (ProgramValue::UInt128(_), ProgramValue::UInt128(_))
+                    ) {
+                        return apply_spec_arithmetic(
+                            shared_machine::operator(expression).expect("binary bitwise operation"),
+                            left,
+                            right,
+                            facts,
+                            obligations,
+                            assumptions,
+                            |a, b, f, o, assumptions| {
+                                apply_program_bitwise_binary(a, b, f, o, assumptions, op)
+                            },
+                        );
+                    }
                     apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
                 },
             )
@@ -7075,8 +7332,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let operand = path.value.into_kernel();
                 if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
                     MachineIntegerConstant::from_integer(*destination, literal)
-                        .ok_or(ExecutionLimit::Paths)?;
-                } else {
+                        .ok_or(ExecutionLimit::IntegerConversionOutOfRange(*destination))?;
+                } else if !crate::kernel::machine_integer::uintn::canonical_residue(
+                    *destination,
+                    &operand,
+                ) {
                     let source = SharedIntegerTerm::from_root(
                         crate::kernel::machine_integer::comparison::written_integer_operand_root(
                             &operand,
@@ -7190,7 +7450,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             let selected = select_scalar_match_arms(&scrutinee.algebraic_type, arms)
                 .ok_or(ExecutionLimit::Paths)?;
             let mut paths = Vec::new();
-            let mut pure_int32 = None;
+            let mut retain_projection = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
                 SpecScope { state, ..scope },
                 scrutinee,
@@ -7201,8 +7461,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 // A constructor scrutinee keeps the match as written wherever
                 // its arms have a retained form; checking selects its arm.
                 let retain_known = known_constructor
-                    && *pure_int32
-                        .get_or_insert_with(|| spec_scalar_match_is_pure_int32(scrutinee, arms));
+                    && *retain_projection.get_or_insert_with(|| {
+                        (matches!(scrutinee.node, SpecAlgebraicExpressionNode::Constructor { .. })
+                            && matches!(arms.as_slice(), [arm] if parameter_projection(&arm.body, &arm.bindings, &arm.binding_types)))
+                            || spec_scalar_match_is_pure_int32(scrutinee, arms)
+                    });
                 if retain_known || !known_constructor {
                     let mut lowered_arms = Vec::with_capacity(arms.len());
                     let mut parameter_arms = Vec::new();
@@ -7749,7 +8012,25 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
                 None,
                 Some(None),
-                apply_program_bitwise_not,
+                |value, facts, obligations| {
+                    if let ProgramValue::UInt128(_) = &value {
+                        let (format, operand) =
+                            value.written_integer_operand().expect("unsigned word");
+                        let root = KernelTerm::machine_unary_folded(
+                            format,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand,
+                        );
+                        return vec![ExpressionPath {
+                            outcome: ExpressionOutcome::Value(
+                                ProgramValue::from_wide_root(&root).expect("unsigned complement"),
+                            ),
+                            facts,
+                            obligations,
+                        }];
+                    }
+                    apply_program_bitwise_not(value, facts, obligations)
+                },
             )?
         }
         SpecExpression::NarrowArithmetic(operation, format) => 'narrow: {
@@ -8834,7 +9115,12 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     let Some(pointer) = pointer else {
         return source.clone();
     };
-    let block = pointer.node().address.atom();
+    array_ref_read_point(source, pointer.node().address.atom())
+}
+
+/// The version a memory-dependent pure function observes for an array
+/// argument. Stores and raising use the same selection as lowering.
+pub fn array_ref_read_point(source: &ProgramPoint, block: &AddressBase) -> ProgramPoint {
     if let Some(version) = indexed_array_version(source, block) {
         return version;
     }
@@ -10606,11 +10892,16 @@ fn evaluate_spec_range_fold_body_path_in(
             if !body_paths.is_empty() {
                 return Ok(None);
             }
+            let Some((body_facts, body_obligations)) =
+                int32_fold_step_conditions(&body_path, [&start, &end], binders, budget)?
+            else {
+                return Ok(None);
+            };
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &facts,
                 &obligations,
-                &body_path.facts,
-                &body_path.obligations,
+                &body_facts,
+                &body_obligations,
                 assumptions,
             ) else {
                 return Ok(None);
@@ -10634,6 +10925,88 @@ fn evaluate_spec_range_fold_body_path_in(
             }))
         }
     }
+}
+
+/// What one symbolic step contributes outside the fold's binders. Its facts
+/// about the binders describe the step's value and stay inside. A condition
+/// it owes is owed for every item of the range, or where the range has one if
+/// it does not mention the item: a fold that runs no step owes nothing of it.
+/// That is exact when the condition does not mention the accumulator. One that
+/// does is owed for every accumulator:
+/// enough where it is proved, but more than an evaluation of the fold needs,
+/// so `defined(..)`, which a premise may also state, refuses it.
+fn int32_fold_step_conditions(
+    step: &SpecExpressionPath,
+    [start, end]: [&SpecValue; 2],
+    [accumulator, item]: [Variable; 2],
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Option<(ExecutionFacts, Vec<ProofObligation>)>> {
+    let mentions = |proposition: &Proposition| {
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_proposition_capture_variables(
+            proposition,
+            &mut variables,
+        );
+        [accumulator, item].map(|binder| variables.contains(&binder))
+    };
+    // Every condition is guarded by the range, so these are needed only with one.
+    let index = || -> Option<IntegerFoldIndexResult> {
+        Some(IntegerFoldIndexResult {
+            kind: KernelFoldIndex::Int32,
+            bounds: [int32_fold_operand(start)?, int32_fold_operand(end)?],
+        })
+    };
+    let mut facts = Vec::new();
+    for fact in &step.facts {
+        if mentions(fact.proposition()) == [false, false] {
+            facts.push(fact.clone());
+        } else if !fact.is_certified()
+            && !fact.is_logical_read_equation()
+            && !is_verified_load_variable_defining_fact(fact.proposition())
+        {
+            budget.record_dropped_fold_body(1, Some(fact.proposition().clone()), item);
+            return Ok(None);
+        }
+    }
+    let mut obligations = Vec::new();
+    for obligation in &step.obligations {
+        let [of_accumulator, of_item] = mentions(obligation.proposition());
+        if of_accumulator && budget.program_definedness {
+            budget.drop_unevaluated_spec_path(RuntimeError::FoldStepDefinedness);
+            return Ok(None);
+        }
+        let Some(index) = index() else {
+            return Ok(None);
+        };
+        if !of_accumulator && !of_item {
+            let runs = index.int32_runs();
+            obligations.push(
+                obligation
+                    .clone()
+                    .map_proposition(|owed| Proposition::Implies(Box::new(runs), Box::new(owed))),
+            );
+            continue;
+        }
+        let (sort, guard) = index.item_domain(item);
+        let mut scoped = crate::kernel::quantifiers::close_forall(
+            Default::default(),
+            item,
+            sort.clone(),
+            &Proposition::Implies(Box::new(guard), Box::new(obligation.proposition().clone())),
+        )
+        .ok_or(ExecutionLimit::QuantifierDoesNotClose)?;
+        if of_accumulator {
+            scoped = crate::kernel::quantifiers::close_forall(
+                Default::default(),
+                accumulator,
+                sort,
+                &scoped,
+            )
+            .ok_or(ExecutionLimit::QuantifierDoesNotClose)?;
+        }
+        obligations.push(obligation.clone().map_proposition(|_| scoped));
+    }
+    Ok(Some((facts.into(), obligations)))
 }
 
 /// The scope of one symbolic iteration, and the two variables it binds.

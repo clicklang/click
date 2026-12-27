@@ -2,7 +2,7 @@
 
 The destination is already owned. The copy uses an entry separation fact
 for its destination and the unrelated live borrow. A zero-byte copy beside
-a view of the same object needs no separation proof.
+a view of the same object needs no separation proof, only non-null pointers.
 
 ```c filename=memcpy_write_separation.c
 #include <string.h>
@@ -26,7 +26,9 @@ void copy_beside_view(uint8* dst, uint8* src, const uint8* q) {
     requires separate(memory(dst[0u64..4u64]), memory(q[0..1]));
     ensures click::bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         have separate(memory(dst[0..4]), memory(src[0..4])) by { close(); }
-        step() by { close(); }
+        step() {
+            requires separate(memory(dst[0..4]), memory(q[0..1])) by close();
+        }
         have separate(statement(0).footprint, memory(src[0..4])) by {
             deduce(separate(memory(dst[0..4]), memory(src[0..4])));
         }
@@ -76,6 +78,8 @@ void empty_copy_beside_view(uint8* q, const uint8* src) {
     views q[1..2];
     views src[0..1];
 } by {
+    apply(click::separation::viewable_offset_nonnull(q, 0u64, 1u64, 0u64));
+    apply(click::separation::viewable_offset_nonnull(src, 0u64, 1u64, 0u64));
     step();
 }
 ```

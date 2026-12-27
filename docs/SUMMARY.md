@@ -23,6 +23,7 @@
   - [Undefined behavior](concepts/undefined-behavior.md)
   - [C fragments](concepts/c-fragments.md)
   - [Memory model](concepts/memory-model.md)
+  - [C model differences](concepts/c-model-differences.md)
   - [Viewable ranges](concepts/viewability.md)
   - [Resources and memory permissions](concepts/resources.md)
   - [Aliasing and frames](concepts/aliasing-and-frames.md)

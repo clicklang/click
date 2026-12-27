@@ -1004,6 +1004,232 @@ pub(super) struct EnclosingOpen<'a> {
     pub(super) parent: Option<&'a Self>,
 }
 
+/// The open leaves of `steps`: how many suffixes
+/// [`append_execution_paths_in_scope`] places there when each takes one.
+/// `arms` holds the same for the arms of a last step that splits the proof or
+/// opens a scope, and is empty for any other last step.
+struct OpenLeaves<'s> {
+    steps: &'s [ProofStep],
+    count: usize,
+    arms: Vec<OpenArm<'s>>,
+}
+
+struct OpenArm<'s> {
+    /// The arm's position among the written arms.
+    index: usize,
+    leaves: OpenLeaves<'s>,
+}
+
+impl<'s> OpenLeaves<'s> {
+    fn of(steps: &'s [ProofStep]) -> Self {
+        crate::instrumentation::record_deterministic_work(1);
+        let leaf = |count| Self {
+            steps,
+            count,
+            arms: Vec::new(),
+        };
+        let split = |arms: Vec<OpenArm<'s>>| Self {
+            steps,
+            count: arms.iter().map(|arm| arm.leaves.count).sum(),
+            arms,
+        };
+        let two = |first, second| split(vec![OpenArm::of(0, first), OpenArm::of(1, second)]);
+        let Some(last) = steps.last() else {
+            return leaf(1);
+        };
+        if last.ends_refuted_path() {
+            return leaf(0);
+        }
+        match last {
+            ProofStep::Dispatch { arms, finished, .. } if !finished.is_empty() => split(
+                finished
+                    .iter()
+                    .map(|&index| OpenArm::of(index, &arms[index]))
+                    .collect(),
+            ),
+            ProofStep::Match {
+                arms,
+                continuation: Some(continuation),
+                ..
+            } => leaf(
+                arms.iter()
+                    .filter(|arm| arm.leaves_join)
+                    .map(|arm| &*arm.proof)
+                    .chain([&**continuation])
+                    .map(|proof| OpenArm::of(0, proof).leaves.count)
+                    .sum(),
+            ),
+            ProofStep::Match {
+                ensuring: None,
+                arms,
+                ..
+            } => split(
+                arms.iter()
+                    .enumerate()
+                    .filter(|(_, arm)| !arm.proof.is_pruned_execution_arm())
+                    .map(|(index, arm)| OpenArm::of(index, &arm.proof))
+                    .collect(),
+            ),
+            ProofStep::Open {
+                proof,
+                deferred_tail,
+                ..
+            } if ends_in_terminal_match(proof.steps())
+                || deferred_tail.is_none()
+                    && matches!(
+                        proof.steps().last(),
+                        Some(
+                            ProofStep::If { .. }
+                                | ProofStep::Cases { .. }
+                                | ProofStep::CallOutcomes { .. }
+                                | ProofStep::Open { .. }
+                        )
+                    ) =>
+            {
+                split(vec![OpenArm::of(0, proof)])
+            }
+            ProofStep::If {
+                then_proof: first,
+                else_proof: second,
+                ..
+            }
+            | ProofStep::Cases {
+                ensuring: None,
+                left_proof: first,
+                right_proof: second,
+                ..
+            } => two(first, second),
+            ProofStep::Branch {
+                then_proof: first,
+                else_proof: second,
+                ..
+            }
+            | ProofStep::CallOutcomes {
+                returned_proof: first,
+                threw_proof: second,
+                ..
+            } => leaf(two(first, second).count),
+            _ => leaf(1),
+        }
+    }
+}
+
+impl<'s> OpenArm<'s> {
+    fn of(index: usize, proof: &'s ProofCertificate) -> Self {
+        let leaves = if proof.is_pruned_execution_arm() {
+            OpenLeaves {
+                steps: &[],
+                count: 0,
+                arms: Vec::new(),
+            }
+        } else {
+            OpenLeaves::of(proof.steps())
+        };
+        Self { index, leaves }
+    }
+}
+
+/// The exits of one finished arm, in leaf order, grouped by the leaf of
+/// `steps` each reached. One exit per open leaf is placed by that order: a
+/// split whose arms have no tactic after their `return` records no choice.
+/// Otherwise a proof case after a `return` split some leaf's outcome, and
+/// each exit's leading choices select its arms. The choices left at the leaf
+/// are that outcome's own cases.
+pub(super) fn group_exits_by_surface_leaf<'p>(
+    steps: &[ProofStep],
+    exits: Vec<SurfaceAlternative<'p>>,
+) -> Result<Vec<Vec<SurfaceAlternative<'p>>>, String> {
+    fn at_leaves<'p>(
+        open: &OpenLeaves<'_>,
+        exits: Vec<SurfaceAlternative<'p>>,
+        groups: &mut Vec<Vec<SurfaceAlternative<'p>>>,
+    ) -> Result<(), String> {
+        match open.steps.last() {
+            Some(split) if !open.arms.is_empty() => in_arms(split, &open.arms, exits, groups),
+            _ => {
+                groups.push(exits);
+                Ok(())
+            }
+        }
+    }
+
+    fn in_arms<'p>(
+        split: &ProofStep,
+        arms: &[OpenArm<'_>],
+        exits: Vec<SurfaceAlternative<'p>>,
+        groups: &mut Vec<Vec<SurfaceAlternative<'p>>>,
+    ) -> Result<(), String> {
+        crate::instrumentation::record_deterministic_work(arms.len() + exits.len());
+        if exits.len() == arms.iter().map(|arm| arm.leaves.count).sum::<usize>() {
+            groups.extend(exits.into_iter().map(|exit| vec![exit]));
+            return Ok(());
+        }
+        if let [arm] = arms {
+            return at_leaves(&arm.leaves, exits, groups);
+        }
+        // A split of several arms is checked as nested splits, each of which
+        // separates the first half of the arms still possible.
+        let (first, second) = arms.split_at(arms.len() / 2);
+        const OTHER_SPLIT: &str =
+            "a finished arm's exit took a different split from the written one";
+        // The condition is as long as the split, so one exit answers for all.
+        let made_at = exits
+            .first()
+            .and_then(|exit| exit.choices.first())
+            .filter(|choice| choice.separates(split, first))
+            .ok_or(OTHER_SPLIT)?
+            .occurrence;
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for mut exit in exits {
+            let (choice, rest) = exit
+                .choices
+                .split_first()
+                .filter(|(choice, _)| choice.occurrence == made_at)
+                .ok_or(OTHER_SPLIT)?;
+            exit.choices = rest;
+            if choice.value {
+                left.push(exit);
+            } else {
+                right.push(exit);
+            }
+        }
+        for (arms, exits) in [(first, left), (second, right)] {
+            in_arms(split, arms, exits, groups)?;
+        }
+        Ok(())
+    }
+
+    let mut groups = Vec::new();
+    at_leaves(&OpenLeaves::of(steps), exits, &mut groups)?;
+    Ok(groups)
+}
+
+impl SurfacePathChoice {
+    /// Whether this choice was made at the written `split`, with `true` for
+    /// the arms in `first`.
+    fn separates(&self, split: &ProofStep, first: &[OpenArm<'_>]) -> bool {
+        use super::proof_object::same_branch_condition;
+        match (&self.selector, split) {
+            (SurfacePathSelector::Proposition(taken), ProofStep::If { condition, .. }) => {
+                same_branch_condition(taken, condition)
+            }
+            (SurfacePathSelector::Disjunction(taken, _), ProofStep::Cases { disjunction, .. }) => {
+                same_branch_condition(taken, disjunction)
+            }
+            (SurfacePathSelector::Proposition(taken), ProofStep::Match { arms, .. }) => {
+                super::proof_object::match_arm_group(taken, arms.len()).is_some_and(|selected| {
+                    selected.iter().filter(|&&selected| selected).count() == first.len()
+                        && first.iter().all(|arm| selected[arm.index])
+                })
+            }
+            // The position of the split among the dispatched arms identifies
+            // it: a `switch` keeps its labels rather than their conditions.
+            (SurfacePathSelector::Proposition(_), ProofStep::Dispatch { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn append_execution_paths_in_scope(
     steps: &mut Vec<ProofStep>,
     path_steps: &[Vec<ProofStep>],
@@ -2411,7 +2637,7 @@ pub(super) struct FinishingLoopOutcome {
 
 #[derive(Clone)]
 pub(super) struct DeferredPostExecutionTactic {
-    pub(super) lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+    pub(super) lexical_bindings: Option<LexicalScope>,
     /// Whether case preparation must leave this proposition for the ordered
     /// outcome checker, which has the bindings produced by earlier obtains.
     pub(super) reads_deferred_binding: bool,
@@ -3117,4 +3343,9 @@ mod loop_return_routing_tests {
     mod scaling_tests {
         include!("../../scaling_tests/surface/proof/execution_state/loop_return_routing_tests.rs");
     }
+}
+
+#[cfg(test)]
+mod exit_grouping_scaling_tests {
+    include!("../../scaling_tests/surface/proof/execution_state/exit_grouping_tests.rs");
 }

@@ -56,7 +56,7 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                 };
                 resources = resources.unchecked_with_fact(fact);
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let caller = ExecutionState::new().with_resource_context(resources);
             let function = Arc::new(program_function(
                 ProgramType::Void,

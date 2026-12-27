@@ -62,6 +62,7 @@ pub(super) fn prepare(
         })
         .collect();
     Ok(PreparedExecution {
+        value_layouts: Default::default(),
         functions,
         layouts,
         library_contracts,
@@ -69,6 +70,8 @@ pub(super) fn prepare(
         record_spellings,
         cpp_record_paths,
         overload_paths,
+        rust_types: Default::default(),
+        rust_copy_parameters: Default::default(),
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
         cpp_virtual_methods: import
@@ -414,6 +417,7 @@ fn prepare_functions(
             }
             Ok(imported
                 .with_pure_cpp_override(pure_override)
+                .with_pure_virtual(source.is_pure_virtual())
                 .with_generic_instance(generic)
                 .with_trait_interface(interface)
                 .with_read_only_contract(observers.contains(&source.declaration_id))

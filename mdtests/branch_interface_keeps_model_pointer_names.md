@@ -87,7 +87,7 @@ void put(struct Node *p, struct Node *q, int32 x, uint64 stamp) {
                 to_integer(address(id)) + to_integer(stamp),
                 to_integer(stamp) + to_integer(address(id))
             );
-            apply(click::integer::uint64_add_subtract_cancel(stamp, address(id)));
+            apply(click::integer::add_sub_cancel(stamp, address(id)));
         }
         step_until(function.exit); close();
     }, }

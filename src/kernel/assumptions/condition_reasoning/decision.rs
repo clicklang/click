@@ -312,12 +312,13 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        // The difference graph is read first: what it decides follows from
-        // these facts, including a fact it showed implied and so was never
-        // added (`docs/internals/verification-efficiency.md`). Only a graph already built
-        // is read, so a context that withdrew a fact does not rebuild one.
-        if let Some(graph) = self.difference_graph.built()
-            && let Some(value) = graph.decide_stored(&condition.stored_field())
+        // Read the branch's difference graph first. It also decides facts
+        // that were already implied when presented for admission.
+        // See `docs/internals/verification-efficiency.md`.
+        if let Some(value) = self
+            .difference_graph
+            .graph()
+            .decide_stored(&condition.stored_field())
         {
             return Some(value);
         }
@@ -705,6 +706,9 @@ impl PureFactContext {
         if operands[0].same_predicate_operand(operands[1]) {
             return Some(relation.holds(0, 0));
         }
+        if self.states_whole_distance(view) {
+            return Some(true);
+        }
         if let Some(value) = self.decide_masked_order(view) {
             return Some(value);
         }
@@ -741,6 +745,9 @@ impl PureFactContext {
         if let Some(value) = self.decide_uint64_constant_order_bounds(view) {
             return Some(value);
         }
+        if self.decide_summand_at_most_unsigned_sum(view) {
+            return Some(true);
+        }
         if let Some(value) = self.decide_small_uint64_index_order(view) {
             return Some(value);
         }
@@ -770,7 +777,9 @@ impl PureFactContext {
         if let Some(value) = self.decide_exact_unsigned32_constant_order(view) {
             return Some(value);
         }
-        if relation == CompareRelation::Equal {
+        // Memory resolution can replace a read by the preceding store even
+        // before condition_after_read. A logical guard keeps the read itself.
+        if relation == CompareRelation::Equal && !reads_as_written() {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                     let [left_view, right_view] = operands;
@@ -1136,7 +1145,7 @@ impl PureFactContext {
             .or_else(|| self.decide_widened_sum_bound(view))
             .or_else(|| self.decide_indexed_greater_equal(view))
             .or_else(|| super::super::observation_comparisons::constant_observation_value(view))
-            .or_else(|| self.difference_graph.built()?.decide_stored(field))
+            .or_else(|| self.difference_graph.graph().decide_stored(field))
             .or_else(|| self.decide_signed_constant_offset_order(view))
             .or_else(|| self.decide_shared_conditional_comparison(view))
             .or_else(|| self.decide_shared_signed_constant_order(view))
@@ -1149,6 +1158,10 @@ impl PureFactContext {
                     })
             })
             .or_else(|| self.decide_uint64_constant_order_bounds(view))
+            .or_else(|| {
+                self.decide_summand_at_most_unsigned_sum(view)
+                    .then_some(true)
+            })
             .or_else(|| self.decide_small_uint64_index_order(view))
             .or_else(|| self.decide_wide_order_chain(view))
             .or_else(|| self.decide_unsigned_order_of_nonnegative_signed(view))
@@ -1270,8 +1283,10 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        if let Some(graph) = self.difference_graph.built()
-            && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
+        if let Some(value) = self
+            .difference_graph
+            .graph()
+            .decide_comparison_operands(format, relation, operands)
         {
             return Some(value);
         }
@@ -3352,11 +3367,7 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     );
     let context = PureFactContext::new();
     assert_eq!(
-        context
-            .difference_graph
-            .built()
-            .unwrap()
-            .decide_stored(&written),
+        context.difference_graph.graph().decide_stored(&written),
         None
     );
     let scope = PureFactContextIdScope::enter(&context);

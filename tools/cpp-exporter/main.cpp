@@ -1401,13 +1401,14 @@ private:
   std::optional<Json> lower_parameter(
       const clang::ParmVarDecl *parameter,
       const clang::FunctionDecl *opaque = nullptr) {
-    // An unnamed opaque parameter has no Clang USR and cannot be used by a
+    // An unnamed parameter has no Clang USR and cannot be used by a
     // body. Its declaration and argument slot still give it a stable identity.
     auto parameter_metadata = [&] {
       llvm::json::Object result;
-      if (opaque != nullptr && parameter->getName().empty()) {
+      if (const auto *owner = llvm::dyn_cast<clang::FunctionDecl>(parameter->getDeclContext());
+          owner != nullptr && parameter->getName().empty()) {
         const std::string slot = std::to_string(parameter->getFunctionScopeIndex());
-        result["declaration_id"] = declaration_id(opaque) + "@argument" + slot;
+        result["declaration_id"] = declaration_id(owner) + "@argument" + slot;
       } else {
         result["declaration_id"] = declaration_id(parameter);
       }
@@ -7297,14 +7298,15 @@ private:
       return std::nullopt;
     }
     if (!validate_member_object(member, record)) return std::nullopt;
-    auto object = lower_place_reference(member->getBase(), function);
+    auto object = lower_place_reference(member->getBase(), function, true);
     if (!object || !state_.error.empty()) return std::nullopt;
     return LoweredMember{std::move(*object), field_reference(member, field)};
   }
 
   std::optional<Json>
   lower_place_reference(const clang::Expr *expression,
-                        const clang::FunctionDecl *expected_function) {
+                        const clang::FunctionDecl *expected_function,
+                        bool names_field = false) {
     // Walk once from leaf to root, then reverse the mixed field/base edges.
     // Never erase an implicit derived-to-base conversion with IgnoreImpCasts.
     std::vector<Json> reverse_path;
@@ -7369,7 +7371,9 @@ private:
             edges.push_back(Json(std::move(projection)));
             owner = target;
           }
-          if (converted != nullptr && owner->isPolymorphic() && converted_known_.insert(converted).second)
+          // A conversion that only reaches a field of the base lends no object.
+          if (!names_field && converted != nullptr && owner->isPolymorphic() &&
+              converted_known_.insert(converted).second)
             converted_records_.push_back(converted);
           for (auto iterator = edges.rbegin(); iterator != edges.rend(); ++iterator)
             if (!push(std::move(*iterator))) return std::nullopt;
@@ -7387,6 +7391,7 @@ private:
           return std::nullopt;
         }
         if (!push(field_reference(member, field))) return std::nullopt;
+        names_field = true;
         expression = member->getBase();
         continue;
       }

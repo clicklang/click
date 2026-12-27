@@ -99,14 +99,14 @@ impl<'a> ReadContext<'a> {
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
-pub(in crate::kernel) fn evaluate_memory_load_paths(
+pub(in crate::kernel) fn evaluate_memory_load_paths<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -118,7 +118,7 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -130,19 +130,20 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
+pub(in crate::kernel) fn evaluate_retained_memory_load_paths<'a>(
     point: &ProgramPoint,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
+    let read_authority = read_authority.into();
     let first_case_fact = facts.len();
     let mut compact = None;
     // Volatile reads are observations, not values: each one is a new event.
@@ -154,7 +155,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             facts,
             obligations,
             assumptions,
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -173,7 +174,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         facts,
         obligations.clone(),
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -189,7 +190,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             ExecutionFacts::new(),
             obligations,
             &assumptions.without_facts(),
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -424,7 +425,7 @@ fn evaluate_retained_memory_load_cases(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -470,7 +471,7 @@ fn evaluate_retained_memory_load_cases(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         if volatile {
             LoadPurpose::VolatileProgram
         } else {
@@ -1129,7 +1130,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
             facts,
             obligations,
             assumptions,
-            assumptions.should_force_symbolic_external_loads(),
+            assumptions.should_force_symbolic_external_loads().into(),
             LoadPurpose::Logical,
             &mut MemoryLoadAliasCache::default(),
             None,
@@ -1264,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
-fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
+pub(in crate::kernel) fn retained_cell_holds_its_own_read(
+    value: &ExecutionValue,
+    pointer: &Address,
+) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
     let Some(root) = value.shared() else {
@@ -1601,14 +1605,14 @@ enum LoadPurpose {
 /// of this loop. The cases are the ones a recursion per cell produced, in
 /// the same order, on one stack frame.
 #[allow(clippy::too_many_arguments)]
-fn evaluate_memory_load_paths_with_alias_cache(
+fn evaluate_memory_load_paths_with_alias_cache<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1622,7 +1626,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority.into(),
         purpose,
         alias_cache,
         source,
@@ -1643,7 +1647,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1668,7 +1672,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
         obligations,
         assumptions,
         fact_free.as_ref().unwrap_or(assumptions),
-        has_external_read_resource,
+        read_authority,
         purpose,
         alias_cache,
         source,
@@ -1720,7 +1724,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
             obligations,
             case_assumptions.as_ref().unwrap_or(assumptions),
             &split,
-            has_external_read_resource,
+            read_authority,
             purpose,
             alias_cache,
             source,
@@ -1804,7 +1808,11 @@ struct DistinctLoadCase {
 /// read still yields its value, and checking discharges the obligation or
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
+///
+/// The evaluation a `defined` question makes keeps the obligation open: to
+/// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
+    purpose: LoadPurpose,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     written: &SymbolicMemory,
@@ -1816,18 +1824,29 @@ fn owe_initialized_read(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
     );
-    let _ = add_proof_obligation_with_context(
-        obligations,
-        assumptions,
-        Proposition::MemoryReadDefined {
-            at: None,
-            memory: written.clone(),
-            point: read_point.clone(),
-            pointer: pointer.clone(),
-            value_type,
-        },
-        Some(&context),
-    );
+    let proposition = Proposition::MemoryReadDefined {
+        at: None,
+        memory: written.clone(),
+        point: read_point.clone(),
+        pointer: pointer.clone(),
+        value_type,
+    };
+    if purpose == LoadPurpose::Validity {
+        // A cell may be older than the clause whose padding it covers.
+        if !assumptions.holds_written_cell(written, pointer, value_type)
+            || crate::kernel::functions::read_may_meet_unwritten_padding(
+                written,
+                pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
+        {
+            obligations.push(ProofObligation::new(proposition).with_context(&context));
+        }
+        return;
+    }
+    let _ =
+        add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
 }
 
 /// A C read of a `_Bool` owes that its byte is 0 or 1: any other byte is no
@@ -1848,6 +1867,48 @@ pub(super) fn owe_boolean_byte(
             path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
         }
     }
+}
+
+/// [`owe_boolean_byte`] for a `_Bool` local whose address is taken. The value
+/// kept for a local loses its byte where paths join and where a loop ends, so
+/// the question is about the byte in its cell.
+pub(super) fn owe_local_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    path: &mut ExecutionValuePath,
+    assumptions: &PureFactContext,
+) {
+    if matches!(path.outcome, ExpressionOutcome::Value(_))
+        && !owe_cell_boolean_byte(point, pointer, &mut path.obligations, assumptions)
+    {
+        path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+    }
+}
+
+/// Whether the byte at `pointer` is known to be 0 or 1 at `point`.
+pub(in crate::kernel) fn holds_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut owed = Vec::new();
+    owe_cell_boolean_byte(point, pointer, &mut owed, assumptions) && owed.is_empty()
+}
+
+/// Owe that the byte at `pointer` is 0 or 1, unless only `_Bool` stores
+/// reach `point`. False when the facts refute it.
+fn owe_cell_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if point.stores_boolean(pointer) {
+        return true;
+    }
+    let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+    let (_, word) = word.machine().expect("a byte read");
+    owe_boolean_word(word.clone(), obligations, assumptions)
 }
 
 /// What a struct copy stores for the `_Bool` member `value` it reads at
@@ -1873,9 +1934,16 @@ fn owe_boolean_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
-        return true;
-    };
+    unchecked_boolean_byte(point, pointer, value)
+        .is_none_or(|word| owe_boolean_word(word, obligations, assumptions))
+}
+
+/// Owe that the byte `word` is 0 or 1. False when the facts refute it.
+fn owe_boolean_word(
+    word: KernelTerm,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
     let byte = MachineIntegerType::UInt8;
     let one = crate::kernel::KernelMachineLiteral::constant_term(
         crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
@@ -1904,10 +1972,7 @@ fn unchecked_boolean_byte(
     pointer: &Address,
     value: &ExecutionValue,
 ) -> Option<KernelTerm> {
-    if point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-    {
+    if point.stores_boolean(pointer) {
         return None;
     }
     let read =
@@ -1955,7 +2020,7 @@ fn evaluate_retained_memory_load_case(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     split: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -2090,20 +2155,72 @@ fn evaluate_retained_memory_load_case(
     // Construction storage remains unwritten under other possible pointer
     // spellings. Authority alone cannot enable the external-memory shortcut;
     // let ordinary alias resolution find actual writes first.
-    let allow_symbolic_external_load = has_external_read_resource
-        && (!crate::kernel::functions::read_may_meet_unwritten_object(
-            memory,
-            &pointer,
-            value_type.byte_width(),
-            assumptions,
-        ) || purpose == LoadPurpose::Logical
-            || written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+    // Only the address as spelled may close this route: an object the facts
+    // alone place under it is asked about below, as an obligation.
+    let bytes_are_written = || {
+        written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ));
+            )
+    };
+    let allow_symbolic_external_load = read_authority.held
+        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || purpose == LoadPurpose::Logical
+            || bytes_are_written());
+    // Storage only the facts place under this address owes its writes here:
+    // the route above returns before the checks below.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_object(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            read_authority,
+            assumptions,
+        )
+        && !bytes_are_written()
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
     // An ordinary external scalar fallback names the written state even
     // when the alias-resolution case is examining a projection of it.
     let reads_written_state = allow_symbolic_external_load
@@ -2168,7 +2285,7 @@ fn evaluate_retained_memory_load_case(
                     | ProgramValue::UInt64(_)
             )))
             && value_type.is_thin_pointer()
-            && has_external_read_resource
+            && read_authority.held
             && (assumptions.should_prefer_symbolic_external_loads()
                 || matches!(
                     value_type,
@@ -2339,7 +2456,7 @@ fn evaluate_retained_memory_load_case(
             }];
         }
         if let ProgramType::Parameter(parameter) = value_type
-            && let Some(source) = abstract_value_source(memory, &pointer)
+            && let Some(source) = abstract_value_source(memory, &pointer, value_type.byte_width())
         {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(
@@ -2605,27 +2722,32 @@ fn evaluate_retained_memory_load_case(
     // A read that splits first splits off every written cell it may hit,
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
-    if purpose != LoadPurpose::Logical
-        && ((memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-            && !written.has_initialized_bytes_under(
+    let source_memory = memory;
+    let may_read_unwritten_heap = || {
+        purpose != LoadPurpose::Logical
+            && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
                 assumptions,
-            )
-            && !assumptions.has_memory_read_defined_evidence(
+            ) && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            ) && !assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ))
-            || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
-                memory,
+            )) || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                source_memory,
                 written,
                 &read_point,
                 &pointer,
                 value_type,
                 assumptions,
             ))
+    };
+    if may_read_unwritten_heap()
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
@@ -2642,6 +2764,7 @@ fn evaluate_retained_memory_load_case(
                 }))
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2828,7 +2951,7 @@ fn evaluate_retained_memory_load_case(
                     facts,
                     obligations,
                     context,
-                    has_external_read_resource,
+                    read_authority,
                     false,
                     purpose,
                     origin,
@@ -3046,14 +3169,37 @@ fn evaluate_retained_memory_load_case(
                             .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
                     });
             } else {
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        purpose,
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
-                // the cell, and no further case is split from it.
-                paths.push(symbolic_path(
+                // the cell, and no further case is split from it. The other
+                // bytes still owe their bounds and initialization. The cell
+                // may cover zeroed bytes, so none is read as zero, and no
+                // earlier version of the read is named.
+                paths.extend(finish_unresolved_load(
                     &memory,
+                    written,
+                    &pointer,
+                    value_type,
                     distinct_facts,
                     obligations,
                     assumptions,
+                    read_authority,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
                 ));
             }
         }
@@ -3097,7 +3243,7 @@ fn evaluate_retained_memory_load_case(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         zeros_undecided,
         purpose,
         origin,
@@ -3150,6 +3296,28 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
+/// Whether each byte a scalar read takes was written on its own. Writes at an
+/// offset that is not constant are recorded apart, so a value stored byte by
+/// byte through an equal pointer has no one record covering the whole read.
+fn each_byte_is_initialized(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    width > 1
+        && (0..width).all(|at| {
+            let byte = pointer.offset_by_bytes(at);
+            written.has_initialized_bytes_under(&byte, 1, assumptions)
+                || crate::kernel::functions::bytes_are_written_through_an_alias(
+                    written,
+                    &byte,
+                    1,
+                    assumptions,
+                )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -3159,7 +3327,7 @@ fn finish_unresolved_load(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     zeros_undecided: bool,
     purpose: LoadPurpose,
     origin: Option<&ProgramPoint>,
@@ -3197,11 +3365,19 @@ fn finish_unresolved_load(
         return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
-    if purpose != LoadPurpose::Logical && !has_external_read_resource {
-        let point = read_point.clone();
+    if purpose != LoadPurpose::Logical && !read_authority.held {
+        // Alias resolution may have discarded disjoint cells (such as
+        // another field of this record). A validity query checks liveness
+        // at the requested state, the same one it checks for initialization.
+        // The reduced cache only determines the read's value.
+        let access = if purpose == LoadPurpose::Validity {
+            written
+        } else {
+            memory
+        };
         let proposition = Proposition::memory_loadable(
-            memory,
-            point,
+            access,
+            read_point.clone(),
             pointer.clone(),
             crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
@@ -3248,12 +3424,37 @@ fn finish_unresolved_load(
                 memory,
                 pointer,
                 value_type.byte_width(),
+                read_authority,
                 assumptions,
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
     {
         owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            read_point,
+            pointer,
+            value_type,
+        );
+    }
+
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+    {
+        owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -3295,9 +3496,13 @@ fn finish_unresolved_load(
 pub(in crate::kernel) fn abstract_value_source(
     memory: &SymbolicMemory,
     pointer: &Address,
+    bytes: u32,
 ) -> Option<ProgramPoint> {
     let mut source: Option<ProgramPoint> = None;
-    for word in 0..ABSTRACT_VALUE_WIDTH / 4 {
+    if !bytes.is_multiple_of(4) {
+        return None;
+    }
+    for word in 0..bytes / 4 {
         let address = pointer.offset_by_bytes(word * 4);
         let ProgramValue::Int32(term) = memory.known_value(&address)? else {
             return None;
@@ -3701,7 +3906,7 @@ mod compact_index_read_tests {
             ExecutionFacts::new(),
             Vec::new(),
             &PureFactContext::new(),
-            false,
+            false.into(),
             false,
             None,
             None,
@@ -5136,7 +5341,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
-            if read_type.has_abstract_size() {
+            if read_type.is_type_parameter() {
                 return None;
             }
             let (point, address) = read.parts();
@@ -5554,10 +5759,8 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// same read. Like the read-over-write authority this is term metadata,
 /// decided from the call edge alone: its recorded kept members and their
 /// placement premises, never the querying context's facts. One indexed
-/// member lookup; it never walks older states. Pointer and scalar reads ask
-/// this one question ([`call_kept_pointer_read_source`],
-/// [`call_kept_scalar_read_source`]).
-fn call_kept_read_source_point(
+/// member lookup for [`call_kept_scalar_read_source`].
+pub(in crate::kernel) fn call_kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
     bytes: u32,
@@ -5568,36 +5771,100 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
-    let MemoryDerivation::CallHavoc {
-        base,
-        kept_by_caller: Some(kept),
-        ..
-    } = derivation.as_ref()
-    else {
-        return None;
+    let path = point.path_link();
+    let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
+        return opening_call_kept_source_point(point, cell, |kept| kept.holds_cell(cell, bytes));
     };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
     // The call starts from the predecessor's state, or from a view of it
     // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base))
-        .then(|| ProgramPoint::of_fact(base.memory(), before))
+    let starts_at = |base: &SharedMemory| {
+        before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
+    };
+    // A call that hands back memory forgets it in a second edge, over the one
+    // for its inputs, and the caller kept the range across both. Between them
+    // the call may declare the record it returns and claim the allocation it
+    // returns, one step each, which change no byte.
+    let mut steps = path.recorded_steps_before(&base).take(3);
+    while !starts_at(&base) {
+        base = match &*steps.next()? {
+            MemoryDerivation::BlockDeclared { base, .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
+            edge => kept_call_edge_base(edge, cell, bytes)?,
+        };
+    }
+    Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
-/// The same pointer read made just before the call its version names, when
-/// the caller kept owning the whole cell across that call
-/// ([`call_kept_read_source_point`]).
-pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
-    let before = call_kept_read_source_point(
-        &read.point,
-        &read.defining_address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?;
-    Some(Address::loaded_value_at(&before, &read.defining_address))
+/// The memory a call's edge starts from, when the edge records a range the
+/// caller kept that holds the `bytes` at `cell`.
+fn kept_call_edge_base(
+    edge: &MemoryDerivation,
+    cell: &Address,
+    bytes: u32,
+) -> Option<SharedMemory> {
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = edge
+    else {
+        return None;
+    };
+    kept.holds_cell(cell, bytes).then(|| base.clone())
+}
+
+/// [`call_kept_read_source_point`] for the whole object of a type parameter's
+/// value. Only a call that may open an abstract owner needs this link: every
+/// other call names the memory it may write.
+pub(crate) fn call_kept_object_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    parameter: crate::kernel::TypeParameterName,
+) -> Option<ProgramPoint> {
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    opening_call_kept_source_point(point, cell, |kept| {
+        kept.holds_whole_object(&PureFactContext::new(), cell, parameter)
+    })
+}
+
+/// The point just before the call that versions a read of `cell` at `point`,
+/// past the claims and result storage recorded after that call, when the
+/// call may open an abstract owner and `keeps` finds the read in what the
+/// caller kept.
+fn opening_call_kept_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    keeps: impl FnOnce(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
+    let call = point
+        .path_link()
+        .recorded_call_havoc_past_claims(&point.seen_memory(), cell)?;
+    let MemoryDerivation::CallHavoc {
+        mutable_ranges,
+        kept_by_caller: Some(kept),
+        ..
+    } = call.step.as_ref()
+    else {
+        return None;
+    };
+    let before = &call.before;
+    let same_start = before
+        .memory()
+        .is_some_and(|memory| memory.arena_id() == call.start.arena_id())
+        || before.matches_indexed_view(&call.start);
+    (same_start
+        && mutable_ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        && keeps(kept))
+    .then(|| ProgramPoint::of_fact(call.start.memory(), before))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the
@@ -5609,10 +5876,13 @@ pub(crate) fn call_kept_scalar_read_source(
     kind: LoadKind,
     bytes: u32,
 ) -> Option<WrittenMachineRead> {
-    let before = call_kept_read_source_point(point, cell, bytes)?;
+    // The kept range is asked about counted bytes, which are not a whole
+    // object of unknown size.
+    let extent = kind.access_extent(bytes);
+    let before = call_kept_read_source_point(point, cell, extent.bytes()?)?;
     // Named at its version there, as an ordinary read at that point is.
     let version = before
-        .unchanged_since(cell, bytes)
+        .unchanged_since_extent(cell, extent)
         .unwrap_or_else(|| before.for_exact_read());
     Some(select_exact_scalar_cell(&version, cell, kind, bytes).written_read(kind))
 }
@@ -5668,26 +5938,28 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// The value stored at exactly `address`, as the read at `point` sees it,
 /// when the recorded history shows it: the touch index names the step after
 /// which nothing could have changed these bytes, and that step stored this
-/// whole cell. Anything else, a havoc that kept a cell because a fact showed
-/// it separate included, gives nothing here; the read-over-write authority
+/// whole cell, or made the loop head that gave a local this value. Anything
+/// else, a havoc that kept a cell because a fact showed it separate included,
+/// gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
 pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
 ) -> Option<ExecutionValue> {
-    with_memory_shown_cell(point, address, bytes, |_| None, |value| value)
+    with_memory_shown_cell(point, address, extent, |_| None, |value| value)
 }
 
 /// Inspect a logged store's exact payload before requesting its output.
 pub(in crate::kernel) fn with_memory_shown_cell<T>(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
     inspect_store: impl FnOnce(&StoredMemoryValue) -> Option<T>,
     inspect_value: impl FnOnce(ExecutionValue) -> T,
 ) -> Option<T> {
-    let Some(version) = point.unchanged_since(address, bytes) else {
+    let extent = extent.into();
+    let Some(version) = point.unchanged_since_extent(address, extent) else {
         // A read with no path point, of a memory nothing derived (the
         // program's initial storage), reads that memory's own cell.
         let memory = point.seen_memory();
@@ -5704,15 +5976,23 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
     };
     match version.seen_memory().derivation().as_deref() {
         Some(MemoryDerivation::Store { pointer, value, .. })
-            if pointer == address && value.byte_width() >= bytes =>
+            if pointer == address
+                && match extent {
+                    crate::kernel::AccessExtent::Bytes(bytes) => value.byte_width() >= bytes,
+                    object => value.cell_extent() == object,
+                } =>
         {
             inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
         // A narrower store to the cell changed some of these bytes whatever
-        // a cached cell still says; a havoc kept a cell only where a fact
-        // showed it separate.
+        // a cached cell still says; a call havoc kept a cell only where a
+        // fact showed it separate.
         Some(MemoryDerivation::Store { pointer, .. }) if pointer == address => None,
-        Some(MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. }) => None,
+        Some(MemoryDerivation::CallHavoc { .. }) => None,
+        // A loop head keeps a local's cell by its block alone, no fact
+        // consulted, and the cell holds the value the head gave the local.
+        // Any other cell it kept answers through the frame rules.
+        Some(MemoryDerivation::LoopHavoc { .. }) if !address.base.is_local_block() => None,
         // Nothing changed these bytes after `version`, so what its own state
         // holds there, as a cell or a union's pointer view, is their value.
         _ => {
@@ -6126,6 +6406,17 @@ pub fn load_term_access_width_at(point: &ProgramPoint, pointer: &Address, kind: 
     read_access_width(point, pointer, kind)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
+}
+
+/// The bytes the `kind` read of `pointer` named at `point` accesses:
+/// [`load_term_access_width_at`], or the whole object of a type of unknown
+/// size.
+pub fn load_term_access_extent_at(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> crate::kernel::AccessExtent {
+    kind.access_extent(load_term_access_width_at(point, pointer, kind))
 }
 
 /// How many bytes the access this variable names reads.
@@ -7300,7 +7591,7 @@ pub fn load_variable_for_cell_with_origin(
     // cell then share the variable, so bookkeeping drift and unrelated
     // stores do not mint new identities for one load.
     let point = at
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, kind.access_extent(bytes))
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(any(test, feature = "test-support"))]
@@ -9631,6 +9922,41 @@ mod tests {
     }
 
     #[test]
+    fn an_enum_slot_keeps_its_validity_when_a_neighbor_is_projected_out() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::symbolic(Variable(982221));
+        let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(
+            &crate::kernel::AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+                "indexed_read_tests::Slot".into(),
+                vec![],
+            )),
+        ));
+        let bytes = ty.byte_width();
+        let memory = SymbolicMemory::new().store(
+            slot.offset_by_bytes(bytes),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(1)),
+        );
+        let point = crate::kernel::program_point::PathLink::lookup_key();
+        let valid = |memory: &SymbolicMemory| {
+            PureFactContext::new()
+                .assume_proposition(Proposition::memory_loadable(
+                    memory,
+                    point.clone(),
+                    slot.clone(),
+                    bytes.into(),
+                    false,
+                ))
+                .proves_memory_read_defined(memory, &point, &slot, ty)
+        };
+        // A live slot alone or a prefix of its bytes is insufficient.
+        assert!(!valid(&memory));
+        assert!(!valid(
+            &memory.clone().with_initialized_object(&slot, bytes - 1)
+        ));
+        assert!(valid(&memory.with_initialized_object(&slot, bytes)));
+    }
+
+    #[test]
     fn indexed_parameter_read_equation_keeps_the_stored_algebraic_root() {
         use crate::kernel::TypeParameterName;
         let _session = crate::kernel::VerificationSession::enter();
@@ -10105,8 +10431,7 @@ mod tests {
             "checked evidence must stay in its context"
         );
         assert!(context.pointers_known_equal(&model, value.address()));
-        let mut checkpoint = context.equality_graph.input_root();
-        assert!(checkpoint.append_inputs_from(&context.equality_graph));
+        let checkpoint = context.equality_graph.clone();
         assert!(checkpoint.are_equal(&model, value.address()));
         let restricted = context.restricted_to_facts(&[], &[]);
         assert!(!restricted.pointers_known_equal(&model, value.address()));

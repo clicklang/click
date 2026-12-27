@@ -23,11 +23,11 @@
         "sources": {
           "quad.rs": {
             "artifact": {
-              "bytes": 409090,
+              "bytes": 409237,
               "path": ".click/captures/quad/quad.rs.ullbc",
-              "sha256": "55ad03e9e411fe70bb0b927fc9e45e1653f8d45ce04a68867703ccced6509d8c"
+              "sha256": "ab703d9fc1d5bb17bf1d6748d3629f6f12267336c5ab27b0ca8bb654ea332533"
             },
-            "identity": "e0fb87b2f66a3e62b12594a0f4a0d85a9b96d6f2370472c29100f4007c0b9496",
+            "identity": "bd131332be72a7fccaf1ee65a7c6f66cd1ff4005841cbe531f559664529265b4",
             "inputs": {
               "quad.rs": "4250e10acf22afd1237bb2e5ea4760534aa3879d0b77a4961cc9735848184c9c"
             }

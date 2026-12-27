@@ -12,7 +12,7 @@ remains a sequential store only.
 #define WRITE_ONCE(x, value) __WRITE_ONCE(x, value)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 
 struct node { int32 value; };
 

@@ -4,6 +4,32 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+// An implication's premise can simplify to literal true. The kernel
+// permits an explicit equality which lowers to true to be vacuous, but
+// the literal itself gives the planner no endpoints for `rewrite(x, y)».
+// Follow only the wrappers that preserve equality evidence in Surface.
+fn has_rewrite_operands(mut proposition: &SyntaxProposition) -> bool {
+    let mut positive = true;
+    loop {
+        match proposition {
+            SyntaxProposition::At {
+                proposition: inner, ..
+            } => proposition = inner,
+            SyntaxProposition::Not(inner) => {
+                positive = !positive;
+                proposition = inner;
+            }
+            SyntaxProposition::Comparison { operator, .. } => {
+                return matches!(
+                    (operator, positive),
+                    (ComparisonOperator::Equal, true) | (ComparisonOperator::NotEqual, false)
+                );
+            }
+            _ => return false,
+        }
+    }
+}
+
 // A retained load has a domain at its own observation point. Keep
 // those bounds in the structural proof instead of asking the signed
 // theorem to read the operands again at the current point.
@@ -119,7 +145,11 @@ fn region_naming_goal_read<'a>(
         (Some(read), None) | (None, Some(read)) => read,
         _ => return None,
     };
-    region_writing_read(records, recorded_region_naming_read(records, &read.point)?)
+    region_writing_read(
+        records,
+        recorded_region_naming_read(records, &read.point)?,
+        false,
+    )
 }
 
 /// [`region_naming_goal_read`] for a goal that compares a read the function
@@ -138,7 +168,7 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
         (Some(index), None) | (None, Some(index)) => index,
         _ => return None,
     };
-    region_writing_read(records, index)
+    region_writing_read(records, index, true)
 }
 
 /// The regions the goal's observations are anchored at: for each read of a
@@ -172,7 +202,7 @@ pub(in crate::surface::proof) fn regions_naming_goal_reads(
                 // Rebinding a resource can change the entry snapshot without
                 // writing program bytes. Try the preceding write, still subject
                 // to the kernel's footprint and endpoint checks.
-                regions.extend(region_writing_read(records, previous));
+                regions.extend(region_writing_read(records, previous, false));
             }
         }
     };
@@ -388,13 +418,22 @@ fn recorded_region_naming_read(records: &RecordedStates, point: &ProgramPoint) -
 /// point with a read's memory. Regions that wrote nothing and left memory
 /// as it was, such as the storage markers a Rust call's operands leave
 /// behind it, keep that memory; step back over at most a bounded run of
-/// them to the region that wrote.
-fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<CodeRegionRef> {
+/// them to the region that wrote. `past_unrun` also steps over a region with
+/// no record: this path took another arm, or the region is still open.
+fn region_writing_read(
+    records: &RecordedStates,
+    mut index: usize,
+    past_unrun: bool,
+) -> Option<CodeRegionRef> {
     for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
         crate::instrumentation::record_deterministic_work(1);
         let region = CodeRegionRef::Region(index);
         let Ok(Resource::Footprint(footprint)) = records.footprint(&region) else {
-            return None;
+            if !past_unrun {
+                return None;
+            }
+            index = index.checked_sub(1)?;
+            continue;
         };
         if !footprint.complete
             || !footprint.members.is_empty()
@@ -411,15 +450,40 @@ fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<Cod
 /// The region whose write a read at `memory` follows back to: the region
 /// recorded to end at that memory, or, when steps that recorded no region
 /// changed it since (the lifetime ends of a function's locals at its
-/// exit), the newest statement's region, stepping back over write-free ones.
+/// exit), the newest statement's region, stepping back over write-free ones
+/// and, with `past_unrun`, over those this path never ran.
 pub(in crate::surface::proof) fn region_writing_memory_or_latest(
     records: &RecordedStates,
     memory: &crate::kernel::SharedMemory,
+    past_unrun: bool,
 ) -> Option<CodeRegionRef> {
     records
         .region_writing_memory(memory)
         .cloned()
-        .or_else(|| region_writing_read(records, records.latest_statement()?))
+        .or_else(|| region_writing_read(records, records.latest_statement()?, past_unrun))
+}
+
+/// The region whose write a read at the start of `region` follows back to,
+/// stepping back over regions that wrote no memory. Those may still have
+/// started or ended the storage of a local.
+pub(in crate::surface::proof) fn region_writing_before(
+    records: &RecordedStates,
+    region: &std::sync::Arc<crate::kernel::RegionFootprint>,
+) -> Option<CodeRegionRef> {
+    let mut footprint = region.clone();
+    for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
+        crate::instrumentation::record_deterministic_work(1);
+        let before = crate::kernel::intern_memory_ref(&footprint.before);
+        let writer = records.region_writing_memory(&before)?.clone();
+        let Ok(Resource::Footprint(earlier)) = records.footprint(&writer) else {
+            return None;
+        };
+        if !earlier.complete || !earlier.members.is_empty() || earlier == footprint {
+            return Some(writer);
+        }
+        footprint = earlier;
+    }
+    None
 }
 
 /// The write-free regions [`region_naming_goal_read`] steps back over.
@@ -3993,7 +4057,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         Some(proof) => Some(proof),
                         None => match crate::surface::proof::ProofSearch::try_disequality_by_refuted_equality(search_input)? {
                             Some(proof) => Some(proof),
-                            None => crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)?,
+                            None => match crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)? {
+                                Some(proof) => Some(proof),
+                                None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                            },
                         },
                     },
                 },
@@ -4175,8 +4242,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// proof searches nothing. It runs after every other strategy has missed, on a
     /// goal the kernel reads as two element addresses of one common base
     /// with indices of one width and format (`int32`, or 64-bit of one
-    /// signedness), once (it does not nest inside itself), and its one
-    /// search is the nested `close()` of the index disequality.
+    /// signedness), once (it does not nest inside itself), and it searches in
+    /// the nested `close()` of the index disequality and of the law's span
+    /// premises.
     pub(in crate::surface::proof) fn try_element_address_disequality(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -4260,11 +4328,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(proof) = attempt::candidate_outcome(closed.join())? else {
             return Ok(None);
         };
-        Ok(proof.driver().close_with_unsigned_lemma(
-            "click::separation::distinct_elements",
-            separation_index_arguments(arguments),
-            indices_differ,
-        ))
+        // The application proves what remains: that the elements lie within one
+        // 2^64-byte span, unless the index format alone says so.
+        let application = TheoremApplication {
+            name: "click::separation::distinct_elements".into(),
+            arguments: separation_index_arguments(arguments).into(),
+        };
+        let Some(applied) =
+            attempt::candidate_outcome(proof.driver().apply_theorem_application(&application))?
+        else {
+            return Ok(None);
+        };
+        Self::try_direct_logical_closure(&applied)
     }
 
     /// A goal that reads stored cells, proved over the values stored there:
@@ -7444,6 +7519,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             "try_introduced_equality_then_function_unfold_closure",
         );
         for surface in introduced_surfaces {
+            if !has_rewrite_operands(surface) {
+                continue;
+            }
             for oriented in
                 std::iter::once(surface.clone()).chain(reverse_surface_equality(surface))
             {
@@ -7570,11 +7648,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spelling) = proof.revealed_equation(kernel) else {
             return Ok(None);
         };
-        let premise = crate::surface::proof::smart_closures::CitedPremise {
-            kernel: kernel.clone(),
-            spelling: spelling.clone(),
-        };
-        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&premise))
+        // The recorded definition can keep a `match` over a constructor that
+        // its written form lowers to the selected arm. Rewrite by the written
+        // form, so the goal searched from here is the one replay reaches.
+        let step = ProofStep::Rewrite(spelling.clone());
+        attempt::candidate_outcome(proof.driver().apply_step(step))
     }
 
     /// Tries the finite set of function applications already present in the
@@ -8942,6 +9020,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut next = region_writing_memory_or_latest(
             records,
             &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+            false,
         );
         while let Some(region) = next.take() {
             check_verification_deadline()?;
@@ -9372,7 +9451,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 endpoint = crate::kernel::intern_memory_ref(&footprint.after);
                 Some(region.clone())
             }
-            _ => region_writing_memory_or_latest(records, &endpoint),
+            _ => region_writing_memory_or_latest(records, &endpoint, false),
         };
         'regions: while let Some(region) = next.take() {
             check_verification_deadline()?;
@@ -13802,6 +13881,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
+        if let Some(premises) = &written
+            && premises.len() <= 4
+            && let Some(goal) = search_input.goal()
+            && (crate::kernel::proof::fact_reasoning::has_unsigned_operation(goal)
+                || premises.iter().any(|p| {
+                    crate::kernel::proof::fact_reasoning::has_unsigned_operation(&p.kernel)
+                }))
+            && let Ok(closed) = driver.apply_cited_uintn(premises)
+        {
+            return Some(closed);
+        }
         // Every strategy below cites those facts spelled from their kernel
         // terms, so none depends on how the author wrote them.
         let cited = written
@@ -15281,13 +15371,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             }
             regions.push(region.clone());
-            let entry = Proposition::MemoryLoadable {
-                memory: footprint.before.clone(),
-                point: footprint.before_point.path_link().clone(),
-                base: base.clone(),
-                bytes: bytes.clone(),
-                wide: *wide,
-            };
+            let entry = Proposition::memory_loadable(
+                &footprint.before,
+                footprint.before_point.path_link().clone(),
+                base.clone(),
+                bytes.clone(),
+                *wide,
+            );
             if !premise_pairs.iter().any(|(premise, _)| premise == &entry) {
                 next_memory = before;
                 continue;

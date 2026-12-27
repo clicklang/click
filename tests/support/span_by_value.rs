@@ -18,20 +18,13 @@ pub fn check(root: &Path, import: &PreparedCppImport) {
     let mut project = read_click_project(&path, PROOF).unwrap();
     let inputs = ProgramInputs::program(import);
     for contract in [
-        "ensures old(state.count) != 0u64 implies not result;\n} ‸by",
-        "ensures input.count != 0u64 implies not result;\n} ‸by",
+        "ensures old(std_span_size(span)) != 0u64 implies not result;",
+        "ensures std_span_size(source) != 0u64 implies not result;",
     ] {
         let label = &super::claims::claim_in_project(&project, &inputs, contract);
         let expanded = expand_project_claim_source_by_label(&project, &inputs, label)
             .unwrap_or_else(|error| panic!("{}", error.report()));
-        for layout_access in [
-            "__data_",
-            "__size_",
-            "_M_ptr",
-            "_M_extent",
-            "std_span_data(",
-            "std_span_size(",
-        ] {
+        for layout_access in ["__data_", "__size_", "_M_ptr", "_M_extent"] {
             assert!(!expanded.contains(layout_access), "{expanded}");
         }
         project = project.with_entry_source(expanded);
@@ -39,29 +32,18 @@ pub fn check(root: &Path, import: &PreparedCppImport) {
     without_implicit_solve(|| verify_program_prepared_project(&project, import))
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
-    for (changed, refusal) in [
-        (
-            PROOF.replace(
-                "step(is_empty, { state: copied })",
-                "step(is_empty, { state: input })",
-            ),
-            "named resource instance does not match",
-        ),
-        (
-            PROOF.replace(
-                "    step(is_empty, { state: copied });",
-                r#"    step(is_empty, { state: copied });
-    have exists (backing: int32*) { viewable(backing[0..1]) } by {
-        witness(input.data);
-        close();
-    }"#,
-            ),
-            "current goal is a memory-viewability fact",
+    for changed in [
+        PROOF.replace("0u64 implies result", "0u64 implies not result"),
+        // The copy grants no access to the backing.
+        PROOF.replace(
+            "    views std_span_size(source);\n    ensures",
+            "    views std_span_size(source);\n    ensures viewable(std_span_data(source)[0..1]);\n    ensures",
         ),
     ] {
+        assert_ne!(changed, PROOF);
         let project = read_click_project(&path, &changed).unwrap();
         let error = verify_program_prepared_project(&project, import)
             .expect_err("the span copy must not establish this claim");
-        assert!(error.message().contains(refusal), "{}", error.report());
+        assert!(error.message().contains("unclosed goal"), "{}", error.report());
     }
 }

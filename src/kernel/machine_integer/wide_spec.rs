@@ -1,7 +1,8 @@
 //! Definedness and mathematical results for 128-bit specification arithmetic.
 use crate::kernel::eval::SpecDivision;
 use crate::kernel::{
-    IntegerTerm, MachineBinaryOp, MachineIntegerType, ProofObligation, Proposition,
+    IntegerTerm, KernelTerm, MachineBinaryOp, MachineIntegerType, MachineOperandView,
+    ProofObligation, Proposition,
 };
 
 /// Keep a representable result in its written format. The logical result
@@ -10,7 +11,7 @@ pub(in crate::kernel) fn result_root(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> crate::kernel::KernelTerm {
-    use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerConstant};
+    use crate::kernel::{KernelTermImport, MachineIntegerConstant};
     if let Some(constant) = result
         .as_const()
         .and_then(|constant| MachineIntegerConstant::from_integer(destination, constant))
@@ -21,7 +22,47 @@ pub(in crate::kernel) fn result_root(
     KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
 }
 
-pub(in crate::kernel) fn result_type(
+/// Use one producer for native and shared specification inputs. Unlike
+/// a signed product, unsigned ring operations stay at their own width
+/// and have no range obligation, even at intermediate nodes.
+pub(in crate::kernel) fn apply(
+    op: MachineBinaryOp,
+    division: SpecDivision,
+    (a, left): (MachineIntegerType, MachineOperandView<'_>),
+    (b, right): (MachineIntegerType, MachineOperandView<'_>),
+) -> Option<(KernelTerm, Option<ProofObligation>)> {
+    if a == MachineIntegerType::UInt128 && b == a && op.is_uint128_operator() {
+        // Shifts count in the original width. Keep the bound even if a
+        // constant result could otherwise be simplified.
+        let domain = if op.is_shift() {
+            let valid = crate::kernel::IntegerComparisonOperator::LessThan.condition(
+                right.observe(b)?,
+                IntegerTerm::constant_i64(i64::from(a.bits())),
+            );
+            (valid.producer_view().constant() != Some(true)).then(|| {
+                ProofObligation::evaluation_domain(Proposition::condition_is(valid, true))
+                    .with_context("shift count is less than the word width")
+            })
+        } else {
+            None
+        };
+        return Some((
+            KernelTerm::machine_binary_folded(a, op, [left, right]),
+            domain,
+        ));
+    }
+    let destination = result_type(op, a, b)?;
+    let (result, obligation) = result_and_domain(
+        op,
+        division,
+        destination,
+        left.observe(a)?,
+        right.observe(b)?,
+    );
+    Some((result_root(destination, &result), obligation))
+}
+
+fn result_type(
     op: MachineBinaryOp,
     a: MachineIntegerType,
     b: MachineIntegerType,
@@ -40,7 +81,7 @@ pub(in crate::kernel) fn result_type(
     }
 }
 
-pub(in crate::kernel) fn result_and_domain(
+fn result_and_domain(
     op: MachineBinaryOp,
     division: SpecDivision,
     destination: MachineIntegerType,

@@ -209,7 +209,11 @@ hypotheses; those hypotheses never certify an unselected body. Named calls and
 callbacks retain their established predicate premise alongside the instantiated
 interface in `EstablishedFunctionContract`. That premise grants the same
 conditional frame rule through application without inspecting a source body.
-A nominal declaration or external description receives no such capability. The source regression
+A nominal declaration or external description receives no such capability. Each
+memory output it produces is checked against the caller's frame instead. The check
+refuses an overlap the facts establish. It admits the output when its equality index
+covers every held owner and none is known to meet it, and otherwise asks for an
+explicit separation. The source regression
 `verified_outputs_retain_the_callers_frame.md` verifies, expands and replays a
 returned pointer field with no equality postcondition.
 `named_contract_outputs_retain_the_callers_frame.md` checks the corresponding
@@ -363,6 +367,11 @@ Current instances of the rule:
   discards it. There is no global cache or structural state comparison.
 - A whole-cell memory query first uses its address-class index; an exact
   supplier needs no resolution of the queried pointer's defining read.
+- A window beside one taken at a symbolic index selects its owner by the
+  owner's symbolic edge: `a[i + 1..n]` by its start, `a[0..i]` by its end. The
+  key (`AffineOffset::edge_key`) reads index sums as exact, so it only
+  nominates one owner, in at most two ordered lookups; coverage still decides
+  whether a sum can wrap (`owner_beside_a_symbolic_window_ignores_other_pieces`).
 - A refused separation of fixed fields on independent pointer parameters
   selects candidates through `ResourceContext::owned_memory_candidates_at`,
   which files fixed footprints by their scalar base variable. A query whose
@@ -1165,7 +1174,7 @@ facts; it is integration coverage, not an exhaustive list of shapes.
 | Select, consume, fold or unfold ownership; selected pieces and body | `ResourceContext::{satisfies_fact,without_fact_incrementally_impl,consume_unit_owned_memory}`, fold construction | `call_fragment_composition_stops_at_a_fixed_gap`, `constructing_an_instance_fold_pays_for_its_body_once` | R1, R2. |
 | Observe separation or resource facts; selected operands | `surface/proof/proof_object/splits_and_scopes.rs`, `kernel/proof/facts.rs`, `kernel/assumptions/memory_reasoning.rs` | `observing_one_owner_ignores_unused_parameters`, `two_footprints_do_not_expand_into_a_cartesian_product` | F2. |
 | Check a write against borrows; selected evidence | `BorrowLedger::memory_access_requirement` | `borrow_access_requirement_is_retained_and_branch_local`, `stated_symbolic_write_separation_ignores_nearby_facts_and_aliases` | L1. |
-| Apply a modular call; selected contract and effects | `execute_verified_function_applications_with_suspension`, `call_kept_ownership` | `a_call_ignores_unrelated_owned_objects`, `returning_one_borrowed_owner_does_not_rebuild_its_memory_block` | C1, E1. |
+| Apply a modular call; selected contract and effects | `execute_verified_function_applications_with_suspension`, `call_kept_ownership` | `a_call_ignores_unrelated_owned_objects`, `returning_one_borrowed_owner_does_not_rebuild_its_memory_block`, `asking_a_cell_against_a_written_range_ignores_separations_within_either_block` | C1, E1. |
 | Split/join branches, enter/exit loops; explicit arms and actual changes | `kernel/api.rs`: `abstract_execution_state_for_interface_join_across`; `kernel/loops.rs` | `kernel/loops/contract_exit_join_tests.rs`, `kernel/loops/frame_resource_tests.rs` | J1. |
 | Apply an equality, arithmetic or preservation step; written nodes and premises | `kernel/proof/{preservation,integer_arithmetic,term_rewrite}.rs` | history-independence and explicit-step controls in `kernel/proof/preservation.rs`; `kernel/proof/integer_arithmetic/tests.rs` | Coverage gap: each Surface certificate driver through lowering, lookup, application and publication. |
 | Introduce binders, apply logical rules, publish results; explicit structure | `ProofObject::apply_intro`, `ProofFacts::freshen_integer_forall_body` | term-rewrite, fact-key and event-publication controls | Q1, E1. |
@@ -1390,7 +1399,9 @@ Generic declarations are proved at arbitrary rigid types before use. Application
 instantiates their statements without traversing proof bodies or re-running
 verification; there is no cold-instance proof cache or discovery-guard exception.
 The type-specific `separation::separate_elements` and `separation::distinct_elements`
-laws retain explicit checks for their supported index types. Generic separation
+laws retain explicit checks for their supported index types. A premise its
+operands' formats alone prove (`order_holds_at_every_value`, which reads at most
+32 operators of the premise and no facts) is not asked for. Generic separation
 laws also retain the nonzero storage-width requirement. Declaration verification
 still instantiates proofs where required. `cold_theorem_application_ignores_declaration_proof_length`
 measures first and repeated explicit applications at growing declaration-proof

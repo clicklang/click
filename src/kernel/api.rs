@@ -1208,11 +1208,12 @@ impl LoopPreservationContext {
     /// head's abstraction still holds at its loop-entry value.
     pub fn unabstracted_write(
         &self,
+        function: &FunctionContractInterface,
         state: &ExecutionState,
         definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) -> Option<String> {
-        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
+        super::loops::unabstracted_loop_write(&self.head, function, state, definitions, assumptions)
     }
 
     pub fn restored_exit(
@@ -1847,21 +1848,31 @@ pub fn program_execution_environment_with_recursion_anchor_reporting(
 ) -> Result<ExecutionEnvironment, TerminationError> {
     // The body's calls name what they produce by the function's own
     // binders; see `ExecutionEnvironment::with_function_instance_binders`.
-    let environment = environment.with_function_instance_binders(function);
-    if !function.contract_interface().has_call_ranked_recursion() {
+    let root = environment.proved_function.is_none();
+    let mut environment = environment.with_function_instance_binders(function);
+    let interface = function.contract_interface();
+    let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
+    let bind_raw_outputs = root && !raw_outputs.is_empty();
+    if !bind_raw_outputs && !interface.has_call_ranked_recursion() {
         return Ok(environment);
     }
     let entry_state =
         program_function_entry_state(caller_state, function, arguments).ok_or_else(|| {
             TerminationError {
                 message: format!(
-                    "could not bind `{}`'s arguments to read its `decreases` measure at entry",
+                    "could not bind `{}`'s arguments to read its contract at entry",
                     function.name()
                 ),
                 function: Some(function.name().to_owned()),
                 kind: TerminationErrorKind::Internal,
             }
         })?;
+    if bind_raw_outputs {
+        crate::kernel::functions::bind_raw_outputs(&mut environment, interface, &entry_state);
+    }
+    if !interface.has_call_ranked_recursion() {
+        return Ok(environment);
+    }
     let anchor = crate::kernel::termination::program_function_recursion_anchor(
         function,
         &entry_state,
@@ -2351,19 +2362,37 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .iter()
                 .all(|sibling| sibling.locals.get(name) == Some(value)),
         };
+        // What the cell holds where it is not the value itself.
+        let mut raw_byte = None;
         let abstract_value = if stable {
             value.clone()
         } else {
             if *program_type == ProgramType::Void {
                 continue;
             }
-            program_type
-                .symbolic_binding(join_variable(&mut variables, &mut budget)?)
-                .expect("array objects use LocalBinding::ArrayObject")
-                .into()
+            let variable = join_variable(&mut variables, &mut budget)?;
+            if *program_type == ProgramType::Bool
+                && !sibling_states
+                    .iter()
+                    .all(|sibling| holds_boolean_local(sibling, slot))
+            {
+                // An arm wrote the byte raw, so it can be other than 0 or 1.
+                // The cell holds the byte, and the local is its test.
+                let byte = ProgramType::UInt8
+                    .symbolic_binding(variable)
+                    .expect("a byte has a symbolic value");
+                let truth = StoredConditionTerm::nonzero_test(&byte).expect("a byte has a test");
+                raw_byte = Some(ExecutionValue::from(byte));
+                ProgramValue::of_stored_bool(truth).into()
+            } else {
+                program_type
+                    .symbolic_binding(variable)
+                    .expect("array objects use LocalBinding::ArrayObject")
+                    .into()
+            }
         };
         preserved_blocks.insert(slot.base.clone());
-        abstract_objects.push((name.clone(), abstract_value, *program_type));
+        abstract_objects.push((name.clone(), abstract_value, raw_byte, *program_type));
     }
 
     let interface_preserved = InterfacePreservedBlocks {
@@ -2389,7 +2418,12 @@ fn abstract_execution_state_for_join_across_with_policy(
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_supported(abstract_state.memory(), sibling.memory(), ledger)?;
+                branch_memory_delta_supported(
+                    abstract_state.memory(),
+                    sibling.memory(),
+                    ledger,
+                    preserve_exact_common_memory,
+                )?;
             }
         }
         if preserve_exact_common_memory {
@@ -2423,8 +2457,9 @@ fn abstract_execution_state_for_join_across_with_policy(
             abstract_state.set_memory(memory);
         }
     }
-    for (name, value, program_type) in abstract_objects {
-        sync_retained_stack_local(&mut abstract_state, &name, &value);
+    for (name, value, raw_byte, program_type) in abstract_objects {
+        let cell = raw_byte.as_ref().unwrap_or(&value);
+        sync_retained_stack_local(&mut abstract_state, &name, cell);
         abstract_state
             .locals
             .set_retained_typed_with_all_qualifiers(
@@ -2481,6 +2516,19 @@ fn abstract_execution_state_for_join_across_with_policy(
     })
 }
 
+/// Whether the byte of the `_Bool` local at `slot` is 0 or 1 in `state` by
+/// how it was written. No fact is consulted, so the joined value is the same
+/// whatever the arms have proved; an interface fact can restate the bound.
+fn holds_boolean_local(state: &ExecutionState, slot: &Address) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    !crate::kernel::primitives::local_byte_can_be_written(slot)
+        || crate::kernel::eval::holds_boolean_byte(
+            &state.program_point(),
+            slot,
+            &PureFactContext::new(),
+        )
+}
+
 /// One identity for a join abstraction, from the execution's single counter.
 fn join_variable(
     variables: &mut KernelVariableGenerator,
@@ -2501,18 +2549,26 @@ fn join_variable(
 /// protected byte. Joining still needs the arms' allocations and blocks to
 /// agree, and each changed cell's width, which decides what the borrow
 /// protects; both are structural checks of the arms' states.
+///
+/// `merges_write_history` says the join merges what each arm records of its
+/// writes: the markers its calls, loops and inner joins left, and which bytes
+/// it wrote. Those then may differ, since they are not storage. A join that
+/// keeps one arm's heap instead needs the arms' records to be the same.
 fn branch_memory_delta_supported(
     base: &SymbolicMemory,
     sibling: &SymbolicMemory,
     ledger: &crate::kernel::borrows::BorrowLedger,
+    merges_write_history: bool,
 ) -> Result<(), String> {
     if !ledger.has_active_memory_borrows() {
         return Ok(());
     }
-    if base.blocks != sibling.blocks
-        || base.heap != sibling.heap
-        || base.forgotten.ended_local_blocks != sibling.forgotten.ended_local_blocks
-    {
+    let same_storage = if merges_write_history {
+        base.declares_same_storage_as(sibling)
+    } else {
+        base.blocks == sibling.blocks && base.heap == sibling.heap
+    };
+    if !same_storage || base.forgotten.ended_local_blocks != sibling.forgotten.ended_local_blocks {
         return Err("branch memory join has an unsupported allocation or block delta while a stable-view borrow is active".to_string());
     }
     for pointer in base.differing_cell_pointers(sibling) {
@@ -3833,6 +3889,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
              than {} earlier conjuncts; split it into separate clauses or `have` steps",
             crate::kernel::GUARDED_CONJUNCTION_LIMIT
         ),
+        ExecutionLimit::IntegerConversionOutOfRange(_) => limit.describe(),
         ExecutionLimit::BoolComparedWithInteger => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolArithmetic => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolOrdered => {
@@ -4553,9 +4610,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
         // Borrow identities are reused across separately checked claims, but
         // their pure contexts have independent graph lineages. This is the
         // selected contract-input producer boundary, not a permission query.
-        rooted
-            .resources()
-            .synchronize_memory_equalities(assumptions);
+        rooted.resources().admit_memory_input(assumptions);
         return Ok(rooted);
     }
     let mut rooted = if has_views {
@@ -4636,24 +4691,25 @@ pub fn execution_state_with_borrowed_contract_inputs(
         .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
     // Bind names only after primitive inputs have generative initialization
     // and acquisition identities. A name cannot manufacture its authority.
-    if function
+    let mut protocols = function
         .resource_requires()
         .iter()
-        .any(|spec| spec.mutex_authority_binding().is_some())
-    {
+        .filter_map(|spec| {
+            let (identity, _) = spec.authority_binding()?;
+            (spec.family() != super::ResourceFamily::Memory).then_some((identity, spec))
+        })
+        .peekable();
+    if protocols.peek().is_some() {
         let entry =
             program_function_entry_state(&rooted, function, arguments).ok_or_else(|| {
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
         let mut budget = ExecutionBudget::beside_live_state();
-        for spec in function.resource_requires() {
-            let Some((identity, _)) = spec.mutex_authority_binding() else {
-                continue;
-            };
+        for (identity, spec) in protocols {
             let fact = super::functions::evaluate_function_resource_spec_with_entry(
                 &entry,
                 &entry,
-                &spec.without_mutex_authority_binding(),
+                &spec.without_authority_binding(),
                 assumptions,
                 &mut budget,
             )
@@ -4661,11 +4717,9 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 ContractEntryRefusal::from_limit("could not evaluate a mutex input", limit)
                     .into_runtime_error()
             })??;
-            rooted = rooted
-                .bind_named_mutex_authority(identity, &fact)
-                .map_err(|_| {
-                    BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
-                })?;
+            rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
+                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
+            })?;
         }
     }
     if let Some(contract) =
@@ -5095,6 +5149,7 @@ pub fn program_function_return_resources_definitionally_established(
                 assumptions,
                 None,
             )
+            .is_ok()
         },
     )
 }
@@ -6003,12 +6058,13 @@ pub enum LoopOtherwiseExit {
 }
 
 /// Checks an explicit proof at the false-guard frontier. The caller gets
-/// that frontier's checked facts and the caller's record index for a unique
-/// checked false-guard path, if available. The proof may keep a separate
-/// checked successor for its own continuation.
+/// the loop entry, exit state, pass count used by the invariants, checked
+/// facts and the record index of a unique false-guard path, if available.
+/// The proof may keep a separate checked successor for its continuation.
 pub type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
+        &IntegerTerm,
         &ExecutionFacts,
         Option<usize>,
     ) -> Option<LoopOtherwiseExit>
@@ -6017,12 +6073,15 @@ pub type LoopOtherwiseProof<'a> = dyn FnMut(
 /// Checks the source interface for a loop join. The mask selects checked
 /// common facts in producer order. Written exports are checked in every
 /// concrete predecessor and returned in terms of the abstract successor.
+/// The second state is the loop head, where the invariants are stated.
 /// The final argument selects whether this successor owes the interface.
 pub type LoopExitFactScope<'a> = dyn Fn(
+        &ExecutionState,
         &ExecutionState,
         &IntegerTerm,
         &[(ExecutionState, ExecutionFacts)],
         &ExecutionFacts,
+        bool,
         bool,
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
@@ -9257,81 +9316,6 @@ fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Propo
     )
 }
 
-/// Observe unsigned machine division in Integer arithmetic. Both domains
-/// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, false)
-}
-
-/// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, true)
-}
-
-/// `left / right` (or `%`) at an unsigned word format, observed exactly.
-/// The 32-bit operation is built as C arithmetic builds it; the 64-bit one
-/// is its written node.
-fn prove_unsigned_integer_division_bridge(
-    format: MachineIntegerType,
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-    remainder: bool,
-) -> Theorem {
-    let dividend = law_observation(format, left);
-    let divisor = law_observation(format, right);
-    let zero = KernelTerm::machine_word(format, 0);
-    let zero = MachineOperandView::Shared(&zero);
-    let native_nonzero = Proposition::condition_is(
-        match format {
-            MachineIntegerType::UInt64 => StoredConditionTerm::word64_equal_views([right, zero]),
-            _ => StoredConditionTerm::word32_compare_views(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [right, zero],
-            ),
-        },
-        false,
-    );
-    let integer_nonzero = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
-        true,
-    );
-    let op = if remainder {
-        MachineBinaryOp::Remainder
-    } else {
-        MachineBinaryOp::Divide
-    };
-    let machine = match format {
-        MachineIntegerType::UInt64 => law_node(
-            format,
-            op,
-            &law_operand(format, left),
-            &law_operand(format, right),
-        ),
-        _ => KernelTerm::machine_binary_folded(format, op, [left, right]),
-    };
-    let exact = if remainder {
-        IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into())
-    } else {
-        IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into())
-    };
-    let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal.written(
-            law_observation(format, MachineOperandView::Shared(&machine)).into(),
-            exact.into(),
-        ),
-        true,
-    );
-    implication([native_nonzero, integer_nonzero], conclusion)
-}
-
 /// Exact mathematical observation of two unsigned 16-bit fields packed
 /// into a 32- or 64-bit word. Both bounds are necessary: the fields must be
 /// disjoint, and the high shift must preserve all bits.
@@ -9522,9 +9506,7 @@ fn prove_unsigned_unpack_uint16_word(
     )
 }
 
-/// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
-/// division and remainder observations. Division and remainder exclude zero
-/// in both evaluation domains, but impose no bound on the dividend.
+/// The `uint64` kernel laws for 16-bit packing and unpacking.
 pub fn prove_uint64_integer_bridge(
     name: &str,
     left: MachineOperandView<'_>,
@@ -9542,15 +9524,6 @@ pub fn prove_uint64_integer_bridge(
             right,
             name == "click::integer::uint64_unpack_uint16_high",
         )),
-        "click::integer::uint64_divide_to_integer"
-        | "click::integer::uint64_remainder_to_integer" => {
-            Some(prove_unsigned_integer_division_bridge(
-                uint64,
-                left,
-                right,
-                name == "click::integer::uint64_remainder_to_integer",
-            ))
-        }
         _ => None,
     }
 }

@@ -54,7 +54,7 @@ pub(in crate::surface) fn verify_theorem_definitions<'a>(
     let mut verified = Vec::new();
     let mut theorem_environment = dependencies;
     for theorem in theorem_definitions {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             theorem_environment.insert(theorem.clone());
             continue;
         }
@@ -120,13 +120,28 @@ pub(in crate::surface) fn verify_theorem_definition(
         );
     }
     let pointer_elements = element_size_use::pointer_element_parameters(theorem);
+    // An axiom has no proof, so only its statement's types are checked, and a
+    // `T**` names a program type `T`. A proved theorem over `T**` is refused:
+    // its proof could step a `T*` it reads, whose size the check that guards
+    // other element sizes does not see.
+    let stored_pointees = if theorem.is_axiom() {
+        theorem
+            .parameters()
+            .iter()
+            .filter_map(FunctionParameter::type_parameter_pointed_to)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let substitution = theorem
         .type_parameters()
         .iter()
         .map(|name| {
             (
                 name.clone(),
-                if pointer_elements.contains(name.as_str()) {
+                if pointer_elements.contains(name.as_str())
+                    || stored_pointees.contains(name.as_str())
+                {
                     ClickType::Program(InterfaceType::Parameter(
                         crate::kernel::TypeParameterName::intern(name),
                     ))
@@ -144,10 +159,14 @@ pub(in crate::surface) fn verify_theorem_definition(
         let mut symbolic = generics::instantiate_theorem(theorem, substitution)
             .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))?;
         symbolic.name = theorem.name().to_string();
+        generics::fix_element_sizes(theorem, &mut symbolic, |_| {
+            Ok(crate::kernel::ABSTRACT_VALUE_WIDTH)
+        })
+        .map_err(ClickError::new)?;
         verify_concrete_theorem_definition(
             &symbolic,
             SpecDefinitions {
-                packable_parameters: &theorem.packable_parameters,
+                type_bounds: &theorem.type_bounds,
                 stand_in_elements: &pointer_elements,
                 ..spec_definitions
             },
@@ -199,6 +218,10 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
     #[cfg(test)]
     crate::kernel::search::record_discovery("verify_concrete_theorem_definition");
     debug_assert!(theorem.type_parameters().is_empty());
+    let spec_definitions = SpecDefinitions {
+        proving: Some(theorem.name()),
+        ..spec_definitions
+    };
     let mut functions;
     let bound;
     let (theorem, spec_definitions) = if theorem
@@ -833,6 +856,50 @@ fn prepare_pure_induction_setup(
     }))
 }
 
+/// Compare the two independently written statements at the same binder
+/// indices. Concrete operations lower to their chosen definitions here.
+/// Preserve the stated premises, evaluation obligations and all conclusions.
+pub(in crate::surface) fn same_law_statement(
+    expected: &TheoremDefinition,
+    actual: &TheoremDefinition,
+    definitions: SpecDefinitions<'_>,
+) -> Result<bool, ClickError> {
+    let required = pure_theorem_context(expected, definitions)?;
+    let offered = pure_theorem_context(actual, definitions)?;
+    if required.requires != offered.requires {
+        return Ok(false);
+    }
+    let premises = TheoremPremises::new(&required.requires);
+    let lower = |clause: &EnsureClause, context: &PureTheoremContext| {
+        let Ensure::Proposition(proposition) = clause.ensure() else {
+            return Err(ClickError::new("a law must state pure propositions"));
+        };
+        let state = ExecutionState::at_point(&context.point);
+        let (conclusion, _, guards, obligations) = lower_stated_proposition_retaining_requirements(
+            proposition,
+            &PureFactContext::new(),
+            context.contract_environment(),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            definitions,
+            FixedStateLoweringOptions {
+                integer_values: Some(&context.integer_values),
+                obligation_assumptions: Some(premises.indexed().assumptions()),
+                ..Default::default()
+            },
+        )
+        .map_err(|reason| {
+            ClickError::new(format!("cannot lower law `{}`: {reason}", expected.name()))
+        })?;
+        Ok((conclusion, guards, obligations))
+    };
+    for (goal, proof) in expected.ensures().iter().zip(actual.ensures()) {
+        if lower(goal, &required)? != lower(proof, &offered)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn pure_theorem_context(
     theorem: &TheoremDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -983,6 +1050,7 @@ fn theorem_statement_error(
             | ExecutionLimit::BoolOrdered
             | ExecutionLimit::PureFunctionArity { .. }
             | ExecutionLimit::PureFunctionArgumentType(_)
+            | ExecutionLimit::IntegerConversionOutOfRange(_)
             | ExecutionLimit::MixedBoolArms,
             _,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -1250,6 +1318,7 @@ fn verify_theorem_ensure(
                     &state,
                     &statement_context.values,
                 )
+                .with_diagnostic_names(&statement_context.diagnostic_names)
                 .with_integer_values(&statement_context.integer_values),
             )
         });
@@ -1545,6 +1614,7 @@ fn refinement_preparation_error(
                 | ExecutionLimit::BoolArithmetic
                 | ExecutionLimit::PureFunctionArity { .. }
                 | ExecutionLimit::PureFunctionArgumentType(_)
+                | ExecutionLimit::IntegerConversionOutOfRange(_)
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
@@ -1839,7 +1909,7 @@ fn verify_contract_refinement_theorem(
         .cloned()
         .map(ProgramExpression::value)
         .collect::<Vec<_>>();
-    let parameters = contract_parameters
+    let mut parameters = contract_parameters
         .iter()
         .map(|parameter| {
             crate::languages::interface::ImportedParameter::new(
@@ -1856,6 +1926,18 @@ fn verify_contract_refinement_theorem(
         contract_signature.name().to_string(),
         parameters.clone(),
     );
+    // A clause names the fields of a parameter's pointee record.
+    if let Some(resources) = spec_definitions.resources {
+        for parameter in &mut parameters {
+            if let Some(layout) = parameter
+                .interface_type()
+                .pointee()
+                .and_then(|pointee| resources.struct_layouts().get(pointee.struct_name()?))
+            {
+                *parameter = parameter.clone().with_pointee_struct_layout(layout.clone());
+            }
+        }
+    }
     let proof_goal = obligations.proposition().clone();
     let mut presentation =
         super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
@@ -2181,11 +2263,7 @@ pub(in crate::surface) fn is_kernel_standard_theorem_name(name: &str) -> bool {
                 | "click::integer::uint32_pack_uint16_high_first_to_integer"
                 | "click::integer::uint32_unpack_uint16_low"
                 | "click::integer::uint32_unpack_uint16_high"
-                | "click::integer::uint64_divide_to_integer"
-                | "click::integer::uint64_remainder_to_integer"
                 | "int32_le_antisymmetric"
-                | "click::integer::uint32_divide_to_integer"
-                | "click::integer::uint32_remainder_to_integer"
         )
 }
 
@@ -2205,14 +2283,10 @@ fn verify_kernel_standard_theorem_axiom(
         name if name.split("::<").next() == Some("click::separation::contains_subrange") => (5, 3),
         name if name.split("::<").next() == Some("click::separation::contains_element") => (4, 2),
         name if name.split("::<").next() == Some("click::separation::contains_rebase") => (3, 2),
-        name if matches!(
-            name.split("::<").next(),
-            Some(
-                "click::separation::separate_adjacent_ranges"
-                    | "click::separation::contains_joined_ranges"
-            )
-        ) =>
-        {
+        name if name.split("::<").next() == Some("click::separation::separate_adjacent_ranges") => {
+            (4, 3)
+        }
+        name if name.split("::<").next() == Some("click::separation::contains_joined_ranges") => {
             (4, 2)
         }
         name if matches!(
@@ -2220,7 +2294,7 @@ fn verify_kernel_standard_theorem_axiom(
             Some("click::separation::separate_elements" | "click::separation::distinct_elements")
         ) =>
         {
-            (3, 1)
+            (3, 3)
         }
         "click::nat::to_integer_zero" | "click::nat::to_nat_zero" => (0, 0),
         "click::nat::to_integer_succ"
@@ -2237,11 +2311,7 @@ fn verify_kernel_standard_theorem_axiom(
         | "click::integer::uint32_pack_uint16_to_integer"
         | "click::integer::uint32_pack_uint16_high_first_to_integer"
         | "click::integer::uint32_unpack_uint16_low"
-        | "click::integer::uint32_unpack_uint16_high"
-        | "click::integer::uint64_divide_to_integer"
-        | "click::integer::uint64_remainder_to_integer"
-        | "click::integer::uint32_divide_to_integer"
-        | "click::integer::uint32_remainder_to_integer" => (2, 2),
+        | "click::integer::uint32_unpack_uint16_high" => (2, 2),
         "click::integer::int32_remainder_to_integer" => (2, 2),
         "int32_le_antisymmetric" => (2, 2),
         _ => unreachable!("only registered kernel standard theorems call this verifier"),
@@ -2531,12 +2601,6 @@ fn verify_kernel_standard_theorem_axiom(
                     uint32_parameter(1)?,
                 )
                 .expect("registered unsigned packing law")
-            }
-            "click::integer::uint32_divide_to_integer" => {
-                crate::kernel::prove_uint32_divide_to_integer(value, uint32_parameter(1)?)
-            }
-            "click::integer::uint32_remainder_to_integer" => {
-                crate::kernel::prove_uint32_remainder_to_integer(value, uint32_parameter(1)?)
             }
             _ => unreachable!("checked above"),
         }
@@ -4266,13 +4330,13 @@ mod tests {
     // Supply a primitive through the environment, as an imported
     // library does. There is no body or theorem to reason from.
     fn verify_mixed_function(source: &str) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-        let mut file = crate::surface::parser::parse_file_items(source)?;
+        let mut file = crate::surface::parser::parse_file_items_with_library(source)?;
         let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
         file.click_function_definitions
             .push(crate::surface::ClickFunctionDefinition {
                 name: "observe".into(),
                 type_parameters: Vec::new(),
-                packable_parameters: Default::default(),
+                type_bounds: Default::default(),
                 parameters,
                 return_type: ClickType::Integer,
                 return_object_class: None,
@@ -4404,7 +4468,7 @@ mod tests {
 
     #[test]
     fn generic_element_separation_law_is_checked_at_each_admitted_index_type() {
-        let source = "theorem click::separation::separate_elements<T, I>(p: T*, i: I, j: I) { requires i != j; ensures separate(memory(p[i]), memory(p[j])); }";
+        let source = "theorem click::separation::separate_elements<T, I>(p: T*, i: I, j: I) { requires i != j; requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; ensures separate(memory(p[i]), memory(p[j])); }";
         let verified = verify_standard_declarations(source).expect("element separation law");
         assert_eq!(verified.len(), 3);
         assert!(verified.iter().all(|result| {
@@ -4414,6 +4478,13 @@ mod tests {
         for invalid in [
             source.replace("requires i != j;", ""),
             source.replace("memory(p[j])", "memory(p[i])"),
+            source.replace(
+                "(to_integer(j) - to_integer(i) + 1)",
+                "(to_integer(i) - to_integer(j) + 1)",
+            ),
+            source.replace("sizeof(T)", "4u64"),
+            source.replace("+ 1)", "+ 0)"),
+            source.replace("18446744073709551616", "18446744073709551617"),
         ] {
             assert!(verify_standard_declarations(&invalid).is_err(), "{invalid}");
         }
@@ -4423,7 +4494,7 @@ mod tests {
     /// admitted index type, against its kernel builder's proposition.
     #[test]
     fn generic_element_address_law_is_checked_at_each_admitted_index_type() {
-        let source = "theorem click::separation::distinct_elements<T, I>(p: T*, i: I, j: I) { requires i != j; ensures &p[i] != &p[j]; }";
+        let source = "theorem click::separation::distinct_elements<T, I>(p: T*, i: I, j: I) { requires i != j; requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; ensures &p[i] != &p[j]; }";
         let verified = verify_standard_declarations(source).expect("element address law");
         assert_eq!(verified.len(), 3);
         assert!(verified.iter().all(|result| {
@@ -4433,6 +4504,13 @@ mod tests {
         for invalid in [
             source.replace("requires i != j;", ""),
             source.replace("&p[j]", "&p[i]"),
+            source.replace(
+                "(to_integer(j) - to_integer(i) + 1)",
+                "(to_integer(i) - to_integer(j) + 1)",
+            ),
+            source.replace("sizeof(T)", "4u64"),
+            source.replace("+ 1)", "+ 0)"),
+            source.replace("18446744073709551616", "18446744073709551617"),
             source.replace("&p[i] != &p[j]", "&p[i] == &p[j]"),
         ] {
             assert!(verify_standard_declarations(&invalid).is_err(), "{invalid}");
@@ -4493,84 +4571,48 @@ mod tests {
     }
 
     #[test]
-    fn uint32_division_bridge_declarations_reject_forged_domains_types_and_goals() {
-        for (name, op, mathematical) in [
-            (
-                "click::integer::uint32_divide_to_integer",
-                "/",
-                "truncating_quotient",
-            ),
-            (
-                "click::integer::uint32_remainder_to_integer",
-                "%",
-                "truncating_remainder",
-            ),
-        ] {
-            let source = format!(
-                "theorem {name}(left: uint32, right: uint32) {{ requires right != 0u32; requires to_integer(right) != 0; ensures to_integer(left {op} right) == {mathematical}(to_integer(left), to_integer(right)); }}"
-            );
-            verify_standard_declaration(&source).unwrap();
-            for invalid in [
-                source.replace("requires right != 0u32;", ""),
-                source.replace("requires to_integer(right) != 0;", ""),
-                source.replace("requires right != 0u32;", "requires left != 0u32;"),
-                source.replace("requires right != 0u32;", "requires right == 0u32;"),
-                source.replace("left: uint32", "left: uint64"),
-                source.replace("right: uint32", "right: int32"),
-                source.replace("right: uint32)", "right: uint32, extra: uint32)"),
-                source.replace("));", ")) + 1;"),
-            ] {
-                assert_ne!(source, invalid);
-                assert!(verify_standard_declaration(&invalid).is_err(), "{invalid}");
+    fn unsigned_division_names_do_not_grant_the_observation() {
+        for operation in ["divide", "remainder"] {
+            for prefix in ["", "uint32_", "uint64_"] {
+                let name = format!("click::integer::{prefix}{operation}_to_integer");
+                assert!(!is_kernel_standard_theorem_name(&name), "{name}");
             }
         }
-    }
-
-    #[test]
-    fn uint64_integer_bridge_declarations_reject_forged_guards_types_and_goals() {
-        for (name, guard, goal) in [
+        // The generic proof must use this divisor, in both the premise
+        // and the ordered operands of the observation.
+        let library = include_str!("../../../library/integer.click");
+        for (name, operator, other) in [
             (
-                "click::integer::uint64_divide_to_integer",
-                "right != 0u64; requires to_integer(right) != 0",
-                "to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right))",
+                "divide_to_integer",
+                "truncating_quotient",
+                "truncating_remainder",
             ),
             (
-                "click::integer::uint64_remainder_to_integer",
-                "right != 0u64; requires to_integer(right) != 0",
-                "to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right))",
+                "remainder_to_integer",
+                "truncating_remainder",
+                "truncating_quotient",
             ),
         ] {
-            let source = format!(
-                "theorem {name}(left: uint64, right: uint64) {{ requires {guard}; ensures {goal}; }}"
-            );
-            verify_standard_declaration(&source)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.message()));
+            let start = library.find(&format!("theorem {name}<")).unwrap();
+            let (body, _) = library[start..].split_once("\n}").unwrap();
+            let source = format!("{body}\n}}");
+            crate::surface::verify_c_sources(&source, &[]).unwrap();
             for invalid in [
-                source.replace(&format!("requires {guard};"), ""),
+                source.replace("requires to_integer(b) != 0;", ""),
+                source.replace("to_integer(b) != 0", "to_integer(a) != 0"),
+                source.replace("to_integer(b) != 0", "to_integer(b) == 0"),
                 source.replace(
-                    &format!("requires {guard};"),
-                    "requires defined(left + right);",
+                    "to_integer(a), to_integer(b)",
+                    "to_integer(b), to_integer(a)",
                 ),
-                source
-                    .replace("18446744073709551615", "18446744073709551616")
-                    .replace(
-                        "right != 0u64; requires to_integer(right) != 0",
-                        "left != 0u64",
-                    )
-                    .replace("requires left <= right", "requires left >= right")
-                    .replace("requires left < right", "requires left <= right")
-                    .replace("requires left < right", "requires left > right")
-                    .replace(
-                        "requires to_integer(left) < to_integer(right)",
-                        "requires to_integer(right) < to_integer(left)",
-                    ),
-                source.replace("left: uint64", "left: int64"),
-                source.replace("right: uint64", "right: uint32"),
-                source.replace(&format!("ensures {goal};"), "ensures true;"),
-                source.replace("; ensures", "; requires left == right; ensures"),
+                source.replace("b: T", "b: int32"),
+                source.replace(operator, other),
             ] {
                 assert_ne!(source, invalid);
-                assert!(verify_standard_declaration(&invalid).is_err(), "{invalid}");
+                assert!(
+                    crate::surface::verify_c_sources(&invalid, &[]).is_err(),
+                    "{invalid}"
+                );
             }
         }
     }

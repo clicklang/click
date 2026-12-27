@@ -11,7 +11,7 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use super::standard_macros::standard_macro_origin;
+use super::standard_macros::{standard_macro_origin, standard_values};
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -604,7 +604,14 @@ fn expand_source<'a>(
             }
             SourceDirective::SystemInclude(header) => {
                 if !source_path.starts_with('<') {
-                    macros.insert(included_marker(header), MacroDefinition::HeaderGuard);
+                    let first = macros
+                        .insert(included_marker(header), MacroDefinition::HeaderGuard)
+                        .is_none();
+                    if first {
+                        for (name, value) in standard_values(header) {
+                            macros.insert(name.into(), MacroDefinition::ObjectLike(value.into()));
+                        }
+                    }
                 }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
@@ -1761,11 +1768,16 @@ const READ_ONCE_HELPER_CALL: &str = "__READ_ONCE(x)";
 const WRITE_ONCE_HELPER_CALL: &str = "__WRITE_ONCE(x, value)";
 const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
 const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
-const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
+const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })";
 
-/// The local variable the recognized `READ_ONCE`, `WRITE_ONCE` and
-/// `rcu_assign_pointer` bodies declare.
-const KERNEL_PRIMITIVE_LOCAL: &str = "__value";
+/// The local variables the recognized body of `name`, and the `WRITE_ONCE` an
+/// `rcu_assign_pointer` calls, declare.
+fn kernel_primitive_locals(name: &str) -> &'static [&'static str] {
+    match name {
+        "rcu_assign_pointer" => &["__new", "__value"],
+        _ => &["__value"],
+    }
+}
 
 /// Whether `text` has `name` as an ordinary identifier. The name of a member
 /// after `.` or `->` is not one.
@@ -2175,9 +2187,9 @@ fn expand_macro_text(
                 // means that local in C, so the body is expanded as written.
                 let modeled = grounded
                     && (arguments.len() != parameters.len()
-                        || !arguments
+                        || !kernel_primitive_locals(&name)
                             .iter()
-                            .any(|a| mentions_identifier(a, KERNEL_PRIMITIVE_LOCAL)));
+                            .any(|local| arguments.iter().any(|a| mentions_identifier(a, local))));
                 // The replacement is scanned again with the expanded
                 // arguments in it, which would replace a kept name.
                 if state.kept_name && !modeled {
@@ -2849,7 +2861,7 @@ mod tests {
 #define WRITE_ONCE(x, value) __WRITE_ONCE(x, value)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -3458,8 +3470,8 @@ int32 wrong_not_defined_branch(void) { return 0; }
                 .map_err(|error| error.to_string())
         };
         for (header, name) in [
-            ("stdint.h", "INT32_MAX"),
-            ("inttypes.h", "UINT64_MAX"),
+            ("stdint.h", "INT32_C"),
+            ("inttypes.h", "UINT64_C"),
             ("inttypes.h", "PRIuLEAST16"),
             ("stdbool.h", "bool"),
             ("limits.h", "PATH_MAX"),
@@ -3505,6 +3517,14 @@ int32 wrong_not_defined_branch(void) { return 0; }
         )
         .expect("answered conditions");
         assert!(!answered.contains("wrong"), "{answered}");
+        // Their values do not depend on the C library, so Click has them.
+        let valued = expand(
+            "#include <inttypes.h>\n#include <stdbool.h>\n#include <limits.h>\n\
+             #ifndef INT32_MAX\n#define INT32_MAX 7\n#endif\n\
+             #if defined(true) && defined(_POSIX_PATH_MAX)\nint x = INT32_MAX;\n#endif\n",
+        )
+        .expect("valued macros");
+        assert!(valued.contains("int x = (2147483647);"), "{valued}");
     }
 
     #[test]

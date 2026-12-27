@@ -646,11 +646,13 @@ mod tests {
         parameter_names: &[&str],
     ) -> FunctionBlock {
         FunctionBlock {
+            dependent_transfers: Vec::new(),
             body: Default::default(),
             program_object_names: Default::default(),
             local_object_names: Default::default(),
             recursion_peers: Vec::new(),
             signature: FunctionSignature {
+                origin: None,
                 c_source: None,
                 return_type: InterfaceType::Int32,
                 return_pointee_constant: false,
@@ -687,7 +689,10 @@ mod tests {
             ensures: Vec::new(),
             exceptional_ensures: Vec::new(),
             requirement_source_clauses: Vec::new(),
+            moves_in: Default::default(),
+            moves_out: Default::default(),
             iterated_views: Vec::new(),
+            named_string_literals: Default::default(),
             ensure_source_clauses: Vec::new(),
             grouped_proof: None,
         }

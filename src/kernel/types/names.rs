@@ -1,12 +1,15 @@
 //! Named program carriers must stay Copy, including the parameter of a slice.
 //! The four-byte slot is a process-local locator. No slot number participates
 //! in ordering, diagnostics, layout spellings or content fingerprints.
+use super::value_layouts::{self, ValueLayout};
 use super::{AlgebraicSchemas, TypeApplication};
-use crate::kernel::{AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression};
+use crate::kernel::{
+    ABSTRACT_VALUE_WIDTH, AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
 /// An abstract parameter, a keyed symbolic layout, an opaque library
 /// instance, or a complete program datatype such as a Rust enum.
@@ -16,16 +19,23 @@ pub struct TypeParameterName(u32);
 struct Carrier {
     ty: AlgebraicType,
     layout_name: Option<String>,
-    // Only diagnostics and retained program spellings need this expansion.
-    primitive_name: OnceLock<String>,
+    /// The name with its type arguments, which select the size, for a type
+    /// that has some.
+    instance_name: Option<String>,
 }
 
 impl Carrier {
     fn name(&self) -> &str {
         match self.ty.primitive_instance() {
-            Some(app) => self.primitive_name.get_or_init(|| app.instance_spelling()),
+            Some(_) => self.instance_name(),
             None => self.ty.name(),
         }
+    }
+
+    fn instance_name(&self) -> &str {
+        self.instance_name
+            .as_deref()
+            .unwrap_or_else(|| self.ty.name())
     }
 
     // The same logical type can introduce fields with different declared
@@ -73,21 +83,31 @@ struct Names {
     // this lock may resolve a nested program name through the registry.
     structural: HashMap<(AlgebraicType, AlgebraicSchemas), TypeParameterName>,
     keyed: BTreeMap<String, TypeParameterName>,
+    instances: BTreeMap<String, TypeParameterName>,
 }
 
 impl Names {
-    fn insert(&mut self, ty: AlgebraicType, layout_name: Option<String>) -> TypeParameterName {
+    fn insert(
+        &mut self,
+        ty: AlgebraicType,
+        layout_name: Option<String>,
+        instance_name: Option<String>,
+    ) -> TypeParameterName {
         let slot = u32::try_from(self.carriers.len()).expect("program type identity exhausted");
         self.carriers.push(Box::leak(Box::new(Carrier {
             ty,
             layout_name,
-            primitive_name: OnceLock::new(),
+            instance_name,
         })));
         TypeParameterName(slot)
     }
 
     fn lookup(&self, ty: &AlgebraicType) -> Option<TypeParameterName> {
         crate::instrumentation::record_deterministic_work(1);
+        self.find(ty)
+    }
+
+    fn find(&self, ty: &AlgebraicType) -> Option<TypeParameterName> {
         if ty.is_parameter() {
             self.rigid.get(ty.name()).copied()
         } else {
@@ -121,6 +141,7 @@ impl TypeParameterName {
         let id = names.insert(
             AlgebraicType::parameter(name.to_owned()),
             Some(term_name.clone()),
+            None,
         );
         names.keyed.insert(term_name, id);
         id
@@ -131,21 +152,33 @@ impl TypeParameterName {
         carrier
             .layout_name
             .as_deref()
-            .unwrap_or_else(|| carrier.name())
+            .unwrap_or_else(|| carrier.instance_name())
     }
 
     pub fn of(ty: &AlgebraicType) -> Self {
-        let mut names = NAMES.lock().expect("type parameter names");
-        if let Some(known) = names.lookup(ty) {
+        if let Some(known) = NAMES.lock().expect("type parameter names").lookup(ty) {
             return known;
         }
-        let id = names.insert(ty.clone(), None);
+        // Spelled before the lock: an argument's name resolves through it. The
+        // process does this once a type, so no function's work includes it.
+        let spelling = crate::instrumentation::without_charging(|| {
+            ty.application().map(|app| app.instance_spelling())
+        });
+        let mut names = NAMES.lock().expect("type parameter names");
+        // Another thread may have admitted it since the counted lookup.
+        if let Some(known) = names.find(ty) {
+            return known;
+        }
+        let id = names.insert(ty.clone(), None, spelling.clone());
         if ty.is_parameter() {
             names.rigid.insert(ty.name().to_owned(), id);
         } else {
             names
                 .structural
                 .insert((ty.clone(), ty.schemas.clone()), id);
+            if let Some(spelling) = spelling {
+                names.instances.entry(spelling).or_insert(id);
+            }
         }
         id
     }
@@ -174,9 +207,31 @@ impl TypeParameterName {
         self.carrier().ty.primitive_instance()
     }
 
-    /// A symbolic layout or rigid parameter has an abstract size.
-    /// Complete datatypes and opaque library instances use fixed-width cells.
+    /// The size and alignment the program's compiler gave this datatype.
+    fn layout(self) -> Option<ValueLayout> {
+        value_layouts::layout_of(&self.carrier().ty)
+    }
+
+    /// The bytes a cell of this type holds, or the model's width where only
+    /// `sizeof` names them.
+    pub fn cell_width(self) -> u32 {
+        self.layout()
+            .map_or(ABSTRACT_VALUE_WIDTH, |layout| layout.size)
+    }
+
+    pub fn cell_alignment(self) -> u32 {
+        self.layout()
+            .map_or(ABSTRACT_VALUE_WIDTH, |layout| layout.alignment)
+    }
+
+    /// Whether `sizeof` alone names this type's size: a type parameter, a
+    /// symbolic layout, or a datatype the compiler reported no layout for.
     pub fn has_abstract_size(self) -> bool {
+        self.layout().is_none()
+    }
+
+    /// Whether this names a type parameter, not a library type or datatype.
+    pub fn is_type_parameter(self) -> bool {
         self.carrier().ty.is_parameter()
     }
 
@@ -189,19 +244,14 @@ impl TypeParameterName {
     /// The type whose layout terms carry `term_name`: a symbolic layout's
     /// value type by its keyed name, otherwise the type of that name.
     fn of_term_name(term_name: &str) -> Option<Self> {
+        let names = NAMES.lock().expect("type parameter names");
         if term_name.contains('@') {
-            return NAMES
-                .lock()
-                .expect("type parameter names")
-                .keyed
-                .get(term_name)
-                .copied();
+            return names.keyed.get(term_name).copied();
         }
-        NAMES
-            .lock()
-            .expect("type parameter names")
+        names
             .rigid
             .get(term_name)
+            .or_else(|| names.instances.get(term_name))
             .copied()
     }
 
@@ -290,7 +340,7 @@ mod tests {
         assert_ne!(value, parameter);
         assert_eq!(parameter.name(), value.name());
         assert!(parameter.has_abstract_size());
-        assert!(!value.has_abstract_size());
+        assert!(!value.is_type_parameter());
         assert!(library.is_rigid() && !value.is_enum());
         assert_eq!(value.primitive_instance(), Some(&app));
         assert_eq!(library.value_type(), AlgebraicValueType::Application(app));
@@ -325,6 +375,6 @@ mod tests {
         assert_ne!(name, TypeParameterName::of(&other));
         assert_eq!(name.algebraic_type(), left);
         assert!(name.is_enum());
-        assert!(!name.has_abstract_size());
+        assert!(!name.is_type_parameter());
     }
 }

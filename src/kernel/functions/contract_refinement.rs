@@ -158,11 +158,19 @@ pub(super) fn checked_access_mode_refinement_adapter(
     else {
         return Ok(Some(false));
     };
+    // The implementation's requirements are owed: the target's clauses are
+    // the evidence that its places are formed.
+    let supplied = contract_resources
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_range)
+        .flat_map(crate::kernel::admitted_memory_range_span_facts)
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
     let Ok((function_resources, _)) = evaluate_function_resource_context_with_metadata(
         function_entry,
         function.resource_requires(),
         function.composite_resource_definitions(),
-        &assumptions.clone().assume_entry_clause_spans(),
+        &supplied,
         budget,
     )?
     else {
@@ -239,6 +247,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
         .clone()
         .with_resource_context(function_resources);
     let ContractReturnResources {
+        produced_authorities: _,
         output_resources: _,
         escrow_boundary,
         return_resources: returned,
@@ -1000,6 +1009,7 @@ pub(super) fn project_refinement_effects(
             evidence_facts: evidence_facts.into(),
             // Explicit segments carry no requirement source.
             range_sources: Vec::new(),
+            consumed_ranges: Vec::new(),
         }));
     }
     project_contract_memory_effects_with_guard_policy(

@@ -56,13 +56,12 @@ impl AccessExtent {
     /// `sizeof(T)`, for a type Click knows only by name, and the model's
     /// width for an algebraic value it lays out itself.
     pub fn of_algebraic(algebraic_type: &super::AlgebraicType) -> Self {
-        if algebraic_type.is_rigid()
-            && let parameter = TypeParameterName::of(algebraic_type)
+        if let parameter = TypeParameterName::of(algebraic_type)
             && parameter.has_abstract_size()
         {
             Self::Object(parameter)
         } else {
-            Self::Bytes(super::ABSTRACT_VALUE_WIDTH)
+            Self::Bytes(TypeParameterName::of(algebraic_type).cell_width())
         }
     }
 
@@ -546,6 +545,16 @@ impl SymbolicLayoutName {
 /// `sizeof(Cell<T>)`, which the program that declares `Cell<T>` reads back
 /// as its own layout's term. This is the one place the key is dropped.
 pub fn layout_term_spelling(name: &str, arguments: usize) -> Option<String> {
+    layout_term_spelling_with(name, arguments, |ty| ty.into())
+}
+
+/// A source language can name a datatype differently from its kernel
+/// application. Keep that choice separate from the layout query's identity.
+pub fn layout_term_spelling_with(
+    name: &str,
+    arguments: usize,
+    type_name: impl Fn(&str) -> std::borrow::Cow<'_, str>,
+) -> Option<String> {
     if arguments != 0 {
         return None;
     }
@@ -555,14 +564,17 @@ pub fn layout_term_spelling(name: &str, arguments: usize) -> Option<String> {
             .and_then(|rest| rest.strip_prefix('<'))
             .and_then(|rest| rest.strip_suffix('>'))
         {
-            return Some(format!("{function}({})", without_content_key(inner)));
+            return Some(format!(
+                "{function}({})",
+                type_name(without_content_key(inner))
+            ));
         }
     }
     let inner = name.strip_prefix("offsetof<")?.strip_suffix('>')?;
     let (layout, field) = inner.rsplit_once(", ")?;
     Some(format!(
         "offsetof({}, {field})",
-        without_content_key(layout)
+        type_name(without_content_key(layout))
     ))
 }
 

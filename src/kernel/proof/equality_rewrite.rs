@@ -122,7 +122,7 @@ fn rewrite_stored_word(
         .expect("rewritten machine word")
 }
 
-pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
+pub(in crate::kernel) use shared::{clear as clear_shared_exact_rewrite_cache, replacement_word};
 
 /// Rebuild the top-level goal in the same form as specification lowering.
 /// For example, substituting `mid == 0` in `mid <= len` can leave an
@@ -547,9 +547,13 @@ fn rewrite_with_admitted_equality(
         && condition.operand_view().is_integer_comparison()
     {
         // A residue projection requires every machine observation in the
-        // equality to have the target width, so 32-bit and 64-bit projections
-        // are mutually exclusive: stop after the matching width.
-        for width in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
+        // equality to have the target width. Projections at distinct
+        // widths are mutually exclusive, so stop at the matching width.
+        for width in [
+            MachineIntegerType::UInt32,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt128,
+        ] {
             if let Some((wrapped, written)) =
                 modular::rewrite_equality_at(width, condition.producer_view(), *truth)
             {
@@ -1229,7 +1233,8 @@ fn rewrite_through_loaded_address_base(
     ) -> Address {
         crate::instrumentation::record_deterministic_work(1);
         let bytes = scalar.map_or(crate::kernel::C_POINTER_BYTE_WIDTH, |(_, bytes)| bytes);
-        let point = site.reread_at_site(&address, Some(bytes));
+        let extent = scalar.map_or(bytes.into(), |(kind, bytes)| kind.access_extent(bytes));
+        let point = site.reread_at_site(&address, Some(extent));
         match scalar {
             Some((kind, _)) => Address::symbolic(crate::kernel::eval::mint_load_variable_at(
                 &point, &address, kind, site, bytes,
@@ -1303,7 +1308,7 @@ fn pointer_congruence_rewrite(
     goal: &Proposition,
     left: &Address,
     right: &Address,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = if let AddressBase::Symbolic(variable) = left.base
         && matches!(left.offset.view(), OffsetView::Constant(0))
     {
@@ -1323,7 +1328,7 @@ fn pointer_offset_congruence_rewrite(
     goal: &Proposition,
     left: &AddressOffset,
     right: &AddressOffset,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = super::term_rewrite::TermRewrite::for_pointer_offset_exact(left, right);
     rewrite_pointer_inputs(goal, rewrite)
 }
@@ -1331,7 +1336,7 @@ fn pointer_offset_congruence_rewrite(
 fn rewrite_pointer_inputs(
     goal: &Proposition,
     mut rewrite: super::term_rewrite::TermRewrite<'_>,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     rewrite.enable_registered_load_resolution();
     // Preserve an equation as an equation for either storage form. Let
     // the same occurrence selector handle pattern shadowing, pointer
@@ -1342,7 +1347,12 @@ fn rewrite_pointer_inputs(
         }
         _ => rewrite.proposition(goal),
     };
-    (rewrite.refusal().is_none() && &rewritten != goal).then_some(rewritten)
+    if rewrite.refusal().is_some() {
+        return Err(AtomicRewriteRefusal::Refused(
+            "pointer rewrite exceeded its supported scope".into(),
+        ));
+    }
+    Ok((&rewritten != goal).then_some(rewritten))
 }
 
 /// Why one atomic proposition was not rewritten by an equality.
@@ -2009,7 +2019,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 child: Box::new(rewrite_resource_offset(child, left, right)?),
             },
             _ => {
-                return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer-offset equality does not occur in this goal".to_string(),
                     )
@@ -2017,7 +2027,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
         };
         if &rewritten == goal {
-            return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )
@@ -2264,7 +2274,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         .then_some(condition)
                         .is_some() =>
             {
-                return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer equality does not occur in this goal".to_string(),
                     )
@@ -2280,12 +2290,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 goal.clone()
             }
             _ => {
-                return pointer_congruence_rewrite(goal, left, right)
-                    .ok_or_else(|| "`rewrite` pointer equality expects a condition goal".into());
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
+                    // An algebraic equation can be stored directly or as a
+                    // condition. Either way, a missing occurrence here leaves
+                    // the other parts of a compound goal available to rewrite.
+                    if matches!(
+                        goal,
+                        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+                    ) {
+                        AtomicRewriteRefusal::Absent(
+                            "`rewrite` pointer equality does not occur in this goal".into(),
+                        )
+                    } else {
+                        "`rewrite` pointer equality expects a condition goal".into()
+                    }
+                });
             }
         };
         if &rewritten == goal {
-            return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )
@@ -2353,6 +2376,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let rewrite_resource_term =
         |resource: &Resource| map_resource(resource, &rewrite_resource_leaf);
     let rewritten = match goal {
+        Proposition::Predicate { .. } => {
+            // Native equalities need the same argument substitution as a
+            // projected word equality. Keep the predicate's declared slots
+            // even when the comparison reads an unsigned word as signed.
+            let mut rewrite =
+                super::term_rewrite::TermRewrite::for_bits_checked(source, replacement);
+            let result = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "`rewrite` cannot substitute this equality in the predicate arguments".into(),
+                ));
+            }
+            if !rewrite.replaced_anything() {
+                return Err(AtomicRewriteRefusal::Absent(
+                    "`rewrite` equality does not occur in the current goal".into(),
+                ));
+            }
+            return Ok(result);
+        }
         Proposition::Equal(Term::Sequence(_), Term::Sequence(_))
         | Proposition::SequenceMembership { .. } => {
             let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);

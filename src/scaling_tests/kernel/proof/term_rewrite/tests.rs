@@ -12,6 +12,39 @@ use crate::kernel::test_terms::{
 };
 
 #[test]
+fn rewriting_an_algebraic_leaf_collapses_equal_arms_in_one_pass() {
+    let _session = VerificationSession::enter();
+    let mut leaf = KernelMatch::test_scrutinee(vec![]);
+    let mut import = KernelTermImport::default();
+    let x = import.algebraic(&leaf);
+    leaf.node = AlgebraicTermNode::Variable(Variable(991901));
+    let y = KernelTermImport::default().algebraic(&leaf);
+    let from = StoredAlgebraicTerm::from_root(x.clone()).unwrap();
+    let to = StoredAlgebraicTerm::from_root(y.clone()).unwrap();
+    let mut work = Vec::new();
+    for size in [16, 64, 256] {
+        let mut root = x.clone();
+        for i in 0..size {
+            let guard = roots::conditions::int32_equal(
+                roots::int32_variable(992000 + i),
+                roots::int32_literal(0),
+            );
+            root =
+                KernelTerm::written_conditional([guard.kernel_operand(), y.clone(), root]).unwrap();
+        }
+        let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            TermRewrite::for_stored_algebraic(&from, &to).rewrite_operand(&root)
+        });
+        assert_eq!(result, Some(y.clone()));
+        work.push(cost);
+    }
+    assert!(
+        work[0] > 0 && work.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "{work:?}"
+    );
+}
+
+#[test]
 fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
     let _session = VerificationSession::enter();
     let cell = Address::symbolic(Variable(970_020));

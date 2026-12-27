@@ -487,6 +487,37 @@ pub(crate) fn next_borrow_binding_identity() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+impl BorrowBindings {
+    /// The occurrence journal can retain a consumed composite's binding.
+    /// Only disregard new records for holds created and released during
+    /// this pass whose occurrence has disappeared from the frame.
+    pub(in crate::kernel) fn returns_loop_bindings(
+        &self,
+        head: &Self,
+        top: &ExecutionState,
+        next: &ExecutionState,
+    ) -> bool {
+        if self == head {
+            return true;
+        }
+        let (Some(before), Some(after)) = (top.borrow_ledger(), next.borrow_ledger()) else {
+            return false;
+        };
+        let before = &before.storage.data;
+        let after = &after.storage.data;
+        head.state.map.diff(&self.state.map).all(|(id, old, new)| {
+            old.is_none()
+                && new.and_then(|binding| binding.hold).is_some_and(|hold| {
+                    hold.arena == after.arena
+                        && (before.next_hold..after.next_hold).contains(&hold.ordinal)
+                        && !after.holds.contains_key(&hold)
+                        && next.resources().owned_fact_for_occurrence(*id).is_none()
+                        && next.resources().view_fact_for_occurrence(*id).is_none()
+                })
+        })
+    }
+}
+
 impl PartialEq for BorrowBindings {
     fn eq(&self, other: &Self) -> bool {
         self.state.live_identity() == other.state.live_identity()
@@ -542,6 +573,15 @@ impl BorrowBindings {
     pub fn hold_occurrence_count(&self, hold: BorrowHoldId) -> usize {
         crate::instrumentation::record_deterministic_work(1);
         self.state.by_hold.get(&hold).map_or(0, PersistentSet::len)
+    }
+
+    pub(crate) fn has_holds(&self) -> bool {
+        !self.state.by_hold.is_empty()
+    }
+
+    pub(crate) fn holds(&self, occurrence: ResourceOccurrenceId) -> bool {
+        self.get(&occurrence)
+            .is_some_and(|binding| binding.hold.is_some())
     }
 
     pub(crate) fn contains_binding(&self, binding: &BorrowBinding) -> bool {
@@ -1112,6 +1152,26 @@ impl BorrowShareRecord {
     }
 }
 
+/// The footprint and resources [`BorrowLedger::protects_only_views_of`] last
+/// said yes to.
+#[derive(Debug, Default)]
+struct ProtectedViews(
+    std::sync::Mutex<Option<(active_footprint::ActiveFootprint, super::ResourceContext)>>,
+);
+
+impl Clone for ProtectedViews {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.0.lock().unwrap().clone()))
+    }
+}
+
+impl PartialEq for ProtectedViews {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for ProtectedViews {}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct BorrowLedgerData {
     arena: u64,
@@ -1135,6 +1195,8 @@ struct BorrowLedgerData {
     active_nonlocal_indexed_ranges: usize,
     active_memory_borrows: usize,
     active_footprint: active_footprint::ActiveFootprint,
+    /// Not part of the ledger's state: any two are equal.
+    protected_views: ProtectedViews,
     /// Whole automatic objects pinned by live backing, with one diagnostic
     /// range per borrow and object. Bounds cannot release the object's lifetime.
     automatic_storage_borrows: PersistentMap<AddressBase, PersistentMap<BorrowId, MemoryRange>>,
@@ -1312,6 +1374,34 @@ impl std::fmt::Debug for BorrowLedger {
             .field("state", &self.storage.state)
             .field("arena", &self.storage.data.arena)
             .finish_non_exhaustive()
+    }
+}
+
+impl BorrowLedger {
+    /// A back edge may have held and released a projection. Require all
+    /// authorities and every live hold to be exactly as at entry. Only the
+    /// fresh hold counter may advance. Transition replay still checks the
+    /// exact predecessor identity. Memory indexes derive from the borrows.
+    pub(in crate::kernel) fn returns_loop_authority(&self, head: &Self) -> bool {
+        if self == head {
+            return true;
+        }
+        let a = &head.storage.data;
+        let b = &self.storage.data;
+        a.arena == b.arena
+            && a.next_hold < b.next_hold
+            && a.next_scope == b.next_scope
+            && a.next_share == b.next_share
+            && a.next_borrow == b.next_borrow
+            && a.exclusive_calls.diff(&b.exclusive_calls).next().is_none()
+            && a.exclusive_holders
+                .diff(&b.exclusive_holders)
+                .next()
+                .is_none()
+            && a.holds.diff(&b.holds).next().is_none()
+            && a.scopes.diff(&b.scopes).next().is_none()
+            && a.borrows.diff(&b.borrows).next().is_none()
+            && a.shares.diff(&b.shares).next().is_none()
     }
 }
 
@@ -2030,6 +2120,31 @@ struct LocalViewBacking {
     block: AddressBase,
 }
 
+/// Whether the storage of the block `range` names holds every cell of it: the
+/// bound on a view that storage backs with no owner or held view to cover it.
+pub(in crate::kernel) fn block_storage_covers(
+    memory: &super::SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    if memory_range_is_proven_empty(range, assumptions) {
+        return true;
+    }
+    memory
+        .block_allocation_size(&range.base().base)
+        .is_some_and(|size| {
+            let entire = size
+                .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
+            (!range.typed_carrier
+                || assumptions.access_provenance_matches_range(
+                    range.access_provenance(),
+                    range,
+                    &entire,
+                ))
+                && memory_range_covers(&entire, range, assumptions)
+        })
+}
+
 impl LocalViewBacking {
     fn check(
         memory: &super::SymbolicMemory,
@@ -2043,18 +2158,7 @@ impl LocalViewBacking {
         {
             return None;
         }
-        let entire = memory
-            .block_allocation_size(&range.base().base)?
-            .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
-        if !memory_range_is_proven_empty(range, assumptions)
-            && ((range.typed_carrier
-                && !assumptions.access_provenance_matches_range(
-                    range.access_provenance(),
-                    range,
-                    &entire,
-                ))
-                || !memory_range_covers(&entire, range, assumptions))
-        {
+        if !block_storage_covers(memory, range, assumptions) {
             return None;
         }
         Some(Self {
@@ -3422,6 +3526,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             canonical_transferred_ownership.push(None);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
+            remaining.publish_memory_changes_from(&residual, assumptions);
             residual = remaining.clone();
             split_origins = origins.clone();
             continue;
@@ -3528,6 +3633,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         if let Some((remaining, supports, origins)) = fragment_reservation
             && supports.len() == 1
         {
+            remaining.publish_memory_changes_from(&residual, assumptions);
             split_origins = origins;
             residual = remaining;
         } else if residual.take_exact_memory_owner_without_footprint(
@@ -3581,7 +3687,19 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     // Ambiguous descriptions do not nominate an arbitrary occurrence.
     let mut adapter_sources = BTreeMap::<ResourceFact, Option<ResourceOccurrenceId>>::new();
     for (support, backing) in composite_backings {
-        for adapted in &backing.adapted {
+        // A borrowing head keeps its checked view children live even
+        // where the caller has discarded a cached observation of one.
+        // Only children of the selected, held occurrence may participate.
+        let children = if parent_view_bindings.holds(*support) {
+            backing.pieces.as_slice()
+        } else {
+            &[]
+        };
+        for adapted in backing
+            .adapted
+            .iter()
+            .chain(children.iter().filter(|p| p.is_view()))
+        {
             adapter_sources
                 .entry(adapted.clone())
                 .and_modify(|source| {
@@ -3599,8 +3717,8 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     // Owner occurrences that must back a view whose byte bounds are not
     // concrete.  The concrete sweep below cannot order such a range, so the
     // covering owner itself becomes the single lent backing for everything
-    // grouped under it.  See `symbolic_covering_owner`.
-    let mut symbolic_covering_owner = BTreeMap::<ResourceOccurrenceId, ResourceFact>::new();
+    // grouped under it.  See `symbolic_covering_owners`.
+    let mut symbolic_covering_owners = BTreeSet::<ResourceOccurrenceId>::new();
     for (index, requirement) in requirements.iter().enumerate() {
         if !requirement.fact.is_view() {
             continue;
@@ -3693,10 +3811,10 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             }
             Resource::Memory(_) | Resource::Token { .. } => {}
         }
-        if requirement
-            .fact
-            .memory_range()
-            .is_some_and(|range| range.constant_start().is_none() || range.constant_end().is_none())
+        if !matches!(owned.resource(), Resource::Composite { .. })
+            && requirement.fact.memory_range().is_some_and(|range| {
+                range.constant_start().is_none() || range.constant_end().is_none()
+            })
         {
             // A symbolic view range is plannable exactly when one owned
             // occurrence already covers it: the entailment above is the
@@ -3708,7 +3826,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             let Resource::Memory(_) = owned.resource() else {
                 return Err(StableViewPlanError::UnsupportedPartition);
             };
-            symbolic_covering_owner.insert(support, owned.clone());
+            symbolic_covering_owners.insert(support);
         }
         grouped
             .entry(support)
@@ -3783,76 +3901,87 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         // guessing that two symbolic ranges are separate would create two
         // escrows for bytes that unknown aliasing can share (law 8).  The
         // owner's authority is fully suspended, so nothing is left writable.
-        if let Some(covering) = symbolic_covering_owner.get(&origin_support) {
-            let cluster = group;
-            let selected = covering.clone();
-            let (support, owned) = residual
-                .clone()
-                .directly_supporting_owned_entry(&selected, assumptions)
-                .map(|(support, owned)| (support, owned.clone()))
-                .ok_or_else(|| StableViewPlanError::ConflictingRequirement(selected.clone()))?;
-            if support != origin_support {
-                // The exclusive reservations above already took this owner,
-                // or an equal-looking occurrence would be lent instead of the
-                // one the coverage was checked against.
-                return Err(StableViewPlanError::ConflictingRequirement(selected));
+        //
+        // Where the exclusive reservations above took part of the owner, what
+        // is lent whole is the piece they left that covers the requirement.
+        // The split proved the pieces disjoint, so none is assumed separate.
+        if symbolic_covering_owners.contains(&origin_support) {
+            let mut pieces = BTreeMap::<ResourceOccurrenceId, (ResourceFact, Vec<_>)>::new();
+            for item in group {
+                let required = &item.1.fact;
+                let (support, owned) = residual
+                    .directly_supporting_owned_entry(required, assumptions)
+                    .filter(|(support, _)| split_origins.origin_of(*support) == origin_support)
+                    .ok_or_else(|| StableViewPlanError::ConflictingRequirement(required.clone()))?;
+                let piece = pieces
+                    .entry(support)
+                    .or_insert_with(|| (owned.clone(), Vec::new()));
+                piece.1.push(item);
             }
-            let opening = if split_reborrowed_views {
-                lend_owned_view_to_suspended_worker(
-                    &mut planned_ledger,
-                    &mut entry_transitions,
-                    &mut residual,
-                    &mut split_origins,
-                    &mut parent_view_bindings,
-                    &mut suspended_split_reborrows,
-                    &selected,
-                    support,
-                    caller,
-                    callee,
-                    assumptions,
-                )?
-            } else {
-                let opening = planned_ledger.lend(caller, callee, support, selected.clone())?;
-                entry_transitions.push(opening.transition.clone());
-                planned_ledger = planned_ledger.apply(&opening.transition)?;
-                residual = residual
-                    .without_selected_fact_with_origins(
-                        support,
-                        &selected,
-                        assumptions,
+            for (support, (selected, cluster)) in pieces {
+                let opening = if split_reborrowed_views {
+                    lend_owned_view_to_suspended_worker(
+                        &mut planned_ledger,
+                        &mut entry_transitions,
+                        &mut residual,
                         &mut split_origins,
-                    )
-                    .ok_or_else(|| StableViewPlanError::MissingResource(owned.clone()))?;
-                opening
-            };
-            borrow_roots.push((
-                opening.scope,
-                opening.borrow,
-                opening.root_share,
-                support,
-                !split_reborrowed_views,
-            ));
-            escrowed_owners.push(selected.clone());
-            protected_escrows.insert(
-                support,
-                RecoveredEscrow::from_borrow(
-                    &planned_ledger,
+                        &mut parent_view_bindings,
+                        &mut suspended_split_reborrows,
+                        &selected,
+                        support,
+                        caller,
+                        callee,
+                        assumptions,
+                    )?
+                } else {
+                    let opening = planned_ledger.lend(caller, callee, support, selected.clone())?;
+                    entry_transitions.push(opening.transition.clone());
+                    planned_ledger = planned_ledger.apply(&opening.transition)?;
+                    residual = residual
+                        .without_selected_fact_with_origins(
+                            support,
+                            &selected,
+                            assumptions,
+                            &mut split_origins,
+                        )
+                        .ok_or_else(|| StableViewPlanError::MissingResource(selected.clone()))?;
+                    opening
+                };
+                borrow_roots.push((
+                    opening.scope,
                     opening.borrow,
-                    selected.clone(),
+                    opening.root_share,
                     support,
-                    None,
-                ),
-            );
-            callee_resources = register_cluster(
-                callee_resources,
-                cluster,
-                support,
-                &opening,
-                &planned_ledger,
-                &parent_view_bindings,
-            )?;
+                    !split_reborrowed_views,
+                ));
+                escrowed_owners.push(selected.clone());
+                protected_escrows.insert(
+                    support,
+                    RecoveredEscrow::from_borrow(
+                        &planned_ledger,
+                        opening.borrow,
+                        selected.clone(),
+                        support,
+                        None,
+                    ),
+                );
+                callee_resources = register_cluster(
+                    callee_resources,
+                    cluster,
+                    support,
+                    &opening,
+                    &planned_ledger,
+                    &parent_view_bindings,
+                )?;
+            }
             continue;
         }
+        // Children of a held composite share one indivisible escrow,
+        // including when the requested descriptions mix a symbolic cell
+        // and the resource of its contents.
+        let held = composite_backings
+            .get(&origin_support)
+            .filter(|_| parent_view_bindings.holds(origin_support));
         let mut clusters: Vec<Vec<(usize, CheckedResourceFact)>> = Vec::new();
         // Keep the union beside each memory cluster.  Recomputing it by
         // walking the whole cluster on every merge made a chain of
@@ -3861,6 +3990,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         let mut memory_items = Vec::new();
         let mut non_memory_clusters = BTreeMap::<Resource, usize>::new();
         for item in group {
+            if held.is_some() {
+                if clusters.is_empty() {
+                    clusters.push(Vec::new());
+                    cluster_unions.push(None);
+                }
+                clusters[0].push(item);
+                continue;
+            }
             if let Resource::Composite { .. } = item.1.fact.resource() {
                 let resource = item.1.fact.resource().clone();
                 let cluster_index = *non_memory_clusters.entry(resource).or_insert_with(|| {
@@ -3921,7 +4058,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         }
 
         for (cluster, cluster_union) in clusters.into_iter().zip(cluster_unions) {
-            let selected = if cluster
+            let selected = if let Some(backing) = held {
+                backing.head.clone()
+            } else if cluster
                 .first()
                 .and_then(|(_, item)| item.fact.memory_range())
                 .is_some()
@@ -4981,6 +5120,7 @@ impl BorrowLedger {
                     active_nonlocal_indexed_ranges: 0,
                     active_memory_borrows: 0,
                     active_footprint: Default::default(),
+                    protected_views: Default::default(),
                     automatic_storage_borrows: PersistentMap::default(),
                     cache_memory_index: PersistentMap::default(),
                     cache_memory_subtree: PersistentMap::default(),
@@ -6487,6 +6627,18 @@ impl BorrowLedger {
         ))
     }
 
+    /// [`Self::memory_access_requirement`] for a call's write. A range the
+    /// caller's facts prove empty writes no byte, as a literally empty one
+    /// does, so it owes nothing.
+    pub(super) fn call_write_requirement(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<super::Proposition> {
+        self.memory_access_requirement(range)
+            .filter(|_| !memory_range_is_proven_empty(range, assumptions))
+    }
+
     /// A certified resource bound covers the write, even when the verifier
     /// cannot express that write as a finite set of byte ranges.
     pub(super) fn resource_access_requirement(
@@ -6496,6 +6648,40 @@ impl BorrowLedger {
         let footprint = self.storage.data.active_footprint.resource();
         (!matches!(footprint, Resource::Emp))
             .then(|| Self::separation_requirement(bound.clone(), footprint))
+    }
+
+    /// The memory the active borrows protect, each part once.
+    pub(super) fn protected_resources(&self) -> Vec<Resource> {
+        let mut pending = vec![self.storage.data.active_footprint.resource()];
+        let mut parts = Vec::new();
+        while let Some(resource) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match resource {
+                Resource::Star(pair) => pending.extend([pair.1.clone(), pair.0.clone()]),
+                Resource::Emp => {}
+                part => parts.push(part),
+            }
+        }
+        parts
+    }
+
+    /// Whether `resources` holds everything the active borrows protect as a
+    /// view and never as an owner, so that its partition separates it from
+    /// every owner. A yes is remembered with what it was asked of: the next
+    /// ask costs the borrows and held facts changed since.
+    pub(super) fn protects_only_views_of(&self, resources: &super::ResourceContext) -> bool {
+        let data = &self.storage.data;
+        let mut remembered = data.protected_views.0.lock().unwrap();
+        let earlier = remembered
+            .as_ref()
+            .filter(|(_, earlier)| resources.keeps_sole_views_of(earlier))
+            .map(|(footprint, _)| footprint.clone())
+            .unwrap_or_default();
+        let only_views = data
+            .active_footprint
+            .all_added_since(&earlier, |part| resources.holds_only_as_view(part));
+        *remembered = only_views.then(|| (data.active_footprint.clone(), resources.clone()));
+        only_views
     }
 
     fn separation_requirement(bound: Resource, footprint: Resource) -> super::Proposition {
@@ -6512,16 +6698,20 @@ impl BorrowLedger {
         writes: &[MemoryRange],
         assumptions: &PureFactContext,
     ) -> Option<BorrowRefusalDiagnostic> {
+        let named = writes
+            .iter()
+            .filter(|write| !write.is_unnamed_footprint())
+            .collect::<Vec<_>>();
+        if named.is_empty() {
+            return None;
+        }
         let footprint = self.storage.data.active_footprint.resource();
         let mut pending = vec![&footprint];
         while let Some(resource) = pending.pop() {
             match resource {
                 Resource::Memory(view) => {
-                    if let Some(diagnostic) = writes.iter().find_map(|write| {
+                    if let Some(diagnostic) = named.iter().copied().find_map(|write| {
                         crate::instrumentation::record_deterministic_work(1);
-                        if write.is_unnamed_footprint() {
-                            return None;
-                        }
                         let subject = || {
                             BorrowRefusalSubject::for_write_and_view(write.clone(), view.clone())
                         };

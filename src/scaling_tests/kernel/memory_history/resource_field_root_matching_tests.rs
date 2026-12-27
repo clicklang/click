@@ -163,3 +163,71 @@ fn field_root_matching_adds_no_work_that_grows_with_field_depth() {
         .join()
         .unwrap();
 }
+
+// A folded resource may still be indexed by the value read before a call.
+// It matches a read after the call only when the whole slot survived.
+// The stored read is the only link needed back through earlier history.
+fn algebraic_slot_work(history: usize) -> usize {
+    use crate::kernel::{
+        TypeApplication, TypeParameterName, ValueLayout, ValueLayouts, VerificationSession,
+    };
+    let _session = VerificationSession::enter();
+    let parameter = TypeParameterName::of(&AlgebraicType::primitive(TypeApplication::new(
+        "slot_tests::Slot".into(),
+        vec![],
+    )));
+    let ty = parameter.algebraic_type();
+    let layout = ValueLayout {
+        size: 8,
+        alignment: 8,
+    };
+    let _layouts = ValueLayouts::new([(ty.clone(), layout)]).unwrap().enter();
+    let width = ProgramType::Parameter(parameter).byte_width();
+    let cell = Address::new("slot".into(), AddressOffset::constant(0));
+    let facts = PureFactContext::new();
+    let point = ProgramPoint::starting_at;
+    let base = SymbolicMemory::new().with_block("slot", width + 1);
+    let old = point(&base);
+    let mut base = base.store(
+        cell.clone(),
+        AlgebraicTermNode::parameter_load_at(old.clone(), cell.clone(), parameter),
+    );
+    for index in 0..history {
+        base = base.store(
+            cell.offset_by_bytes(width),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(index as u128)),
+        );
+    }
+    let havoc = |offset| {
+        point(&base.clone().with_call_memory_havoc(
+            Variable(990_600_001),
+            &[field_terms::int32_literal_range(
+                cell.offset_by_bytes(offset),
+                0,
+                1,
+            )],
+            &facts,
+            None,
+        ))
+    };
+    let adjacent = havoc(width);
+    let overlap = havoc(width - 1);
+    let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
+        same_algebraic_cell(&old, &adjacent, &cell, &ty, &facts)
+    });
+    assert!(matched);
+    assert!(!same_algebraic_cell(&old, &overlap, &cell, &ty, &facts));
+    // A snapshot of those same contents, without the producing call on
+    // its path, cannot substitute a different invocation's history.
+    let detached = ProgramPoint::detached(&adjacent.seen_memory());
+    assert!(!same_algebraic_cell(&old, &detached, &cell, &ty, &facts));
+    work
+}
+
+#[test]
+fn matching_an_algebraic_slot_across_a_call_uses_only_its_recorded_source() {
+    let baseline = algebraic_slot_work(0);
+    for history in [16, 64, 256] {
+        assert_eq!(algebraic_slot_work(history), baseline);
+    }
+}

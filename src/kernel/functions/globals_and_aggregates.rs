@@ -252,18 +252,8 @@ fn initialize_program_function_globals_with(
                 );
             }
         }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+        let literal_resource = ResourceFact::view_memory(MemoryRange::object(
             slot.clone(),
-            literal.element_type().ptr(),
-        ))
-        .retain_pointer_result();
-        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
-        let literal_resource = ResourceFact::own_memory(MemoryRange::object(
-            slot,
             crate::kernel::LayoutSize::Bytes(literal.bytes().len() as u32),
         ));
         if !function.is_program_entry()
@@ -276,6 +266,16 @@ fn initialize_program_function_globals_with(
                 .clone()
                 .unchecked_with_fact(literal_resource);
         }
+        // Storage installed for a callee binds nothing in this frame.
+        if !bind {
+            continue;
+        }
+        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+            slot.clone(),
+            literal.element_type().ptr(),
+        ))
+        .retain_pointer_result();
+        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
     }
     for global in function.global_variables() {
         let slot = SymbolicMemory::global_pointer(global.kernel_name());
@@ -801,11 +801,21 @@ fn aggregate_read_refusal(
             },
         ));
     }
+    // No path carries an obligation from here, so the bounds must be known.
+    if !matches!(
+        crate::kernel::eval::aggregate_copy_bounds_duty(state, source, layout, false, assumptions),
+        Ok(None)
+    ) {
+        return Some(FunctionOutcome::UndefinedBehavior(
+            UndefinedBehavior::InvalidMemory,
+        ));
+    }
     aggregate_copy_meets_unwritten_storage(
         state.memory(),
         state.path_link(),
         source.address(),
         layout,
+        Some(state.resources()),
         assumptions,
     )
     .then_some(FunctionOutcome::UndefinedBehavior(
@@ -1069,6 +1079,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
         destination,
         layout,
         naming,
+        Some(state.resources()),
         assumptions,
     )
 }
@@ -1087,8 +1098,59 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
         destination,
         layout,
         None,
+        None,
         &PureFactContext::new(),
     )
+}
+
+/// Record as written each member of `source` that a fact, such as a callee's
+/// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
+/// then carries the member's value, as it does for one this function wrote.
+///
+/// This relies on written bytes staying written: a fact is held only for the
+/// memory it names, and a call that may give storage back unwritten ends it.
+pub(super) fn record_defined_members(
+    mut memory: SymbolicMemory,
+    site: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if !assumptions.has_memory_read_defined_facts() {
+        return memory;
+    }
+    // The facts are about the memory the copy reads, not one with marks.
+    let read = memory.clone();
+    for field in layout.fields() {
+        let Some((element, count)) = aggregate_copy_elements(field.program_type()) else {
+            continue;
+        };
+        let (start, width) = (
+            source.offset_by_layout(field.offset()),
+            element.byte_width(),
+        );
+        // A written member needs no fact, and a large array is decided by its
+        // initialization record alone, as for a call's inputs.
+        if count > super::call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT
+            || read.has_initialized_bytes_under(&start, width * count, &PureFactContext::new())
+        {
+            continue;
+        }
+        for index in 0..count {
+            let member = start.offset_by_bytes(index * width);
+            if uninitialized_aggregate_copy_source_cell(&read, &member, element)
+                && assumptions.has_memory_read_defined_evidence(
+                    &read,
+                    site.path_link(),
+                    &member,
+                    element,
+                )
+            {
+                memory = memory.with_initialized_object(&member, width);
+            }
+        }
+    }
+    memory
 }
 
 fn copy_aggregate_fields_checked_from(
@@ -1098,6 +1160,7 @@ fn copy_aggregate_fields_checked_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
@@ -1109,12 +1172,14 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
+    let memory = record_defined_members(memory, site, source, layout, assumptions);
     if aggregate_copy_reads_uninitialized(&memory, source, layout)
         || aggregate_copy_meets_unwritten_storage(
             &memory,
             site.path_link(),
             source,
             layout,
+            resources,
             assumptions,
         )
     {
@@ -1183,6 +1248,49 @@ pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32
     gaps
 }
 
+/// The padding bytes a struct assignment leaves written, whichever object's
+/// each one keeps. A local's own padding starts unwritten and assignment
+/// writes none of it.
+fn padding_written_on_both_sides(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    destination: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Vec<u32> {
+    /// Longer gaps are taken as unwritten.
+    const GAP_LIMIT: u32 = 64;
+    if destination.base.is_local_block()
+        || super::unwritten_overlap::base_spellings(destination, assumptions)
+            .iter()
+            .any(|name| name.base.is_local_block())
+    {
+        return Vec::new();
+    }
+    let written = |object: &Address, byte: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        let at = MemoryRange::of_access(
+            &object.offset_by_bytes(byte),
+            crate::kernel::AccessExtent::Bytes(1),
+        );
+        super::call_initialization::memory_range_is_initialized(
+            memory,
+            point,
+            &at,
+            None,
+            None,
+            assumptions,
+        )
+    };
+    padding_gaps(layout)
+        .into_iter()
+        .filter(|&(_, bytes)| bytes <= GAP_LIMIT)
+        .flat_map(|(offset, bytes)| offset..offset + bytes)
+        .filter(|&byte| written(source, byte) && written(destination, byte))
+        .collect()
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1207,9 +1315,17 @@ pub(super) fn copy_aggregate_fields_from(
     // The copy may leave any value in the padding. One write of the whole
     // object says so, and the fields are stored over it.
     if let Some(size) = layout.size().bytes()
-        && !padding_gaps(layout).is_empty()
+        && let Some(padding) = ObjectPadding::of_gaps(size, padding_gaps(layout))
     {
-        memory = memory.forget_object_values(destination, size, assumptions);
+        let written = padding_written_on_both_sides(
+            &source_memory,
+            site.path_link(),
+            source,
+            destination,
+            layout,
+            assumptions,
+        );
+        memory = memory.forget_object_values(destination, size, &padding, &written, assumptions);
     }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
@@ -1444,9 +1560,8 @@ pub(super) fn copy_aggregate_fields_from(
     memory
 }
 
-/// The cell a copy writes for a field whose source cell holds `value`. A
-/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
-/// reading the field and storing it does.
+/// The value a copy stores for a `member`-typed field: a `_Bool` member may
+/// carry a byte that is no value of its type.
 fn copied_member(
     member: ProgramType,
     value: ExecutionValue,
@@ -1459,6 +1574,9 @@ fn copied_member(
     crate::kernel::eval::copied_boolean_member(source_point, source_field, value)
 }
 
+/// The cell a copy writes for a field whose source cell holds `value`. A
+/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+/// reading the field and storing it does.
 fn copied_cell_value(
     value: ExecutionValue,
     source_point: &ProgramPoint,

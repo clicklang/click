@@ -50,13 +50,38 @@ pub(super) struct TopLevelDeclaration {
 pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaration> {
     let mut declarations = Vec::new();
     let mut depth = 0usize;
+    let mut bound = None;
     for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
             Token::RBrace | Token::RParen | Token::RBracket => {
                 depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    bound = None;
+                }
+            }
+            Token::Ident(word)
+                if depth == 1 && matches!(word.as_str(), "function" | "law") && bound.is_some() =>
+            {
+                if let (Some(owner), Some(Token::Ident(slot))) = (bound, tokens.get(index + 1)) {
+                    declarations.push(TopLevelDeclaration {
+                        kind: if word == "law" {
+                            DeclarationKind::Theorem
+                        } else {
+                            DeclarationKind::Function
+                        },
+                        name: format!("{owner}::{slot}"),
+                        at: index + 1,
+                    });
+                }
             }
             Token::Ident(word) if depth == 0 => {
+                if word == "bound"
+                    && let Some(Token::Ident(name)) = tokens.get(index + 1)
+                {
+                    bound = Some(name);
+                    continue;
+                }
                 let kind = match word.as_str() {
                     // A library `axiom` is cited as a theorem is.
                     "theorem" | "axiom" => DeclarationKind::Theorem,
@@ -133,12 +158,46 @@ pub(super) fn library_declarations() -> &'static BTreeMap<&'static str, Vec<TopL
     })
 }
 
-/// The positions of the `Integer` parameters of each Click library function
-/// and theorem that has any, by the name a reference to it resolves to.
+/// Arity of an implicitly available datatype, before loading the checked
+/// library (which itself uses this parser).
+pub(super) fn implicit_datatype_arity(name: &str) -> Option<usize> {
+    static ARITIES: std::sync::OnceLock<BTreeMap<String, usize>> = std::sync::OnceLock::new();
+    ARITIES
+        .get_or_init(|| {
+            let mut arities = BTreeMap::new();
+            for (identity, tokens) in library_tokens() {
+                if !crate::surface::validation::implicit_library_modules().any(|id| id == *identity)
+                {
+                    continue;
+                }
+                for decl in &library_declarations()[identity] {
+                    if decl.kind != DeclarationKind::Enum {
+                        continue;
+                    }
+                    let parameters = &tokens[decl.at + 1..];
+                    let arity = if parameters.first() == Some(&Token::LessThan) {
+                        parameters
+                            .iter()
+                            .take_while(|t| **t != Token::GreaterThan)
+                            .filter(|t| matches!(t, Token::Ident(_)))
+                            .count()
+                    } else {
+                        0
+                    };
+                    arities.insert(decl.name.clone(), arity);
+                }
+            }
+            arities
+        })
+        .get(name)
+        .copied()
+}
+
+/// Parameter and result positions by the name a reference resolves to.
 /// Read from the library's tokens once per process.
-pub(super) fn library_integer_parameters()
--> &'static BTreeMap<String, super::parser::IntegerParameters> {
-    static POSITIONS: std::sync::OnceLock<BTreeMap<String, super::parser::IntegerParameters>> =
+pub(super) fn library_signature_positions()
+-> &'static BTreeMap<String, super::parser::SignaturePositions> {
+    static POSITIONS: std::sync::OnceLock<BTreeMap<String, super::parser::SignaturePositions>> =
         std::sync::OnceLock::new();
     POSITIONS.get_or_init(|| {
         let mut positions = BTreeMap::new();
@@ -152,10 +211,10 @@ pub(super) fn library_integer_parameters()
                 ) {
                     continue;
                 }
-                if let Some(integers) =
-                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
+                if let Some(signature) =
+                    super::parser::written_signature_positions(tokens, declaration.at + 1)
                 {
-                    positions.insert(resolved_name(identity, &declaration.name), integers);
+                    positions.insert(resolved_name(identity, &declaration.name), signature);
                 }
             }
         }
@@ -299,11 +358,13 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/nat.click",
     "library/list.click",
     "library/bytes.click",
+    "library/int_range.click",
     "library/utf8.click",
     "library/c/string.interface.click",
     "library/permutation.click",
     "library/fold.click",
     "library/integer.click",
+    "library/range.click",
     "library/float_order.click",
     "library/c/stdarg.click",
     "library/c/stdio.click",
@@ -327,6 +388,10 @@ const QUALIFIED_MODULES: &[&str] = &[
 /// Whether the library declaration `name` in module `identity` is known to
 /// the verifier by its qualified identity.
 pub(in crate::surface) fn is_qualified_declaration(identity: &str, name: &str) -> bool {
+    // Operations and laws already have their declaring bound's qualifier.
+    if name.contains("::") {
+        return false;
+    }
     library_theorem_names()
         .get(identity)
         .is_some_and(|names| names.contains(name))

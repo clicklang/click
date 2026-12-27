@@ -3,15 +3,17 @@
 use super::*;
 use crate::kernel::machine_integer::wide_spec;
 
-fn operand_type(value: &ProgramValue) -> Option<MachineIntegerType> {
-    match value.program_type() {
-        ProgramType::Bool => Some(MachineIntegerType::UInt8),
-        ty => MachineIntegerType::from_program_type(ty),
-    }
-}
-
-fn observe(value: &ProgramValue, ty: MachineIntegerType) -> Option<IntegerTerm> {
-    crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?.observe(ty)
+fn operand(
+    value: &ProgramValue,
+) -> Option<(MachineIntegerType, crate::kernel::MachineOperandView<'_>)> {
+    let ty = match value.program_type() {
+        ProgramType::Bool => MachineIntegerType::UInt8,
+        ty => MachineIntegerType::from_program_type(ty)?,
+    };
+    Some((
+        ty,
+        crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?,
+    ))
 }
 
 pub(super) fn apply(
@@ -22,15 +24,9 @@ pub(super) fn apply(
     facts: &ExecutionFacts,
     inherited: &[ProofObligation],
 ) -> Option<ExpressionPath> {
-    let a = operand_type(left)?;
-    let b = operand_type(right)?;
-    let destination = wide_spec::result_type(op, a, b)?;
-    let left = observe(left, a)?;
-    let right = observe(right, b)?;
-    let (result, obligation) = wide_spec::result_and_domain(op, division, destination, left, right);
+    let (root, obligation) = wide_spec::apply(op, division, operand(left)?, operand(right)?)?;
     let mut obligations = inherited.to_vec();
     obligations.extend(obligation);
-    let root = wide_spec::result_root(destination, &result);
     Some(ExpressionPath {
         outcome: ExpressionOutcome::Value(ProgramValue::from_wide_root(&root)?),
         facts: facts.clone(),
@@ -134,7 +130,7 @@ mod tests {
                 MachineBinaryOp::Remainder,
             ] {
                 if format == MachineIntegerType::UInt128 && op == MachineBinaryOp::Multiply {
-                    continue; // Not an implemented native operation.
+                    continue; // Only specification arithmetic supports this product.
                 }
                 let left = value(format, (1i128 << 80) + 7);
                 let right = value(format, 3);

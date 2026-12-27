@@ -1,6 +1,9 @@
 # A C++ record local's pointer field raises as the field
 
-`first.p` points at `value`. The destructor of `first` needs `owns this->p[0..1]`. With no proof, the refusal names that cell through the field, `first.p[0]`, not as `first[0]`. The field's own storage, owned for an earlier requirement, is `first.p`.
+Both objects point at `value`. The destructor of `second` consumes
+the cell it restores. The call to the destructor of `first` can still
+reserve `first.p` and `first.saved`, but it needs the missing cell
+behind the pointer. The refusal must name that cell as `first.p[0]`.
 
 ```cpp filename=restore_twice.cpp function=restore_twice profile=normal_only
 struct Restore {
@@ -43,7 +46,7 @@ Restore::~Restore() {
     requires separate(memory(*this), memory(this->p[0..1]));
     owns this->p;
     owns this->saved;
-    owns this->p[0..1];
+    consumes this->p[0..1];
     ensures this->p == old(this->p);
     ensures this->saved == old(this->saved);
     ensures this->p[0] == old(this->saved);

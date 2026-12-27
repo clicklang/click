@@ -23,11 +23,11 @@
         "sources": {
           "guard.rs": {
             "artifact": {
-              "bytes": 66940,
+              "bytes": 66996,
               "path": ".click/captures/guard/guard.rs.ullbc",
-              "sha256": "2ace4f02b4c72fa5fd7f692b87a192bee7718f815a4ad4056ab9074594553669"
+              "sha256": "4f3573d9fb2424574db5c38792afe7f07b03efcd70dc5c8ab29ac4a18e681ab1"
             },
-            "identity": "b5d15b6fa8c5f64b1ddc0f3866ea2884a279cdd692360b3115d8619cd40a7f37",
+            "identity": "7a0d1f5da4abfc20e8645a90af249d66b5af578bf2ca33b7572b6846110e38fd",
             "inputs": {
               "guard.rs": "f930d09a553d90952f1fd819c4a9e114dfa861e98c42a4f716dc2d9a1a1aee65"
             }

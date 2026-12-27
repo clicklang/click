@@ -1,16 +1,26 @@
 verifying "holder.rs";
 
-// A struct's `Option<Box<Cell>>` field is the box's address, or null for
-// `None`. Owning the field holds its value's type resource,
-// `Option<Box<box_fields::Cell>>(self.slot)`: the box, when it is `Some`.
+// Owning the field holds its current value's type resource. Only
+// the Some variant owns a box.
 impl box_fields::Holder {
     // `self.slot.take()` moves the box out of the field and leaves `None`;
     // the box is freed when the match's binding drops.
     fn read(&mut self) -> u32 {
         owns self.slot;
-        ensures old(self.slot) != Option<Box<box_fields::Cell>>::None implies result == old(self.slot.value);
-        ensures old(self.slot) == Option<Box<box_fields::Cell>>::None implies result == 0u32;
+        ensures result == old(match self.slot { Option::Some(b) => b.value, Option::None => 0u32 });
         ensures self.slot == Option<Box<box_fields::Cell>>::None;
+    } by {
+        match self.slot {
+            Option::None => {
+                unfold(Option<Box<box_fields::Cell>>(self.slot));
+                step_until(function.exit);
+            },
+            Option::Some(ptr) => {
+                unfold(Option<Box<box_fields::Cell>>(self.slot));
+                unfold(Box<box_fields::Cell>(ptr));
+                step_until(function.exit);
+            },
+        }
     }
 
     // Assigning the field drops its old value in place, which the `take`
@@ -18,76 +28,18 @@ impl box_fields::Holder {
     fn put(&mut self, x: u32) {
         owns self.slot;
         ensures self.slot != Option<Box<box_fields::Cell>>::None;
-        ensures self.slot.value == x;
+        ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == x;
     } by {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        if at(region(42).entry, _old) != at(region(42).entry, 0) {
-            step();
-            unfold(Option<Box<box_fields::Cell>>(old(self.slot)));
-            unfold(Box<box_fields::Cell>(_old));
-            have separate(memory(*_old), memory(self.slot)) by close();
-            step();
-            have separate(call(2).footprint, memory(self.slot)) by close();
-            have self.slot == at(call(2).entry, self.slot) by {
-                close();
-            }
-            have separate(call(2).footprint, at(call(2).entry, memory(*self.slot))) by close();
-            have load<uint32>(statement(1).region(13).result) == at(call(2).entry, load<uint32>(statement(1).region(13).result)) by {
-                close();
-            }
-            step();
-            step();
-            step();
-            step();
-            close(); close(); close(); close();
-        } else {
-            step();
-            step();
-            step();
-            step();
-            step();
-            step();
-            close(); close(); close(); close();
+        match self.slot {
+            Option::None => {
+                unfold(Option<Box<box_fields::Cell>>(self.slot));
+                step_until(function.exit);
+            },
+            Option::Some(ptr) => {
+                unfold(Option<Box<box_fields::Cell>>(self.slot));
+                unfold(Box<box_fields::Cell>(ptr));
+                step_until(function.exit);
+            },
         }
     }
 }

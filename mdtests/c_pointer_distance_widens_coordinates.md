@@ -13,7 +13,7 @@ long distance(int32 *left, int32 *right) {
 verifying "c_pointer_distance_widens_coordinates.c";
 
 int64 distance(int32* left, int32* right) {
-    requires same_allocation(left, right);
+    requires defined(right - left);
     ensures result == right - left;
 }
 ```

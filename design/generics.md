@@ -128,19 +128,35 @@ the first result and keeping its payload. Repeat at `T = Box<u32>`, a
 zero-sized type and a user-defined owner. Repeat with a differently named
 two-variant enum to catch name-based handling.
 
-For `Vec<Option<Box<T>>>`, separate the [logical sequence](../library/rust/vec.click)
-from the buffer and the resources of initialized elements. A push transfers
-one option into the initialized prefix. Reallocation transfers the prefix
-and retires the old storage. A shared index grants a view. The current
-by-value `Vec::index` result cannot convey ownership of a non-copyable
-element. A pop transfers the last element out and shortens the prefix
-before drop. Spare capacity contributes no element resources. Count live
-elements even when their byte ranges are empty. Use a folded range with
-split and join at a selected index so a single access needs no traversal.
+The [vector fixture](charon-trial/owned-vectors/vecs.click) exercises
+`Vec<Option<Box<T>>>`. The [logical sequence](../library/rust/vec.click)
+describes the initialized prefix. An [opaque owner](../library/rust/core.interface.click)
+covers the buffer and the resources of exactly those elements. Push
+transfers one option into the prefix. Pop shortens the prefix and returns
+that option inside `Some`. A pushed `None` and an empty vector give
+different results. Dropping the remaining vector preserves a box already
+popped from it. These operations keep the buffer private and count live
+elements even when their byte ranges are empty.
+
+The [element borrowing fixture](charon-trial/borrowed-vectors/slots.click)
+uses the [index interfaces](../library/rust/index.interface.click).
+A shared loan projects a read-only view of the indexed cell and its
+payload from the vector's opaque owner. An exclusive loan splits off
+one initialized cell and its type resource. A token retains the rest of
+the vector and the original index. Ending the loan joins the slot's
+final contents to that token. Both operations are independent of the
+length of the initialized prefix. A subsequent push can reallocate
+only after the vector owner is available again.
+
 The [owned range tests](abstract-types.md#borrowing-an-owned-range) cover
 borrowing and storage identity independently of element ownership.
 
 ## Bounds and traits
+
+[Typeclasses](typeclasses.md) separate laws that a pure model must
+satisfy from the contract that connects a program call to the model. See
+[ordered keys](../examples/ordered-keys/README.md) for one shared proof
+used by C, C++ and Rust clients.
 
 Generalize the [Rust trait contract rule](../docs/reference/rust.md#trait-method-interfaces).
 Check the generic body against the bound's interface. At a call, forward
@@ -158,31 +174,65 @@ preserves the observed data. Proving that binary search finds every present
 key additionally needs ordering laws and a sorted input. Method names
 alone imply no laws. Only pure operations may appear directly in pure terms.
 
+[Resource bounds](../docs/reference/language/grammar.md#resource-bounds)
+check the type arguments of each use before specialization. A resource
+can require `Copy` or the weaker `TrivialDrop`. The latter requires no
+automatic destruction of the value. Neither requirement changes what
+the resource owns. An unbounded body must still work for an owner that
+requires cleanup.
+
+The [price example](../mdtests/generic_resource_traits.md) uses a
+user-defined bound on a resource. The parser retains the typed application
+and its enclosing resource binder until module linking has supplied the
+visible instances. The ordinary bound checker selects a pure operation by
+logical type or forwards a declared parent. The instance must establish
+the declared laws. An imported source method still needs a program contract
+to relate its behavior and effects to that operation.
+
 Keep Rust's supported `Copy` rule local to its binder. An empty resource
 alone grants no permission to run a source-language copy. A `Clone` bound
 permits a call with its own effects and result resource. It cannot justify
 duplicating the input resource. Start with statically selected operations.
-Dynamic dispatch and associated types need their own selection rules.
+The [exchange example](../examples/trait-dispatch/README.md) separates
+the logical instance from runtime selection. A C callback carries a
+specialization of a named contract. A C++ virtual call or a Rust trait
+object uses the receiver interface. Each contract connects the old state,
+the result and the new state to the same pure operation. A caller with
+an abstract receiver can rely only on its interface. Associated types
+still need their own selection rules.
 
 ## Implementation order
 
-1. Scope ownership to binders. The [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
-   collects `Copy` by spelling across the file. Put `duplicate<T: Copy>`
-   beside `discard<T>`. Both must work in either order, and renaming either
-   parameter must preserve the result. A second use after moving the
-   unbounded value must still fail. Carry the enclosing impl's parameters
-   into its methods and retain source names for expansion.
-2. Resolve resource applications on typed declarations. Exercise the
-   same option equations in pure proofs and C and C++ sidecars. Preserve
-   explicit C ownership choices and reject mismatched callback contracts.
-3. Resume the [stored enum case](abstract-types.md#plan) with
-   `Slot { value: Option<u32>, count: u32 }`. Use the imported field extent
-   and alignment independently of the logical value representation. Check
-   a write preserves the adjacent count. Then derive variant ownership
-   and drop. Replace `Type::OptionBox`, the box-field rewrite and the
-   [special take path](../src/languages/rust/charon/option_take.rs) once
-   the ordinary interface passes the two-take test.
-4. Verify borrowing for `Vec<u8>`, then the nested owner case above.
-   Exercise a bound independently with a comparator and a clone that
+1. [Owned generics](charon-trial/owned-generics/owned.click) puts
+   `duplicate<T: Copy>` beside `discard<T>`. The import distinguishes
+   parameters with different ownership before specializing calls. The
+   [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
+   scopes the bound to the declaring function or implementation, including
+   method proofs. A second use of a moved unbounded value still fails.
+2. [Standalone Click](../mdtests/generic_option_resource.click) now selects
+   generic resources by explicit Click type arguments. Its option model
+   distinguishes an empty slot from one holding an empty option. The
+   [shared resource expansion](../src/surface/parser/generic_resources.rs)
+   carries the payload permission through the selected instance. The
+   [C sidecar](../mdtests/c_generic_resources_optional_pointer.md) uses one
+   `buffer<T>` for borrowed and owned pointers. Null denotes an empty slot,
+   so this representation cannot distinguish a stored null from absence.
+   The [C++ sidecar](../mdtests/cpp_generic_slot_optional_pointer.md)
+   checks the same policy in two class templates. Moving a cell with
+   `take` and `insert` clears the source before both destructors run.
+   A borrowing slot can go out of scope while the caller still owns the
+   cell. Checking mismatched callback contracts remains separate work.
+3. [Owned options](charon-trial/owned-options/slot.click) now use program
+   enums, variant-derived resources and drop, and the ordinary
+   [`Option::take<T>` contract](../library/rust/core.interface.click).
+   The same fixture checks that `unwrap` returns the original payload,
+   `unwrap_or` takes both arguments and explicit drop behaves like scope
+   exit. The current derivation supports one owning variant per enum.
+   The [generic stack](charon-trial/generic-stack/stack.click) stores the
+   enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
+   for layouts where the compiler's alignment differs from the model width.
+4. Shared and mutable element loans, push, pop, drop and nested owners
+   now use type resources. Borrowing a backing slice remains open.
+   Exercise a bound with a comparator and a clone that
    allocates. Refuse a stronger precondition and a clone that gives away
    the same allocation twice.

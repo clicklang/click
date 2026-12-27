@@ -337,9 +337,9 @@ The budget is kept by what the gate leaves out, not by a faster machine:
   `#[cfg(not(feature = "fast-gate"))]` so the gate build omits its body.
   When that would leave a test file with no test in the gate, its fastest
   test stays. The gate kills a test still running after 30 seconds.
-  One approved exception: `standard_library_theorems_are_proved_by_their_own_entry_point`
-  proves every library theorem through `verify_standard_library` and stays in
-  the gate as its only proof of the library.
+  One approved exception: the four parts of
+  `standard_library_theorems_are_proved_by_their_own_entry_point` prove every library
+  theorem and stay in the gate as its only proof of the library.
 - A mutation test, which re-verifies a whole example with one C statement
   changed, is nightly. A family keeps at most one or two in the gate.
 - An example that does is listed in `NIGHTLY` in `tests/examples.rs`, and an
@@ -948,7 +948,7 @@ For full expansion/replay audits, keep the small positive and negative proof
 regressions in the gate and run the multi-size audit nightly.
 
 The gate still proves every standard-library theorem through
-`standard_library_theorems_are_proved_by_their_own_entry_point`. Ordinary
+`standard_library_theorems_are_proved_by_their_own_entry_point_1` to `_4`. Ordinary
 verification trusts those dependency declarations, so moving this test to
 nightly would remove foundational coverage from pull requests.
 
@@ -1391,6 +1391,27 @@ rows calibrate the whole-run budget: the largest whole verification is
 the script over both the examples and the mdtests and record its statistics
 there. Changing a work budget requires corpus measurements and a documented
 reason; it is not a way to make one difficult proof pass.
+
+### Counting memory index builds
+
+Set `CLICK_MEMORY_INDEX_CENSUS=report` on the example or mdtest harness
+and pass `--nocapture` to print counts by fixture. For example,
+
+```console
+CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-gate gate_tests::examples::example_projects -- --nocapture
+```
+
+Each `memory index` line gives the verifier thread, site, reason, number
+of calls and number of resource entries visited. `Initial` counts admission
+of a nonempty explicit resource input to a new reasoning scope. Forks
+inherit the registered frames. Class merges and changed occurrences
+update their own entries and do not count as whole input admissions.
+
+Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail a fixture if a lookup
+ever admits a full input. The harness checks after verification so that
+an expected proof refusal cannot mask the failure. A query of an
+unregistered resource may check a selected raw supplier. It cannot
+publish an index, replay a class, or use a missing bucket as authority.
 
 ### Counting native carrier conversions
 
@@ -1897,20 +1918,23 @@ directory with its toolchain.
 
 ## Width-uniformity fixture
 
-`src/surface/tests/width_uniformity.rs` states each machine-integer lemma
-family of `library/integer.click` (comparison bridges, order laws, the
-range, in-range sum, difference and product identities, increment and
-predecessor forms, definedness forms, the round trip) at every format in
-`machine_integer::FORMATS` and proves it by the omitted proof, with no
-`import click::integer`, so no library lemma is in scope. It is the
+`src/surface/tests/width_uniformity.rs` checks the comparison bridges,
+order laws, range, in-range sum, difference and product identities,
+increment and predecessor forms, definedness forms and the round trip
+at every applicable format in `machine_integer::FORMATS`. The omitted
+proof checks each statement with no library lemma in scope. This is the
 surface counterpart of the kernel's per-format matrix
-(`src/kernel/machine_integer/matrix_tests.rs`), and it replaces a generic
-`T: intn` library mechanism (maintainer, 2026-11-09). Statements are honest
-at each format: in-range identities take Integer-range premises, never
-`defined`; arithmetic is written `let r: T = a + b;`, the native operator
-at `T` (inside `to_integer(...)` an 8- or 16-bit sum is C's promoted `int32`
-sum); `defined(...)` families apply only where
-`representation::files_definedness` holds (`int32`, `int64`).
+(`src/kernel/machine_integer/matrix_tests.rs`).
+
+The gate separately checks the unsigned laws in `library/integer.click`
+once with a rigid `T: uintn`. The matrix tests check how operations reach
+each format. They cannot justify a generic theorem.
+
+In-range identities in the matrix use Integer bounds. The binding
+`let r: T = a + b;` selects arithmetic at `T`. Inside `to_integer(...)`
+an unannotated 8- or 16-bit sum uses C's promoted `int32` addition.
+The `defined(...)` families apply where `representation::files_definedness`
+holds (`int32`, `int64`).
 
 Each family/format pair is proved or excluded with a reason (`Exclusion`).
 The gate runs `every_format_is_tested_and_family_names_are_unique`, which

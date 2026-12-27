@@ -328,7 +328,7 @@ int32* __errno_location() {
 "#
     );
     let modules = load_library_modules(&[("library/c/errno.interface.click", &interface)]).unwrap();
-    let (library, _) = build_library_selection(&modules, 1).unwrap();
+    let (library, _, _) = build_library_selection(&modules, 1).unwrap();
     let sidecar = format!(
         "{RESOURCE}\n{}",
         r#"
@@ -381,7 +381,7 @@ int32 set_error(int32* cell) {
 fn standard_library_cache_preserves_all_declarations() {
     // Build the selection independently from the same parsed modules.
     // A second parse introduces fresh binder identities even for equal text.
-    let (fresh, _) = build_library_selection(library_modules().unwrap(), u64::MAX).unwrap();
+    let (fresh, _, _) = build_library_selection(library_modules().unwrap(), u64::MAX).unwrap();
     assert_eq!(standard_library().unwrap(), &fresh);
     // Accessors return independently owned categories, never a mutable view
     // of the process-wide syntax or a clone of unrelated categories.
@@ -402,17 +402,27 @@ fn standard_library_cache_preserves_all_declarations() {
 }
 
 /// The standard library is proved by its own entry point, not by each
-/// verification that uses it. This is the gate's proof of every library
-/// theorem.
-#[test]
-fn standard_library_theorems_are_proved_by_their_own_entry_point() {
-    let theorems = standard_library_theorem_definitions().unwrap();
-    let verified = crate::surface::verify_standard_library()
+/// verification that uses it. These tests are the gate's proof of every library
+/// theorem, in parts so that each stays well inside the per-test time limit.
+const LIBRARY_PARTS: usize = 4;
+
+fn library_part(part: usize) -> std::ops::Range<usize> {
+    let count = standard_library_theorem_definitions().unwrap().len();
+    count * part / LIBRARY_PARTS..count * (part + 1) / LIBRARY_PARTS
+}
+
+fn prove_library_part(part: usize) {
+    let range = library_part(part);
+    let theorems = &standard_library_theorem_definitions().unwrap()[range.clone()];
+    let verified = crate::surface::verify_standard_library_range(range)
         .unwrap_or_else(|error| panic!("standard library failed: {}", error.message()));
     // A kernel law over an index type is proved once per index type it
     // admits, so compare the proved clauses rather than counting results.
+    // A law is a conditional statement. Its concrete proof obligations
+    // are the ordinary named theorems checked below.
     let declared = theorems
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .flat_map(|theorem| (0..theorem.ensures().len()).map(|index| (theorem.name(), index)))
         .collect::<BTreeSet<_>>();
     let proved = verified
@@ -420,6 +430,55 @@ fn standard_library_theorems_are_proved_by_their_own_entry_point() {
         .map(|result| (result.theorem_definition.name(), result.ensure_index))
         .collect::<BTreeSet<_>>();
     assert_eq!(proved, declared);
+}
+
+#[test]
+fn standard_library_parts_cover_every_theorem_once() {
+    let covered = (0..LIBRARY_PARTS).flat_map(library_part);
+    assert!(covered.eq(0..standard_library_theorem_definitions().unwrap().len()));
+}
+
+/// Each part proves every ordinary theorem in it, so a law's witness is proved
+/// when it is one of them.
+#[test]
+fn standard_library_law_witnesses_are_ordinary_theorems() {
+    let ordinary = standard_library_theorem_definitions()
+        .unwrap()
+        .iter()
+        .filter(|theorem| !theorem.is_bound_law() && !theorem.ensures().is_empty())
+        .map(|theorem| theorem.name())
+        .collect::<BTreeSet<_>>();
+    let library = full_library().unwrap();
+    for table in library.file.bounds.instances.values() {
+        for instance in table.values() {
+            for proof in instance.laws.values() {
+                assert!(
+                    ordinary.contains(proof.as_str()),
+                    "unproved witness {proof}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn standard_library_theorems_are_proved_by_their_own_entry_point_1() {
+    prove_library_part(0);
+}
+
+#[test]
+fn standard_library_theorems_are_proved_by_their_own_entry_point_2() {
+    prove_library_part(1);
+}
+
+#[test]
+fn standard_library_theorems_are_proved_by_their_own_entry_point_3() {
+    prove_library_part(2);
+}
+
+#[test]
+fn standard_library_theorems_are_proved_by_their_own_entry_point_4() {
+    prove_library_part(3);
 }
 
 fn proved_theorems_during(verify: impl FnOnce()) -> Vec<String> {

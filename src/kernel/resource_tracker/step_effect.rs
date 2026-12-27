@@ -462,7 +462,16 @@ fn cell_effect(
             ..
         } => {
             let Some(bytes) = bytes else {
-                return unknown();
+                // A whole object of abstract size: the caller keeps it when
+                // the edge records that object's own range.
+                return match (extent, kept_by_caller) {
+                    (AccessExtent::Object(parameter), Some(kept))
+                        if kept.holds_whole_object(assumptions, pointer, parameter) =>
+                    {
+                        hop(MemoryDagHopJustification::CallHavocKeptObject)
+                    }
+                    _ => unknown(),
+                };
             };
             // Keep this producer's selected range, including a miss. The
             // fallback below asks the same question when explicit endpoint
@@ -484,6 +493,14 @@ fn cell_effect(
                 assumptions,
             ) {
                 hop(MemoryDagHopJustification::CallHavocRanges { ranges })
+            } else if range_holding().is_some_and(|range| {
+                crate::kernel::primitives::symbolic_object_holds_field_access(
+                    range, pointer, extent,
+                )
+            }) {
+                // A field of a kept object of symbolic layout, by the
+                // layout's rule alone.
+                hop(MemoryDagHopJustification::CallHavocKeptObject)
             } else if let Some((range, first, last)) = range_holding().and_then(|range| {
                 let width = range.element_width();
                 if width == 0 || bytes == 0 || !bytes.is_multiple_of(width) {
@@ -508,7 +525,8 @@ fn cell_effect(
                 Some((range.clone(), first, last))
             }) {
                 hop(MemoryDagHopJustification::CallHavocKeptRange { range, first, last })
-            } else if assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer) {
+            } else if assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+            {
                 hop(MemoryDagHopJustification::AssumptionDependent(
                     MemoryDagAssumptionKind::CallHavocRangeSeparation,
                 ))
@@ -584,7 +602,8 @@ fn cell_effect(
                 assumptions,
             ) {
                 hop(MemoryDagHopJustification::LoopHavocRanges { ranges })
-            } else if assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer) {
+            } else if assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+            {
                 hop(MemoryDagHopJustification::AssumptionDependent(
                     MemoryDagAssumptionKind::LoopHavocRangeSeparation,
                 ))
@@ -988,7 +1007,7 @@ fn seeded_cell_effect_store_by_store(
 ///   no ended-local entry and no heap status at all. When every declared range
 ///   lies in an object proven distinct from this block:
 ///     * its cells keep their values across a call havoc, because block
-///       distinctness is the first thing `range_proven_disjoint_from_pointer`
+///       distinctness is the first thing `range_proven_disjoint_from_access`
 ///       decides, so the retention test holds for every one of them;
 ///     * its zeroed status survives, because a call havoc drops it only for
 ///       a range whose block is not proven distinct from this one;

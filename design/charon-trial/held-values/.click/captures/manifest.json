@@ -23,11 +23,11 @@
         "sources": {
           "held.rs": {
             "artifact": {
-              "bytes": 41963,
+              "bytes": 42037,
               "path": ".click/captures/held_values/held.rs.ullbc",
-              "sha256": "32bd65c7b66c18f16649dd3632e69be2f53fe675d8a07ffff6c8e6ef21239a74"
+              "sha256": "2e4d4b4a3cb6a133bb6874ae5fdbc74510d26fe79ca60fa9020a940e33b285db"
             },
-            "identity": "aab7c2cb7dafd6dfb92e8bd32742573765e2b784da2cb38134ae246ec37e3063",
+            "identity": "f47795cb68608b76e31b398d1e29b3a8a3407feffcc269f2655fa672decde74c",
             "inputs": {
               "held.rs": "48a07e23d528574a31a7cb0f5268521b41fbf078a42c245900d1ef74339dd4d8"
             }

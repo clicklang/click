@@ -191,13 +191,24 @@ impl Hash for RetainedMachineVariable {
     }
 }
 
+/// The primitive snapshot function declared in `library/primitives.click`.
+pub const REPRESENTATION_FUNCTION_NAME: &str = "representation";
+
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
 pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
+/// `defined(p + i)`: the opaque bounds of `p` contain the sum, one past their
+/// end included. It shares the coverage facts' index by its prefix. It names
+/// both positions, never the range between them: an empty or reversed range
+/// is held for free, and would claim nothing about either end.
+pub const SUBOBJECT_REACHES_PREDICATE: &str = "__click_subobject_covers_position";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
@@ -207,6 +218,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
@@ -236,7 +248,8 @@ pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
 pub use symbolic_layout::{
-    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
+    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName,
+    layout_term_spelling, layout_term_spelling_with,
 };
 pub(in crate::kernel) mod float_conversion;
 mod load;
@@ -383,11 +396,19 @@ mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
 mod initialized_bytes;
+mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
+pub use object_padding::ObjectPadding;
+pub(in crate::kernel) use object_padding::{
+    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+};
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
+mod held_since;
+pub(in crate::kernel) use held_since::HeldSince;
+pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -397,7 +418,12 @@ pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
+pub(in crate::kernel) use memory_state::indexed_byte_bounds;
+pub(in crate::kernel) use memory_state::local_byte_can_be_written;
 pub(crate) use memory_state::placing_kept_range;
+pub(in crate::kernel) use memory_state::{
+    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
+};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
@@ -421,6 +447,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
+pub(in crate::kernel) use memory_equality_index::MemoryFrames;
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -437,7 +464,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -581,6 +608,8 @@ pub enum Producer {
     ResourceWitness,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
+    /// The unknown address a `return` of the function's own local leaves.
+    EndedLocalAddress,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -1233,7 +1262,18 @@ impl LoadKind {
             Self::Int128 | Self::UInt128 => 16,
             // A cell holding a value of algebraic type keeps the model width;
             // the bytes the read reaches are its extent.
-            Self::Algebraic(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Algebraic(parameter) => parameter.cell_width(),
+        }
+    }
+
+    /// The bytes a read of this kind reaches, where `bytes` is the width its
+    /// producer recorded: the whole object for a type of unknown size.
+    pub(crate) fn access_extent(self, bytes: u32) -> AccessExtent {
+        match self {
+            Self::Algebraic(parameter) if parameter.has_abstract_size() => {
+                AccessExtent::Object(parameter)
+            }
+            _ => AccessExtent::Bytes(bytes),
         }
     }
 
@@ -1990,7 +2030,57 @@ impl<'a> RetainedPointerMetadata<'a> {
     }
 }
 
+/// What a claim about opaque bounds says of them.
+pub enum OpaqueBoundsClaim {
+    /// `defined(&p->f)`: they cover the `width` bytes at `start`.
+    Covers { start: Address, width: u32 },
+    /// `defined(p + i)`: they contain this position.
+    Contains(Address),
+}
+
+/// The bounds identity a claim names, and what it says of them. A claim of
+/// another width or of symbolic extent is a held range's own coverage, which
+/// no `defined(...)` states.
+pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, OpaqueBoundsClaim)> {
+    let Proposition::Predicate { arguments, .. } = proposition else {
+        return None;
+    };
+    let Some(Term::ProgramValue(owner)) = arguments.first() else {
+        return None;
+    };
+    let claim = match SubobjectBounds::claimed_position(proposition) {
+        Some([_, to]) => OpaqueBoundsClaim::Contains(to.clone()),
+        None => match SubobjectBounds::covered_range(proposition)? {
+            (start, count, 1) => OpaqueBoundsClaim::Covers {
+                start,
+                width: count.operand_view().word32_constant()?,
+            },
+            _ => return None,
+        },
+    };
+    Some((owner.pointer()?.address().clone(), claim))
+}
+
+/// Whether `pointer` keeps the opaque bounds `owner` identifies.
+pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
+    !pointer.bounds_are_known() && pointer.bounds_owner() == Some(owner)
+}
+
 impl SubobjectBounds {
+    /// The positions `[from, to]` a `defined(p + i)` claim names.
+    pub(crate) fn claimed_position(proposition: &Proposition) -> Option<[&Address; 2]> {
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if name != SUBOBJECT_REACHES_PREDICATE {
+            return None;
+        }
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
+            return None;
+        };
+        Some([from.pointer()?.address(), to.pointer()?.address()])
+    }
+
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
@@ -2270,6 +2360,27 @@ impl Pointer {
         }
         let origin = self.bounds_owner()?;
         Some(SubobjectBounds::constant(origin.clone(), 0).coverage_fact(range))
+    }
+
+    /// The claim that this pointer's opaque bounds contain `position`.
+    pub(in crate::kernel) fn opaque_position_fact(
+        &self,
+        position: &Address,
+    ) -> Option<Proposition> {
+        if self.bounds_are_known() {
+            return None;
+        }
+        let origin = self.bounds_owner()?;
+        let pointer = |address: &Address| {
+            Term::ProgramValue(
+                ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
+                    .into(),
+            )
+        };
+        Some(Proposition::Predicate {
+            name: SUBOBJECT_REACHES_PREDICATE.to_string(),
+            arguments: vec![pointer(origin), pointer(self.address()), pointer(position)],
+        })
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -2716,6 +2827,7 @@ pub(crate) const GLOBAL_BLOCK_PREFIX: &str = "global:";
 pub(crate) const STATIC_BLOCK_PREFIX: &str = "static:";
 pub(crate) const HAVOC_BLOCK_PREFIX: &str = "havoc:";
 pub(crate) const CALL_HAVOC_BLOCK_PREFIX: &str = "call-havoc:";
+pub(crate) const CALL_WRITE_SET_BLOCK_PREFIX: &str = "call-write-set:";
 
 impl AddressBase {
     /// Whether a concrete block name records automatic storage.
@@ -2772,6 +2884,14 @@ impl AddressBase {
     /// Storage a havoc at a call introduced.
     pub(crate) fn is_call_havoc_block(&self) -> bool {
         self.starts_with(CALL_HAVOC_BLOCK_PREFIX)
+    }
+
+    /// An entry that names a write in the memory's history, not storage: the
+    /// marker of a loop, a join or a call, or of a call's write set.
+    pub(crate) fn is_memory_history_marker(&self) -> bool {
+        self.is_havoc_block()
+            || self.is_call_havoc_block()
+            || self.starts_with(CALL_WRITE_SET_BLOCK_PREFIX)
     }
 
     pub fn is_function(&self) -> bool {
@@ -5217,6 +5337,10 @@ pub enum SpecPredicateArgument {
     ArrayRef {
         point: SpecPoint,
         pointer: SpecExpression,
+        /// The predicate's body reads memory outside its arguments' own
+        /// blocks, so the argument stands at the whole state rather than at
+        /// the version of its block.
+        whole_state: bool,
     },
 }
 
@@ -5384,6 +5508,8 @@ pub enum SpecResource {
     Composite {
         name: String,
         arguments: Vec<SpecExpression>,
+        /// The state a footprint read from memory is described in.
+        moment: Option<SpecResourceMoment>,
     },
     Token {
         name: String,
@@ -5864,7 +5990,12 @@ pub struct MemorySegment {
 /// two segments that differ only here are the same clause: an override's
 /// `views *this` is its interface's.
 #[derive(Clone, Debug, Default)]
-pub struct SegmentValueRuns(pub(super) Option<std::sync::Arc<[(u32, u32)]>>);
+pub struct SegmentValueRuns {
+    pub(super) runs: Option<std::sync::Arc<[(u32, u32)]>>,
+    /// The gaps those runs leave in each element, known whatever the number
+    /// of elements.
+    pub(super) padding: Option<ObjectPadding>,
+}
 
 impl PartialEq for SegmentValueRuns {
     fn eq(&self, _: &Self) -> bool {
@@ -6609,6 +6740,7 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
+    pub(super) representation_copy: Option<RepresentationCopyEffect>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -6632,6 +6764,9 @@ pub struct FunctionContractInterface {
     /// them beside the call's arguments. They are not part of the function
     /// type the contract applies to.
     pub(crate) value_parameters: Vec<ProgramParameter>,
+    /// Transfers whose resource description comes from a call input. These
+    /// have binder identities at declaration time but no concrete field schema.
+    pub(super) dependent_transfers: Arc<[DependentTransfer]>,
     pub(crate) resource_requires: Vec<ResourceSpec>,
     pub(crate) resource_ensures: Vec<ResourceSpec>,
     pub(super) resource_transfer_rule: Arc<super::functions::SummaryResourceTransferRule>,
@@ -6671,7 +6806,7 @@ pub struct FunctionContractInterface {
     /// Sorted names of the abstract families that are not `authorized`.
     /// Abstract families have no definition here, so only a name on this list
     /// is known to take no part in population accounting.
-    pub(crate) ordinary_abstract_families: Vec<String>,
+    pub(crate) ordinary_abstract_families: Arc<[String]>,
     /// Contract-local definitions for opaque Click predicate requirements.
     /// Both sides are instantiated at the exact function entry state.
     pub(crate) predicate_unfoldings: Vec<PredicateUnfolding>,
@@ -6722,6 +6857,9 @@ pub struct ProgramFunction {
     /// Click contract. Calls to them execute that body at the call site
     /// instead of requiring an opaque verified-function rule.
     pub(super) inline_body: bool,
+    /// Checked forwarding identity belongs to this body. The public
+    /// contract describes the invocation without naming a body step.
+    pub(super) forwarded_invocation: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     pub(super) body: ProgramStatement,
     pub(super) source_body: ProgramStatement,
     pub(super) control_targets: std::sync::Arc<BTreeMap<ControlTargetId, ControlTarget>>,
@@ -6831,19 +6969,21 @@ impl ProgramFunction {
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
 
-    /// The scalar and pointer parameters that own storage once the function
-    /// is entered: those whose address the body takes, and volatile ones,
-    /// whose accesses are events. Every other one is only a value.
+    /// An address-taken scalar, pointer or fixed-width datatype parameter
+    /// needs a private slot at entry. A rigid parameter of unknown size
+    /// cannot use the fixed-width storage path.
     pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
         let address_taken = self.address_taken_locals();
         self.parameters().iter().filter(move |parameter| {
             (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
                 && (parameter.program_type().is_thin_pointer()
-                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits()
+                    || matches!(parameter.program_type(), ProgramType::Parameter(name)
+                        if !name.is_type_parameter()))
         })
     }
 
-    /// Whether entering the function gives a scalar or pointer parameter
+    /// Whether entering the function gives a direct value parameter
     /// storage that its caller's state does not have.
     pub fn stores_a_scalar_parameter(&self) -> bool {
         self.stored_scalar_parameters().next().is_some()
@@ -7038,6 +7178,19 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether an instance owns an abstract resource, itself or through a
+    /// family it contains, so that a call can change what it covers without
+    /// writing any memory. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) owns_an_abstract_resource: bool,
+    /// Whether what an instance covers is read from memory: the same name and
+    /// arguments can cover other bytes in another state. Computed when
+    /// definitions are installed (`owned_footprint_reach`).
+    pub(super) footprint_reads_memory: bool,
+    /// Whether every cell that footprint is read from is one the instance
+    /// owns, so that nothing can change it while the instance is held folded.
+    /// Computed with `footprint_reads_memory`.
+    pub(super) footprint_reads_only_owned_cells: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -7307,6 +7460,16 @@ impl VerifiedLoopRules {
     }
 }
 
+/// Promises that also constrain helpers run inside this proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ProvedFunction {
+    pub(super) name: Arc<str>,
+    pub(super) diverges: bool,
+    /// Exact writable input ranges that may receive unwritten fragments.
+    /// Conservative unwritten-object markers alone cannot confer this right.
+    pub(super) raw_outputs: HashedOrdSet<MemoryRange>,
+}
+
 #[derive(Clone, Default)]
 pub struct ExecutionEnvironment {
     // A proof-local rule choice. This is not installed in the project environment.
@@ -7361,10 +7524,8 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
-    /// The function whose proof steps the body, and whether it is marked
-    /// `diverges`. Without the marker nothing it executes may call through a
-    /// pointer under a contract that has it.
-    pub(super) proved_function: Option<(std::sync::Arc<str>, bool)>,
+    /// The function whose proof steps the body.
+    pub(super) proved_function: Option<ProvedFunction>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7443,6 +7604,7 @@ impl Eq for ExecutionEnvironment {}
 /// `let { after: name } = step(f, { before: name })` would.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct FunctionInstanceBinders {
+    pub(super) forward: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     /// The `consumes` binders: required at entry and not returned.
     pub(crate) consumed: BTreeSet<InstanceId>,
     /// The `produces` binders, returned and not required, each with the
@@ -7611,21 +7773,58 @@ impl Ord for FunctionContract {
     }
 }
 
-/// A recognized byte-representation copy primitive's checked effect.
-///
-/// The effect transfers initialized typed cells from the source byte range of
-/// a call to its destination byte range whenever the copy covers each cell's
-/// complete representation. It is attached to the exact declaration the
-/// surface matched, not inferred from a function name, so a user function that
-/// happens to be called `memcpy` never acquires it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An unconditional equality between a final and an entry byte range.
+/// Constructed only after matching the final range to a borrowed raw output,
+/// and the entry range to the parameters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
+    pub(super) destination_input: usize,
+    pub(super) source: RepresentationCopySource,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// What the clauses of a representation copy say of its source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum RepresentationCopySource {
+    /// A plain view, checked by the ordinary initialization obligation.
+    Initialized,
+    /// The raw view at this input, whose bytes may be unwritten.
+    RawView(usize),
+    /// Raw views of parts of it alone. The destination may cover the rest, as
+    /// where the ranges of a `memmove` overlap.
+    RawInParts,
+}
+
+/// Initialization changes to borrowed storage in a call. Ordinary typed
+/// borrows retain initialization. Raw output has no such guarantee.
+pub(super) enum CallInitialization {
+    Copy(RepresentationCopyRange),
+    /// A copy whose source bytes are all written initializes this span.
+    Written {
+        destination: Address,
+        bytes: u32,
+    },
+    /// A copy whose source bytes are all written fills what an earlier call lost
+    /// at this address of borrowed memory.
+    Rewritten(Address),
+    Forget(Vec<(Address, u32)>),
+    /// A copy initializes this span but for the bytes of its source's padding
+    /// nothing wrote, given as offsets and lengths.
+    WrittenBut {
+        destination: Address,
+        bytes: u32,
+        unwritten: Vec<(u32, u32)>,
+    },
+    /// The callee returns padded objects, whose padding it may have changed.
+    Padding {
+        objects: Vec<(Address, Option<u32>, ObjectPadding)>,
+        rest: Option<Box<CallInitialization>>,
+    },
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -7647,24 +7846,11 @@ pub struct ExternalFunctionRule {
     /// outside the current partial-verification selection. It never escapes
     /// that selection's environment.
     pub(super) scoped_unselected: bool,
-    /// Set only for a recognized byte-copy declaration whose checked effect
-    /// the kernel applies after the external contract.
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
 }
 
 impl ExternalFunctionRule {
     pub(in crate::kernel) fn is_scoped_unselected(&self) -> bool {
         self.scoped_unselected
-    }
-    /// Attaches the checked representation-copy effect to this rule. The
-    /// caller must have matched an exact declaration, not a bare name.
-    pub fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
-        self.representation_copy = Some(effect);
-        self
-    }
-
-    pub(in crate::kernel) fn representation_copy(&self) -> Option<RepresentationCopyEffect> {
-        self.representation_copy
     }
 }
 
@@ -8023,6 +8209,10 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An allocation this function made or was handed by a call, compared with
+    /// a pointer to no object shown live. Were they equal, the pointer would be
+    /// one kept from a block since freed.
+    PossiblyStaleComparison,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8091,6 +8281,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
+                 is not shown to point to a live object: if they are equal, it may have been kept \
+                 from a freed block, and its value is then indeterminate; own or view its object, show \
+                 it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"
@@ -8265,6 +8460,9 @@ pub enum RuntimeError {
     /// `defined(&p[i])`. The address is defined where it stays in its object,
     /// and a state need not know the object's extent.
     ElementAddressDefinedness,
+    /// `defined(..)` of a machine-valued range fold whose step owes a
+    /// condition on its accumulator, over a range that is not constant.
+    FoldStepDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8483,6 +8681,8 @@ pub enum ExecutionLimit {
     BoolOrdered,
     /// Arithmetic on a `Bool`, an implicit promotion included.
     BoolArithmetic,
+    /// An exact conversion of a closed Integer outside the target range.
+    IntegerConversionOutOfRange(MachineIntegerType),
     /// A conditional with an `int32` arm and a `Bool` arm.
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
@@ -8600,6 +8800,11 @@ impl ExecutionLimit {
             Self::BoolComparedWithInteger => "a `Bool` compared with an integer".to_string(),
             Self::BoolOrdered => "an order on `Bool`".to_string(),
             Self::BoolArithmetic => "arithmetic on a `Bool`".to_string(),
+            Self::IntegerConversionOutOfRange(ty) => {
+                let (lower, upper) = ty.bounds();
+                let prefix = if ty.is_signed() { "int" } else { "uint" };
+                format!("exact conversion to `{prefix}{}` requires an Integer from {lower} through {upper}", ty.bits())
+            }
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
@@ -8716,6 +8921,10 @@ impl RuntimeError {
     /// Why `defined(&p[i])` was refused
     /// ([`Self::ElementAddressDefinedness`]).
     pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
+    /// Why `defined(..)` of a range fold was refused
+    /// ([`Self::FoldStepDefinedness`]).
+    pub const FOLD_STEP_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim a range fold whose step owes a condition on its accumulator, such as `acc + 1` not overflowing, unless the range's bounds are constants: use an `Integer` accumulator, or state the bound the step needs";
 
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
@@ -9058,6 +9267,9 @@ pub struct LocalEnvironment {
         Address,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// The snapshot carried by a direct unsigned-byte load into a private
+    /// automatic. Rebinding the local drops it, even for the same number.
+    pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 
@@ -9184,6 +9396,9 @@ pub struct ForgottenKnowledge {
     /// later state may still point into one, so the block counts as handed
     /// out ([`SymbolicMemory::heap_identity_allocated`]).
     pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
+    /// Writable static objects a call took bytes of and may have left
+    /// unwritten, so a program read must find an owner or a view of them.
+    pub(super) taken_static_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9408,6 +9623,10 @@ impl SymbolicMemory {
                     && self.forgotten.retired_heap_blocks.eq_relative_to(
                         &other.forgotten.retired_heap_blocks,
                         &base.forgotten.retired_heap_blocks,
+                    )
+                    && self.forgotten.taken_static_blocks.eq_relative_to(
+                        &other.forgotten.taken_static_blocks,
+                        &base.forgotten.taken_static_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9503,6 +9722,9 @@ impl SymbolicMemory {
         if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
             parts.push("heap blocks a call may have freed");
         }
+        if self.forgotten.taken_static_blocks != other.forgotten.taken_static_blocks {
+            parts.push("static objects a call took");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9551,6 +9773,10 @@ impl std::hash::Hash for SymbolicMemory {
         if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
+        }
+        if !self.forgotten.taken_static_blocks.is_empty() {
+            "taken_static_blocks".hash(state);
+            self.forgotten.taken_static_blocks.hash(state);
         }
     }
 }
@@ -9626,6 +9852,11 @@ impl SymbolicMemory {
                 self.forgotten
                     .retired_heap_blocks
                     .cmp(&other.forgotten.retired_heap_blocks)
+            })
+            .then_with(|| {
+                self.forgotten
+                    .taken_static_blocks
+                    .cmp(&other.forgotten.taken_static_blocks)
             })
     }
 }
@@ -9735,6 +9966,14 @@ impl AllocationSize {
                     .expect("a layout size is a uint64 producer"),
             ),
         }
+    }
+
+    /// `sizeof(parameter)`, for a type whose size is not known.
+    pub(crate) fn of_type(parameter: crate::kernel::TypeParameterName) -> Self {
+        Self::uint64(
+            StoredMachineTerm::from_root(parameter.size_term())
+                .expect("a type's size is a uint64 term"),
+        )
     }
 
     /// The byte count as an `int32` or `uint32` literal, when it is one.
@@ -9866,8 +10105,8 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
-    /// Automatic storage uses Int32 byte indices even for a symbolic
-    /// layout query. Match the range installed when the local was declared.
+    /// For operations on Int32 byte slices. A symbolic aggregate's
+    /// owner uses the allocation's own index width (see `byte_range`).
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,
@@ -9924,6 +10163,14 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The bytes from the start of an object of `uninitialized_objects` that a
+    /// call handed back unwritten. The object may have been recorded first as
+    /// an input the function never wrote. Only grows: whether the bytes were
+    /// written since is asked of `initialized`.
+    pub(super) dropped_objects: HashedOrdMap<Address, DroppedBytes>,
+    /// The padding of objects a clause names, unwritten until a store meets
+    /// it; see [`object_padding`].
+    pub(super) padded_objects: PaddedObjectMap,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -9952,9 +10199,17 @@ pub(super) struct HeapMemory {
     /// it waits for. An index of that map, so comparisons and hashes of heap
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The starts of blocks a call returned ownership of, or may have in a
+    /// resource it returned about them. An allocation this function makes itself has a heap
+    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
+    pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
+    /// Live allocations a call moved into an abstract owner. The next call
+    /// that may open such an owner may end them; see
+    /// `apply_verified_heap_allocation_delta`.
+    pub(super) sealed_allocations: HashedOrdMap<Address, AllocationSize>,
 }
 
 impl std::hash::Hash for HeapMemory {
@@ -9971,6 +10226,10 @@ impl std::hash::Hash for HeapMemory {
         self.zeroed_prefix_allocations.hash(state);
         self.zeroed_pending_allocations.hash(state);
         self.pending_reallocations.hash(state);
+        if !self.returned_allocations.is_empty() {
+            "returned_allocations".hash(state);
+            self.returned_allocations.hash(state);
+        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -9983,10 +10242,56 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.dropped_objects.is_empty() {
+            "dropped_objects".hash(state);
+            self.dropped_objects.hash(state);
+        }
+        if !self.padded_objects.is_empty() {
+            "padded_objects".hash(state);
+            self.padded_objects.hash(state);
+        }
+        if !self.sealed_allocations.is_empty() {
+            "sealed_allocations".hash(state);
+            self.sealed_allocations.hash(state);
+        }
     }
 }
 
 impl HeapMemory {
+    /// Whether both states hold the same allocations at the same stage of
+    /// their lifetimes. The records of which bytes were written, and with
+    /// what type, may differ. Listing every field makes a new one choose.
+    pub(super) fn has_same_allocations_as(&self, other: &Self) -> bool {
+        let Self {
+            live_allocations,
+            deallocated_allocations,
+            pending_allocations,
+            pending_object_classes,
+            uninitialized_allocations,
+            uninitialized_objects,
+            dropped_objects: _,
+            padded_objects: _,
+            initialized: _,
+            zeroed_allocations: _,
+            zeroed_prefix_allocations: _,
+            zeroed_pending_allocations,
+            pending_reallocations,
+            reallocating_blocks: _,
+            returned_allocations: _,
+            effective_types: _,
+            sealed_allocations,
+        } = self;
+        *live_allocations == other.live_allocations
+            && *deallocated_allocations == other.deallocated_allocations
+            && *pending_allocations == other.pending_allocations
+            && *pending_object_classes == other.pending_object_classes
+            && *uninitialized_allocations == other.uninitialized_allocations
+            && *uninitialized_objects == other.uninitialized_objects
+            && *zeroed_pending_allocations == other.zeroed_pending_allocations
+            && *pending_reallocations == other.pending_reallocations
+            && *sealed_allocations == other.sealed_allocations
+    }
+
     /// Equality of two heap states derived from `base`; see
     /// [`HashedOrdMap::eq_relative_to`].
     fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {
@@ -10010,6 +10315,12 @@ impl HeapMemory {
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
             && self
+                .dropped_objects
+                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
+            && self
+                .padded_objects
+                .eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && self
                 .initialized
                 .eq_relative_to(&other.initialized, &base.initialized)
             && self
@@ -10027,8 +10338,14 @@ impl HeapMemory {
                 .pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
             && self
+                .returned_allocations
+                .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
+            && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
+            && self
+                .sealed_allocations
+                .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
@@ -10048,6 +10365,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == other.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == other.zeroed_pending_allocations
             && self.pending_reallocations == other.pending_reallocations
+            && self.sealed_allocations == other.sealed_allocations
     }
 
     /// Whether `next` has this heap's allocation lifetimes except for
@@ -10072,6 +10390,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
             && self.pending_reallocations == next.pending_reallocations
+            && self.sealed_allocations == next.sealed_allocations
             && self
                 .deallocated_allocations
                 .diff(&next.deallocated_allocations)
@@ -10404,6 +10723,24 @@ impl MemoryStateIdentity {
         Self {
             shallow: MemoryShallowIdentity::of(memory),
         }
+    }
+
+    /// Whether both identities name one interned state. Building a state
+    /// again from the same inputs gives the same interned state, but on its
+    /// own storage when a cell keeps its written producer, as a 64-bit
+    /// parameter's does; `==` separates those two. Two arena lookups: an
+    /// interned state's storage stays pinned, so its address names nothing
+    /// else.
+    pub fn names_same_interned_state(self, other: Self) -> bool {
+        self == other
+            || C_MEMORY_ARENA.with(|arena| {
+                let arena = arena.borrow();
+                let interned = &arena.1.shallow_identities;
+                interned
+                    .get(&self.shallow)
+                    .zip(interned.get(&other.shallow))
+                    .is_some_and(|((left, _), (right, _))| left == right)
+            })
     }
 }
 
@@ -11720,6 +12057,15 @@ pub struct ExecutionState {
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
+    /// Since when the resources held here have covered what they cover now.
+    pub(super) held_since: Option<Arc<HeldSince>>,
+    /// For each point a `free`, or a later call or store, made on this path:
+    /// the point before it, the resources held across it, and the bytes a
+    /// store wrote. It selects nothing but a refusal.
+    pub(super) kept_since: PersistentMap<
+        program_point::ProgramPointId,
+        Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
+    >,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11734,9 +12080,9 @@ pub struct ExecutionState {
     pub(super) mutex_input_reservations: Option<super::mutexes::MutexInputReservations>,
     /// Exact local receipts for opaque acquisitions; no payload authority.
     pub(super) opaque_mutex_acquisitions: Option<super::mutexes::OpaqueMutexAcquisitions>,
-    /// Proof names for exact owned mutex authority occurrences. Names never
+    /// Proof names for exact owned authority occurrences. Names never
     /// contribute ownership and are checked against resources on resolution.
-    pub(super) named_mutex_authorities: Option<Arc<super::named_authority::NamedMutexAuthorities>>,
+    pub(super) named_authorities: Option<Arc<super::named_authority::NamedAuthorities>>,
     /// One unresolved modeled pthread creation. The visible state carries
     /// only authority safe in either outcome; this record selects the exact
     /// checked delta when a C condition establishes the returned status.
@@ -11767,6 +12113,9 @@ pub struct ExecutionState {
     /// nothing — the outermost one — has nothing to collide with and keeps
     /// the plain spelling.
     pub(super) enclosing_frame_holds_locals: bool,
+    /// Whether this frame's function returns a record by value, which a
+    /// `return` carries as the record's address.
+    pub(super) returns_record: bool,
     /// The results of the calls a statement makes inside its expressions,
     /// by the call's number in its function, while that statement runs: the
     /// call step sets one, the rest of the statement reads it, and the
@@ -11841,12 +12190,15 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // Selects between descriptions of the same bytes.
+            held_since: _,
+            kept_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
             mutex_input_reservations,
             opaque_mutex_acquisitions,
-            named_mutex_authorities,
+            named_authorities,
             pending_thread_create,
             population_access,
             observed_population_families,
@@ -11854,6 +12206,7 @@ impl ExecutionState {
             next_local_frame,
             next_local_lifetime,
             enclosing_frame_holds_locals,
+            returns_record,
             step_results,
             aggregate_step_objects,
             literal_values,
@@ -11879,7 +12232,7 @@ impl ExecutionState {
                 preserves_mutex_protocols,
                 mutex_input_reservations,
                 opaque_mutex_acquisitions,
-                named_mutex_authorities,
+                named_authorities,
                 pending_thread_create,
                 population_access,
                 observed_population_families,
@@ -11889,6 +12242,7 @@ impl ExecutionState {
                 next_local_frame,
                 next_local_lifetime,
                 enclosing_frame_holds_locals,
+                returns_record,
                 step_results,
                 aggregate_step_objects,
                 literal_values,
@@ -12080,6 +12434,23 @@ pub enum ReferenceBindingSlot {
     Argument(usize),
 }
 
+const CPP_LOAN_FAMILY: &str = "C++ reference loan";
+const RUST_LOAN_FAMILY: &str = "Rust shared reference loan";
+
+/// Whether an abstract resource of this family may hold memory moved into it.
+/// An allocation token is the right to free, and a conversion's loan names
+/// the memory it returns.
+pub(crate) fn token_may_hold_memory(family: &str) -> bool {
+    family != ResourceFact::ALLOCATION_RESOURCE_NAME && !is_reference_loan_family(family)
+}
+
+/// Whether `family` is the private family of a reference conversion's loan.
+/// No source can spell it, so only the conversion's own release takes the
+/// loan, and that names the memory it returns.
+pub(crate) fn is_reference_loan_family(family: &str) -> bool {
+    family.starts_with(CPP_LOAN_FAMILY) || family.starts_with(RUST_LOAN_FAMILY)
+}
+
 /// One conversion between checked C++ record layouts.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CppObjectConversion {
@@ -12098,7 +12469,7 @@ impl CppObjectConversion {
     /// The private composite family used by the shared resource checker.
     /// This spelling cannot be a declared source identifier.
     pub fn loan_family(&self) -> String {
-        format!("C++ reference loan ({:?}, {:?})", self.derived, self.base)
+        format!("{CPP_LOAN_FAMILY} ({:?}, {:?})", self.derived, self.base)
     }
 }
 
@@ -12189,7 +12560,7 @@ impl RustObjectConversion {
     // A source declaration cannot spell this key.
     pub fn loan_family(&self) -> String {
         format!(
-            "Rust shared reference loan ({:?}, {:?})",
+            "{RUST_LOAN_FAMILY} ({:?}, {:?})",
             self.record, self.trait_name
         )
     }
@@ -12628,6 +12999,25 @@ impl ResourceOccurrenceId {
     }
 }
 
+/// Records of a path's earlier resources. One pointer in the context holds
+/// them, so that they add nothing to recursive execution frames.
+#[derive(Clone, Default)]
+struct PastHoldings {
+    /// The last value each instance held before this path stopped holding
+    /// it, filed where its owned fact is removed. Proof terms read a retired
+    /// instance's fields from it.
+    retired_instances: PersistentMap<InstanceId, ResourceInstance>,
+    /// For each unwritten object of unknown length, what was held when a clause
+    /// left it unwritten, or `None` where more than one did. A record is a clone
+    /// of the context, which shares its facts.
+    held_when_unwritten: UnwrittenHoldings,
+    /// What the function held as its body started, where a clause of known
+    /// length left memory unwritten. Two entries held then are apart for good.
+    held_at_entry: Option<std::sync::Arc<ResourceContext>>,
+}
+
+type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
+
 /// An immutable resource composition state.
 ///
 /// One pointer-sized storage root keeps recursive execution frames shallow.
@@ -12639,12 +13029,10 @@ pub struct ResourceContext {
     /// from semantic equality, hashing and ordering.
     /// A shared persistent root keeps clones constant-work and never copies facts.
     instance_consumptions: Option<std::sync::Arc<InstanceConsumptions>>,
-    /// The last value each instance held before this path stopped holding
-    /// it, filed where its owned fact is removed. Proof terms read a retired
-    /// instance's fields from it. Like `instance_consumptions`, this is path
+    /// What this path held before. Like `instance_consumptions`, this is path
     /// metadata omitted from semantic equality, hashing and ordering; it
     /// never grants ownership or supplies a fact.
-    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
+    past_holdings: Option<std::sync::Arc<PastHoldings>>,
     /// Derived trusted-kernel index. It never supplies ownership evidence.
     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
@@ -12670,7 +13058,7 @@ impl Clone for ResourceContext {
     fn clone(&self) -> Self {
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
-            retired_instances: self.retired_instances.clone(),
+            past_holdings: self.past_holdings.clone(),
             storage: self.storage.clone(),
             framed_origins: self.framed_origins.clone(),
             observable_projection: self.observable_projection.clone(),
@@ -12719,18 +13107,21 @@ impl ResourceContext {
     /// The value `identity` last held before this path stopped holding it.
     /// One lookup; this never grants ownership or supplies a fact.
     pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
-        self.retired_instances.as_ref()?.get(&identity)
+        self.past_holdings
+            .as_ref()?
+            .retired_instances
+            .get(&identity)
+    }
+
+    fn past_holdings_mut(&mut self) -> &mut PastHoldings {
+        std::sync::Arc::make_mut(self.past_holdings.get_or_insert_with(Default::default))
     }
 
     /// Files `instance` as retired, where its owned fact is removed.
     pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
-        let map = self
+        self.past_holdings_mut()
             .retired_instances
-            .as_deref()
-            .cloned()
-            .unwrap_or_default()
-            .with_inserted(instance.identity(), instance.clone());
-        self.retired_instances = Some(std::sync::Arc::new(map));
+            .insert(instance.identity(), instance.clone());
     }
 
     pub(super) fn record_instance_consumption(
@@ -12987,6 +13378,11 @@ pub(super) struct ResourceContextStorage {
     /// index still decides which changed facts it actually supplies.
     pub(super) observable_projection_source:
         Option<(std::sync::Arc<()>, std::sync::Arc<ResourceContextStorage>)>,
+    /// In a loop body, what the enclosing frame holds and the loop did not
+    /// take. It grants nothing, and is omitted from semantic equality, hashing
+    /// and ordering: it says only that those bytes are not the body's. A loop
+    /// exit rebuilds the enclosing frame's own context, without it.
+    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,
@@ -13030,7 +13426,6 @@ pub(super) enum ResourceChangeKind {
         entry: ResourceEntryId,
         inserted: bool,
     },
-    Normalization,
     CachedExpansion,
 }
 
@@ -13333,11 +13728,8 @@ impl std::hash::Hash for ResourceContext {
                 entry.hash(state);
             }
         }
-        // Hash the same structure-derived keys `compare_borrow_dependencies`
-        // orders by, so two contexts that compare equal never hash apart.
-        for dependency in stable_borrow_dependencies(self) {
-            dependency.hash(state);
-        }
+        // The borrow dependencies are left to `Eq`: they grow with the live
+        // borrows, and equal contexts hash alike without them.
     }
 }
 
@@ -13758,6 +14150,7 @@ impl Resource {
             _ => return false,
         };
         left.len() == right.len()
+            && left.same_moment(right)
             && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
                 (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
                     program_matches(a, b)
@@ -13854,21 +14247,20 @@ impl InstanceRef {
     }
 }
 
-/// The proof name of one exact mutex authority occurrence (a live, use or
-/// guard authority bound by a named resource clause). It is an alias in a
-/// state's named-authority table, never a resource instance or a value.
+/// An alias for one exact owned memory or mutex occurrence. Naming it
+/// creates no resource and grants no authority.
 #[derive(Clone, Copy, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct MutexAuthorityId(Variable);
+pub struct AuthorityId(Variable);
 
 /// Prints as the number it is carried as, like [`InstanceId`].
-impl std::fmt::Debug for MutexAuthorityId {
+impl std::fmt::Debug for AuthorityId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(formatter)
     }
 }
 
-impl MutexAuthorityId {
-    /// A mutex authority name from the binder number it is carried as.
+impl AuthorityId {
+    /// An authority name from the binder number it is carried as.
     pub const fn from_variable(variable: Variable) -> Self {
         Self(variable)
     }
@@ -13880,12 +14272,12 @@ impl MutexAuthorityId {
 }
 
 /// A callee's resource binder: an exclusive instance binder or a named
-/// mutex authority binder. Which one a binder is comes from the clause that
+/// authority binder. Which one a binder is comes from the clause that
 /// declares it ([`ResourceSpec::binding_identity`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ResourceBinder {
     Instance(InstanceId),
-    MutexAuthority(MutexAuthorityId),
+    Authority(AuthorityId),
 }
 
 /// Number a declaration unit's resource binders in source order. Runtime
@@ -13918,8 +14310,8 @@ impl ResourceBinderIds {
         InstanceId::from_variable(self.allocate())
     }
 
-    pub fn authority(&mut self) -> MutexAuthorityId {
-        MutexAuthorityId::from_variable(self.allocate())
+    pub fn authority(&mut self) -> AuthorityId {
+        AuthorityId::from_variable(self.allocate())
     }
 }
 
@@ -13928,15 +14320,15 @@ impl ResourceBinder {
     pub const fn instance(self) -> Option<InstanceId> {
         match self {
             ResourceBinder::Instance(identity) => Some(identity),
-            ResourceBinder::MutexAuthority(_) => None,
+            ResourceBinder::Authority(_) => None,
         }
     }
 
-    /// The mutex authority this binder names, if it is an authority binder.
-    pub const fn mutex_authority(self) -> Option<MutexAuthorityId> {
+    /// The authority this binder names, if it is an authority binder.
+    pub const fn authority(self) -> Option<AuthorityId> {
         match self {
             ResourceBinder::Instance(_) => None,
-            ResourceBinder::MutexAuthority(identity) => Some(identity),
+            ResourceBinder::Authority(identity) => Some(identity),
         }
     }
 
@@ -13945,9 +14337,51 @@ impl ResourceBinder {
     pub const fn variable(self) -> Variable {
         match self {
             ResourceBinder::Instance(identity) => identity.variable(),
-            ResourceBinder::MutexAuthority(identity) => identity.variable(),
+            ResourceBinder::Authority(identity) => identity.variable(),
         }
     }
+}
+
+/// Where a contract obtains the type of a transferred resource. A supplied
+/// instance determines its own type. A projection reads the type carried
+/// by the indicated input. Neither operation grants ownership.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum TransferSource {
+    Supplied,
+    Payload(ResourceBinder),
+    /// On a zero return, offer a right to the checked invocation.
+    Suspend {
+        slot: usize,
+        worker: DeferredWorker,
+        argument: usize,
+    },
+    /// An existing right identified by the handle argument. Its role
+    /// says whether the contract preserves it or collects its outputs.
+    Completion {
+        handle: usize,
+    },
+}
+
+impl TransferSource {
+    pub fn is_invocation(&self) -> bool {
+        matches!(self, Self::Suspend { .. } | Self::Completion { .. })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum DeferredWorker {
+    Parameter(usize),
+    Direct(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct DependentTransfer {
+    pub identity: ResourceBinder,
+    pub name: String,
+    pub source: TransferSource,
+    pub role: ResourceTransferRole,
+    /// Omitting an optional supply transfers the empty assertion.
+    pub optional: bool,
 }
 
 /// The checked binding of a callee's resource binders to the caller's
@@ -13956,7 +14390,7 @@ impl ResourceBinder {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResourceBindings {
     instances: BTreeMap<InstanceId, InstanceId>,
-    mutex_authorities: BTreeMap<MutexAuthorityId, MutexAuthorityId>,
+    authorities: BTreeMap<AuthorityId, AuthorityId>,
     /// The instance [`InstanceRef::Body`] names while its body is opened.
     body: Option<InstanceId>,
 }
@@ -13981,18 +14415,18 @@ impl ResourceBindings {
         self.body
     }
 
-    /// The caller authority a mutex authority binder names.
-    pub fn mutex_authority(&self, binder: MutexAuthorityId) -> Option<MutexAuthorityId> {
-        self.mutex_authorities.get(&binder).copied()
+    /// The caller authority that an authority binder names.
+    pub fn authority(&self, binder: AuthorityId) -> Option<AuthorityId> {
+        self.authorities.get(&binder).copied()
     }
 
     /// The caller resource a binder names, of the binder's sort.
     pub fn get(&self, binder: ResourceBinder) -> Option<ResourceBinder> {
         match binder {
             ResourceBinder::Instance(binder) => self.instance(binder).map(ResourceBinder::Instance),
-            ResourceBinder::MutexAuthority(binder) => self
-                .mutex_authority(binder)
-                .map(ResourceBinder::MutexAuthority),
+            ResourceBinder::Authority(binder) => {
+                self.authority(binder).map(ResourceBinder::Authority)
+            }
         }
     }
 
@@ -14009,13 +14443,13 @@ impl ResourceBindings {
         self.instances.insert(binder, actual)
     }
 
-    /// Binds a mutex authority binder; returns the authority it already named.
-    pub fn insert_mutex_authority(
+    /// Binds an authority binder and returns the authority it already named.
+    pub fn insert_authority(
         &mut self,
-        binder: MutexAuthorityId,
-        actual: MutexAuthorityId,
-    ) -> Option<MutexAuthorityId> {
-        self.mutex_authorities.insert(binder, actual)
+        binder: AuthorityId,
+        actual: AuthorityId,
+    ) -> Option<AuthorityId> {
+        self.authorities.insert(binder, actual)
     }
 
     /// Binds `binder` to `actual`, a caller resource of the same sort.
@@ -14030,8 +14464,8 @@ impl ResourceBindings {
             (ResourceBinder::Instance(binder), ResourceBinder::Instance(actual)) => {
                 Ok(self.insert_instance(binder, actual).is_some())
             }
-            (ResourceBinder::MutexAuthority(binder), ResourceBinder::MutexAuthority(actual)) => {
-                Ok(self.insert_mutex_authority(binder, actual).is_some())
+            (ResourceBinder::Authority(binder), ResourceBinder::Authority(actual)) => {
+                Ok(self.insert_authority(binder, actual).is_some())
             }
             _ => Err(()),
         }
@@ -14047,10 +14481,10 @@ impl ResourceBindings {
                     ResourceBinder::Instance(*actual),
                 )
             })
-            .chain(self.mutex_authorities.iter().map(|(binder, actual)| {
+            .chain(self.authorities.iter().map(|(binder, actual)| {
                 (
-                    ResourceBinder::MutexAuthority(*binder),
-                    ResourceBinder::MutexAuthority(*actual),
+                    ResourceBinder::Authority(*binder),
+                    ResourceBinder::Authority(*actual),
                 )
             }))
     }
@@ -14059,7 +14493,7 @@ impl ResourceBindings {
     /// same binder.
     pub fn extend(&mut self, other: &Self) {
         self.instances.extend(&other.instances);
-        self.mutex_authorities.extend(&other.mutex_authorities);
+        self.authorities.extend(&other.authorities);
     }
 
     /// The caller instances bound, in binder order.
@@ -14070,11 +14504,11 @@ impl ResourceBindings {
     }
 
     pub fn len(&self) -> usize {
-        self.instances.len() + self.mutex_authorities.len() + usize::from(self.body.is_some())
+        self.instances.len() + self.authorities.len() + usize::from(self.body.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.instances.is_empty() && self.mutex_authorities.is_empty() && self.body.is_none()
+        self.instances.is_empty() && self.authorities.is_empty() && self.body.is_none()
     }
 }
 
@@ -14731,6 +15165,35 @@ pub enum ResourceStateSource {
     Post,
 }
 
+/// An input clause selected by a returned borrow. An ordinary return must
+/// prove coverage. Only an assumed interface may describe a read-only part
+/// of the representation hidden by an abstract token.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ResourceViewSource {
+    Covered(usize),
+    Projection(usize),
+    /// A verified body passes on a projection it holds on this exact
+    /// input. It must supply the live head and its borrow binding.
+    ForwardedProjection(usize),
+}
+
+impl ResourceViewSource {
+    pub fn input(self) -> usize {
+        match self {
+            Self::Covered(i) | Self::Projection(i) | Self::ForwardedProjection(i) => i,
+        }
+    }
+}
+
+/// What establishes preservation of the transferred allocations and bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum IntactTransfer {
+    Assumed,
+    /// The frontend forwards a library return through a body whose
+    /// only effect is the operation implementing that return.
+    Forwarded,
+}
+
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
     pub view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
@@ -14739,19 +15202,22 @@ pub struct ResourceSpec {
     /// Naming a binder here grants no ownership of its occurrence.
     resource_arguments: Arc<[InstanceId]>,
     term: ResourceTerm,
-    /// A proof binder for one raw mutex authority. This does not change the
+    /// A proof binder for one raw memory or mutex authority. This does not change the
     /// resource family or turn the authority into a composite instance.
-    mutex_authority_binding: Option<Arc<(MutexAuthorityId, String)>>,
+    authority_binding: Option<Arc<(AuthorityId, String)>>,
     access: ResourceAccessMode,
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
+    /// An intact transfer changes custody without changing the memory
+    /// or retiring the allocations the resource covers.
+    pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
     guard: Option<SpecProposition>,
-    /// The normalized input requirement that backs this produced memory view.
-    view_source: Option<usize>,
+    /// The normalized input requirement backing a view or borrowing composite.
+    pub(in crate::kernel) view_source: Option<ResourceViewSource>,
     /// Source-level clause identity, when lowering expanded one source
     /// clause into more than one normalized specification.  Keeping this on
     /// the spec lets kernel diagnostics retain the surface clause numbering
@@ -14894,12 +15360,13 @@ impl ResourceSpec {
         let spec = Self {
             term,
             cell_layout: None,
-            mutex_authority_binding: None,
+            authority_binding: None,
             resource_arguments: Arc::from([]),
             access,
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
+            intact_transfer: None,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15153,51 +15620,62 @@ impl ResourceSpec {
         captured
     }
 
-    pub fn with_mutex_authority_binding(
+    pub(super) fn associate_payload(&mut self, ty: &ResourceTypeSpec) -> Result<(), &'static str> {
+        match &mut self.term {
+            ResourceTerm::MutexUse { protected, .. } if protected.is_none() => {
+                *protected = Some(Box::new(ty.clone()));
+                Ok(())
+            }
+            _ => Err("a payload projection needs an abstract permission"),
+        }
+    }
+
+    pub fn with_authority_binding(
         mut self,
-        identity: MutexAuthorityId,
+        identity: AuthorityId,
         binder: String,
     ) -> Result<Self, ResourceSpecError> {
         if !matches!(
             self.term,
-            ResourceTerm::MutexGuard { .. }
+            ResourceTerm::Memory(_)
+                | ResourceTerm::MutexGuard { .. }
                 | ResourceTerm::MutexLive { .. }
                 | ResourceTerm::MutexUse { .. }
         ) || self.access != ResourceAccessMode::Own
             || self.quantity != ResourceQuantity::One
-            || self.mutex_authority_binding.is_some()
+            || self.authority_binding.is_some()
         {
             return Err(ResourceSpecError::InvalidNestedTerm(
-                "named mutex authority requires one owned, unbound mutex resource".into(),
+                "a name requires one owned, unbound memory or mutex resource".into(),
             ));
         }
-        self.mutex_authority_binding = Some(Arc::new((identity, binder)));
+        self.authority_binding = Some(Arc::new((identity, binder)));
         Ok(self)
     }
 
-    pub fn mutex_authority_binding(&self) -> Option<(MutexAuthorityId, &str)> {
-        self.mutex_authority_binding
+    pub fn authority_binding(&self) -> Option<(AuthorityId, &str)> {
+        self.authority_binding
             .as_ref()
             .map(|entry| (entry.0, entry.1.as_str()))
     }
 
-    pub fn without_mutex_authority_binding(&self) -> Self {
+    pub fn without_authority_binding(&self) -> Self {
         let mut unnamed = self.clone();
-        unnamed.mutex_authority_binding = None;
+        unnamed.authority_binding = None;
         unnamed
     }
 
     pub fn binding_name(&self) -> Option<&str> {
         self.instance_binder()
-            .or_else(|| self.mutex_authority_binding().map(|(_, name)| name))
+            .or_else(|| self.authority_binding().map(|(_, name)| name))
     }
 
     pub fn binding_identity(&self) -> Option<ResourceBinder> {
         self.instance_identity()
             .map(ResourceBinder::Instance)
             .or_else(|| {
-                self.mutex_authority_binding()
-                    .map(|(identity, _)| ResourceBinder::MutexAuthority(identity))
+                self.authority_binding()
+                    .map(|(identity, _)| ResourceBinder::Authority(identity))
             })
     }
 
@@ -15217,6 +15695,37 @@ impl ResourceSpec {
         self.role
     }
 
+    /// A library promise on a consumed or produced owner. In particular,
+    /// this is never a way to turn an owned loan into a read-only one.
+    pub fn with_intact_transfer(self) -> Option<Self> {
+        self.intact_owner(IntactTransfer::Assumed)
+    }
+
+    /// A frontend can forward an intact output through a body consisting
+    /// of just the call and reference copies. Only the output owner, never
+    /// a borrowed cell or an input, can be preserved this way.
+    pub fn with_forwarded_transfer(self) -> Option<Self> {
+        if self.role != ResourceTransferRole::Produce {
+            return None;
+        }
+        self.intact_owner(IntactTransfer::Forwarded)
+    }
+
+    fn intact_owner(mut self, transfer: IntactTransfer) -> Option<Self> {
+        if self.access != ResourceAccessMode::Own
+            || self.role == ResourceTransferRole::Borrow
+            || !matches!(
+                self.term,
+                ResourceTerm::Composite { .. } | ResourceTerm::Token { .. }
+            )
+            || self.quantity != ResourceQuantity::One
+        {
+            return None;
+        }
+        self.intact_transfer = Some(transfer);
+        Some(self)
+    }
+
     pub fn state_source(&self) -> ResourceStateSource {
         self.state_source
     }
@@ -15226,12 +15735,32 @@ impl ResourceSpec {
     }
 
     pub fn with_view_source(mut self, source: usize) -> Self {
-        self.view_source = Some(source);
+        self.view_source = Some(ResourceViewSource::Covered(source));
         self
     }
 
-    pub(crate) fn view_source(&self) -> Option<usize> {
-        self.view_source
+    pub fn with_projected_view_source(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::Projection(index), input)
+    }
+
+    pub fn with_forwarded_projection(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::ForwardedProjection(index), input)
+    }
+
+    fn projection(mut self, source: ResourceViewSource, input: &Self) -> Option<Self> {
+        if !input.is_view()
+            || input.role != ResourceTransferRole::Borrow
+            || input.guard.is_some()
+            || !matches!(input.term, ResourceTerm::Token { .. })
+            || self.access != ResourceAccessMode::Own
+            || self.role != ResourceTransferRole::Produce
+            || self.quantity != ResourceQuantity::One
+            || !matches!(self.term, ResourceTerm::Composite { .. })
+        {
+            return None;
+        }
+        self.view_source = Some(source);
+        Some(self)
     }
 
     pub fn with_guard(mut self, guard: SpecProposition) -> Self {
@@ -15484,6 +16013,12 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
+        if role == ResourceTransferRole::Borrow
+            || (self.intact_transfer == Some(IntactTransfer::Forwarded)
+                && role != ResourceTransferRole::Produce)
+        {
+            self.intact_transfer = None;
+        }
         self
     }
 
@@ -15507,11 +16042,12 @@ impl PartialEq for ResourceSpec {
         self.term == other.term
             && self.cell_layout == other.cell_layout
             && self.resource_arguments == other.resource_arguments
-            && self.mutex_authority_binding == other.mutex_authority_binding
+            && self.authority_binding == other.authority_binding
             && self.access == other.access
             && self.quantity == other.quantity
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
+            && self.intact_transfer == other.intact_transfer
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -15526,11 +16062,12 @@ impl Hash for ResourceSpec {
         self.term.hash(state);
         self.cell_layout.hash(state);
         self.resource_arguments.hash(state);
-        self.mutex_authority_binding.hash(state);
+        self.authority_binding.hash(state);
         self.access.hash(state);
         self.quantity.hash(state);
         self.quantity_state_source.hash(state);
         self.role.hash(state);
+        self.intact_transfer.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -15544,11 +16081,11 @@ impl Ord for ResourceSpec {
             &self.term,
             &self.cell_layout,
             &self.resource_arguments,
-            &self.mutex_authority_binding,
+            &self.authority_binding,
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            self.role,
+            (self.role, self.intact_transfer),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -15558,11 +16095,11 @@ impl Ord for ResourceSpec {
                 &other.term,
                 &other.cell_layout,
                 &other.resource_arguments,
-                &other.mutex_authority_binding,
+                &other.authority_binding,
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                other.role,
+                (other.role, other.intact_transfer),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,
@@ -15578,7 +16115,7 @@ impl PartialOrd for ResourceSpec {
 }
 
 #[cfg(test)]
-mod named_mutex_authority_spec_tests {
+mod named_authority_spec_tests {
     use super::*;
 
     fn authority(term: ResourceTerm) -> ResourceSpec {
@@ -15593,7 +16130,7 @@ mod named_mutex_authority_spec_tests {
     }
 
     #[test]
-    fn raw_mutex_authority_bindings_are_typed_and_retained() {
+    fn raw_authority_bindings_are_typed_and_retained() {
         let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(700)),
         )));
@@ -15615,23 +16152,20 @@ mod named_mutex_authority_spec_tests {
             let unnamed = authority(term);
             let named = unnamed
                 .clone()
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(9)),
-                    "guard".into(),
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(9)), "guard".into())
                 .unwrap();
             assert_eq!(named.term(), unnamed.term());
             assert_eq!(named.family(), unnamed.family());
             assert_eq!(
                 named.binding_identity(),
-                Some(ResourceBinder::MutexAuthority(
-                    MutexAuthorityId::from_variable(Variable(9))
-                ))
+                Some(ResourceBinder::Authority(AuthorityId::from_variable(
+                    Variable(9)
+                )))
             );
             assert_eq!(named.instance_identity(), None);
             assert_eq!(
-                named.mutex_authority_binding(),
-                Some((MutexAuthorityId::from_variable(Variable(9)), "guard"))
+                named.authority_binding(),
+                Some((AuthorityId::from_variable(Variable(9)), "guard"))
             );
             assert_ne!(named, unnamed);
             assert_ne!(named.cmp(&unnamed), std::cmp::Ordering::Equal);
@@ -15640,13 +16174,13 @@ mod named_mutex_authority_spec_tests {
                     .clone()
                     .with_role(ResourceTransferRole::Consume)
                     .with_state_source(ResourceStateSource::Entry)
-                    .mutex_authority_binding(),
-                Some((MutexAuthorityId::from_variable(Variable(9)), "guard"))
+                    .authority_binding(),
+                Some((AuthorityId::from_variable(Variable(9)), "guard"))
             );
             assert!(
                 named
-                    .with_mutex_authority_binding(
-                        MutexAuthorityId::from_variable(Variable(10)),
+                    .with_authority_binding(
+                        AuthorityId::from_variable(Variable(10)),
                         "another".into()
                     )
                     .is_err()
@@ -15655,24 +16189,18 @@ mod named_mutex_authority_spec_tests {
     }
 
     #[test]
-    fn non_mutex_and_non_exclusive_specs_cannot_be_named_authority() {
+    fn tokens_and_non_exclusive_specs_cannot_be_named_authority() {
         let token = ResourceSpec::token(ResourceAccessMode::Own, "token".into(), vec![], vec![]);
         assert!(
             token
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(1)),
-                    "token".into()
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(1)), "token".into())
                 .is_err()
         );
         let composite =
             ResourceSpec::composite(ResourceAccessMode::Own, "state".into(), vec![], vec![]);
         assert!(
             composite
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(1)),
-                    "state".into()
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(1)), "state".into())
                 .is_err()
         );
         let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
@@ -15856,9 +16384,11 @@ impl Term {
             _ => None,
         }
     }
-    pub(crate) fn program_value_native(&self) -> Option<&ProgramValue> {
+    /// The pointer this argument holds. Other values are not exported: a
+    /// machine word may have no native value to export.
+    pub(crate) fn pointer_value(&self) -> Option<&Pointer> {
         match self {
-            Self::ProgramValue(value) => Some(value.old_form()),
+            Self::ProgramValue(value) => value.pointer(),
             _ => None,
         }
     }
@@ -17410,6 +17940,15 @@ impl ReasoningPolicy {
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
     pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
+    /// Evaluate the address `defined(&p->f)` claims: the member lies in `p`'s
+    /// own bounds.
+    pub(super) const CLAIM_MEMBER_COVERAGE: Self = Self(1 << 13);
+    /// Evaluate a resource clause that entry or an unfold assumes: the
+    /// members its place selects lie in their pointers' bounds.
+    pub(super) const ASSUME_CLAUSE_PLACES: Self = Self(1 << 14);
+    /// Evaluate the place of any other resource clause, such as one a call or
+    /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
+    pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
@@ -17559,9 +18098,9 @@ pub struct PureFactContext {
         crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
-    /// terms. Appended on insertion; restriction rebuilds from exact equality
-    /// indexes.
-    pub(super) equality_graph: super::equality_graph::EqualityGraph,
+    /// terms. Forks inherit the closure. A scope with selected premises
+    /// starts at its own root and admits only the selected inputs.
+    pub(super) equality_graph: super::equality_graph::CallerGraph,
     /// Addresses of the first elements of two separated memory ranges of
     /// one block, keyed by the unordered pair and carrying the separation
     /// facts that state it. Mirrors `memory_separation_facts` under a key a
@@ -17836,6 +18375,10 @@ pub struct ProofObligation {
     /// This is planning metadata only and is excluded from obligation
     /// equality, hashing, and ordering just like lowering introductions.
     pub(super) call_requirement_site: Option<std::sync::Arc<CallRequirementSource>>,
+    /// The state a refused call had reached when this obligation arose, whose
+    /// point names the obligation's reads after the call's effect. Diagnostic
+    /// metadata only, excluded from equality, hashing, and ordering.
+    pub(super) refused_call_state: Option<Arc<ExecutionState>>,
     /// The head chain the lowering that built `proposition` recorded for it,
     /// outermost first, when the kernel built this obligation from a lowered
     /// specification proposition.
@@ -18341,7 +18884,7 @@ pub struct SymbolicExecutionPath {
     /// have no separate proof-completion origin.
     pub(super) descent_step: Option<crate::kernel::DescentStep>,
     pub(super) completion_origin: Option<FunctionOutcome>,
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) assumptions: PureFactContext,
     /// The checked body context, retained by the Proof completion producer.
     /// It is available only after certification has checked the entry under
@@ -18489,13 +19032,36 @@ impl PartialEq for LoopInvariantCorrespondence {
 
 impl Eq for LoopInvariantCorrespondence {}
 
+/// The written call returns `value`. A call collecting a suspended
+/// invocation also publishes its result, independently of the C value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CallReturn {
+    pub(super) value: StoredExecutionValue,
+    pub(super) completion: Option<super::RetainedProgramValue>,
+}
+
+impl From<StoredExecutionValue> for CallReturn {
+    fn from(value: StoredExecutionValue) -> Self {
+        Self {
+            value,
+            completion: None,
+        }
+    }
+}
+
+impl From<ProgramValue> for CallReturn {
+    fn from(value: ProgramValue) -> Self {
+        StoredExecutionValue::from(value).into()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StatementExecutionPath {
     /// Declaration-indexed source correspondence for this loop's checked exit.
     /// This is presentation metadata, never an additional assumption.
     pub(super) loop_invariant_correspondence: LoopInvariantCorrespondence,
     /// Exact non-void result retained by the call producer, even when discarded.
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) outcome: StatementOutcome,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
@@ -18503,14 +19069,11 @@ pub(super) struct StatementExecutionPath {
 }
 
 impl StatementExecutionPath {
-    pub(super) fn with_call_result(
-        mut self,
-        result: Option<impl Into<StoredExecutionValue>>,
-    ) -> Self {
+    pub(super) fn with_call_result(mut self, result: Option<impl Into<CallReturn>>) -> Self {
         if matches!(self.outcome, StatementOutcome::Normal(_)) {
             self.call_result = result
                 .map(Into::into)
-                .filter(|value| value.program_type() != ProgramType::Void);
+                .filter(|result| result.value.program_type() != ProgramType::Void);
         }
         self
     }

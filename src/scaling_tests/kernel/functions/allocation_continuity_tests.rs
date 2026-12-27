@@ -60,7 +60,9 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                 apply_verified_heap_allocation_delta(
                     &state,
                     &ResourceContext::new(),
+                    &[],
                     &kept,
+                    false,
                     &output,
                     interface,
                     &PureFactContext::new(),
@@ -119,6 +121,16 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         vec![],
     )]);
     let interface = function.contract_interface();
+    let owner = ResourceSpec::composite(
+        ResourceAccessMode::Own,
+        "boxed_allocation".into(),
+        vec![variable("p")],
+        vec![ProgramType::Int32.ptr()],
+    );
+    let moving = function.clone().with_resource_summary(
+        vec![owner.clone().with_intact_transfer().unwrap(), owner],
+        vec![],
+    );
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
     let consumed = heap(933_000);
     let bytes = size_terms::int32_literal(4);
@@ -135,6 +147,8 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         )
     };
     let mut samples = Vec::new();
+    let mut moves = Vec::new();
+    let mut openings = Vec::new();
     for size in [16, 64, 256] {
         let mut memory = SymbolicMemory::new();
         let mut kept = ResourceContext::new();
@@ -155,7 +169,9 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
             apply_verified_heap_allocation_delta(
                 &state,
                 &input,
+                &[],
                 kept,
+                false,
                 &output,
                 interface,
                 &assumptions,
@@ -175,6 +191,69 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         );
         samples.push((size, work));
 
+        // Moving this composite into an opaque owner changes custody
+        // only. The second clause has the same family and still retires.
+        let check = |index| {
+            let checked = CheckedResourceFact {
+                fact: allocation(consumed.clone()),
+                role: ResourceTransferRole::Consume,
+                state_source: ResourceStateSource::Entry,
+                clause_position: None,
+                section_index: Some(index),
+                selected_mutex_source: None,
+                mutex_storage: None,
+            };
+            apply_verified_heap_allocation_delta(
+                &state,
+                &input,
+                &[checked],
+                &kept,
+                false,
+                &output,
+                moving.contract_interface(),
+                &assumptions,
+                &state,
+                &state,
+            )
+            .unwrap()
+        };
+        let (moved, work) = crate::instrumentation::measure_deterministic_work(|| check(0));
+        assert!(moved.retired_allocations.is_empty());
+        assert!(moved.memory.live_heap_block_size(&consumed).is_some());
+        assert_eq!(check(1).retired_allocations.len(), 1);
+        moves.push((size, work));
+
+        // A call that may open the abstract owner ends the moved allocation
+        // and finds, without expanding them, that the caller's own live on.
+        // A store stands for the call's own effect, which ends the search
+        // for that effect before the claims that made the setup.
+        let bytes_of = || size_terms::int32_allocation_size(bytes.clone());
+        let holding = memory
+            .clone()
+            .with_sealed_allocations(vec![(consumed.clone(), bytes_of())])
+            .store(external_pointer(934_000), crate::kernel::uint8(7));
+        let sealed = ExecutionState::new().with_memory(holding);
+        let none = ResourceContext::new();
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            apply_verified_heap_allocation_delta(
+                &sealed,
+                &none,
+                &[],
+                &kept,
+                true,
+                &none,
+                interface,
+                &assumptions,
+                &sealed,
+                &sealed,
+            )
+            .unwrap()
+        });
+        assert!(opened.memory.live_heap_block_size(&consumed).is_none());
+        assert!(opened.memory.live_heap_block_size(&heap(933_001)).is_some());
+        assert!(!opened.memory.has_sealed_allocations());
+        openings.push((size, work));
+
         if size == 16 {
             let kept_with_continuation = kept.unchecked_with_fact(allocation(consumed.clone()));
             let continued =
@@ -186,6 +265,14 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     assert!(
         samples.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
         "retirement grows with unrelated folded allocations: {samples:?}"
+    );
+    assert!(
+        moves.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
+        "a move inspected the retained frame: {moves:?}"
+    );
+    assert!(
+        openings.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
+        "opening an owner expanded the retained frame: {openings:?}"
     );
 }
 
@@ -397,4 +484,55 @@ fn folded_owners_of_a_family_ignore_members_of_other_families() {
         work_by_size.push((work, absence_work));
     }
     assert_eq!(work_by_size, [(1, 0); 3]);
+}
+
+/// Freeing a block this function allocated does not visit the others held by
+/// abstract owners. Freeing an unidentified one ends each of them once.
+#[test]
+fn a_free_visits_only_the_sealed_blocks_it_may_be() {
+    let context = PureFactContext::new();
+    let block = |index| {
+        Address::new(
+            AddressBase::Heap(980_000 + index),
+            AddressOffset::constant(0),
+        )
+    };
+    let size = || int32_allocation_size(int32_literal(4));
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
+    for count in [4u64, 16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..=count {
+            memory = memory
+                .with_heap_allocation_claim(block(index), size())
+                .unwrap();
+        }
+        let sealed = memory
+            .with_sealed_allocations((1..=count).map(|index| (block(index), size())).collect());
+        let end = |memory: SymbolicMemory, freed: &Address| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                memory.with_unmatched_sealed_allocations_ended(
+                    freed,
+                    &context,
+                    &ResourceContext::new(),
+                )
+            })
+        };
+        let (kept, work) = end(sealed.clone(), &block(0));
+        assert!(kept.live_heap_block_size(&block(1)).is_some());
+        known.push(work);
+        let stranger = Address::symbolic(Variable(931_500));
+        let (ended, work) = end(sealed, &stranger);
+        assert!(!ended.has_sealed_allocations());
+        assert!((1..=count).all(|index| ended.live_heap_block_size(&block(index)).is_none()));
+        assert!(ended.live_heap_block_size(&block(0)).is_some());
+        unknown.push(work);
+        let (_, again) = end(ended, &stranger);
+        assert_eq!(again, 0);
+    }
+    assert!(known.iter().all(|work| *work == known[0]), "{known:?}");
+    for pair in unknown.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{unknown:?}");
+    }
 }

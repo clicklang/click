@@ -132,7 +132,7 @@ pub enum TrackedResource<'a> {
     ///
     /// Read descriptors use their recorded access width, or their kind's
     /// conservative width when unobserved. Callers holding only an address
-    /// pass [`MAX_SCALAR_ACCESS_BYTES`]. Over-stating a width can only shrink
+    /// pass [`widest_scalar_access_bytes`]. Over-stating a width can only shrink
     /// the separated set, never grow it. A value of abstract type reaches its
     /// whole object, `sizeof(T)` bytes ([`AccessExtent::Object`]).
     Cell {
@@ -168,12 +168,12 @@ pub enum TrackedResource<'a> {
 ///
 /// A load term carries its own read's kind, but a cell resource stands for
 /// every read of its address, and a caller holding only the address must
-/// assume the widest scalar the kernel can load. Over-stating the width only
+/// assume the widest cell the program can load. Over-stating the width only
 /// shrinks the separated set, so this is the fail-closed reading of a width
 /// the caller cannot name.
 pub(crate) fn widest_scalar_access_bytes() -> u32 {
-    u32::try_from(crate::kernel::MAX_SCALAR_ACCESS_BYTES)
-        .expect("the widest scalar access is a small positive byte count")
+    u32::try_from(crate::kernel::widest_access_bytes())
+        .expect("the widest access is a small positive byte count")
 }
 
 impl TrackedResource<'_> {
@@ -1007,7 +1007,7 @@ fn naming_context() -> std::rc::Rc<PureFactContext> {
             return current.clone();
         }
         let mut fresh = PureFactContext::new();
-        fresh.equality_graph = crate::kernel::equality_graph::EqualityGraph::for_naming();
+        fresh.equality_graph = crate::kernel::equality_graph::EqualityGraph::for_naming().into();
         let fresh = std::rc::Rc::new(fresh);
         *context = Some(fresh.clone());
         fresh
@@ -1025,17 +1025,46 @@ thread_local! {
 pub struct ResourceRead {
     pub resource: OwnedResource,
     pub point: ProgramPoint,
+    /// How a scalar read decodes the cell; `None` for a pointer's cell.
+    pub(crate) kind: Option<LoadKind>,
 }
 
 /// The resources a proposition reads, in traversal order.
 ///
-/// This is a diagnostic-only traversal of the shapes a memory-reading fact
-/// takes. A shape it does not know contributes no read, so a refusal built on
-/// it simply has nothing to say — it never says something false.
+/// This is a traversal, for diagnostics and [`scalar_cells_read_by`], of the
+/// shapes a memory-reading fact takes. A shape it does not know contributes no
+/// read, so a refusal built on it simply has nothing to say — it never says
+/// something false.
 pub fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
     let mut reads = Vec::new();
     collect_proposition_reads(fact, &mut reads);
     reads
+}
+
+/// The scalar cells a proposition reads outside any quantifier, each with the
+/// kind it is read as. An operand of another shape contributes none, so a
+/// caller may only learn less from a missing cell.
+pub(in crate::kernel) fn scalar_cells_read_by(fact: &Proposition) -> Vec<(Address, LoadKind)> {
+    let mut reads = Vec::new();
+    match fact {
+        Proposition::And(left, right)
+        | Proposition::Or(left, right)
+        | Proposition::Implies(left, right) => {
+            return [left, right]
+                .into_iter()
+                .flat_map(|fact| scalar_cells_read_by(fact))
+                .collect();
+        }
+        Proposition::ConditionIs(..) => collect_proposition_reads(fact, &mut reads),
+        _ => {}
+    }
+    reads
+        .into_iter()
+        .filter_map(|read| match read.resource {
+            OwnedResource::Cell { pointer, .. } => Some((pointer, read.kind?)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) {
@@ -1145,9 +1174,24 @@ pub fn internal_version_mismatch(
 }
 
 fn push_read(reads: &mut Vec<ResourceRead>, resource: OwnedResource, point: ProgramPoint) {
-    let read = ResourceRead { resource, point };
-    if !reads.contains(&read) {
-        reads.push(read);
+    push_read_as(reads, resource, point, None);
+}
+
+fn push_read_as(
+    reads: &mut Vec<ResourceRead>,
+    resource: OwnedResource,
+    point: ProgramPoint,
+    kind: Option<LoadKind>,
+) {
+    if !reads
+        .iter()
+        .any(|read| read.resource == resource && read.point == point)
+    {
+        reads.push(ResourceRead {
+            resource,
+            point,
+            kind,
+        });
     }
 }
 
@@ -1552,13 +1596,14 @@ fn push_scalar_read(
     let point = at
         .point_for_read(&read.pointer, read.kind)
         .unwrap_or_else(|| at.for_exact_read());
-    push_read(
+    push_read_as(
         reads,
         OwnedResource::Cell {
             pointer: read.pointer,
             bytes: read.bytes.into(),
         },
         point,
+        Some(read.kind),
     );
 }
 

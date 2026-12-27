@@ -15,5 +15,5 @@ int64 distance(const int32* first, const int32* last) {
 ```
 
 ```expect
-fail: `step()` requires an explicit prerequisite proof (pointer subtraction requires both pointers in one object (C11 6.5.6p9))
+fail: `step()` requires an explicit prerequisite proof (pointer subtraction requires both pointers in one object, at a distance that fits ptrdiff_t (C11 6.5.6p9))
 ```

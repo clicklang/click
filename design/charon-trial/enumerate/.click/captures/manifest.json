@@ -23,11 +23,11 @@
         "sources": {
           "enumerate.rs": {
             "artifact": {
-              "bytes": 519692,
+              "bytes": 520369,
               "path": ".click/captures/enumerate/enumerate.rs.ullbc",
-              "sha256": "8d4d95da1f568dbd78f888fcea459f4896381d68d38fced9a51102a09a2db446"
+              "sha256": "45f1c1c53f520426c4d3c42f795f0f97cabd7abb4cd3f90d945a6958c3511b08"
             },
-            "identity": "ee8c6c083c9139b1661e6fe0304fba752b7a1ee572bdc8eca0003dbfde7ccdb5",
+            "identity": "d0a1cabf210f7fbcd3a5fffc8d5a5a521e7fbc4bca1cf8b6b1a9cbff9e543edc",
             "inputs": {
               "enumerate.rs": "d7c121c4ec6a254a8db05c2b8b9d629b6f3b012320ab8e838cda35e1cb7fbf69"
             }

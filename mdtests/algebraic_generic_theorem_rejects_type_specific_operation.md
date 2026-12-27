@@ -10,5 +10,5 @@ theorem invalid<T>(value: T) {
 ```
 
 ```expect
-fail: pure theorem `invalid`: an algebraic value is valid only as a comparison operand or match scrutinee
+fail: pure theorem `invalid`: Integer context cannot observe an operand of type parameter `T`
 ```

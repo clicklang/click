@@ -1,6 +1,10 @@
 use super::*;
 
 fn parse_binding_expression(text: &str, source: &str) -> Result<SyntaxTerm, ClickError> {
+    binding_parser(text, source).parse_contract_expression()
+}
+
+fn binding_parser(text: &str, source: &str) -> Parser {
     let function = syntax::parse_functions_for_source(source, "bindings.c")
         .unwrap()
         .remove(0);
@@ -13,7 +17,95 @@ fn parse_binding_expression(text: &str, source: &str) -> Result<SyntaxTerm, Clic
         .iter()
         .map(|(name, layout)| (name.clone(), layout.clone()))
         .collect();
-    parser.parse_contract_expression()
+    parser
+}
+
+#[test]
+fn addressed_names_are_those_whose_own_address_is_written() {
+    let source = "struct s { int a; int arr[2]; }; int f(int *p, int x) { struct s *r = 0; int i = 1; { int i = 2; } return i; }";
+    let names = |text: &str| {
+        let mut parser = binding_parser(text, source);
+        parser
+            .source_aliases
+            .insert("u".into(), "bindings.c".into());
+        parser.parse_contract_expression().expect(text);
+        assert!(parser.peek().is_none(), "{text}");
+        parser
+            .addressed_names
+            .iter()
+            .map(|name| name.source_name().to_string())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    for text in [
+        "&i",
+        "&(i)",
+        "&*&i",
+        "*(&i + 1)",
+        "&f.local(1)",
+        "&(f.local(2))",
+        "&\"bindings.c\"::f.local(1)",
+        "&u::f.local(1)",
+        "&f.statement(1).local(i)",
+        "(f.local(1).storage(implicit) as (int32 *))",
+        "(&i)[0]",
+        "load<int32>(&i)",
+        "byte_offset(&i, 0)",
+        "*((&i) as (int32 *))",
+        "&((&i) as (struct s *))[0].a",
+        "((&i) as (struct s *))[0].arr",
+        "((&i) as (struct s *))->arr",
+        "(byte_offset(&i, 0) as (struct s *))[0].arr",
+        "(f.local(1).storage(implicit) as (struct s *))[0].arr",
+    ] {
+        assert_eq!(names(text), ["i"], "{text}");
+    }
+    assert_eq!(names("&f.parameter(1)"), ["x"]);
+    for text in [
+        "i",
+        "f.local(1)",
+        "*&i",
+        "*(&i)",
+        "&p[i]",
+        "&*p",
+        "&f.parameter(0)[0]",
+    ] {
+        assert!(names(text).is_empty(), "{text}");
+    }
+    for (text, addressed) in [
+        ("((&i) as (uint8 *))[0..4]", false),
+        ("*(&i)", false),
+        ("*((&i) as (uint32 *))", false),
+        ("((&i) as (struct s *))->arr[0..1]", true),
+        ("((&i) as (struct s *))[0].arr[0..1]", true),
+    ] {
+        let mut parser = binding_parser(text, source);
+        parser.parse_current_contract_segment().expect(text);
+        assert_eq!(!parser.addressed_names.is_empty(), addressed, "{text}");
+    }
+}
+
+#[test]
+fn a_written_name_is_the_declarations_of_the_function_it_is_written_in() {
+    let source = "int f(int *p, int x) { int i = 1; { int i = 2; } return i; }";
+    let mut parser = binding_parser("", source);
+    let name = |text: &str| crate::kernel::BindingName::from(text);
+    parser.addressed_names = vec![name("x"), name("i"), name("x"), name("other")];
+    parser.name_addressed_declarations(1, "f");
+    let mut written = parser.addressed_names.clone();
+    // The name before the block stays, and so does one `f` does not declare.
+    assert_eq!(written.remove(0), name("x"));
+    assert_eq!(written.pop(), Some(name("other")));
+    let declarations = written.iter().map(|name| {
+        let id = name.local_id().unwrap();
+        (id.spelling().unwrap(), id.is_parameter())
+    });
+    assert!(declarations.eq([("i", false), ("i", false), ("x", true)]));
+
+    parser.addressed_names = vec![name("i")];
+    parser.name_addressed_declarations(0, "unknown");
+    assert_eq!(parser.addressed_names, [name("i")]);
 }
 
 #[test]

@@ -83,6 +83,9 @@ pub struct IteratedMemory {
     pub(in crate::kernel) lower: StoredMachineTerm,
     pub(in crate::kernel) upper: StoredMachineTerm,
     pub(in crate::kernel) guard: IteratedGuard,
+    /// The gaps in each `element_width` bytes of an element, which the clause
+    /// does not promise written.
+    pub(in crate::kernel) padding: Option<ObjectPadding>,
     /// Indices about which the fact currently makes no claim, in the order
     /// they were opened. Only explicit proof steps and checked C stores add
     /// one, so the list is bounded by the proof's own operations.
@@ -146,8 +149,14 @@ impl IteratedMemory {
             lower,
             upper,
             guard,
+            padding: None,
             holes: Arc::from(Vec::new()),
         })
+    }
+
+    pub fn with_padding(mut self, padding: Option<ObjectPadding>) -> Self {
+        self.padding = padding;
+        self
     }
 
     pub fn owner(&self) -> &str {
@@ -381,6 +390,7 @@ impl IteratedMemory {
                 holds_when_equal: self.guard.holds_when_equal,
                 value: term(&self.guard.value),
             },
+            padding: self.padding.clone(),
             holes: self.holes.iter().map(term).collect::<Vec<_>>().into(),
         }
     }

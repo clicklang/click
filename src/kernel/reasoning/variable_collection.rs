@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::BooleanOperandView;
 use crate::kernel::primitives::ApplicationArgumentView;
+use crate::kernel::primitives::{dropped_ranges_entering, padded_starts, padded_starts_entering};
 mod retained_folds;
 pub(super) use retained_folds::union as union_variables;
 mod retained_matches;
@@ -5925,6 +5926,13 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
             }
         }
     }
+    for start in memory.padded_starts_entering(base) {
+        variables.extend(object_address_variables(start));
+    }
+    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
+    for range in dropped_ranges_entering(before, after) {
+        collect_memory_range_bitvector_variables(range, &mut variables);
+    }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
     for change in before.diff(after) {
@@ -6129,6 +6137,8 @@ fn memory_entry_count(memory: &SymbolicMemory) -> usize {
         + memory.cells.representation_len()
         + memory.union_cells.len()
         + memory.heap.uninitialized_objects.len()
+        + memory.heap.dropped_objects.len()
+        + memory.heap.padded_objects.len()
         + memory.heap.initialized.as_map().len()
         + memory.heap.initialized.partial_map().len()
 }
@@ -6208,6 +6218,12 @@ fn collect_block_variables(
 fn object_address_variables(pointer: &Address) -> BTreeSet<Variable> {
     let mut variables = BTreeSet::new();
     collect_pointer_bitvector_variables(pointer, &mut variables);
+    variables
+}
+
+fn memory_range_variables(range: &MemoryRange) -> BTreeSet<Variable> {
+    let mut variables = BTreeSet::new();
+    collect_memory_range_bitvector_variables(range, &mut variables);
     variables
 }
 
@@ -6346,12 +6362,26 @@ fn heap_variable_counts(
                 }
             }
         }
+        for start in padded_starts_entering(&heap.padded_objects, &base.padded_objects) {
+            add_counts(&mut counts, object_address_variables(start), -1);
+        }
+        for start in padded_starts_entering(&base.padded_objects, &heap.padded_objects) {
+            add_counts(&mut counts, object_address_variables(start), 1);
+        }
+        for range in dropped_ranges_entering(&heap.dropped_objects, &base.dropped_objects) {
+            add_counts(&mut counts, memory_range_variables(range), -1);
+        }
+        for range in dropped_ranges_entering(&base.dropped_objects, &heap.dropped_objects) {
+            add_counts(&mut counts, memory_range_variables(range), 1);
+        }
         add_partial_byte_changes(&base.initialized, &heap.initialized, &mut counts);
         counts
     } else {
         if whole == WholeCount::Charged {
             crate::instrumentation::record_deterministic_work(
                 heap.uninitialized_objects.len()
+                    + heap.dropped_objects.len()
+                    + heap.padded_objects.len()
                     + heap.initialized.as_map().len()
                     + heap.initialized.partial_map().len(),
             );
@@ -6363,6 +6393,16 @@ fn heap_variable_counts(
             .chain(heap.initialized.as_map().keys())
         {
             add_counts(&mut counts, object_address_variables(pointer), 1);
+        }
+        for start in padded_starts(&heap.padded_objects) {
+            add_counts(&mut counts, object_address_variables(start), 1);
+        }
+        for range in heap
+            .dropped_objects
+            .values()
+            .filter_map(|dropped| dropped.range.as_ref())
+        {
+            add_counts(&mut counts, memory_range_variables(range), 1);
         }
         for (pointer, byte) in heap.initialized.partial_map().iter() {
             add_counts(
@@ -6437,6 +6477,19 @@ fn counts_from_base(
                 add_counts(&mut counts, object_address_variables(pointer), 1);
             }
         }
+    }
+    for start in base.padded_starts_entering(memory) {
+        add_counts(&mut counts, object_address_variables(start), -1);
+    }
+    for start in memory.padded_starts_entering(base) {
+        add_counts(&mut counts, object_address_variables(start), 1);
+    }
+    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
+    for range in dropped_ranges_entering(after, before) {
+        add_counts(&mut counts, memory_range_variables(range), -1);
+    }
+    for range in dropped_ranges_entering(before, after) {
+        add_counts(&mut counts, memory_range_variables(range), 1);
     }
     add_partial_byte_changes(
         &base.heap.initialized,
@@ -6539,6 +6592,13 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
     {
         collect_pointer_bitvector_variables(pointer, variables);
     }
+    for start in padded_starts(&memory.heap.padded_objects) {
+        collect_pointer_bitvector_variables(start, variables);
+    }
+    let dropped = memory.heap.dropped_objects.values();
+    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
+        collect_memory_range_bitvector_variables(range, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bitvector_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -6567,6 +6627,9 @@ fn collect_resource_field_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     use crate::kernel::ResourceFieldRoot as Field;
+    if let Some(moment) = fields.moment() {
+        collect_memory_bitvector_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         match field {
             Field::Input(value) => collect_algebraic_value_bitvector_variables(value, variables),

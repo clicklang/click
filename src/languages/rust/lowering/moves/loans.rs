@@ -1,0 +1,931 @@
+//! Scoped loans returned by library operations and user functions. Rust
+//! has already checked the borrow. Preserve the evaluated arguments and
+//! returned pointer for the companion, even across reassignment.
+use super::*;
+use crate::languages::rust::{
+    LoanInput,
+    borrow_frontiers::MirPoint,
+    charon::{expression_children, statement_expressions, terminator_expressions},
+};
+
+/// One open loan, keyed by the MIR block whose terminator produced it.
+struct Loan {
+    // DFS postorder puts each dependent loan before its inputs at expiry.
+    order: usize,
+    parents: BTreeSet<usize>,
+    /// Capture the union of the arguments needed by either path once.
+    captures: Vec<Option<u32>>,
+    slot: u32,
+    expiry_uses_slot: bool,
+    expiry: Expiry,
+    second: Option<Expiry>,
+    alternative: Option<(u32, Box<Expiry>)>,
+}
+
+struct Expiry {
+    function: String,
+    inputs: Vec<ProgramExpression>,
+    before: Option<(usize, u32)>,
+}
+
+#[derive(Default)]
+pub(super) struct Loans {
+    opened: BTreeMap<usize, Loan>,
+    returned: Option<usize>,
+    second_returned: Option<usize>,
+    ending: BTreeMap<MirPoint, Vec<usize>>,
+    edges: BTreeMap<(usize, usize), Vec<usize>>,
+}
+
+fn operand(step: u32) -> ProgramExpression {
+    ProgramExpression::StepResult {
+        step,
+        origin: StepOrigin::Value("Rust operand"),
+        ends: true,
+    }
+}
+
+impl Loan {
+    fn finish(&self) -> ProgramStatement {
+        let finish = |arm: &Expiry, field: Option<usize>| {
+            let arguments = arm
+                .inputs
+                .iter()
+                .cloned()
+                .chain(self.expiry_uses_slot.then(|| match field {
+                    None => operand(self.slot),
+                    Some(index) => ProgramExpression::EnumField {
+                        value: Box::new(if index == 0 {
+                            observe_operand(operand(self.slot))
+                        } else {
+                            operand(self.slot)
+                        }),
+                        variant: crate::program_types::tuples::type_name(2),
+                        index,
+                    },
+                }))
+                .chain(arm.before.map(|(_, step)| operand(step)))
+                .collect();
+            program_call(&arm.function, arguments)
+        };
+        if let Some(second) = &self.second {
+            return program_seq(finish(&self.expiry, Some(0)), finish(second, Some(1)));
+        }
+        let call = finish(&self.expiry, None);
+        match &self.alternative {
+            Some((guard, other)) => program_if(operand(*guard), call, finish(other, None)),
+            None => call,
+        }
+    }
+}
+
+/// A projected pair still has a single call lifetime, but each field
+/// borrows a different vector. Preserve the selector through local copies.
+fn loan_field(value: &E, fields: &BTreeMap<MirLocalId, usize>) -> Option<usize> {
+    match value {
+        E::TupleField { index, .. } => Some(*index),
+        _ => fields.get(returned_loans::local(value)?).copied(),
+    }
+}
+
+impl Loans {
+    pub(super) fn analyze(
+        cx: &mut Context<'_>,
+        mir: &MirBody,
+        flow: &flow::Flow,
+        local_types: &BTreeMap<&MirLocalId, &Type>,
+    ) -> Result<Self, String> {
+        // In the selector itself each arm writes the return place with no
+        // intervening uses. A caller forwarding that selector has just one
+        // opening block, which follows ordinary alias and liveness tracking.
+        let choice = cx
+            .returned_loans
+            .get(cx.function)
+            .and_then(|loan| Some([loan.origin?, loan.alternative.as_ref()?.1.origin?]))
+            .filter(|[a, b]| a != b);
+        let mut plan = Self {
+            second_returned: cx
+                .returned_loans
+                .get(cx.function)
+                .and_then(|loan| loan.second.as_ref()?.origin),
+            returned: cx
+                .returned_loans
+                .get(cx.function)
+                .and_then(|loan| loan.origin)
+                .filter(|_| choice.is_none()),
+            ..Self::default()
+        };
+        let carries = |local: &MirLocalId| match local_types.get(local) {
+            Some(Type::Reference { .. } | Type::Borrowed { .. }) => true,
+            Some(Type::Tuple { components }) => components
+                .iter()
+                .any(|ty| matches!(ty, Type::Borrowed { .. })),
+            Some(Type::Enum { name }) => cx.loan_carriers.contains(name.as_str()),
+            _ => false,
+        };
+        let mut aliases = BTreeMap::new();
+        for (order, &block) in flow.order.iter().enumerate() {
+            let node = &mir.blocks[block];
+            let T::Call {
+                function: MirCallee::Direct(function),
+                destination,
+                ..
+            } = &node.terminator
+            else {
+                continue;
+            };
+            let callee = cx.callee(function)?;
+            let Some(loan) = cx.returned_loans.get(function) else {
+                continue;
+            };
+            let local = destination
+                .as_ref()
+                .ok_or("missing Rust loan destination")?;
+            let escaping = choice.is_some_and(|arms| arms.contains(&block));
+            if !escaping && aliases.insert(local, block).is_some() {
+                return Err(
+                    "unsupported Rust construct: multiple loans assigned to the same local".into(),
+                );
+            }
+            let slot = cx.result_step();
+            if !escaping && mir.unnamed_locals.contains(local) {
+                let ty = scalar_type(&callee.return_type)?.to_kernel_type();
+                cx.scalar_operands.insert(local.clone(), (slot, None, ty));
+            }
+            let mut captures = vec![None; callee.parameters.len()];
+            let guard = loan.alternative.as_ref().map(|(index, _)| {
+                let step = cx.result_step();
+                captures[*index] = Some(step);
+                step
+            });
+            let mut expiry = |source: &returned_loans::ReturnedLoan<'_>,
+                              previous: Option<(usize, u32)>|
+             -> Result<Expiry, String> {
+                let mut inputs = Vec::new();
+                let mut used = BTreeSet::new();
+                for &argument in &source.interface.inputs {
+                    inputs.push(match argument {
+                        LoanInput::Parameter(position) => {
+                            if !used.insert(position) {
+                                return Err(
+                                    "unsupported Rust construct: repeated loan argument".into()
+                                );
+                            }
+                            operand(*captures[position].get_or_insert_with(|| cx.result_step()))
+                        }
+                        LoanInput::Usize(value) => {
+                            crate::kernel::program_expression::uint64_literal(value)
+                        }
+                    });
+                }
+                let before = source.snapshot.map(|index| {
+                    previous
+                        .filter(|&(p, _)| p == index)
+                        .unwrap_or_else(|| (index, cx.result_step()))
+                });
+                Ok(Expiry {
+                    function: source.expiry.clone(),
+                    inputs,
+                    before,
+                })
+            };
+            let mut primary = expiry(loan, None)?;
+            let second = loan
+                .second
+                .as_ref()
+                .map(|other| expiry(other, None))
+                .transpose()?;
+            if let Some(other) = &loan.second {
+                // Both fields can share a captured midpoint. Its first use
+                // must leave it available for the second companion.
+                for (input, value) in loan.interface.inputs.iter().zip(&mut primary.inputs) {
+                    if other.interface.inputs.contains(input) {
+                        *value = observe_operand(value.clone());
+                    }
+                }
+            }
+            let alternative = match guard.zip(loan.alternative.as_ref()) {
+                Some((step, (_, arm))) => Some((step, Box::new(expiry(arm, primary.before)?))),
+                None => None,
+            };
+            plan.opened.insert(
+                block,
+                Loan {
+                    order,
+                    parents: BTreeSet::new(),
+                    captures,
+                    slot,
+                    expiry_uses_slot: crate::languages::rust::standard_library::expiry_uses_slot(
+                        loan.library,
+                    ),
+                    expiry: primary,
+                    second,
+                    alternative,
+                },
+            );
+        }
+        if plan
+            .returned
+            .into_iter()
+            .chain(plan.second_returned)
+            .any(|block| !plan.opens(block))
+        {
+            return Err("unsupported Rust construct: returned loan has no live origin".into());
+        }
+        // Follow reference copies and reborrows by local identity. A read
+        // through a reference uses the loan but a scalar read does not carry
+        // it forward. Only uses and definitions are visited, never all live
+        // loans at each instruction.
+        let mut fields = BTreeMap::new();
+        let mut uses = vec![Vec::new(); mir.blocks.len()];
+        for &block in flow.order.iter().rev() {
+            let node = &mir.blocks[block];
+            let last = &mut uses[block];
+            for (index, statement) in node.statements.iter().enumerate() {
+                if let S::Assign { target, value, .. } = statement
+                    && !matches!(target, E::Local { .. })
+                    && stores_exclusive(cx, value, local_types)
+                {
+                    same_loan(&aliases, target, value)?;
+                }
+                let target = match statement {
+                    S::Assign { target, .. } => Some(target),
+                    _ => None,
+                };
+                let uses = statement_expressions(statement)
+                    .chain(target.filter(|target| !matches!(target, E::Local { .. })));
+                let sources = Self::record_uses(uses, index + 1, &aliases, last);
+                if let Some(E::Local { name }) = target
+                    && carries(name)
+                {
+                    if name == &mir.return_place && plan.second_returned.is_some() {
+                        // Each field has an independently resolved opening.
+                        continue;
+                    }
+                    if let S::Assign { value, .. } = statement
+                        && let Some(field) = loan_field(value, &fields)
+                    {
+                        fields.insert(name.clone(), field);
+                    }
+                    bind(&mut aliases, name, &sources)?;
+                    // In `if let Some(x) = &v[i]` the compiler reborrows
+                    // the result before testing the tag and reuses that
+                    // reference inside the arm. Keep its value at the
+                    // definition, just as for the original loan. The same
+                    // local cannot be reassigned (checked by bind).
+                    if !sources.is_empty()
+                        && mir.unnamed_locals.contains(name)
+                        && let S::Assign {
+                            value: E::Borrow { place, value_type },
+                            ..
+                        } = statement
+                        && !value_type.is_wide_reference()
+                        && matches!(place.as_ref(), E::Deref { reference, .. }
+                            if matches!(reference.as_ref(), E::Local { .. }))
+                    {
+                        let ty = scalar_type(value_type)?.to_kernel_type();
+                        cx.scalar_operands
+                            .insert(name.clone(), (cx.result_step(), None, ty));
+                    }
+                }
+            }
+            if let T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                ..
+            } = &node.terminator
+            {
+                exchanges_no_loan(cx, &aliases, function, arguments)?;
+            }
+            if let T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                ..
+            } = &node.terminator
+                && plan.opens(block)
+            {
+                let end = node.statements.len() + 1;
+                let callee = cx.callee(function)?;
+                let mut parents = BTreeSet::new();
+                for ((arg, param), saved) in arguments
+                    .iter()
+                    .zip(&callee.parameters)
+                    .zip(&plan.opened[&block].captures)
+                {
+                    let sources = Self::record_uses(std::iter::once(arg), end, &aliases, last);
+                    // A reference passed to the companion must remain live.
+                    // A scalar argument, including an index read through a
+                    // reference, has already been captured by value.
+                    if (saved.is_some()
+                        || crate::languages::rust::standard_library::detached_result(callee))
+                        && matches!(
+                            param.value_type,
+                            Type::Reference { .. } | Type::Borrowed { .. }
+                        )
+                    {
+                        parents.extend(sources);
+                    }
+                }
+                if crate::languages::rust::standard_library::detached_result(callee)
+                    && parents.is_empty()
+                {
+                    return Err("unsupported Rust construct: loan without a live backing".into());
+                }
+                if parents
+                    .iter()
+                    .any(|p| plan.opened[p].order <= plan.opened[&block].order)
+                {
+                    return Err(
+                        "unsupported Rust construct: reference loan crosses its origin".into(),
+                    );
+                }
+                if let Some(expected) =
+                    crate::languages::rust::standard_library::expiry_backing(callee).or_else(|| {
+                        crate::languages::rust::standard_library::backing_input(callee).cloned()
+                    })
+                {
+                    let Some(&origin) = parents.first().filter(|_| parents.len() == 1) else {
+                        return Err("unsupported Rust construct: ambiguous backing loan".into());
+                    };
+                    let T::Call {
+                        function: MirCallee::Direct(source),
+                        ..
+                    } = &mir.blocks[origin].terminator
+                    else {
+                        unreachable!()
+                    };
+                    let parent = &plan.opened[&origin];
+                    // A nested split already captured the root pointer.
+                    // Carry it forward once per edge, without walking the
+                    // parent chain or taking a second vector snapshot.
+                    let source = cx.callee(source)?;
+                    let (ty, backing) = if let Some(ty) =
+                        crate::languages::rust::standard_library::backing_input(source)
+                    {
+                        (
+                            ty,
+                            parent
+                                .expiry
+                                .inputs
+                                .last()
+                                .cloned()
+                                .ok_or("missing inherited backing")?,
+                        )
+                    } else {
+                        let backing = match &parent.second {
+                            None => &parent.expiry,
+                            Some(second) => {
+                                match arguments.first().and_then(|arg| loan_field(arg, &fields)) {
+                                    Some(0) => &parent.expiry,
+                                    Some(1) => second,
+                                    _ => {
+                                        return Err(
+                                            "unsupported Rust construct: ambiguous split field"
+                                                .into(),
+                                        );
+                                    }
+                                }
+                            }
+                        };
+                        let (receiver, _) =
+                            backing.before.ok_or("missing Rust backing loan snapshot")?;
+                        let saved = parent
+                            .captures
+                            .get(receiver)
+                            .copied()
+                            .flatten()
+                            .ok_or("missing Rust backing loan receiver")?;
+                        (
+                            &source.parameters[receiver].value_type,
+                            observe_operand(operand(saved)),
+                        )
+                    };
+                    if ty != &expected {
+                        return Err("unsupported Rust construct: incompatible backing loan".into());
+                    }
+                    plan.opened
+                        .get_mut(&block)
+                        .unwrap()
+                        .expiry
+                        .inputs
+                        .push(backing);
+                }
+                plan.opened.get_mut(&block).unwrap().parents = parents;
+                // Even a result that is immediately discarded must be returned.
+                if !choice.is_some_and(|arms| arms.contains(&block)) {
+                    last.push((block, end));
+                }
+                continue;
+            }
+            let sources = Self::record_uses(
+                terminator_expressions(&node.terminator),
+                node.statements.len() + 1,
+                &aliases,
+                last,
+            );
+            if let T::Call {
+                destination: Some(local),
+                ..
+            } = &node.terminator
+                && carries(local)
+            {
+                bind(&mut aliases, local, &sources)?;
+            }
+        }
+        if !plan.opened.is_empty() {
+            plan.place_endings(mir, flow, &uses)?;
+        }
+        Ok(plan)
+    }
+
+    /// Only the first live use needs to activate the loan's parents. In
+    /// particular, N nested reborrows mark N loans, not N chains of ancestors.
+    fn activate(&self, live: &mut imbl::OrdSet<(usize, usize)>, origin: usize) -> Vec<usize> {
+        // Minimum postorder identifies the youngest live origin at a
+        // loop header without scanning enclosing loans.
+        let key = |block| (self.opened[&block].order, block);
+        if live.contains(&key(origin)) {
+            return Vec::new();
+        }
+        live.insert(key(origin));
+        let mut added = vec![origin];
+        let mut next = 0;
+        while let Some(&child) = added.get(next) {
+            crate::instrumentation::record_deterministic_work(1);
+            for &parent in &self.opened[&child].parents {
+                crate::instrumentation::record_deterministic_work(1);
+                if !live.contains(&key(parent)) {
+                    live.insert(key(parent));
+                    added.push(parent);
+                }
+            }
+            next += 1;
+        }
+        added
+    }
+
+    /// A loan is live on entry if it has a use here or on some successor,
+    /// unless this block opens it. Persistent sets let straight paths share
+    /// the whole continuation and branch merges visit only changed subtrees.
+    /// End a loan at its last instruction, or just inside an arm that no
+    /// longer needs it. A condition must be evaluated before those endings.
+    fn place_endings(
+        &mut self,
+        mir: &MirBody,
+        flow: &flow::Flow,
+        uses: &[Vec<(usize, usize)>],
+    ) -> Result<(), String> {
+        use imbl::{OrdSet, ordset::DiffItem};
+        let mut entry = vec![OrdSet::new(); mir.blocks.len()];
+        // First compute the live-ins along the acyclic paths. A backedge
+        // can keep a loan from before the loop, never one created inside.
+        // Reuse the persistent header sets once to place exact expiries.
+        let passes = if flow.loops.is_empty() { 1 } else { 2 };
+        for pass in 0..passes {
+            for (order, &block) in flow.order.iter().enumerate() {
+                let node = &mir.blocks[block];
+                let mut targets = node.terminator.successors(None);
+                targets.sort_unstable();
+                targets.dedup();
+                let mut live = OrdSet::new();
+                // A returned pointer remains live *through* the exit. Its
+                // caller will run the companion at the last use there.
+                if matches!(node.terminator, T::Return) {
+                    for origin in self.returned.into_iter().chain(self.second_returned) {
+                        self.activate(&mut live, origin);
+                    }
+                }
+                if let Some((&first, others)) = targets.split_first() {
+                    live = entry[first].clone();
+                    for &target in others {
+                        for change in entry[first].diff(&entry[target]) {
+                            crate::instrumentation::record_deterministic_work(1);
+                            if let DiffItem::Add(&origin) = change {
+                                live.insert(origin);
+                            }
+                        }
+                    }
+                }
+                let mut last = uses[block].iter().rev().copied().peekable();
+                if matches!(node.terminator, T::If { .. } | T::Switch { .. }) {
+                    // A use by the test itself must stay live up to every edge.
+                    while let Some((origin, _)) =
+                        last.next_if(|&(_, statement)| statement > node.statements.len())
+                    {
+                        self.activate(&mut live, origin);
+                    }
+                    for target in targets {
+                        for change in entry[target].diff(&live) {
+                            crate::instrumentation::record_deterministic_work(1);
+                            if let DiffItem::Add(&(_, origin)) = change {
+                                self.edges.entry((block, target)).or_default().push(origin);
+                            }
+                        }
+                    }
+                }
+                // Later uses of a parent can keep it live beyond its child.
+                for (origin, statement) in last {
+                    let added = self.activate(&mut live, origin);
+                    if !added.is_empty() {
+                        self.ending
+                            .entry(MirPoint { block, statement })
+                            .or_default()
+                            .extend(added);
+                    }
+                }
+                if self.opens(block) {
+                    live.remove(&(self.opened[&block].order, block));
+                }
+                if let Some(region) = flow.loops.get(&block) {
+                    let invalid = if pass == 0 {
+                        live.get_min()
+                            .is_some_and(|&(first, _)| !region.header_calls || first <= order)
+                    } else {
+                        entry[block].diff(&live).next().is_some()
+                    };
+                    if invalid {
+                        return Err("unsupported Rust construct: reference loan crosses a loop or its origin".into());
+                    }
+                }
+                entry[block] = live;
+            }
+            if pass + 1 < passes {
+                self.edges.clear();
+                self.ending.clear();
+            }
+        }
+        for ends in self.ending.values_mut().chain(self.edges.values_mut()) {
+            ends.sort_unstable_by_key(|loan| self.opened[loan].order);
+        }
+        if !entry[0].is_empty() {
+            return Err(
+                "unsupported Rust construct: reference loan crosses a loop or its origin".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn enter(
+        &self,
+        from: usize,
+        target: usize,
+        site: Option<u32>,
+        body: Sited,
+    ) -> Sited {
+        match self.edges.get(&(from, target)) {
+            Some(origins) => Sited::at(site, self.finish(origins)).then(body),
+            None => body,
+        }
+    }
+
+    fn record_uses<'a>(
+        expressions: impl Iterator<Item = &'a E>,
+        statement: usize,
+        aliases: &BTreeMap<&MirLocalId, usize>,
+        last: &mut Vec<(usize, usize)>,
+    ) -> BTreeSet<usize> {
+        let mut sources = BTreeSet::new();
+        let mut pending = expressions.collect::<Vec<_>>();
+        while let Some(expr) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let E::Local { name } = expr
+                && let Some(&loan) = aliases.get(name)
+                && sources.insert(loan)
+            {
+                last.push((loan, statement));
+            }
+            pending.extend(expression_children(expr));
+        }
+        sources
+    }
+
+    pub(super) fn opens(&self, block: usize) -> bool {
+        self.opened.contains_key(&block)
+    }
+
+    pub(super) fn begin(
+        &self,
+        cx: &mut Context<'_>,
+        block: usize,
+        function: &str,
+        arguments: &[E],
+        destination: &MirLocalId,
+    ) -> Result<ProgramStatement, String> {
+        let loan = &self.opened[&block];
+        let callee = cx.callee(function)?;
+        let backed = crate::languages::rust::standard_library::backing_input(callee).is_some();
+        let (mut prefix, values) = if backed {
+            cx.typed_arguments(
+                callee.parameters[..callee.parameters.len() - 1]
+                    .iter()
+                    .map(|p| &p.value_type),
+                arguments,
+            )?
+        } else {
+            cx.prepared_arguments(callee, arguments)?
+        };
+        let mut inputs = Vec::new();
+        for ((value, parameter), &step) in values
+            .into_iter()
+            .zip(&callee.parameters)
+            .zip(&loan.captures)
+        {
+            let Some(step) = step else {
+                inputs.push(value);
+                continue;
+            };
+            let (capture, saved) = cx.capture_operand_at(step, value, &parameter.value_type)?;
+            prefix = program_seq(prefix, capture);
+            inputs.push(observe_operand(saved));
+        }
+        if backed {
+            inputs.push(
+                loan.expiry
+                    .inputs
+                    .last()
+                    .ok_or("missing Rust backing input")?
+                    .clone(),
+            );
+        }
+        for (receiver, step) in loan
+            .expiry
+            .before
+            .into_iter()
+            .chain(loan.second.as_ref().and_then(|other| other.before))
+            .chain(
+                loan.alternative
+                    .as_ref()
+                    .and_then(|(_, arm)| arm.before)
+                    .filter(|saved| Some(*saved) != loan.expiry.before),
+            )
+        {
+            let Type::Reference {
+                mutable: true,
+                pointee: ty,
+            } = &callee.parameters[receiver].value_type
+            else {
+                return Err("missing mutable Rust loan receiver".into());
+            };
+            let value = crate::kernel::program_expression::typed_load(
+                inputs[receiver].clone(),
+                scalar_type(ty)?.to_kernel_type(),
+            );
+            let (capture, _) = cx.capture_operand_at(step, value, ty)?;
+            prefix = program_seq(prefix, capture);
+        }
+        // A range expiry never needs the returned handle. Store it as
+        // an ordinary call result, including an address-taken cursor.
+        if !loan.expiry_uses_slot && !cx.scalar_operands.contains_key(destination) {
+            return Ok(program_seq(
+                prefix,
+                cx.call_then_assign(destination, function, inputs)?,
+            ));
+        }
+        let (call, result) = cx.call_value(function, inputs);
+        let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;
+        let open = program_seq(prefix, program_seq(call, capture));
+        // Close only the permissions outside the exported path. The
+        // caller receives the leaf, with the original vector's expiry.
+        let open = if let Some(retire) = cx.returned_loans.get(cx.function).and_then(|loan| {
+            loan.retired
+                .get(&block)
+                .or_else(|| loan.second.as_ref()?.retired.get(&block))
+        }) {
+            use returned_loans::Retire;
+            let field = |index| ProgramExpression::EnumField {
+                value: Box::new(observe_operand(saved.clone())),
+                variant: crate::program_types::tuples::type_name(2),
+                index,
+            };
+            match retire {
+                Retire::Root(name, index) => {
+                    let mut args = loan.expiry.inputs.clone();
+                    if self.returned != Some(block) && self.second_returned != Some(block) {
+                        // A descendant still needs the captured vector pointer.
+                        args[0] = observe_operand(args[0].clone());
+                    }
+                    args.push(field(*index));
+                    program_seq(open, program_call(name, args))
+                }
+                Retire::Mutable(name, index) => {
+                    let receiver = if backed {
+                        loan.expiry.inputs.last()
+                    } else {
+                        loan.expiry.inputs.first()
+                    }
+                    .ok_or("missing split backing")?;
+                    program_seq(
+                        open,
+                        program_call(name, vec![observe_operand(receiver.clone()), field(*index)]),
+                    )
+                }
+                Retire::Shared(name, index) => {
+                    let mut open = open;
+                    if let Some(index) = index {
+                        open = program_seq(open, program_call(name, vec![field(*index)]));
+                    }
+                    // Unlike a mutable split, a shared split only views
+                    // its input. Release that view as well as the sibling.
+                    program_seq(
+                        open,
+                        program_call(name, vec![loan.expiry.inputs[0].clone()]),
+                    )
+                }
+            }
+        } else {
+            open
+        };
+        if cx.scalar_operands.contains_key(destination) {
+            Ok(open)
+        } else {
+            Ok(program_seq(
+                open,
+                program_assign(cx.binding(destination)?, observe_operand(saved)),
+            ))
+        }
+    }
+
+    pub(super) fn end(&self, block: usize, statement: usize) -> Option<ProgramStatement> {
+        self.ending
+            .get(&MirPoint { block, statement })
+            .map(|origins| self.finish(origins))
+    }
+
+    fn finish(&self, origins: &[usize]) -> ProgramStatement {
+        origins
+            .iter()
+            .map(|origin| self.opened[origin].finish())
+            .reduce(program_seq)
+            .expect("at least one loan ends here")
+    }
+}
+
+/// Whether a value of type `ty` can hold a mutable loan. Shared loans may be
+/// exchanged: Rust freezes every backing until the last of them ends.
+fn holds_exclusive(cx: &Context<'_>, ty: &Type) -> bool {
+    match ty {
+        Type::Reference { mutable, .. } => *mutable,
+        Type::Borrowed { constructor, .. } => !matches!(constructor.as_str(), "Iter" | "SliceRef"),
+        Type::Tuple { components } => components.iter().any(|ty| holds_exclusive(cx, ty)),
+        Type::Enum { name } => {
+            cx.loan_carriers.contains(name.as_str()) && !ty.is_optional_shared_reference()
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` lets its receiver replace a loan the caller holds. An enum
+/// can carry the reference to the holder.
+fn lends_holder(cx: &Context<'_>, ty: &Type) -> bool {
+    match ty {
+        Type::Reference { pointee, .. } => holds_exclusive(cx, pointee),
+        _ => matches!(ty, Type::Enum { .. }),
+    }
+}
+
+/// Refuse a call that could put one argument's loan behind another. A body
+/// refuses the stores it makes through loans its own types show, but a generic
+/// body is analyzed once and shows none in its `T`. There a loan can only
+/// reach a value whose type also names that `T`: no supported bound relates
+/// two type parameters.
+fn exchanges_no_loan(
+    cx: &Context<'_>,
+    aliases: &BTreeMap<&MirLocalId, usize>,
+    function: &str,
+    arguments: &[E],
+) -> Result<(), String> {
+    let callee = cx.callee(function)?;
+    let body = match callee.instance_of.as_deref() {
+        Some(generic) => cx.callee(generic)?,
+        None => callee,
+    };
+    let typed = arguments.iter().zip(&callee.parameters);
+    for (i, (lent, given)) in typed.clone().enumerate() {
+        if !holds_exclusive(cx, &given.value_type) || !lends_holder(cx, &given.value_type) {
+            continue;
+        }
+        let mut hidden = Vec::new();
+        hidden_loans(
+            cx,
+            &body.parameters[i].value_type,
+            &given.value_type,
+            &mut hidden,
+        );
+        for (j, (other, given)) in typed.clone().enumerate() {
+            let reaches = if body.mir.is_some() {
+                let written = &body.parameters[j].value_type;
+                hidden.iter().any(|name| mentions(written, name))
+            } else {
+                holds_exclusive(cx, &given.value_type)
+            };
+            if i != j && reaches {
+                same_loan(aliases, lent, other)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The type parameters of `written` that stand for a mutable loan in its
+/// instance `given`. The empty name, which every generic type mentions, is a
+/// loan behind a type that keeps no parameter name.
+fn hidden_loans<'a>(cx: &Context<'_>, written: &'a Type, given: &Type, names: &mut Vec<&'a str>) {
+    match (written, given) {
+        (Type::Reference { pointee: a, .. }, Type::Reference { pointee: b, .. })
+        | (Type::Box { pointee: a }, Type::Box { pointee: b })
+        | (Type::Slice { element: a }, Type::Slice { element: b })
+        | (Type::Vec { element: a }, Type::Vec { element: b })
+        | (Type::Borrowed { element: a, .. }, Type::Borrowed { element: b, .. }) => {
+            hidden_loans(cx, a, b, names);
+        }
+        (Type::Tuple { components: a }, Type::Tuple { components: b }) => {
+            for (a, b) in a.iter().zip(b) {
+                hidden_loans(cx, a, b, names);
+            }
+        }
+        _ if !holds_exclusive(cx, given) || holds_exclusive(cx, written) => {}
+        (Type::Parameter { name }, _) => names.push(name),
+        _ => names.push(""),
+    }
+}
+
+/// Whether `ty` can hold a value of the type parameter `name`. An enum's or
+/// record's name spells its type arguments, so a match in it may be
+/// accidental, which only refuses more.
+fn mentions(ty: &Type, name: &str) -> bool {
+    match ty {
+        Type::Parameter { name: own } | Type::Enum { name: own } | Type::Record { name: own } => {
+            own.contains(name)
+        }
+        Type::Reference { pointee: inner, .. }
+        | Type::Box { pointee: inner }
+        | Type::Slice { element: inner }
+        | Type::Vec { element: inner }
+        | Type::Borrowed { element: inner, .. } => mentions(inner, name),
+        Type::Tuple { components } => components.iter().any(|ty| mentions(ty, name)),
+        Type::TraitObject => true,
+        _ => false,
+    }
+}
+
+/// Whether storing `value` can put a mutable loan at its target.
+fn stores_exclusive(cx: &Context<'_>, value: &E, locals: &BTreeMap<&MirLocalId, &Type>) -> bool {
+    match value {
+        E::Local { name } => locals.get(name).is_none_or(|ty| holds_exclusive(cx, ty)),
+        E::Borrow { value_type, .. } | E::Deref { value_type, .. } | E::Cast { value_type, .. } => {
+            holds_exclusive(cx, value_type)
+        }
+        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => fields
+            .iter()
+            .any(|field| stores_exclusive(cx, field, locals)),
+        E::EnumField { base, .. } => stores_exclusive(cx, base, locals),
+        E::TupleField {
+            components, index, ..
+        } => holds_exclusive(cx, &components[*index]),
+        E::Field { record, field, .. } => cx
+            .records
+            .get(record.as_str())
+            .and_then(|record| record.fields.iter().find(|place| place.name == *field))
+            .is_none_or(|place| holds_exclusive(cx, &place.value_type)),
+        E::CallResult {
+            function: MirCallee::Direct(function),
+            ..
+        } => cx
+            .callee(function)
+            .is_ok_and(|callee| holds_exclusive(cx, &callee.return_type)),
+        _ => false,
+    }
+}
+
+/// The local that held a loan names it afterwards too, so what is put behind
+/// a reference to that local must hold the same one. Two values with no loan
+/// opened here may come from different callers' loans.
+fn same_loan(aliases: &BTreeMap<&MirLocalId, usize>, held: &E, value: &E) -> Result<(), String> {
+    let loans = |expr| Loans::record_uses(std::iter::once(expr), 0, aliases, &mut Vec::new());
+    let held = loans(held);
+    if held.len() == 1 && held == loans(value) {
+        return Ok(());
+    }
+    Err(AMBIGUOUS.into())
+}
+
+const AMBIGUOUS: &str = "unsupported Rust construct: ambiguous loan through a reference assignment";
+
+fn bind<'a>(
+    aliases: &mut BTreeMap<&'a MirLocalId, usize>,
+    local: &'a MirLocalId,
+    sources: &BTreeSet<usize>,
+) -> Result<(), String> {
+    if sources.len() > 1 || aliases.contains_key(local) {
+        return Err(AMBIGUOUS.into());
+    }
+    if let Some(&loan) = sources.first() {
+        aliases.insert(local, loan);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../../scaling_tests/languages/rust/lowering/moves/loans.rs");
+}

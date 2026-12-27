@@ -11,6 +11,7 @@ int prev(int *p, int *q, unsigned int i) { return q == p - 1; }
 ```click
 theorem distinct(p: int32*, i: uint64) {
     requires i != 0u64;
+    requires i <= 4294967296u64;
     ensures p + i != p by { close(); }
 }
 theorem far(p: int32*, q: int32*) {

@@ -1685,7 +1685,9 @@ impl<'a> TermRewrite<'a> {
             SpecPredicateArgument::ArrayRef {
                 point: memory,
                 pointer,
+                whole_state,
             } => SpecPredicateArgument::ArrayRef {
+                whole_state: *whole_state,
                 point: memory.clone(),
                 pointer: self.rewrite_spec_expression(pointer)?,
             },
@@ -1731,8 +1733,13 @@ impl<'a> TermRewrite<'a> {
                 end: self.rewrite_spec_expression(end)?,
                 element_width: *element_width,
             },
-            SpecResource::Composite { name, arguments } => SpecResource::Composite {
+            SpecResource::Composite {
+                name,
+                arguments,
+                moment,
+            } => SpecResource::Composite {
                 name: name.clone(),
+                moment: moment.clone(),
                 arguments: arguments
                     .iter()
                     .map(|argument| self.rewrite_spec_expression(argument))

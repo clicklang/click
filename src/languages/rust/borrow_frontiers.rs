@@ -498,7 +498,6 @@ fn alias_effect(
         | E::UsizeInteger { .. }
         | E::StringLiteral { .. }
         | E::Boolean { .. }
-        | E::NoneBox
         | E::CallResult { .. } => false,
     };
     let mut used = false;
@@ -723,7 +722,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
                     statement: 0,
                 };
             }
-            T::If { .. } | T::Switch { .. } | T::Drop { .. } | T::BoxFree { .. } => {
+            T::If { .. } | T::Switch { .. } | T::Drop { .. } | T::DropValue { .. } => {
                 return Err(FrontierRefusal::UnsupportedFlow);
             }
         }
@@ -1116,6 +1115,7 @@ mod tests {
             logical_source: "borrow.rs".into(),
             records: vec![],
             enums: vec![],
+            value_layouts: vec![],
             functions: vec![f],
         }
     }

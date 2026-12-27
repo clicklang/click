@@ -161,6 +161,15 @@ impl<'a> ArrayUses<'a> {
                 let name = generic_instance_source_name(name);
                 match name {
                     crate::surface::RUST_SLICE_LEN | crate::surface::RUST_STR_LEN => {}
+                    // A snapshot observes the fragments stored in the array.
+                    // The address of the storage is not one of those fragments.
+                    crate::kernel::REPRESENTATION_FUNCTION_NAME => {
+                        if let [array, lo, hi] = &arguments[..] {
+                            self.visit(Term(array), READ);
+                            self.visit(Term(lo), ADDRESSED);
+                            self.visit(Term(hi), ADDRESSED);
+                        }
+                    }
                     "to_integer" => {
                         for argument in arguments {
                             self.visit(Term(argument), ADDRESSED);

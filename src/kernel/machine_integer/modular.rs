@@ -56,7 +56,10 @@ impl Residue {
         }
         // Narrow native constructors fold literals only, unlike the word
         // comparison constructor (which also cancels x - x).
-        let root = if preserve_observation || format.bits() < 32 {
+        let root = if preserve_observation
+            || format.bits() < 32
+            || format == MachineIntegerType::UInt128
+        {
             KernelTerm::machine_binary_shared(format, operator, [left, right])
         } else if format == MachineIntegerType::UInt64 && op == Operation::Subtract && left == right
         {
@@ -123,8 +126,7 @@ impl WrittenWords {
 /// `w` is the width of `modulus` and the equality is over observations of
 /// formats of that width (`int32` and `uint32` for 32 bits), constants and
 /// ring operations. `None` when the equality names no such observation, an
-/// observation of another width, or `modulus` is a 128-bit format, which has
-/// no operations. An 8- or 16-bit format's operations are native, of its own
+/// observation of another width, or `modulus` lacks ring operators. An 8- or 16-bit format's operations are native, of its own
 /// width.
 pub(crate) fn rewrite_equality_at(
     modulus: MachineIntegerType,
@@ -143,7 +145,8 @@ pub(crate) fn rewrite_equality_at(
     let carrier = representation::operator_format(modulus)?;
     let native = MachineIntegerType::new(carrier.width(), !carrier.is_signed());
     let mut projection = ResidueProjection { modulus, nodes: 0 };
-    let left = projection.word(&left, Some(Spelling::Source(native)))?;
+    let spelling = matches!(modulus, UInt32 | UInt64).then_some(Spelling::Source(native));
+    let left = projection.word(&left, spelling)?;
     let source = match left.word.node() {
         KernelTermNode::MachineBinary { format, .. } if *format == carrier => left.written.clone(),
         _ => None,
@@ -241,7 +244,15 @@ impl ResidueProjection {
                     _ => None,
                 };
                 return Some(Residue {
-                    word: root.with_machine_observation_type(self.modulus),
+                    // Wide operands retain their written signedness. An
+                    // unsigned residue of a signed observation needs the
+                    // actual conversion, including under another operator.
+                    word: if self.modulus == MachineIntegerType::UInt128 && machine.ty().is_signed()
+                    {
+                        root.checking_machine_cast(machine.ty(), self.modulus)
+                    } else {
+                        root.with_machine_observation_type(self.modulus)
+                    },
                     written,
                     observed: true,
                 });

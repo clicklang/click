@@ -290,6 +290,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     }
     record_paths.retain(|name, path| name != path);
     Ok(PreparedExecution {
+        value_layouts: Default::default(),
         functions,
         layouts: std::sync::Arc::new(layouts),
         library_contracts,
@@ -297,6 +298,8 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         record_spellings,
         cpp_record_paths: Arc::new(record_paths),
         overload_paths,
+        rust_types: Default::default(),
+        rust_copy_parameters: Default::default(),
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
         // Compared above, and read only from each source.
@@ -420,6 +423,7 @@ mod tests {
     #[test]
     fn a_capture_without_virtual_methods_links_only_a_class_of_its_own() {
         let execution = |class: &str, methods: Option<&[&str]>| PreparedExecution {
+            value_layouts: Default::default(),
             functions: Vec::new(),
             layouts: Default::default(),
             library_contracts: String::new(),
@@ -427,6 +431,8 @@ mod tests {
             record_spellings: Default::default(),
             cpp_record_paths: Default::default(),
             overload_paths: Default::default(),
+            rust_types: Default::default(),
+            rust_copy_parameters: Default::default(),
             rust_binding_conversions: Default::default(),
             cpp_binding_conversions: Default::default(),
             cpp_virtual_methods: BTreeMap::from([(

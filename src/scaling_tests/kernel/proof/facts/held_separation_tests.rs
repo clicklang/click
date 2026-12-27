@@ -118,7 +118,11 @@ fn exact_partition_known_ignores_unselected_members_and_refuses_two_views() {
         let goal = separation(owned.clone(), viewed.clone());
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
             let _guard = crate::kernel::search::FastOperationScope::enter("exact partition known");
-            let facts = PureFactStore::default().with_exact_partition_separation(&goal, &resources);
+            let facts = PureFactStore::default().with_exact_partition_separation(
+                &goal,
+                &resources,
+                &ExecutionState::new().description(),
+            );
             assert!(facts.contains(&goal));
             assert!(resources.proves_exact_partition_separation(&viewed, &owned));
             assert!(!resources.proves_exact_partition_separation(&viewed, &cell(2)));
@@ -185,5 +189,52 @@ fn partition_spatial_lookup_ignores_unrelated_owners() {
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 32),
         "{samples:?}"
+    );
+}
+
+/// A folded resource beside a field of a held member: the fact names the
+/// state, and neither the definitions nor the other owners are scanned.
+#[test]
+fn held_folded_resource_separation_visits_no_other_owner_or_definition() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut samples = Vec::new();
+    for size in [4u64, 16, 64, 256] {
+        crate::kernel::clear_machine_observation_memo();
+        crate::kernel::proof::fact_keys::clear_state_operand_keys();
+        let name = |index: u64| format!("folded_{index:04}");
+        let folded = |index| Resource::Composite {
+            name: name(index),
+            arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
+        };
+        let definitions = (0..size)
+            .map(|index| {
+                CompositeResourceDefinition::new(name(index), vec![], None, false, vec![], vec![])
+            })
+            .collect::<Vec<_>>();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts((0..size).flat_map(|index| {
+                [
+                    ResourceFact::own(folded(index)),
+                    ResourceFact::own(range(index, 0, 6, 4)),
+                ]
+            })),
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let described = folded(size - 2).described_in(&definitions, &state.description());
+            assert_ne!(described, folded(size - 2));
+            let goal = separation(described, range(size - 1, 1, 2, 8));
+            assert!(
+                PureFactStore::default()
+                    .with_selected_held_resource_separation(&goal, &state)
+                    .contains(&goal)
+            );
+        });
+        samples.push(work);
+    }
+    assert!(samples.iter().all(|work| *work > 0));
+    // One more probe of the sorted definitions per doubling.
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 4),
+        "a folded resource's separation visited unrelated inputs: {samples:?}"
     );
 }

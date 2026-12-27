@@ -1272,6 +1272,39 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// A call is an opaque value at its declared format. Reading or
+    /// comparing that value does not require a wide arithmetic operation.
+    pub(in crate::kernel) fn declared_call_at(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        matches!(root.node(), KernelTermNode::Call { .. })
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && root.declared_result().get() == Some(root.ty())
+    }
+
+    pub(in crate::kernel) fn unsigned_wide_operation(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        ty == MachineIntegerType::UInt128
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && (self.declared_call_at(ty)
+                || self.unary().is_some_and(|(format, _, _)| format == ty)
+                || self
+                    .binary()
+                    .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
+    }
+
+    /// A 128-bit conditional whose two arms are both admitted 128-bit values:
+    /// its value is one of theirs. The walk covers the written arms only.
+    pub(in crate::kernel) fn wide_conditional(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        let KernelTermNode::If { arguments } = root.node() else {
+            return false;
+        };
+        root.ty() == &KernelType::Program(ty.program_type())
+            && arguments[1..]
+                .iter()
+                .all(|arm| ty.accepts_wide_operand(Self::Shared(arm)))
+    }
+
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
             if let Some((format, bits)) = self.written_literal_bits() {
@@ -1312,7 +1345,9 @@ impl<'a> MachineOperandView<'a> {
                 }
                 return true;
             }
-            return ty.bits() != 128;
+            return ty.bits() != 128
+                || self.unsigned_wide_operation(ty)
+                || self.wide_conditional(ty);
         }
     }
 
@@ -1711,8 +1746,10 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
-            // The bounded native 128-bit profile does not admit call roots.
-            if ty.bits() == 128 {
+            // Both wide formats have an exact Integer observation. Check
+            // the producer's declaration before imposing an observation
+            // type. Only the unsigned format admits wide arithmetic.
+            if ty.bits() == 128 && !self.declared_call_at(ty) {
                 return None;
             }
             return Some(IntegerTerm::Machine(
@@ -1768,6 +1805,8 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(term)
                 if ty.bits() == 128
+                    && !self.unsigned_wide_operation(ty)
+                    && !self.wide_conditional(ty)
                     && !matches!(term.node(), KernelTermNode::Variable(_))
                     && !matches!(self.read(), Some((_, _, kind))
                         if LoadKind::of_type(ty.program_type()) == Some(kind))

@@ -65,11 +65,11 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
     ensures result == old(b->v);
 } by {
     step();
-    step();
     have separate(cells(flags, data, n), memory(b->v)) by close();
-    have contains(cells(flags, data, n), statement(1).call(touch, 0).footprint) by close();
+    step();
+    have contains(at(statement(1).entry, cells(flags, data, n)), statement(1).call(touch, 0).footprint) by close();
     have separate(statement(1).call(touch, 0).footprint, memory(b->v)) by {
-        apply(separation::separate_restrict(cells(flags, data, n), memory(b->v),
+        apply(separation::separate_restrict(at(statement(1).entry, cells(flags, data, n)), memory(b->v),
             statement(1).call(touch, 0).footprint, memory(b->v)));
     }
     have b->v == at(statement(1).entry, b->v) by {

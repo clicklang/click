@@ -295,14 +295,16 @@ fn c_nonnull_function_attributes_accept_parameter_indices_without_granting_owner
     ] {
         let prototype = format!("extern int inspect(int *p, int *q) {attributes};");
         syntax::validate_header(&prototype, &source::ExpandedLineMap::empty()).unwrap();
-        syntax::parse_functions(&format!(
-            "{prototype} int inspect(int *p, int *q) {{ return *p + *q; }}"
-        ))
-        .unwrap();
+        syntax::parse_functions(&format!("{prototype} int keep(int x) {{ return x; }}")).unwrap();
     }
-    let c = "int inspect(int *p) __attribute__((nonnull(1))) { return *p; }";
-    let proof = "verifying \"nonnull.c\"; int inspect(int *p) { ensures result == 7; }";
-    assert!(crate::surface::verify_c_sources(proof, &[("nonnull.c", c)]).is_err());
+    // `memset`'s contract implies `nonnull`, so the call is checked as usual.
+    let c = "void *memset(void *s, int c, unsigned long n) __attribute__((nonnull(1)));
+        void clear(unsigned char *p) { memset(p, 0, 1); }";
+    let proof = |owns: &str| {
+        format!("verifying \"nonnull.c\"; void clear(uint8 *p) {{ {owns} ensures 0 == 0; }}")
+    };
+    crate::surface::verify_c_sources(&proof("owns p[0..1];"), &[("nonnull.c", c)]).unwrap();
+    assert!(crate::surface::verify_c_sources(&proof(""), &[("nonnull.c", c)]).is_err());
 }
 
 #[test]
@@ -318,9 +320,12 @@ fn c_restrict_pointer_qualifiers_preserve_pointer_types_without_alias_facts() {
     for source in ["restrict int bad;", "int bad(restrict int p);"] {
         assert!(syntax::parse_functions(source).is_err(), "{source}");
     }
-    let c = "int read(int *restrict p) { return *p; }";
-    let proof = "verifying \"restrict.c\"; int read(int *p) { ensures result == 7; }";
-    assert!(crate::surface::verify_c_sources(proof, &[("restrict.c", c)]).is_err());
+    let c = "int read(int *restrict p); int read(int *p) { return *p; }";
+    let proof = |views: &str| {
+        format!("verifying \"restrict.c\"; int read(int *p) {{ {views} ensures 0 == 0; }}")
+    };
+    crate::surface::verify_c_sources(&proof("views p[0..1];"), &[("restrict.c", c)]).unwrap();
+    assert!(crate::surface::verify_c_sources(&proof(""), &[("restrict.c", c)]).is_err());
 }
 
 #[test]

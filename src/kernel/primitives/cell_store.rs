@@ -587,6 +587,14 @@ impl CellRun {
         self.element_type
     }
 
+    /// The bytes from the first slot's start to the last one's end, holes
+    /// included.
+    fn whole_extent(&self) -> Option<u32> {
+        let last = self.count().checked_sub(1)?;
+        last.checked_mul(self.element_width())?
+            .checked_add(self.value_width())
+    }
+
     /// How many bytes each slot's value occupies.
     pub(crate) fn value_width(&self) -> u32 {
         self.element_type.byte_width()
@@ -1234,6 +1242,77 @@ pub(crate) struct CellStore {
     ordered_index: std::sync::Mutex<Option<OrderedIndexCache>>,
     pointer_reachable_index: std::sync::Mutex<Option<PointerReachableIndex>>,
     parameter_partition_index: std::sync::Mutex<Option<ParameterPartitionIndex>>,
+    unheld_index: std::sync::Mutex<Option<UnheldIndex>>,
+}
+
+/// Entries of one kind, each filed under the held fact that alone keeps it, or
+/// unheld. Only the entries of a fact that is gone need a new holder.
+#[derive(Clone)]
+struct HeldEntries<K> {
+    unheld: HashedOrdMap<K, ()>,
+    holders: HashedOrdMap<K, crate::kernel::ResourceFact>,
+    held: HashedOrdMap<crate::kernel::ResourceFact, HashedOrdMap<K, ()>>,
+}
+
+impl<K: Ord + std::hash::Hash + Clone> Default for HeldEntries<K> {
+    fn default() -> Self {
+        Self {
+            unheld: HashedOrdMap::new(),
+            holders: HashedOrdMap::new(),
+            held: HashedOrdMap::new(),
+        }
+    }
+}
+
+impl<K: Ord + std::hash::Hash + Clone> HeldEntries<K> {
+    fn held_by(&self, fact: &crate::kernel::ResourceFact) -> Vec<K> {
+        self.held
+            .get(fact)
+            .map(|entries| entries.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn remove(&mut self, key: &K) {
+        self.unheld.remove(key);
+        if let Some(fact) = self.holders.get(key).cloned() {
+            self.holders.remove(key);
+            let mut entries = self.held.get(&fact).expect("filed entry").clone();
+            entries.remove(key);
+            if entries.is_empty() {
+                self.held.remove(&fact);
+            } else {
+                self.held.insert(fact, entries);
+            }
+        }
+    }
+
+    fn file(&mut self, key: K, holder: Option<crate::kernel::ResourceFact>) {
+        self.remove(&key);
+        let Some(fact) = holder else {
+            self.unheld.insert(key, ());
+            return;
+        };
+        let mut entries = self.held.get(&fact).cloned().unwrap_or_default();
+        entries.insert(key.clone(), ());
+        self.held.insert(fact.clone(), entries);
+        self.holders.insert(key, fact);
+    }
+}
+
+/// The cells and whole runs by what the caller still holds, less the slots the
+/// call's pointers cannot reach and the parameter cells the partition places. A
+/// call that may write memory no clause names keeps every held one, so it asks
+/// about the unheld ones only. Caught up by diffing what it was taken from.
+#[derive(Clone, Default)]
+struct UnheldIndex {
+    concrete: HashedOrdMap<Address, StoredMemoryValue>,
+    parameters: HashedOrdMap<Address, ()>,
+    all_runs: HashedOrdMap<RunKey, CellRun>,
+    parameter_runs: HashedOrdMap<RunKey, ()>,
+    memory_facts: HashedOrdMap<crate::kernel::ResourceFact, ()>,
+    composites: HashedOrdMap<crate::kernel::ResourceFact, usize>,
+    cells: HeldEntries<Address>,
+    runs: HeldEntries<RunKey>,
 }
 
 #[derive(Clone)]
@@ -1382,6 +1461,7 @@ impl Clone for CellStore {
             parameter_partition_index: std::sync::Mutex::new(
                 self.parameter_partition_index.lock().unwrap().clone(),
             ),
+            unheld_index: std::sync::Mutex::new(self.unheld_index.lock().unwrap().clone()),
         }
     }
 }
@@ -1486,7 +1566,7 @@ impl CellStore {
     pub(in crate::kernel) fn parameter_store_candidates(
         &self,
         pointer: &Address,
-        bytes: u32,
+        extent: crate::kernel::AccessExtent,
         candidates: &AliasCandidates,
         gap_kept: &[(Address, Address)],
         assumptions: &PureFactContext,
@@ -1499,9 +1579,9 @@ impl CellStore {
             return None;
         }
         let (resources, base) = if let Some(range) = authorized {
-            assumptions.checked_parameter_store_partition(pointer, bytes, range)?
+            assumptions.checked_parameter_store_partition(pointer, extent.bytes()?, range)?
         } else {
-            assumptions.parameter_store_partition(pointer, bytes)?
+            assumptions.parameter_store_partition(pointer, extent)?
         };
         let connectivity = authorized
             .is_none()
@@ -1540,7 +1620,13 @@ impl CellStore {
                 unknown: unknown.clone(),
             };
             let mut selected = self
-                .ordered_store_candidates(pointer, bytes, candidates, assumptions, Some(domain))
+                .ordered_store_candidates(
+                    pointer,
+                    extent.bytes()?,
+                    candidates,
+                    assumptions,
+                    Some(domain),
+                )
                 .unwrap_or_else(|| {
                     let mut selected = candidates
                         .entries(&unknown)
@@ -1679,11 +1765,9 @@ impl CellStore {
                 continue;
             }
             let value = self.concrete.get(&key).expect("changed cell exists");
-            if let Some(base) = assumptions.parameter_partition_cell_base(
-                resources,
-                &key,
-                crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width()),
-            ) {
+            if let Some(base) =
+                assumptions.parameter_partition_cell_base(resources, &key, value.cell_extent())
+            {
                 let mut cells = index.known.get(&base).cloned().unwrap_or_default();
                 cells.insert(key.clone(), ());
                 index.known.insert(base.clone(), cells);
@@ -1716,14 +1800,9 @@ impl CellStore {
             };
             // Cover the entire run, including holes, so retaining its live
             // slots never relies on an incomplete byte footprint.
-            let base = run
-                .count()
-                .checked_sub(1)
-                .and_then(|last| last.checked_mul(run.element_width()))
-                .and_then(|offset| offset.checked_add(run.value_width()))
-                .and_then(|bytes| {
-                    assumptions.parameter_partition_cell_base(resources, run.base(), bytes)
-                });
+            let base = run.whole_extent().and_then(|bytes| {
+                assumptions.parameter_partition_cell_base(resources, run.base(), bytes)
+            });
             if let Some(base) = base {
                 let mut runs = index.known_runs.get(&base).cloned().unwrap_or_default();
                 std::sync::Arc::make_mut(&mut runs).push(key.clone());
@@ -1752,6 +1831,115 @@ impl CellStore {
         guard
     }
 
+    /// [`UnheldIndex`] for what `kept` says the caller holds: the cost is the
+    /// entries and held facts changed since this store's lineage last asked,
+    /// the entries those facts held, and the unheld entries.
+    fn unheld_by(
+        &self,
+        kept: &super::memory_state::CallKeptOwnership,
+        partition: &ParameterPartitionIndex,
+        through_pointer: bool,
+    ) -> UnheldIndex {
+        // A slot whose address is never taken is out of any pointer's reach.
+        let concrete = if through_pointer {
+            self.caught_up_pointer_reachable()
+        } else {
+            self.concrete.clone()
+        };
+        let mut guard = self.unheld_index.lock().unwrap();
+        let resources = kept.residual();
+        let taken = guard.take();
+        let (mut cells, mut runs) = if taken.is_none() {
+            (
+                concrete.keys().cloned().collect(),
+                self.runs.keys().cloned().collect(),
+            )
+        } else {
+            (BTreeSet::new(), BTreeSet::new())
+        };
+        // What the index was taken from: the first time, what it asks now.
+        let mut index = taken.unwrap_or_else(|| UnheldIndex {
+            concrete: concrete.clone(),
+            parameters: partition.unknown.clone(),
+            all_runs: self.runs.clone(),
+            parameter_runs: partition.unknown_runs.clone(),
+            memory_facts: resources.memory_input_facts().clone(),
+            composites: resources.owned_composite_facts().clone(),
+            ..Default::default()
+        });
+        cells.extend(index.cells.unheld.keys().cloned());
+        runs.extend(index.runs.unheld.keys().cloned());
+        cells.extend(index.concrete.diff(&concrete).map(|c| c.key().clone()));
+        cells.extend(
+            index
+                .parameters
+                .diff(&partition.unknown)
+                .map(|c| c.key().clone()),
+        );
+        runs.extend(index.all_runs.diff(&self.runs).map(|c| c.key().clone()));
+        runs.extend(
+            index
+                .parameter_runs
+                .diff(&partition.unknown_runs)
+                .map(|c| c.key().clone()),
+        );
+        let mut release = |fact: &crate::kernel::ResourceFact| {
+            crate::instrumentation::record_deterministic_work(1);
+            cells.extend(index.cells.held_by(fact));
+            runs.extend(index.runs.held_by(fact));
+        };
+        for change in index.memory_facts.diff(resources.memory_input_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
+        for change in index.composites.diff(resources.owned_composite_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
+        for key in cells {
+            crate::instrumentation::record_deterministic_work(1);
+            let value = concrete.get(&key).filter(|_| {
+                key.base != AddressBase::ExternalArgument || partition.unknown.contains_key(&key)
+            });
+            match value {
+                Some(value) => {
+                    let holder = kept.structural_holder(&key, value.cell_extent());
+                    index.cells.file(key, holder);
+                }
+                None => index.cells.remove(&key),
+            }
+        }
+        for key in runs {
+            crate::instrumentation::record_deterministic_work(1);
+            let run = self.runs.get(&key).filter(|_| {
+                *key.block != AddressBase::ExternalArgument
+                    || partition.unknown_runs.contains_key(&key)
+            });
+            match run {
+                Some(run) => {
+                    let holder = run.whole_extent().and_then(|bytes| {
+                        kept.structural_holder(
+                            run.base(),
+                            crate::kernel::AccessExtent::Bytes(bytes),
+                        )
+                    });
+                    index.runs.file(key, holder);
+                }
+                None => index.runs.remove(&key),
+            }
+        }
+        index.concrete = concrete;
+        index.parameters = partition.unknown.clone();
+        index.all_runs = self.runs.clone();
+        index.parameter_runs = partition.unknown_runs.clone();
+        index.memory_facts = resources.memory_input_facts().clone();
+        index.composites = resources.owned_composite_facts().clone();
+        *guard = Some(index.clone());
+        index
+    }
+
     /// Select concrete cells outside proven byte gaps and, when the call
     /// has a retained frame, outside its flat parameter owners.
     pub(super) fn call_havoc_selection(
@@ -1760,6 +1948,7 @@ impl CellStore {
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
         through_pointer: bool,
+        held_stay: Option<&super::memory_state::CallKeptOwnership>,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1769,6 +1958,23 @@ impl CellStore {
         };
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
+        if let Some(kept) = held_stay {
+            let unheld = self.unheld_by(kept, index, through_pointer);
+            let mut cells = candidates
+                .entries(&unheld.cells.unheld)
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            let mut runs = candidates
+                .entries(&unheld.runs.unheld)
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            cells.sort_unstable();
+            runs.sort_unstable();
+            return Some(CallHavocSelection {
+                cells,
+                runs: Some(runs),
+            });
+        }
         let ordinary = candidates.excluding_external_arguments();
         let mut cells = if through_pointer && cells_kept.is_empty() {
             ordinary
@@ -2111,7 +2317,7 @@ impl CellStore {
             }
         }
         let low_distance =
-            (crate::kernel::MAX_SCALAR_ACCESS_BYTES as u64).div_ceil(stride as u64) as usize;
+            (crate::kernel::widest_access_bytes() as u64).div_ceil(stride as u64) as usize;
         let high_distance = u64::from(bytes).div_ceil(stride as u64) as usize;
         let low = span.rank.saturating_sub(low_distance.saturating_sub(1));
         let high = span.rank.saturating_add(high_distance);
@@ -2754,16 +2960,20 @@ impl CellStore {
         selected: Option<&'a [Address]>,
         selected_runs: Option<&'a [RunKey]>,
         run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
-    ) -> impl Iterator<Item = (Address, u32)> + 'a {
+    ) -> impl Iterator<Item = (Address, (u32, crate::kernel::AccessExtent))> + 'a {
         self.candidate_logical_entries_selected(
             candidates,
             selected,
             selected_runs,
             run_window,
-            StoredMemoryValue::physical_cell_width,
-            |run, _| match run.value_mode() {
-                RunValueMode::Constant(value) => value.byte_width(),
-                RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+            |value| (value.physical_cell_width(), value.cell_extent()),
+            |run, _| {
+                let width = match run.value_mode() {
+                    RunValueMode::Constant(value) => value.byte_width(),
+                    RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+                };
+                let bytes = crate::kernel::reasoning::nonzero_cell_access_width(width);
+                (width, bytes.into())
             },
         )
     }
@@ -2957,10 +3167,22 @@ impl CellStore {
     /// two runs are never live at one slot. So the concrete diff's pointers
     /// are checked one by one, and a run's slots are checked one by one only
     /// when another differing run shares its block.
+    ///
+    /// Two cells differ when their values do. Whether a cell was written or
+    /// observed is part of its identity but not of what a load reads, so two
+    /// cells that differ only in that agree here, on a shared run or not.
     pub(crate) fn differing_cells(&self, other: &Self) -> DifferingCells {
         let concrete_changes = self
             .concrete
             .diff(&other.concrete)
+            .filter(|change| match change {
+                HashedOrdMapChange::Changed(key) => !self
+                    .concrete
+                    .get(key)
+                    .zip(other.concrete.get(key))
+                    .is_some_and(|(left, right)| left.differs_only_in_label(right)),
+                HashedOrdMapChange::Added(_) | HashedOrdMapChange::Removed(_) => true,
+            })
             .map(|change| change.key().clone())
             .collect::<Vec<_>>();
         if self.runs.ptr_eq(&other.runs) {
@@ -4751,6 +4973,38 @@ mod tests {
         );
     }
 
+    /// A cell one store wrote and the other observed at the same value is no
+    /// difference, whether the two stores share their runs or not. The other
+    /// cells still are.
+    #[test]
+    fn a_cell_written_here_and_observed_there_differs_only_by_value() {
+        let global = AddressBase::Concrete("cell-store-label".to_string());
+        let seeded = run(constant(&global, 0), 4, 4, &source(8));
+        let literal = crate::kernel::test_terms::int32_literal_value;
+        let mut written = CellStore::new();
+        seed(&mut written, &mut BTreeMap::new(), seeded.clone());
+        written.insert(seeded.slot_pointer(2), literal(1));
+        let mut observed = written.clone();
+        let label = |value| StoredMemoryValue::from(value).with_observed(true);
+        observed.insert_retained(seeded.slot_pointer(2), label(literal(1)));
+        assert_ne!(written, observed);
+        let mut unshared = observed.clone();
+        unshared.insert(seeded.slot_pointer(0), literal(2));
+        let mut other_value = observed.clone();
+        other_value.insert_retained(seeded.slot_pointer(2), label(literal(5)));
+        let slot = |index| seeded.slot_pointer(index);
+        for (left, right, expected) in [
+            (&written, &observed, vec![]),
+            (&written, &unshared, vec![slot(0)]),
+            (&written, &other_value, vec![slot(2)]),
+            (&unshared, &other_value, vec![slot(0), slot(2)]),
+        ] {
+            assert_eq!(left.differing_pointers(right), expected);
+            assert_eq!(right.differing_pointers(left), expected);
+            assert_eq!(left.same_cells_as(right), expected.is_empty());
+        }
+    }
+
     /// The span cover built afresh from `store`'s runs alone.
     fn cover_of_runs(store: &CellStore) -> imbl::OrdMap<(CoverLine, i64), CoverSegment> {
         let mut fresh = CellStore::new();
@@ -4904,6 +5158,17 @@ mod tests {
                 let unpaired = work(|| {
                     assert_eq!(reseeded.differing_pointers(&store), vec![probe.clone()]);
                 });
+                // The same cell, written in one store and observed in the other.
+                let mut observed = stored.clone();
+                observed.insert_retained(
+                    probe.clone(),
+                    StoredMemoryValue::from(value.clone()).with_observed(true),
+                );
+                let relabelled = work(|| {
+                    assert!(stored.differing_pointers(&observed).is_empty());
+                    assert!(observed.differing_pointers(&stored).is_empty());
+                });
+                assert!(relabelled <= 4, "{name}: {runs} runs, {relabelled}");
                 (runs, loads, stores, diffs, compares, unpaired)
             });
             let (_, loads, stores, diffs, compares, unpaired) = samples[0];

@@ -6,6 +6,66 @@ use super::*;
 use crate::kernel::test_terms::{click_call, int32_literal, int32_var, root_condition};
 
 #[test]
+fn a_parameter_read_uses_the_last_change_to_its_whole_object() {
+    use crate::kernel::primitives::AlgebraicOperand;
+    use crate::kernel::test_terms::int32_literal_value;
+    use crate::kernel::{ABSTRACT_VALUE_WIDTH, ExecutionState, ProgramPoint, SymbolicMemory};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = AlgebraicType::parameter("Payload".into());
+    let value = variable(&ty, 77);
+    let cell = Address::new("local:payload".into(), AddressOffset::constant(0));
+    let other = Address::new("local:other".into(), AddressOffset::constant(0));
+    let read = |point: ProgramPoint| AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::MemoryLoad {
+            point: point.for_exact_read(),
+            pointer: Box::new(cell.clone()),
+        },
+    };
+    let start = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
+            .with_block("local:payload", ABSTRACT_VALUE_WIDTH + 4)
+            .with_block("local:other", 4),
+    );
+    let before = read(start.program_point());
+    let costs = [1, 16, 64, 256].map(|stores| {
+        let mut state = start.clone();
+        for index in 0..stores {
+            let memory = state
+                .memory()
+                .clone()
+                .store(other.clone(), int32_literal_value(index));
+            state = state.with_memory(memory);
+        }
+        let exact = read(state.program_point());
+        assert_ne!(exact, before);
+        let root = crate::kernel::KernelTermImport::default().algebraic(&exact);
+        let mut graph = EqualityGraph::default();
+        graph.add_algebraic_equality(&before, &value);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(graph.are_algebraic_equal(AlgebraicOperand::Root(&root), &value));
+            assert!(graph.are_algebraic_equal(&exact, &value));
+        });
+
+        // Even a write past the model width can touch a T. Neither the
+        // changed point nor an uncertified view can borrow the old read.
+        let changed = state.memory().clone().store(
+            cell.offset_by_bytes(ABSTRACT_VALUE_WIDTH),
+            int32_literal_value(1),
+        );
+        let written = state.clone().with_memory(changed);
+        assert!(!graph.are_algebraic_equal(&read(written.program_point()), &value));
+        let rewritten = state
+            .program_point()
+            .with_renamed_memory(written.program_point().seen_memory());
+        assert!(!graph.are_algebraic_equal(&read(rewritten), &value));
+        work
+    });
+    assert!(costs.iter().all(|work| *work <= costs[0] + 16), "{costs:?}");
+}
+
+#[test]
 fn algebraic_closure_nested_constructor_registration_scales_with_selected_model() {
     let nominal = AlgebraicValueType::application("Tree".into(), vec![]);
     let ty = model_type("Tree", nominal);

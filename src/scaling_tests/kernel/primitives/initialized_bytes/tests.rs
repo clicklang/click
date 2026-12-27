@@ -93,3 +93,26 @@ fn representation_copy_reads_only_partial_bytes_in_the_selected_span() {
         "{measurements:?}"
     );
 }
+
+#[test]
+fn forgetting_one_parameters_bytes_does_not_visit_another_parameters() {
+    let mut samples = Vec::new();
+    for unrelated in [8u64, 64, 512] {
+        let mut record = InitializedBytes::default();
+        for parameter in 0..unrelated {
+            for address in parameter_addresses(932_000 + parameter) {
+                record.record(&address, 4);
+            }
+        }
+        // Its variable orders among the others'.
+        let target = Address::symbolic(crate::kernel::Variable(932_000 + unrelated / 2));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(record.forget_in_object(&target, 16));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "{samples:?}"
+    );
+}

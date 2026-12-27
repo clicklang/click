@@ -153,15 +153,11 @@ impl ResourceContext {
         include_owners: bool,
     ) -> Option<ResourceEntryIds> {
         let (shape, pointer) = shape_pointer(fact)?;
-        let index = self.pair_memory_equalities_in_graph(
-            graph_for_memory_query(assumptions, pointer),
-            false,
-            Some(MemoryQuery::Address(pointer)),
-        );
+        let index = self.memory_query(assumptions, pointer);
         if !index.points_initialized {
             return None;
         }
-        let class = index.graph.address_class(pointer)?;
+        let class = index.query.class(pointer)?;
         let bucket = index.shapes.classes.get(&class);
         let entries = |shape: &Shape| {
             bucket

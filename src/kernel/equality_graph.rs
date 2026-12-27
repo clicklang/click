@@ -92,7 +92,6 @@ mod uint64_tests;
 mod wide_pointer_tests;
 mod wide_sources;
 pub(in crate::kernel) use evidence::offset_evidence_pair;
-pub(in crate::kernel) use inputs::InputKey;
 pub use inputs::ReadEqualityCheckpoint;
 pub(crate) use inputs::ReadEqualityDelta;
 pub(in crate::kernel) use wide_sources::{NumericAddressConnectivity, NumericAddressOwners};
@@ -104,6 +103,7 @@ mod narrow_cast_tests;
 mod narrow_tests;
 #[cfg(test)]
 mod object_type_tests;
+mod pointer_distances;
 mod pointer_facts;
 mod separation;
 #[cfg(test)]
@@ -424,6 +424,87 @@ impl AffineOffset {
         self.checked_add(&other.checked_negate()?)
     }
 
+    /// Where a range edge lies: its address without the constant part, and
+    /// that part in bytes. Sums, constant multiples and the widening of an
+    /// `int32` inside an index are read as exact, so `a[i + 1]`,
+    /// `(char *)(a + i) + 4` and `a[(uint64)i + 1]` meet at one key.
+    ///
+    /// That reading is false where an addition wraps, so the result is a
+    /// lookup key only. It never says two addresses are equal.
+    pub(in crate::kernel) fn edge_key(pointer: &Address) -> Option<(Address, i128)> {
+        use crate::kernel::{MachineBinaryOp, MachineOperandView};
+        let written = Self::of(&pointer.offset)?;
+        let mut key = Self::constant(written.constant);
+        let mut pending = Vec::new();
+        for (atom, coefficient) in written.terms {
+            match atom {
+                OffsetAtom::Variable(_) => key.add_atom(atom, coefficient)?,
+                OffsetAtom::Int32(value) => {
+                    pending.push((value.0, MachineIntegerType::Int32, coefficient));
+                }
+                OffsetAtom::Int64 { value, .. } => {
+                    pending.push((value.0, MachineIntegerType::UInt64, coefficient));
+                }
+            }
+        }
+        // An operation reached twice stays one atom the second time, so the
+        // walk is linear in the index's distinct nodes.
+        let mut opened = std::collections::BTreeSet::new();
+        while let Some((value, ty, coefficient)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let view = value.operand_view();
+            let constant = |view: MachineOperandView<'_>| {
+                view.word32_constant()
+                    .map(|bits| i128::from(bits as i32))
+                    .or_else(|| view.uint64_constant().map(|bits| i128::from(bits as i64)))
+                    .or_else(|| view.int64_constant().map(i128::from))
+            };
+            if let Some(value) = constant(view) {
+                key.constant = key.constant.checked_add(coefficient.checked_mul(value)?)?;
+                continue;
+            }
+            let first = opened.insert(value.id());
+            if first
+                && let Some((_, MachineIntegerType::Int32, _, operand)) = view.cast()
+                && ty == MachineIntegerType::UInt64
+            {
+                let ty = MachineIntegerType::Int32;
+                pending.push((operand.retain(ty), ty, coefficient));
+                continue;
+            }
+            let parts =
+                first
+                    .then(|| view.binary())
+                    .flatten()
+                    .and_then(|(_, operation, [left, right])| match operation {
+                        MachineBinaryOp::Add => Some([Some((left, 1)), Some((right, 1))]),
+                        MachineBinaryOp::Subtract => Some([Some((left, 1)), Some((right, -1))]),
+                        MachineBinaryOp::Multiply => constant(right)
+                            .map(|scale| [Some((left, scale)), None])
+                            .or_else(|| constant(left).map(|scale| [Some((right, scale)), None])),
+                        _ => None,
+                    });
+            let Some(parts) = parts else {
+                let value = MachineAtom::from_numeric_operand(ty, view);
+                let atom = if ty == MachineIntegerType::Int32 {
+                    OffsetAtom::Int32(value)
+                } else {
+                    OffsetAtom::Int64 {
+                        value,
+                        unsigned: true,
+                    }
+                };
+                key.add_atom(atom, coefficient)?;
+                continue;
+            };
+            for (part, scale) in parts.into_iter().flatten() {
+                pending.push((part.retain(ty), ty, coefficient.checked_mul(scale)?));
+            }
+        }
+        let distance = std::mem::take(&mut key.constant);
+        Some((pointer.with_offset(key.to_offset_term()?), distance))
+    }
+
     /// The offset term this form denotes, or `None` when an atom's
     /// coefficient has no offset spelling (a variable scaled by anything but
     /// one) or a value leaves `i64`.
@@ -510,13 +591,6 @@ pub(in crate::kernel) struct EqualityGraph {
     // forks; each fork still closes these definitions against its own facts.
     logical_reads: std::sync::Arc<std::sync::Mutex<LogicalPointerReads>>,
     resolve_stored_values: bool,
-    /// Whether a read definition derived while registering a term is logged
-    /// as an input. The shared definition table grows after a graph registers
-    /// a read, so a definition one graph derived may be absent from another
-    /// with the same logged inputs; logging it makes replay reproduce it.
-    /// A resource index's graph does not log: it is extended only by
-    /// appending its source's inputs, which must stay a prefix of them.
-    records_derived_inputs: bool,
 }
 
 #[derive(Clone, Default)]
@@ -612,6 +686,10 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
         &load.defining_address,
     ))
 }
+/// How many places are asked for a freed block: a pointer's own, then each one
+/// that replacing terms by equal sums gives.
+const FREED_PLACES: usize = 4;
+
 impl EqualityGraph {
     /// Naming consumes producer definitions, but cannot ask for stored-value
     /// equations: establishing those equations itself calls the naming walk.
@@ -624,6 +702,43 @@ impl EqualityGraph {
     }
 }
 
+/// A resource producer may register terms while this caller is alive.
+/// Forks get separate graph locks. Taking mutable access to admit new
+/// premises also detaches prior registrations through Arc::make_mut.
+#[derive(Default, Debug)]
+pub(in crate::kernel) struct CallerGraph(std::sync::Arc<EqualityGraph>);
+
+impl From<EqualityGraph> for CallerGraph {
+    fn from(graph: EqualityGraph) -> Self {
+        Self(std::sync::Arc::new(graph))
+    }
+}
+
+impl Clone for CallerGraph {
+    fn clone(&self) -> Self {
+        Self::from((**self).clone())
+    }
+}
+
+impl std::ops::Deref for CallerGraph {
+    type Target = EqualityGraph;
+    fn deref(&self) -> &EqualityGraph {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for CallerGraph {
+    fn deref_mut(&mut self) -> &mut EqualityGraph {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl CallerGraph {
+    pub(in crate::kernel) fn registration_target(&self) -> std::sync::Weak<EqualityGraph> {
+        std::sync::Arc::downgrade(&self.0)
+    }
+}
+
 impl Default for EqualityGraph {
     fn default() -> Self {
         Self {
@@ -631,7 +746,6 @@ impl Default for EqualityGraph {
             admitted: Default::default(),
             logical_reads: LOGICAL_POINTER_READS.with(|reads| reads.borrow().clone()),
             resolve_stored_values: true,
-            records_derived_inputs: true,
         }
     }
 }
@@ -641,7 +755,6 @@ impl Clone for EqualityGraph {
         Self {
             logical_reads: self.logical_reads.clone(),
             resolve_stored_values: self.resolve_stored_values,
-            records_derived_inputs: self.records_derived_inputs,
             admitted: self.admitted.clone(),
             state: std::sync::Mutex::new(self.state.lock().expect("equality graph").clone()),
         }
@@ -685,11 +798,72 @@ enum OffsetPart {
     Term(u64, OffsetAtom, i128),
 }
 
+/// Positions in the two append-only merge journals. Only a graph-owned
+/// consumer may keep one. A query-local graph inherits both positions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::kernel) struct ClassCursor {
+    terms: usize,
+    pointers: usize,
+}
+
+impl EqualityGraphState {
+    fn class_cursor(&self) -> ClassCursor {
+        ClassCursor {
+            terms: self.terms.merge_depth(),
+            pointers: self.merge_history.as_ref().map_or(0, |node| node.depth),
+        }
+    }
+}
+
+impl EqualityGraph {
+    pub(in crate::kernel) fn with_memory_frames<R>(
+        &self,
+        access: impl FnOnce(&mut crate::kernel::primitives::MemoryFrames) -> R,
+    ) -> R {
+        access(&mut self.state.lock().expect("equality graph").memory_frames)
+    }
+
+    pub(in crate::kernel) fn class_cursor(&self) -> ClassCursor {
+        self.state.lock().expect("equality graph").class_cursor()
+    }
+
+    /// Only the context that owns both this graph and the separation
+    /// index advances the latter's typed address cursor.
+    pub(in crate::kernel) fn take_address_merges(
+        &self,
+        cursor: &mut Option<ClassCursor>,
+    ) -> Vec<terms::TermClassMerge> {
+        let state = self.state.lock().expect("equality graph");
+        cursor
+            .replace(state.class_cursor())
+            .map(|old| state.terms.merges_after(old.terms))
+            .unwrap_or_default()
+    }
+
+    pub(in crate::kernel) fn class_delta(
+        &self,
+        cursor: ClassCursor,
+    ) -> (Vec<terms::TermClassMerge>, Vec<PointerClassMerge>) {
+        let state = self.state.lock().expect("equality graph");
+        let mut pointers = Vec::new();
+        let mut next = state.merge_history.as_deref();
+        while let Some(node) = next.filter(|node| node.depth > cursor.pointers) {
+            crate::instrumentation::record_deterministic_work(1);
+            pointers.push(node.merge.clone());
+            next = node.parent.as_deref();
+        }
+        pointers.reverse();
+        (state.terms.merges_after(cursor.terms), pointers)
+    }
+}
+
 #[derive(Clone, Default)]
 struct EqualityGraphState {
+    /// The registration and class payloads fork under the same lock.
+    memory_frames: crate::kernel::primitives::MemoryFrames,
     registered_shared_pointer_operands: crate::persistent::PersistentSet<u64>,
-    separation_sources: crate::persistent::PersistentSet<usize>,
-    /// Exact source handles survive closure reconstruction and branch cloning.
+    has_separation_sources: bool,
+    /// The ordering of admitted source handles forks with the graph.
     pointer_fact_inputs: terms::PointerFactSources,
     condition_pointer_fact_inputs: terms::PointerFactSources,
     /// Pointer definitions alone must not activate scalar constant discovery.
@@ -714,7 +888,7 @@ struct EqualityGraphState {
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
-    /// share the prefix; a rebuilt (restricted) graph has a new origin.
+    /// share the prefix. A scope with independent premises has its own origin.
     merge_origin: std::sync::Arc<()>,
     merge_history: Option<std::sync::Arc<PointerMergeHistory>>,
     parent: crate::persistent::PersistentMap<AddressBase, (AddressBase, AffineOffset)>,
@@ -729,6 +903,11 @@ struct EqualityGraphState {
     // None records an ambiguous class. Append-only merges cannot regain a
     // unique anchor; no member enumeration is needed to answer a query.
     storage_anchors: crate::persistent::PersistentMap<AddressBase, Option<AddressBase>>,
+    /// The freed allocations filed in `freed_anchors` and in the address
+    /// classes, as the last memory that asked recorded them.
+    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    /// One freed allocation base per affine class.
+    freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -900,7 +1079,7 @@ impl EqualityGraph {
             .terms
             .add_address_equality(left_address, right_address);
         // Keep the selected producer terms even when definitions already
-        // imply the union: checkpoint replay must register these dependencies.
+        // imply the union. Read diagnostics name this producer.
         state.remember_input(inputs::Input::CheckedRead(left.clone(), right.clone()));
         if state.close(vec![(left.clone(), right.clone())]) || address_changed {
             state.checked_read_generation =
@@ -921,7 +1100,7 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left.address(), right.address());
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Other);
         if state.terms.add_pointer_equality(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -946,7 +1125,7 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left, right);
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::PointerReadValue(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Other);
         if state.terms.merge_pointer_read_domains(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -990,7 +1169,6 @@ impl EqualityGraph {
         let mut definitions = Vec::new();
         let mut stored_values = Vec::new();
         let mut stored_slices = Vec::new();
-        let mut read_domains = Vec::new();
         while let Some(value) = pending.pop() {
             let direct_read = value.as_loaded_value();
             if state.logical_values.contains(&value) {
@@ -1043,20 +1221,6 @@ impl EqualityGraph {
             }
             if let Some(load) = direct_read {
                 state.logical_values = state.logical_values.with_value(value.clone());
-                // A read whose version is a call the caller kept the cell
-                // across is the same read made before that call: unconditional
-                // edge metadata, one indexed lookup ([`call_kept_pointer_read_source`]).
-                if self.resolve_stored_values {
-                    drop(reads);
-                    let source = crate::kernel::eval::call_kept_pointer_read_source(&load);
-                    reads = self.logical_reads.lock().expect("logical pointer reads");
-                    if let Some(source) = source {
-                        let application = source.with_offset(load.displacement.clone());
-                        pending.push(application.clone());
-                        read_domains.push((value.clone(), application.clone()));
-                        definitions.push((value.clone(), application));
-                    }
-                }
                 pending.push(load.defining_address);
                 crate::instrumentation::record_deterministic_work(1);
             }
@@ -1104,45 +1268,28 @@ impl EqualityGraph {
             let application = state.register_pointer_address(application);
             state.terms.add_address_equality(value, application);
         }
-        // The kept read and its pre-call source are the same complete
-        // pointer, including its object and bounds.
-        for (read, source) in read_domains {
-            state.terms.merge_pointer_read_domains(&read, &source);
-        }
         // A complete stored pointer supplies the read's object and bounds,
         // not merely its numeric address. Keep this producer definition in
         // the graph so lowering can retain the read's structural identity.
         for (read, stored) in stored_values {
             let read = Pointer::new(read, stored.program_type());
-            if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
-            }
+            state.remember_input(inputs::Input::Other);
             state.terms.add_pointer_equality(&read, &stored);
         }
         for (read, stored) in stored_slices {
-            if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
-            }
+            state.remember_input(inputs::Input::Other);
             state.terms.add_pointer_equality(&read, &stored);
         }
-        if self.records_derived_inputs {
-            for (value, application) in &definitions {
-                state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
-            }
+        for (value, application) in &definitions {
+            state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
         }
         state.close(definitions);
-    }
-
-    /// This graph as a resource index's working graph, which derives read
-    /// definitions in its own state without logging them as inputs.
-    pub(in crate::kernel) fn for_resource_index(mut self) -> Self {
-        self.records_derived_inputs = false;
-        self
     }
 
     /// Merges added after `ancestor`, oldest first. `None` means the graphs
     /// do not share a persistent merge prefix (for example, after restricting
     /// premises); a class-keyed consumer must not reuse that ancestor index.
+    #[cfg(test)]
     pub(in crate::kernel) fn pointer_merges_since(
         &self,
         ancestor: &Self,
@@ -1253,7 +1400,23 @@ impl EqualityGraph {
     /// An explicit additive address already registered in this address's
     /// checked class. It selects a base, never bounds or access authority.
     pub(in crate::kernel) fn additive_address(&self, pointer: &Address) -> Option<Address> {
-        let id = self.address_class(pointer)?;
+        self.additive_address_for_class(pointer, self.address_class(pointer)?)
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn term_count(&self) -> usize {
+        self.state
+            .lock()
+            .expect("equality graph")
+            .terms
+            .node_count()
+    }
+
+    pub(in crate::kernel) fn additive_address_for_class(
+        &self,
+        pointer: &Address,
+        id: u64,
+    ) -> Option<Address> {
         let mut state = self.state.lock().expect("equality graph");
         state.terms.additive_address(id).or_else(|| {
             state
@@ -1341,18 +1504,6 @@ impl EqualityGraph {
             .class_root(id)
     }
 
-    pub(in crate::kernel) fn address_merges_since(
-        &self,
-        ancestor: &Self,
-    ) -> Option<Vec<terms::TermClassMerge>> {
-        let previous = ancestor.state.lock().expect("equality graph").terms.clone();
-        self.state
-            .lock()
-            .expect("equality graph")
-            .terms
-            .merges_since(&previous)
-    }
-
     /// Read the class coordinate without registering new applications.
     pub(in crate::kernel) fn canonical_pointer(
         &self,
@@ -1372,6 +1523,100 @@ impl EqualityGraph {
         let state = self.state.lock().expect("equality graph");
         let coordinate = state.canonical(pointer)?;
         state.storage_anchor(&coordinate.representative)
+    }
+
+    /// File in the graph the allocations freed since the last call. Class
+    /// merges carry the entries from here on.
+    pub(in crate::kernel) fn file_freed(
+        &self,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    ) {
+        let mut state = self.state.lock().expect("equality graph");
+        if state.filed_freed.ptr_eq(freed) {
+            return;
+        }
+        let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
+        for change in filed.diff(freed) {
+            let base = change.key();
+            if !freed.contains_key(base) {
+                continue;
+            }
+            self.register_logical_read_values(&mut state, [base]);
+            state.register_blocks([base.base.clone()]);
+            let id = state.register_pointer_address(base);
+            state.terms.retain_freed_address(id, base);
+            let numeric = state.terms.numeric_address(base);
+            state.terms.retain_freed_address(numeric, base);
+            // Every external argument shares one block.
+            if base.base == AddressBase::ExternalArgument {
+                state.terms.file_freed_place(base);
+            } else {
+                let (root, _) = state.find(&base.base);
+                state.freed_anchors.insert(root, base.clone());
+            }
+        }
+    }
+
+    /// A few spellings of `pointer`, through the equalities this graph
+    /// holds, that may lie in one of the `freed` allocations. They select what
+    /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
+    /// is a fixed number of lookups. A class keeps the last freed base it is
+    /// given. False beside them if the graph was given more equalities for
+    /// `pointer` than it keeps, so the pointer may lie in another block.
+    pub(in crate::kernel) fn freed_spellings(
+        &self,
+        pointer: &Address,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    ) -> (Vec<Address>, bool) {
+        let Some(class) = self.address_class(pointer) else {
+            return (Vec::new(), true);
+        };
+        let additive = self.additive_address(pointer);
+        self.file_freed(freed);
+        let mut state = self.state.lock().expect("equality graph");
+        let mut spellings: Vec<_> = state
+            .terms
+            .freed_address(class)
+            .cloned()
+            .into_iter()
+            .collect();
+        let coordinate = state.canonical(pointer);
+        // A call's result has a base of its own. Its equality to a pointer the
+        // caller passed in gives its place among the caller's pointers.
+        let (outside, delta) = state.find(&AddressBase::ExternalArgument);
+        let translated = coordinate.as_ref().and_then(|at| {
+            let offset = (at.representative == outside)
+                .then(|| at.offset.checked_sub(&delta))??
+                .to_offset_term()?;
+            Some(Address::new(AddressBase::ExternalArgument, offset))
+        });
+        spellings.extend(additive);
+        let mut complete = true;
+        for start in std::iter::once(pointer.clone()).chain(translated) {
+            if start.base == AddressBase::ExternalArgument {
+                complete &= state.terms.push_freed_beside(&start.offset, &mut spellings);
+            }
+            state.push_freed_places(&start, &mut spellings);
+            spellings.push(start);
+        }
+        // A comparison with a displaced pointer, `q == p + 1`, equates two
+        // numbers. The class of a number keeps one displaced spelling.
+        let displaced = state.terms.numeric_address_spelling(pointer);
+        if displaced != *pointer && !displaced.base.proven_distinct(&pointer.base) {
+            if displaced.base == AddressBase::ExternalArgument {
+                complete &= state
+                    .terms
+                    .push_freed_beside(&displaced.offset, &mut spellings);
+            }
+            state.push_freed_places(&displaced, &mut spellings);
+        }
+        spellings.extend(coordinate.and_then(|coordinate| {
+            let base = state.freed_anchors.get(&coordinate.representative)?;
+            let (_, delta) = state.find(&base.base);
+            let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
+            Some(base.with_offset(offset))
+        }));
+        (spellings, complete)
     }
 
     /// Preserve the supplied address unless its class has one concrete storage
@@ -1440,6 +1685,29 @@ impl EqualityGraph {
             block.clone(),
             pointer.offset.checked_sub(&delta)?.to_offset_term()?,
         ))
+    }
+
+    /// The terms of the place that `pointer` is known to be at among the
+    /// pointers the caller passed in, each as an address of its own. One names
+    /// the object the place is written in; the rest are indices. Reads the
+    /// class relation and the sum it gives.
+    pub(in crate::kernel) fn passed_place_terms(&self, pointer: &Address) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let place = || {
+            let at = state.canonical(pointer)?;
+            let (outside, delta) = state.find(&AddressBase::ExternalArgument);
+            (at.representative == outside).then(|| at.offset.checked_sub(&delta))?
+        };
+        let terms = place().map(|place| place.terms).unwrap_or_default();
+        let terms = terms.into_iter().filter_map(|(atom, coefficient)| {
+            let mut term = AffineOffset::default();
+            term.terms.insert(atom, coefficient);
+            Some(Address::new(
+                AddressBase::ExternalArgument,
+                term.to_offset_term()?,
+            ))
+        });
+        terms.collect()
     }
 
     /// Preserve a supplier's base spelling for a constant byte displacement.
@@ -1588,31 +1856,6 @@ impl EqualityGraph {
         // into unrelated opaque pointer-read tokens in the containing block.
         let displacement = point.offset.checked_sub(&origin.offset)?.to_offset_term()?;
         Some(base.with_offset(AddressOffset::add(base.offset.clone(), displacement)))
-    }
-
-    /// The initial pairing boundary applies this graph's merge deltas once.
-    /// Successors use `pointer_merges_since`, sharing the persistent prefix.
-    /// The retained merge prefix's size, without enumerating its history.
-    pub(in crate::kernel) fn pointer_merge_count(&self) -> usize {
-        self.state
-            .lock()
-            .expect("equality graph")
-            .merge_history
-            .as_ref()
-            .map_or(0, |node| node.depth)
-    }
-
-    pub(in crate::kernel) fn pointer_merges(&self) -> Vec<PointerClassMerge> {
-        let state = self.state.lock().expect("equality graph");
-        let mut cursor = state.merge_history.as_ref();
-        let mut merges = Vec::new();
-        while let Some(node) = cursor {
-            crate::instrumentation::record_deterministic_work(1);
-            merges.push(node.merge.clone());
-            cursor = node.parent.as_ref();
-        }
-        merges.reverse();
-        merges
     }
 
     /// A contradiction maintained as typed classes merge: unequal scalar
@@ -1791,7 +2034,7 @@ impl EqualityGraph {
         let changed = state.terms.add_pointer_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Other);
         }
     }
 
@@ -1821,10 +2064,7 @@ impl EqualityGraph {
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Algebraic(
-                inputs::AlgebraicSide::new(left),
-                inputs::AlgebraicSide::new(right),
-            ));
+            state.remember_input(inputs::Input::Other);
         }
         changed
     }
@@ -2303,6 +2543,48 @@ impl EqualityGraph {
         query(&state.terms, ids)
     }
 
+    /// Files `pointer` as an endpoint of a stated pointer equality, so
+    /// `stated_pointers` finds it from any equal pointer. The pointer it was
+    /// computed from is filed in its own class: `p + i == q + i` also makes
+    /// `p` and `q` equal, and names neither.
+    pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
+        let root = pointer.object_base();
+        let computed = (root != *pointer).then_some(&root);
+        for pointer in std::iter::once(pointer).chain(computed) {
+            if let Some(class) = self.address_class(pointer) {
+                let mut state = self.state.lock().expect("equality graph");
+                state.terms.record_stated_pointer(class, pointer.clone());
+            }
+        }
+    }
+
+    /// Files the starts of the padded objects a memory holds with them, by
+    /// what changed since the last memory asked about.
+    pub(in crate::kernel) fn file_padded_starts(&self, objects: &PaddedObjectMap) {
+        let entering = {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.padded_starts_to_file(objects)
+        };
+        for start in &entering {
+            self.record_stated_pointer(start);
+        }
+    }
+
+    pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.has_stated_endpoints()
+    }
+
+    /// The endpoints of stated pointer equalities in an address class.
+    pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let stated = state.terms.stated_endpoints_of_class(class).pointers;
+        let pointers = stated.iter().cloned();
+        pointers
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect()
+    }
+
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
     pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
@@ -2325,7 +2607,7 @@ impl EqualityGraph {
         term: MachineOperandView<'_>,
     ) -> Vec<MachineAtom> {
         let endpoints = self.with_wide_classes([term], |terms, [id]| {
-            terms.wide_equation_endpoints_of_class(id)
+            terms.stated_endpoints_of_class(id).words
         });
         let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
         endpoints.sort_by(|a, b| {
@@ -2489,7 +2771,7 @@ impl EqualityGraph {
         let changed = changed || modular || native;
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Integer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Other);
         }
         changed
     }
@@ -3059,13 +3341,13 @@ impl EqualityGraph {
         // External C pointers share a block. Preserve their raw addresses
         // so a transitive chain can equate two offsets in that original
         // block, independently of the affine representative's coordinates.
-        let address_changed = if left.base != right.base
+        let retains_addresses = left.base != right.base
             && (needs_raw_addresses
                 || matches!(left.base, AddressBase::ExternalArgument)
                 || matches!(right.base, AddressBase::ExternalArgument)
                 || EqualityGraphState::is_storage_block(&left.base)
-                || EqualityGraphState::is_storage_block(&right.base))
-        {
+                || EqualityGraphState::is_storage_block(&right.base));
+        let address_changed = if retains_addresses {
             let left_address = state.register_pointer_address(left);
             let right_address = state.register_pointer_address(right);
             state
@@ -3087,7 +3369,10 @@ impl EqualityGraph {
                 .add_address_equality(left_address, right_address);
         }
         let changed = address_changed || offset_changed || pointer_changed;
-        if changed {
+        // A query can register both addresses before this equality is
+        // stated. Record the input even if their definitions already imply
+        // it. The newly stated spelling can carry bounds on its index.
+        if changed || retains_addresses {
             state.remember_input(inputs::Input::Address(left.clone(), right.clone()));
         }
         changed
@@ -3103,30 +3388,19 @@ impl EqualityGraph {
         state.parent.contains_key(block) || state.members.contains_key(block)
     }
 
-    /// The affine class containing one selected base, without rebuilding
-    /// unrelated admitted merges. Used only for a disposable cold resource
-    /// view; published indexes retain their incremental merge protocol.
-    pub(in crate::kernel) fn pointer_merges_for_block(
+    /// A class with exactly two blocks can supply the other written
+    /// coordinate directly. Never walk a larger class to find a spelling.
+    pub(in crate::kernel) fn sole_affine_member(
         &self,
-        block: &AddressBase,
-    ) -> Vec<PointerClassMerge> {
-        let mut state = self.state.lock().expect("equality graph");
-        state.register_blocks([block.clone()]);
-        let (kept, _) = state.find(block);
-        state
-            .members
-            .get(&kept)
-            .into_iter()
-            .flat_map(|members| members.iter())
-            .map(|(moved, delta)| {
-                crate::instrumentation::record_deterministic_work(1);
-                PointerClassMerge {
-                    moved: moved.clone(),
-                    kept: kept.clone(),
-                    moved_from_kept: delta.clone(),
-                }
-            })
-            .collect()
+        representative: &AddressBase,
+    ) -> Option<AddressBase> {
+        let state = self.state.lock().expect("equality graph");
+        let members = state.members.get(representative)?;
+        if members.len() != 1 {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some(members.iter().next()?.0.clone())
     }
 
     /// The blocks of `block`'s affine class, itself included: the blocks
@@ -3243,6 +3517,61 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    /// Add the freed blocks that `pointer` is a displacement from, each with
+    /// that displacement. A place is a sum of terms, one of which may be the
+    /// freed pointer. If none is, each term with a known equal sum is replaced
+    /// by it, so neither the order nor the side an equality was written in
+    /// matters. The work is the size of the sums, for a fixed number of places.
+    fn push_freed_places(&mut self, pointer: &Address, spellings: &mut Vec<Address>) {
+        let mut next = AffineOffset::of(&pointer.offset);
+        for _ in 0..FREED_PLACES {
+            let Some(place) = next.take() else { return };
+            let mut parts = vec![place.clone(), place.clone()];
+            parts[1].constant = 0;
+            parts.extend(place.terms.iter().map(|(atom, coefficient)| {
+                let mut term = AffineOffset::default();
+                term.terms.insert(atom.clone(), *coefficient);
+                term
+            }));
+            let mut replaced = Some(AffineOffset::constant(place.constant));
+            for (index, part) in parts.iter().enumerate() {
+                let Some(offset) = part.to_offset_term() else {
+                    continue;
+                };
+                let part_address = pointer.with_offset(offset.clone());
+                let id = self.register_pointer_address(&part_address);
+                // A C comparison equates the two addresses as numbers. Only a
+                // pointer that cannot point into the freed block, such as one
+                // past the end of a distinct one, stays usable.
+                let numeric = self.terms.numeric_address(&part_address);
+                let base = self.terms.freed_address(id).or_else(|| {
+                    self.terms
+                        .freed_address(numeric)
+                        .filter(|base| !base.base.proven_distinct(&pointer.base))
+                });
+                if let Some(base) = base.cloned() {
+                    let rest = place
+                        .checked_sub(part)
+                        .and_then(|rest| rest.to_offset_term());
+                    spellings.extend(rest.map(|rest| {
+                        base.with_offset(AddressOffset::raw_add(base.offset.clone(), rest))
+                    }));
+                    return;
+                }
+                let sum = self.terms.additive_offset(&offset, false);
+                let sum = sum.and_then(|sum| AffineOffset::of(&sum));
+                if index == 0 {
+                    next = sum;
+                } else if index > 1 {
+                    replaced =
+                        replaced.and_then(|all| all.checked_add(sum.as_ref().unwrap_or(part)));
+                }
+            }
+            // With no term to replace, go on from a sum equal to the whole.
+            next = replaced.filter(|sum| *sum != place).or(next);
+        }
+    }
+
     fn find(&self, block: &AddressBase) -> (AddressBase, AffineOffset) {
         crate::instrumentation::record_deterministic_work(1);
         self.parent
@@ -3626,6 +3955,10 @@ impl EqualityGraphState {
             self.storage_anchors.insert(kept.clone(), anchors);
         }
         self.storage_anchors.remove(&moved);
+        if let Some(freed) = self.freed_anchors.get(&moved).cloned() {
+            self.freed_anchors.remove(&moved);
+            self.freed_anchors.insert(kept.clone(), freed);
+        }
         crate::instrumentation::record_deterministic_work(deltas.len());
         let mut kept_members = self.members.get(&kept).cloned().unwrap_or_default();
         self.weights
@@ -4266,7 +4599,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_fact_search_uses_admission_order_across_allocations_and_rebuilds() {
+    fn pointer_fact_search_uses_admission_order_across_allocations_and_forks() {
         let domain = crate::kernel::Pointer::new(
             Address::symbolic(Variable(985_000)),
             crate::kernel::ProgramType::Int32.ptr(),
@@ -4296,13 +4629,16 @@ mod tests {
             .map(|source| source.proposition().clone())
             .collect::<Vec<_>>();
         let graph = EqualityGraph::default();
+        graph.admit_pointer_fact(&sources[0]);
+        let fork = graph.clone();
         for source in &sources {
-            graph.adjust_pointer_fact(source, true);
-            graph.adjust_pointer_fact(source, true); // Exact re-admission is idempotent.
+            graph.admit_pointer_fact(source);
+            graph.admit_pointer_fact(source);
+        }
+        for source in &sources[2..] {
+            fork.admit_pointer_fact(source);
         }
         assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        let fork = graph.clone();
-        fork.adjust_pointer_fact(&sources[1], false);
         assert_eq!(
             fork.subobject_coverage_facts(&origin),
             vec![
@@ -4311,10 +4647,11 @@ mod tests {
                 expected[3].clone()
             ]
         );
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        fork.clear_proposition_pointer_facts();
-        assert!(fork.subobject_coverage_facts(&origin).is_empty());
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
+        assert!(
+            EqualityGraph::default()
+                .subobject_coverage_facts(&origin)
+                .is_empty()
+        );
     }
 
     fn symbolic(id: u64) -> AddressBase {
@@ -5510,7 +5847,7 @@ mod tests {
                 }
                 let fork = addresses.clone();
                 drop(addresses);
-                assert_eq!(fork.pointer_merges().len() as u64, LENGTH);
+                assert_eq!(fork.class_cursor().pointers as u64, LENGTH);
                 drop(fork);
 
                 let mut comparison = None;

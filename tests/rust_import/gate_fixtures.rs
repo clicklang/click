@@ -59,6 +59,7 @@ fn frozen_gate_fixtures_match_live_charon_extraction() {
         .collect();
     fixtures.sort();
     assert_eq!(fixtures.len(), 25);
+    let mut added_layouts = std::collections::BTreeMap::new();
     for fixture in fixtures {
         let name = fixture.file_name().unwrap().to_str().unwrap();
         let source = fs::read_to_string(fixture.join("borrow.rs")).unwrap();
@@ -71,11 +72,32 @@ fn frozen_gate_fixtures_match_live_charon_extraction() {
             .join(name)
             .join("borrow.rs");
         let expected = relocated_artifact(&artifact, &frozen_suffix);
-        let actual: serde_json::Value =
+        let mut actual: serde_json::Value =
             serde_json::from_slice(&fs::read(p.artifact("borrow.rs")).unwrap()).unwrap();
+        // An artifact frozen before sizes were recorded has none. Those of
+        // the live one are checked below, not dropped.
+        if expected.get("instance_layouts").is_none()
+            && let Some(layouts) = actual.as_object_mut().unwrap().remove("instance_layouts")
+        {
+            for (ty, layout) in layouts.as_object().unwrap() {
+                let known = added_layouts.insert(ty.clone(), layout.clone());
+                assert!(known.is_none_or(|known| known == *layout), "{name}: {ty}");
+            }
+        }
         assert!(
             actual == expected,
             "{name}: native artifact changed after source-path relocation"
         );
     }
+    assert_eq!(
+        serde_json::to_value(added_layouts).unwrap(),
+        serde_json::json!({
+            "Tuple(2)<&Shared [Integer(Unsigned(U8))],&Shared [Integer(Unsigned(U8))]>": [32, 8],
+            "Tuple(2)<Integer(Signed(I32)),Bool>": [8, 4],
+            "Tuple(2)<Integer(Unsigned(Usize)),Bool>": [16, 8],
+            "core::option::Option<&Shared Integer(Unsigned(U8))>": [8, 8],
+            "core::slice::iter::Iter<Integer(Unsigned(U8))>": [16, 8],
+        }),
+        "sizes the frozen artifacts do not record"
+    );
 }
