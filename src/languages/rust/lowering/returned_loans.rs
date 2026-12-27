@@ -1,5 +1,5 @@
-//! A thin reference result can forward a loan and its expiry. Resolve the
-//! return place through copies and reborrows, then resolve the call chain
+//! References and borrowed iterators can forward a loan and its expiry.
+//! Trace copies, reborrows and range conversions, then resolve the call chain
 //! once per definition/instance. A crate item's name never grants a loan.
 use super::*;
 use crate::languages::rust::{
@@ -25,7 +25,11 @@ impl<'a> ReturnedLoan<'a> {
             library: f,
             interface: LoanInterface {
                 operation: f.name.clone(),
-                inputs: (0..f.parameters.len()).map(LoanInput::Parameter).collect(),
+                inputs: if standard_library::detached_result(f) {
+                    Vec::new()
+                } else {
+                    (0..f.parameters.len()).map(LoanInput::Parameter).collect()
+                },
                 transparent: true,
             },
             expiry,
@@ -35,19 +39,63 @@ impl<'a> ReturnedLoan<'a> {
 }
 
 pub(super) struct FunctionIndex<'a> {
+    pub carriers: BTreeSet<&'a str>,
     pub functions: BTreeMap<&'a str, &'a Function>,
     pub returns: BTreeMap<String, ReturnedLoan<'a>>,
     pub companions: BTreeMap<String, Function>,
 }
 
+/// Index borrowed fields from the source types before boxes and
+/// references are lowered to identical pointer types. Follow reverse
+/// containment edges so declaration order and nesting do not matter.
+fn carriers(export: &RustExport) -> BTreeSet<&str> {
+    let mut parents = BTreeMap::<&str, Vec<&str>>::new();
+    let mut pending = Vec::new();
+    for item in &export.enums {
+        for field in item.variants.iter().flat_map(|v| &v.fields) {
+            crate::instrumentation::record_deterministic_work(1);
+            match field {
+                Type::Reference { .. } if !field.is_wide_reference() => {
+                    pending.push(item.name.as_str())
+                }
+                Type::Enum { name } => parents.entry(name).or_default().push(&item.name),
+                _ => {}
+            }
+        }
+    }
+    let mut result = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if result.insert(name)
+            && let Some(outer) = parents.remove(name)
+        {
+            pending.extend(outer);
+        }
+    }
+    result
+}
+
 impl<'a> FunctionIndex<'a> {
     pub fn new(export: &'a RustExport) -> Result<Self, String> {
         let mut index = Self {
+            carriers: carriers(export),
             functions: BTreeMap::new(),
             returns: BTreeMap::new(),
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
+            // Only an optional reference and a borrowed iterator have
+            // a single supported backing loan among aggregate results.
+            if f.core_method.is_none()
+                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut"))
+                    || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
+            {
+                return Err(located(
+                    &export.logical_source,
+                    f,
+                    "unsupported Rust construct: returning a loan inside a value".into(),
+                ));
+            }
             if index.functions.insert(&f.name, f).is_some() {
                 return Err("duplicate Rust function name".into());
             }
@@ -56,14 +104,22 @@ impl<'a> FunctionIndex<'a> {
             }
         }
         for f in &export.functions {
-            if matches!(f.return_type, Type::Reference { .. })
+            if (matches!(
+                f.return_type,
+                Type::Reference { .. } | Type::Borrowed { .. }
+            ) || f.return_type.optional_loan_element().is_some())
                 && !f.return_type.is_wide_reference()
                 && f.core_method.is_none()
                 && !index.returns.contains_key(&f.name)
             {
-                index
-                    .resolve(f)
-                    .map_err(|e| located(&export.logical_source, f, e))?;
+                index.resolve(f).map_err(|e| {
+                    let message = if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
+                        "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
+                    } else if e == NO_ORIGIN && f.return_type.optional_loan_element().is_some() {
+                        "unsupported Rust construct: returning a loan inside a value requires one forwarded optional element loan".into()
+                    } else { e };
+                    located(&export.logical_source, f, message)
+                })?;
             }
         }
         Ok(index)
@@ -83,7 +139,7 @@ impl<'a> FunctionIndex<'a> {
             let (call, source) = match f.instance_of.as_deref() {
                 Some(generic) => (None, generic),
                 None => {
-                    let (call, callee) = returned_call(f)?;
+                    let (call, callee) = returned_call(f, &self.functions)?;
                     (Some(call), callee)
                 }
             };
@@ -99,6 +155,11 @@ impl<'a> FunctionIndex<'a> {
             f = callee;
         };
         let library = root.library;
+        // A cursor's item also depends on the live range and its saved
+        // cursor. A single forwarded call cannot export that second loan.
+        if standard_library::detached_result(library) {
+            return Err("unsupported Rust construct: returning a loan inside a value with a detached backing".into());
+        }
         let (generic, arguments) = names::split_type_arguments(&library.name);
         if arguments != [element(library)?] {
             return Err(NO_ORIGIN.into());
@@ -192,8 +253,16 @@ fn accepts(expected: &Type, input: &Type) -> bool {
 }
 
 fn element(f: &Function) -> Result<String, String> {
-    let Type::Reference { pointee, .. } = &f.return_type else {
-        return Err(NO_ORIGIN.into());
+    let pointee = match &f.return_type {
+        Type::Reference { pointee, .. } => pointee,
+        Type::Borrowed { element, .. } => element,
+        Type::Enum { .. } => {
+            return f
+                .return_type
+                .optional_loan_element()
+                .ok_or_else(|| NO_ORIGIN.into());
+        }
+        _ => return Err(NO_ORIGIN.into()),
     };
     pointee.resource_type_name().ok_or_else(|| NO_ORIGIN.into())
 }
@@ -203,7 +272,7 @@ enum Definition<'a> {
     Call(usize),
 }
 
-/// Only a copy of the pointer or a reborrow of its whole referent
+/// Only a copy or move of the handle or a reborrow of its whole referent
 /// identifies the same slot. Reading through it, or taking a field
 /// address, does not transfer the loan to the result.
 fn local(mut expr: &E) -> Option<&MirLocalId> {
@@ -230,8 +299,7 @@ struct Forwarding {
 
 impl Forwarding {
     fn matches(&self, f: &Function, callee: &Function) -> bool {
-        callee.return_type == f.return_type
-            && self.inputs.len() == callee.parameters.len()
+        self.inputs.len() == callee.parameters.len()
             && self
                 .inputs
                 .iter()
@@ -240,7 +308,10 @@ impl Forwarding {
     }
 }
 
-fn returned_call(f: &Function) -> Result<(Forwarding, &str), String> {
+fn returned_call<'a>(
+    f: &'a Function,
+    functions: &BTreeMap<&str, &Function>,
+) -> Result<(Forwarding, &'a str), String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
     let mut define = |name, value| {
@@ -286,20 +357,38 @@ fn returned_call(f: &Function) -> Result<(Forwarding, &str), String> {
         }
     }
     let mut name = &mir.return_place;
-    let block = loop {
+    let mut expected = &f.return_type;
+    let (block, callee, arguments) = loop {
         crate::instrumentation::record_deterministic_work(1);
         match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
-            Definition::Call(block) => break block,
+            Definition::Call(block) => {
+                // slice::iter reuses its input loan. Follow the actual MIR
+                // operand back to the call that suspended the vector.
+                let T::Call {
+                    function: MirCallee::Direct(target),
+                    arguments,
+                    ..
+                } = &mir.blocks[block].terminator
+                else {
+                    return Err(NO_ORIGIN.into());
+                };
+                let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
+                if &method.return_type != expected {
+                    return Err(NO_ORIGIN.into());
+                }
+                if !standard_library::forwards_range(method) {
+                    break (block, target.as_str(), arguments);
+                }
+                let ([receiver], [parameter]) =
+                    (arguments.as_slice(), method.parameters.as_slice())
+                else {
+                    return Err(NO_ORIGIN.into());
+                };
+                expected = &parameter.value_type;
+                name = local(receiver).ok_or(NO_ORIGIN)?;
+            }
             Definition::Copy(value) => name = local(value).ok_or(NO_ORIGIN)?,
         }
-    };
-    let T::Call {
-        function: MirCallee::Direct(callee),
-        arguments,
-        ..
-    } = &mir.blocks[block].terminator
-    else {
-        return Err(NO_ORIGIN.into());
     };
     // Preserve only values known at the call boundary. In particular a
     // local calculation must not be mistaken for the caller's index.

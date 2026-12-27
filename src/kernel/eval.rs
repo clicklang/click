@@ -10,12 +10,13 @@ pub(in crate::kernel) use memory_loads::{
     shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
 mod operators;
+pub(in crate::kernel) use operators::points_into_live_object;
 pub(in crate::kernel) mod pointer_tags;
 mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    aggregate_copy_bounds_duty, end_scope_automatic_lifetimes,
+    aggregate_copy_bounds_duty, current_store_owner, end_scope_automatic_lifetimes,
     missing_aggregate_copy_read_resource, rebase_resolved_allocation,
     refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
     refresh_scalar_local_from_memory, retire_automatic_storage_owner, return_authority_refusal,
@@ -252,11 +253,9 @@ pub(super) use statements::{
 };
 pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
+pub(in crate::kernel) use memory_loads::call_kept_read_source_point;
 pub use memory_loads::pointer_read_over_immediate_store;
-pub(crate) use memory_loads::{
-    call_kept_pointer_read_source, call_kept_scalar_read_source,
-    pointer_read_over_write_program_value, stored_slice_of_load,
-};
+pub(crate) use memory_loads::{pointer_read_over_write_program_value, stored_slice_of_load};
 
 #[cfg(test)]
 pub(crate) use memory_loads::slice_read_over_write_value;

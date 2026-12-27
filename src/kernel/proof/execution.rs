@@ -6080,6 +6080,8 @@ pub struct EnclosingControl {
     throws: bool,
 }
 
+const LEAVES_ARM: &str = "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it";
+
 impl EnclosingControl {
     fn with_frames<'a>(
         mut self,
@@ -6127,6 +6129,32 @@ impl ExecutionFrontier {
             && !EnclosingControl::default()
                 .with_frames(self.continuations.iter())
                 .throws
+    }
+
+    /// Whether an entered `try` or unwind cleanup takes a throw made here, so
+    /// that execution goes on there and the exception has not left the function.
+    pub fn throw_is_caught(&self) -> bool {
+        EnclosingControl::default()
+            .with_frames(self.continuations.iter())
+            .throws
+    }
+
+    /// Refuses to publish `outcome` as this function's own exit when a frame
+    /// around the frontier takes it.
+    fn check_leaves_function(&self, outcome: &StatementOutcome) -> Result<(), EvidenceRefusal> {
+        if !matches!(outcome, StatementOutcome::Throw { .. }) {
+            return Ok(());
+        }
+        if self.throw_leaves_arm() {
+            return Err(LEAVES_ARM.into());
+        }
+        if self.throw_is_caught() {
+            return Err(
+                "a caught exception continues at its handler; it does not leave the function"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn in_switch_case(&self) -> bool {
@@ -6338,6 +6366,32 @@ pub struct PendingReturnPath {
     pub obligations: Vec<crate::kernel::ProofObligation>,
     pub pure_facts: PureFactStore,
     pub borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
+}
+
+impl PendingReturnPath {
+    /// The value and state this path left its loop with. A throw is read from
+    /// its last statement's theorem when the function's signature declares none: a
+    /// handler around an enclosing loop may still take it.
+    pub fn loop_exit(&self) -> Option<(crate::kernel::LoopExitValue, &ExecutionState)> {
+        use crate::kernel::LoopExitValue::{Returned, Thrown};
+        match &self.outcome {
+            FunctionOutcome::Return { value, state } => Some((Returned(value.clone()), state)),
+            FunctionOutcome::Throw { value, state } => Some((Thrown(value.clone()), state)),
+            _ => {
+                let last = self.trace.iter().rev().find_map(|event| match event {
+                    CheckedExecutionEvent::Statement(theorem) => Some(theorem),
+                    _ => None,
+                })?;
+                match checked_evidence_conclusion(last) {
+                    Proposition::ProgramStatementVerifies {
+                        outcome: StatementOutcome::Throw { value, state },
+                        ..
+                    } => Some((Thrown(value.clone()), &**state)),
+                    _ => None,
+                }
+            }
+        }
+    }
 }
 
 /// Surface-independent execution state owned by a checked proof branch.
@@ -8246,9 +8300,7 @@ impl ExecutionProofCore {
             _ => false,
         };
         if leaves_arm {
-            return Err(EvidenceRefusal::from(
-                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
-            ));
+            return Err(EvidenceRefusal::from(LEAVES_ARM));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())
@@ -8551,6 +8603,7 @@ impl ExecutionProofCore {
             if matches!(outcome, StatementOutcome::Normal(_)) {
                 return Err("an outcome fork records only completing outcomes".into());
             }
+            self.frontier.check_leaves_function(&outcome)?;
         }
         let prefix = self.execution_evidence.first().cloned().unwrap_or_default();
         let mut traces = Vec::with_capacity(outcomes.len());
@@ -8621,6 +8674,7 @@ impl ExecutionProofCore {
         let mut probe = parent.clone();
         let (statement_outcome, _) =
             probe.check_statement_evidence(function, arguments, theorem, context)?;
+        parent.frontier.check_leaves_function(&statement_outcome)?;
         if !matches!(
             (&statement_outcome, &outcome),
             (

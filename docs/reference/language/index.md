@@ -4088,15 +4088,27 @@ library's `strlen` declares `let n: uint64;` and views `cstr_at(bytes, n)`,
 so a sidecar writes `step(strlen, { n: 2u64 })`
 (`mdtests/cstr_readable_witness_stated_before_call.md`).
 
-The selected `modeled-pthread` runtime declares named mutex binders too.
-Initialization takes `state` and produces `lifetime`; destruction takes
-`lifetime`. For example, initialization can be written
-`let { lifetime: life } = step(pthread_mutex_init, { state: initial });`
-and destruction as
-`step(pthread_mutex_destroy, { lifetime: life });`.
-The input/output names belong to the runtime declaration; `life` and `initial`
-are caller names. The former initialization key `invariant` is no longer
-accepted. See the [checked lifecycle example](https://github.com/clicklang/click/blob/master/mdtests/mutex_lifetime_named_runtime.md).
+The [pthread contracts](../library/index.md#pthread-contracts) choose the keys
+in their call maps. The caller names the instances. In
+[`mdtests/type_of_lifecycle.md`](https://github.com/clicklang/click/blob/master/mdtests/type_of_lifecycle.md),
+`bytes` names the storage and `before` names the folded state to protect.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes, state: before });
+    let { guard: g, state: prior } = step(pthread_mutex_lock, { access: live });
+```
+
+The proof unfolds `prior`, writes the cell and folds `replacement`.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    step(pthread_mutex_unlock, { access: live, guard: g, state: replacement });
+    let { storage: raw, state: after } = step(pthread_mutex_destroy, { lifetime: live });
+```
+
+An empty mutex has no `state` instance. Automatic storage needs no
+`storage` binder. The old initialization key `invariant` is unavailable.
 
 A preserving helper may declare `owns lifetime: mutex_live(mu)` or
 `owns guard: mutex_guard(mu)` and receive the named authority through an
@@ -4111,10 +4123,16 @@ authority and name when the helper returns. Nested helper calls follow the same
 rule. Unary `mutex_use` permits balanced locking without granting protected
 payload ownership. See the [checked nested example](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_named_nested_call.md).
 
-Named primitive children and theorem parameters, and general
-consuming/producing primitive helper clauses remain unsupported. The complete
-[mutex contract design](../../internals/mutex-resource-contracts.md) distinguishes
-these supported forms from the planned protected-state and storage outputs.
+A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+can carry a concrete payload or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+with `type_of(access.payload)`. Named primitive children and theorem
+parameters remain unsupported.
+
+With the same call syntax, `let { child: writing } = step(pthread_create);`
+names a [completion](../../concepts/resources.md#thread-completions). On
+success, `step(pthread_join, { child: writing });` collects that invocation's
+outputs. The failure branch owns no such right. A verified forwarding
+helper chooses its own input or output name.
 
 Every call step has one output bundle. The `result` key names the C value;
 other keys name the contract's produced resources. The pattern selects names
@@ -4189,11 +4207,12 @@ and heap allocation.
 resource has exclusive unit ownership, no view, and no memory authority.
 Use `owns mutex_guard(mu)` inside a declared-resource body. Folding consumes
 the existing guard and unfolding returns it; proving `held(mu)` cannot create
-it. Contracts may preserve a direct `owns mutex_guard(mu)` input or a folded
-guard-bearing instance. Independently checked helpers can unfold and refold
-wrappers, but cannot change mutex protocols. Direct clauses return the entry
-acquisition. Named primitive binders and consumed/produced guards remain
-unsupported.
+it. A preserving helper returns the same acquisition it received, either
+through a direct `owns g: mutex_guard(mu)` clause or a folded wrapper.
+A helper with a named preserved `mutex_use` may instead declare
+`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. Its proof
+must acquire or release the selected mutex and transfer any exposed state
+in the same direction as the guard. A worker cannot receive a guard.
 
 As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
 the current state. `at(point, mutex_guard(mu))` describes the acquisition at
@@ -4209,8 +4228,9 @@ reacquired. Describing an acquisition confers no ownership.
 **Declaration:** `abstract resource mutex_live(mutex: void*);`
 
 **Meaning:** Owns the lifecycle authority for one initialization of a modeled
-mutex. Initialization creates this exclusive unit resource. Locking currently
-requires it to be available; destruction consumes it. A previous initialization's
+mutex. Initialization creates this exclusive unit resource. The lifecycle
+owner can lock the mutex or lend use permission. Destruction consumes the
+owner once all uses and acquisitions have ended. A previous initialization's
 owner cannot authorize operations after reinitialization at the same address.
 It supplies neither an acquisition nor memory access, and cannot be viewed or
 counted.
@@ -4225,9 +4245,9 @@ the current state. Use `at(point, mutex_live(mu))` to describe a saved
 initialization, including one that has since been destroyed.
 
 Initialization requires owned, aligned storage and reserves it against ordinary
-writes until destruction. Synchronous helpers can borrow lifetime permission
-through `mutex_use`. Worker transfer, named primitive binders, and lifecycle
-`consumes`/`produces` contracts remain unsupported.
+writes until destruction. A preserving contract can name its input with
+`owns life: mutex_live(mu)`. Helpers and workers can borrow permission
+through `mutex_use`. Only the runtime can create or retire a lifetime.
 
 Automatic objects containing initialized mutexes cannot leave scope until
 those mutexes are destroyed, even when their authority is folded away. This
@@ -4249,13 +4269,13 @@ helper contract. Calls borrow an available `mutex_live(mu)` owner or reborrow
 an existing use permission; returning restores that exact source. A helper's
 input grants neither lifecycle ownership nor protected-memory access.
 
-The current implementation supports synchronous preserving helpers and nested
-calls, including contracts with ordinary owned memory and stable views. It
-retains the protocol freeze: initialization, destruction, acquisition, and
-release inside these helpers remain unsupported. `views`, quantities, named
-primitive binders, consumed/produced use permissions, and worker transfer are
-also unsupported. Missing call-site authority is reported as
-`Requires owns mutex_use(mu)`.
+A helper may name this permission, lend it to a nested call, or lock and
+unlock the mutex. A typed permission `mutex_use(mu, P(args))` lets the
+helper access a fresh instance of `P(args)` while holding the guard.
+A worker borrows its permission until join, leaving the parent a retained
+share. Neither borrower can initialize or destroy that mutex. Use permissions
+do not admit `views`, quantities or direct `consumes`/`produces` clauses.
+Missing call-site authority is reported as `Requires owns mutex_use(mu)`.
 
 **Verified use:** [`mdtests/mutex_use_contract.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_contract.md)
 and [`mdtests/mutex_use_mixed.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_mixed.md).

@@ -3070,13 +3070,27 @@ impl ProgramPoint {
     /// precede a store on the way to its read site. Only a node where the
     /// snapshot is known to hold can supply the cell's version.
     pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
-        let node = self.memory_node()?;
+        let mut node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
-        let version = node
-            .touch_index
-            .last_change(stored.as_ref().unwrap_or(pointer), bytes)
-            .node()?;
-        Some(Self::of_node(&version, ReadSelection::CellVersion))
+        loop {
+            let version = node
+                .touch_index
+                .last_change(stored.as_ref().unwrap_or(pointer), bytes)
+                .node()?;
+            let point = Self::of_node(&version, ReadSelection::CellVersion);
+            // A call is a possible write. Only its recorded partition can
+            // show that the caller retained every byte of this selected cell.
+            // Follow that predecessor directly, without creating an equality
+            // between two loads or reading the querying context's premises.
+            let Some(before) =
+                crate::kernel::eval::call_kept_read_source_point(&point, pointer, bytes)
+                    .and_then(|before| before.memory_node())
+            else {
+                return Some(point);
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            node = before;
+        }
     }
 
     /// [`Self::unchanged_since`] for a read of `extent`. A value of an
@@ -3724,6 +3738,16 @@ impl ProgramPoint {
             matches!(store, MemoryDerivation::Store { value, .. }
                 if value.program_type() == ProgramType::Parameter(parameter))
         })
+        .or_else(|| {
+            // A call can write an opaque local without an indexed scalar
+            // store. Use the same whole-object version as parameter_load.
+            // A different view cannot inherit the recorded block history.
+            if parameter.has_abstract_size() && self.has_certified_read_view() {
+                self.block_unchanged_since(&pointer.base)
+            } else {
+                None
+            }
+        })
     }
 
     /// The index entry for exactly the `bytes` bytes at `pointer`.
@@ -4253,6 +4277,12 @@ mod tests {
                 crate::kernel::test_terms::int32_literal_value(2),
             ));
         assert_ne!(named(&own), named(&written));
+        for state in [&written, &elsewhere, &own] {
+            let local = state
+                .program_point()
+                .abstract_local_version(&value, parameter);
+            assert_eq!(local.and_then(|point| point.id()), named(state));
+        }
     }
 
     #[test]

@@ -1,35 +1,48 @@
 //! Persistent admitted equality inputs, distinct from query registrations.
 //!
-//! A derived resource index may fork its own graph checkpoint and apply only
-//! later admitted inputs. It never imports a sibling's query-local node IDs or
-//! class unions, and never scans the proof context to recover those inputs.
+//! The resource index compares input identities to distinguish caller contexts.
+//! Read diagnostics use the history to report newly admitted equalities.
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) enum Input {
-    Pointer(Pointer, Pointer),
-    PointerReadValue(Address, Address),
     Address(Address, Address),
     Offset(AddressOffset, AddressOffset),
     Machine(MachineEquality),
+    CheckedRead(Address, Address),
+    /// An input no read diagnostic reports. It still has its own place in
+    /// the history, which identifies the caller's context.
+    Unreported {
+        #[cfg(test)]
+        replay: Replayed,
+    },
+}
+
+/// The operands of an unreported input, which only a test's replay reads.
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) enum Replayed {
+    Pointer(Pointer, Pointer),
+    PointerReadValue(Address, Address),
     Algebraic(AlgebraicSide, AlgebraicSide),
     Integer(
         crate::kernel::SharedIntegerTerm,
         crate::kernel::SharedIntegerTerm,
     ),
-    CheckedRead(Address, Address),
 }
 
 /// One side of an admitted algebraic equality, kept in the form it was
 /// asserted in: a lowered root, or a written term.
+#[cfg(test)]
 #[derive(Clone)]
 pub(super) enum AlgebraicSide {
     Written(AlgebraicTerm),
     Root(crate::kernel::KernelTerm),
 }
 
+#[cfg(test)]
 impl AlgebraicSide {
     pub(super) fn new(operand: super::AlgebraicOperand<'_>) -> Self {
         match operand {
@@ -132,39 +145,12 @@ impl InputKey {
     }
 }
 
-pub(in crate::kernel) struct Checkpoints {
-    origin: Arc<()>,
-    cursor: Option<Arc<History>>,
-    finished: bool,
-}
-
 fn key(origin: &Arc<()>, history: &Option<Arc<History>>) -> InputKey {
     InputKey {
         origin: Arc::as_ptr(origin) as usize,
         input: history
             .as_ref()
             .map_or(0, |node| Arc::as_ptr(node) as usize),
-    }
-}
-
-impl Iterator for Checkpoints {
-    type Item = InputKey;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.finished {
-            return None;
-        }
-        let result = key(&self.origin, &self.cursor);
-        self.cursor = match &self.cursor {
-            Some(node) => {
-                crate::instrumentation::record_deterministic_work(1);
-                node.parent.clone()
-            }
-            None => {
-                self.finished = true;
-                None
-            }
-        };
-        Some(result)
     }
 }
 
@@ -182,6 +168,7 @@ impl EqualityGraph {
     /// Prepare a resource index at this lineage's initial input boundary.
     /// Only unconditional term metadata is shared. No proof context is changed
     /// or weakened: later inputs are applied into forks of this checkpoint.
+    #[cfg(test)]
     pub(in crate::kernel) fn input_root(&self) -> Self {
         let origin = self
             .state
@@ -206,18 +193,10 @@ impl EqualityGraph {
         key(&state.merge_origin, &state.input_history)
     }
 
-    pub(in crate::kernel) fn input_checkpoints(&self) -> Checkpoints {
-        let state = self.state.lock().expect("equality graph");
-        Checkpoints {
-            origin: state.merge_origin.clone(),
-            cursor: state.input_history.clone(),
-            finished: false,
-        }
-    }
-
     /// Advance this private checkpoint by precisely the source's admitted
     /// equality delta. Registration-only unions are reconstructed locally.
     /// A sibling or weaker input is rejected before mutating the checkpoint.
+    #[cfg(test)]
     pub(in crate::kernel) fn append_inputs_from(&mut self, source: &Self) -> bool {
         let (origin, history) = {
             let state = source.state.lock().expect("equality graph");
@@ -248,12 +227,6 @@ impl EqualityGraph {
         }
         for node in pending.into_iter().rev() {
             match &node.input {
-                Input::PointerReadValue(left, right) => {
-                    self.add_checked_pointer_read_equality(left, right);
-                }
-                Input::Pointer(left, right) => {
-                    self.add_pointer_equality(left, right);
-                }
                 Input::Address(left, right) => {
                     self.add_equality(left, right);
                 }
@@ -263,13 +236,21 @@ impl EqualityGraph {
                 Input::Machine(equality) => {
                     self.apply_machine_equality(equality);
                 }
-                Input::Integer(left, right) => {
-                    self.add_integer_equality(left, right);
-                }
-                Input::Algebraic(left, right) => {
-                    self.add_algebraic_equality(left.operand(), right.operand());
-                }
                 Input::CheckedRead(left, right) => self.add_checked_read_equality(left, right),
+                Input::Unreported { replay } => match replay {
+                    Replayed::PointerReadValue(left, right) => {
+                        self.add_checked_pointer_read_equality(left, right);
+                    }
+                    Replayed::Pointer(left, right) => {
+                        self.add_pointer_equality(left, right);
+                    }
+                    Replayed::Integer(left, right) => {
+                        self.add_integer_equality(left, right);
+                    }
+                    Replayed::Algebraic(left, right) => {
+                        self.add_algebraic_equality(left.operand(), right.operand());
+                    }
+                },
             }
         }
         // Retain the actual branch's input identity rather than the temporary

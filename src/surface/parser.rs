@@ -1026,6 +1026,9 @@ pub(super) fn parse_file_items_for_module(
             .insert(definition.name().to_string(), definition.fields().to_vec());
         if let Some(body) = definition.composite_body() {
             parser.record_resource_outputs(definition.name(), body);
+            if !definition.sealed {
+                parser.record_child_projections(definition.name(), definition.parameters(), body);
+            }
         }
     }
     for definition in imported_algebraic_types {
@@ -1484,6 +1487,7 @@ struct Parser {
     /// The embedded interface can declare an optional deposit. A
     /// checked helper may only project from an existing input.
     deferred_types: bool,
+    has_thread_contracts: bool,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
     /// the instance the point's scope binds it to.
@@ -1505,6 +1509,7 @@ struct Parser {
     /// `fold` may leave out a slot whose child is the in-scope resource of
     /// the same name.
     declared_resource_child_slots: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    child_projections: BTreeMap<String, BTreeMap<String, transfers::ChildProjection>>,
     declared_resource_witnesses: BTreeMap<String, BTreeSet<String>>,
     /// The language of the `verifying` sources. Rust admits a Rust
     /// signature (`fn name(a: T) -> T`).
@@ -2710,12 +2715,14 @@ impl Parser {
             contract_parameter_types: BTreeMap::new(),
             resource_ids: Default::default(),
             deferred_types: false,
+            has_thread_contracts: false,
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
             resource_field_indices: BTreeMap::new(),
             declared_resource_child_slots: BTreeMap::new(),
+            child_projections: BTreeMap::new(),
             declared_resource_witnesses: BTreeMap::new(),
             language,
             plain_char: None,
@@ -4603,6 +4610,9 @@ impl Parser {
             self.declared_resource_fields
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
+            if !is_abstract {
+                self.record_child_projections(&name, &parameters, body);
+            }
         }
         self.names.replace_parameters(previous_parameters);
         self.names.resource_bindings = previous_resource_bindings;
@@ -6084,7 +6094,7 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            if self.parse_dependent_transfer(signature.name())? {
+            if self.parse_dependent_transfer(&signature, None)? {
                 continue;
             }
             let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
@@ -6182,6 +6192,9 @@ impl Parser {
                         continue;
                     }
                     while self.peek() != Some(&Token::RBrace) {
+                        if self.parse_dependent_transfer(&signature, Some(&condition))? {
+                            continue;
+                        }
                         // `consumes R;` under the condition: consumed exactly
                         // when the condition holds at the call.
                         if self.peek_ident() == Some("consumes") {
@@ -9486,6 +9499,28 @@ impl Parser {
         let family = declaration.family.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has not been instantiated")
         })?;
+        if declaration.transfer.as_ref().is_some_and(|transfer| {
+            matches!(
+                transfer.source,
+                crate::kernel::TransferSource::Suspend { .. }
+            )
+        }) {
+            if self.names.resource_bindings.contains_key(name) {
+                return Err(self.error(format!(
+                    "a completion requires a fresh name; `{name}` is already bound"
+                )));
+            }
+            let identity = crate::kernel::ResourceBinder::Authority(self.resource_ids.authority());
+            self.names
+                .bind_instance(name.into(), (identity, family.clone()));
+            return Ok(CallBinderBinding {
+                binder: produced.into(),
+                binder_identity: declaration.identity,
+                instance: name.into(),
+                identity,
+                family: Some(family.clone()),
+            });
+        }
         let resource = declaration.resource.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has no instantiated target")
         })?;
@@ -9751,12 +9786,16 @@ impl Parser {
         {
             return Err(self.error(format!("duplicate resource instance binding `{name}`")));
         }
-        let resource =
-            if self.peek_ident() == Some("type_of") && self.peek_next() == Some(&Token::LParen) {
-                self.project_input_type()?
-            } else {
-                self.parse_resource_target(ResourceAccessMode::Own)?
-            };
+        let resource = if self.peek_ident() == Some("type_of")
+            && self.peek_next() == Some(&Token::LParen)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Resource, "type_of")
+        {
+            self.project_input_type()?
+        } else {
+            self.parse_resource_target(ResourceAccessMode::Own)?
+        };
         if matches!(resource, ResourceClause::OwnMemory(_))
             && self.in_function_block
             && !self.in_resource_definition
@@ -11961,7 +12000,7 @@ impl Parser {
             }
             let identity = identity
                 .instance()
-                .ok_or_else(|| self.error(format!("child `{name}` names a mutex authority")))?;
+                .ok_or_else(|| self.error(format!("child `{name}` names an authority")))?;
             result.push((slot, name, identity));
         }
         Ok(result)
@@ -14010,6 +14049,13 @@ impl Parser {
         ])
     }
 
+    fn completion_result_follows(&self) -> bool {
+        self.peek() == Some(&Token::Dot)
+            && matches!(self.peek_next(), Some(Token::Ident(step)) if step == "completion")
+            && self.tokens.get(self.position + 2) == Some(&Token::Dot)
+            && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(step)) if step == "result")
+    }
+
     /// Refuses a reference parameter as an assignment's local: binding a
     /// reference is not an assignment to it.
     fn expect_assignment_local(&mut self) -> Result<String, ClickError> {
@@ -14137,6 +14183,9 @@ impl Parser {
             let event = self.expect_index("read event index")?;
             self.expect(Token::RParen)?;
             steps.push(SourcePathStep::ReadEvent(event));
+        } else if self.completion_result_follows() {
+            self.position += 2;
+            steps.push(SourcePathStep::Completion);
         }
         if matches!(steps.as_slice(), [SourcePathStep::Loop(_)]) {
             return Ok(CodeRegionRef::Loop(match steps[0] {
@@ -14204,7 +14253,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let index = self.expect_index("region index")?;
                 self.expect(Token::RParen)?;
-                if self.chained_region_follows(&["read_event"]) {
+                if self.chained_region_follows(&["read_event"]) || self.completion_result_follows() {
                     return self.parse_source_path(vec![SourcePathStep::Region(index)]);
                 }
                 Ok(CodeRegionRef::Region(index))
@@ -17851,7 +17900,7 @@ impl Parser {
                             resource_name,
                             identity: identity
                                 .instance()
-                                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                                .ok_or_else(|| self.error("an authority has no fields"))?
                                 .into(),
                             children: vec![],
                             field,
@@ -19149,7 +19198,7 @@ impl Parser {
                     resource_name: name,
                     identity: identity
                         .instance()
-                        .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                        .ok_or_else(|| self.error("an authority has no fields"))?
                         .into(),
                     children: vec![],
                     field: path.join("."),
@@ -19655,6 +19704,21 @@ self.parse_tuple_components(|parser| {
             let slice = crate::surface::generics::slice_of_element(&ClickType::Program(element))?;
             self.position += 4;
             return Some(ClickType::Program(slice));
+        }
+        if self.in_resource_definition {
+            let mutable = self.peek_next() == Some(&Token::Ident("mut".into()));
+            let start = self.position + 1 + usize::from(mutable);
+            if let Some(Token::Ident(name)) = self.tokens.get(start)
+                && self.rust_abstract_type_parameters.contains(name)
+                && matches!(
+                    self.tokens.get(start + 1),
+                    Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
+                )
+            {
+                let ty = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name));
+                self.position = start + 1;
+                return Some(ClickType::Program(ty.ptr()));
+            }
         }
         let Some(Token::Ident(pointee)) = self.peek_next() else {
             return None;
@@ -20219,7 +20283,7 @@ self.parse_tuple_components(|parser| {
             resource_name,
             identity: identity
                 .instance()
-                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                .ok_or_else(|| self.error("an authority has no fields"))?
                 .into(),
             children: vec![],
             field,
@@ -22494,6 +22558,16 @@ mod layout_query_syntax_tests {
     }
 }
 
+fn contract_literal_number(term: &SyntaxTerm) -> Option<i128> {
+    match term {
+        SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
+            bits.int32_word()?.word32_constant().map(i128::from)
+        }
+        _ => None,
+    }
+}
+
 /// A contract condition the types decide: one that compares numbers alone,
 /// `4 != 0` as `sizeof(u32) != 0` reads at an instance, or that compares
 /// with 0 the size of a symbolic layout its fields make positive,
@@ -22508,15 +22582,6 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
     else {
         return None;
     };
-    let number = |term: &SyntaxTerm| -> Option<i128> {
-        match term {
-            SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
-                bits.int32_word()?.word32_constant().map(i128::from)
-            }
-            _ => None,
-        }
-    };
     let positive_size = |term: &SyntaxTerm| match term {
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value
             .machine_word(crate::kernel::MachineIntegerType::UInt64)
@@ -22524,7 +22589,10 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
             .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive()),
         _ => false,
     };
-    let (left, right) = match (number(left), number(right)) {
+    let (left, right) = match (
+        contract_literal_number(left),
+        contract_literal_number(right),
+    ) {
         (Some(left), Some(right)) => (left, right),
         // A positive size against 0 compares as 1 does.
         (None, Some(0)) if positive_size(left) => (1, 0),

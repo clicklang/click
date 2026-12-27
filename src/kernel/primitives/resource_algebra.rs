@@ -3565,8 +3565,8 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_insertion(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
     }
 
     /// Consume one exact independent unit for each named input range. The
@@ -3850,12 +3850,14 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_removal(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
         if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
             self.record_retired_instance(instance);
         }
-        if fact.is_own() {
+        // Only cached expansions use occurrence ranks. In particular,
+        // consuming one of many equal units needs no duplicate walk.
+        if self.storage.expansions_by_support_entry.contains_key(&fact) {
             self.rekey_cached_support_entries(&fact);
         }
         fact
@@ -3907,10 +3909,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        // A cached expansion changes this storage's identity and journal
-        // position even when no owner moved. Publish that delta here, so
-        // a later boundary query never has to catch up on old expansions.
-        self.advance_published_resource_entries();
+        self.advance_memory_after_mutation();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing
@@ -3954,75 +3953,6 @@ impl ResourceContext {
             self.storage.history.clone(),
         );
         self.advance_observable_rekey(&previous, fact);
-    }
-
-    fn replace_facts(
-        &mut self,
-        facts: impl IntoIterator<Item = (Option<ResourceOccurrenceId>, ResourceFact)>,
-        changed_facts: impl IntoIterator<Item = ResourceFact>,
-    ) {
-        // Normalization rebuilds the indexed representation, but unchanged
-        // facts keep their opaque authority occurrence. This lets the
-        // support relation be restored after an unrelated merge without
-        // manufacturing a fresh scope for an observation.
-        let mut replacement_facts = PersistentMap::default();
-        let mut replacement_index = ResourceContextIndex::default();
-        let mut replacement_occurrences = PersistentMap::default();
-        let mut replacement_entries = PersistentMap::default();
-        let mut next_entry_id = 0_u64;
-        for (occurrence, fact) in facts {
-            // Normalization carries the occurrence alongside its slot. Equal
-            // facts therefore cannot exchange authorities merely because a
-            // BTreeMap happens to return them in a different order. A slot
-            // whose fact was merged or otherwise replaced has no occurrence
-            // and receives a fresh authority below.
-            let occurrence = occurrence.unwrap_or_else(ResourceOccurrenceId::fresh);
-            replacement_facts = replacement_facts.with_inserted(next_entry_id, fact.clone());
-            replacement_index = replacement_index.with_inserted(next_entry_id, &fact, true);
-            replacement_occurrences =
-                replacement_occurrences.with_inserted(next_entry_id, occurrence);
-            replacement_entries = replacement_entries.with_inserted(occurrence, next_entry_id);
-            next_entry_id = next_entry_id
-                .checked_add(1)
-                .expect("resource entry id space exhausted");
-        }
-        let mut history = self.storage.history.clone();
-        for fact in changed_facts {
-            history = Some(std::sync::Arc::new(ResourceContextChange {
-                depth: history.as_ref().map_or(1, |change| change.depth + 1),
-                kind: ResourceChangeKind::Normalization,
-                fact,
-                parent: history,
-            }));
-        }
-        self.storage = std::sync::Arc::new(ResourceContextStorage {
-            withheld: self.storage.withheld.clone(),
-            facts: replacement_facts,
-            next_entry_id,
-            occurrence_by_entry: replacement_occurrences,
-            entry_by_occurrence: replacement_entries,
-            index: replacement_index,
-            supported_by: PersistentMap::default(),
-            nonmemory_projections_by_fact: PersistentMap::default(),
-            principal_views_by_fact: PersistentMap::default(),
-            support_occurrence_by_projection: PersistentMap::default(),
-            projections_by_support: PersistentMap::default(),
-            projections_by_support_occurrence: PersistentMap::default(),
-            support_metadata_by_projection: PersistentMap::default(),
-            projections_by_memory_block: PersistentMap::default(),
-            projections_by_memory_interval: PersistentMap::default(),
-            projections_by_memory_interval_subtree: PersistentMap::default(),
-            symbolic_memory_support: ResourceOccurrenceIds::default(),
-            unknown_memory_support: ResourceOccurrenceIds::default(),
-            expansions_by_support_occurrence: PersistentMap::default(),
-            expansions_by_support_entry: PersistentMap::default(),
-            origin: self.storage.origin.clone(),
-            history,
-            observable_projection_source: None,
-            materialized: std::sync::OnceLock::new(),
-        });
-        self.observable_projection = Default::default();
-        self.rebuild_paired_memory_entries();
     }
 
     /// Selects one remaining logical resource for a retiring prepared argument.
@@ -5377,6 +5307,17 @@ impl ResourceContext {
                 .then(|| self.occurrence(entry));
         }
         let range = required.memory_view_range()?;
+        // When there is only one live occurrence, its exact base bucket
+        // suffices. An alias still needs the caller's class lookup below.
+        if self.storage.facts.len() == 1
+            && let Some(entries) = self.storage.index.memory_by_base.get(range.base())
+            && let Some(entry) = entries.owned_values().next()
+        {
+            let available = self.fact(entry);
+            if available.is_view() && resource_fact_entails(available, required, assumptions) {
+                return Some(self.occurrence(entry));
+            }
+        }
         let candidates = self.memory_fact_candidates(range, false, assumptions);
         let entry = candidates.entries.single_supplier()?;
         let available = self.fact(entry);
@@ -8142,6 +8083,25 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn has_owned_allocation_tokens(&self) -> bool {
         !self.storage.index.owned_allocation_tokens.is_empty()
+    }
+
+    /// The bytes of one owned allocation that starts at `pointer`, under any
+    /// name for it: a lookup by the token's shape and the pointer's class.
+    pub(in crate::kernel) fn owned_allocation_at(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<MemoryRange> {
+        if !self.has_owned_allocation_tokens() {
+            return None;
+        }
+        let token = ResourceFact::own_allocation(pointer.clone(), 0u32);
+        let found = self.class_shape_candidates(&token, assumptions)?;
+        let fact = self.fact(*found.iter().next()?);
+        crate::instrumentation::record_deterministic_work(1);
+        let (base, size) = fact.allocation_size()?;
+        fact.has_proven_positive_quantity(assumptions)
+            .then(|| size.byte_range(base.address().clone()))
     }
 
     pub(in crate::kernel) fn owned_allocation_tokens(&self) -> impl Iterator<Item = &ResourceFact> {
@@ -11026,25 +10986,10 @@ impl ResourceContext {
     // Bytewise regrouping belongs to explicitly selected memory suppliers.
     // Ambient normalization preserves the representation of borrowed clauses.
     fn normalized_with_byte_endpoints(
-        self,
-        assumptions: &PureFactContext,
-        byte_endpoints: bool,
-        written_only: bool,
-    ) -> Self {
-        self.normalize_with_protected_supports(
-            assumptions,
-            byte_endpoints,
-            written_only,
-            &BTreeSet::new(),
-        )
-    }
-
-    fn normalize_with_protected_supports(
         mut self,
         assumptions: &PureFactContext,
         byte_endpoints: bool,
         written_only: bool,
-        protected: &BTreeSet<ResourceOccurrenceId>,
     ) -> Self {
         // One retained nonzero fact has no partner to coalesce. Preserve the
         // normalizer's input attachment, but do not discover alias/endpoint
@@ -11058,65 +11003,39 @@ impl ResourceContext {
             self.synchronize_memory_equalities(assumptions);
             return self;
         }
-        if !self.storage.supported_by.is_empty()
-            || !self.storage.expansions_by_support_occurrence.is_empty()
-        {
-            let mut protected = BTreeSet::new();
-            let mut supported = Vec::new();
-            let expansions = self.cached_support_expansions();
-            let pairs = self.storage.supported_by.clone();
-            for (entry, support) in pairs.iter() {
-                let pair = self.supported_projection_pair(*entry, support);
-                if let Some(binding) = self.borrow_dependency(pair.occurrence) {
-                    // Keep the owner as well as the bound view. An adjacent
-                    // merge would replace the support with a fresh occurrence.
-                    protected.insert(pair.support_occurrence.unwrap_or(binding.support));
-                }
-                supported.push(pair);
-                self.remove_entry_only(*entry);
-            }
-            // Each removal above advanced the observable projection; clearing
-            // the expansion caches advances it too, so a normalization that
-            // restores the same supported pairs below keeps the warm view
-            // instead of leaving every later observation to recompute it.
-            let previous = self.storage.clone();
-            self.clear_cached_support_expansions();
-            self.advance_observable_expansions_cleared(&previous);
-            return self
-                .normalize_with_protected_supports(
-                    assumptions,
-                    byte_endpoints,
-                    written_only,
-                    &protected,
-                )
-                .restore_supported_projection_pairs(supported)
-                .restore_cached_support_expansions(expansions);
-        }
-        let mut changed_facts = BTreeSet::new();
-        let retained = self
-            .storage
-            .facts
-            .iter()
-            .filter_map(|(entry, fact)| {
-                if fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0) {
-                    changed_facts.insert(fact.clone());
-                    None
-                } else {
-                    Some((Some(self.occurrence(*entry)), fact.clone()))
-                }
-            })
-            .collect::<Vec<_>>();
-        #[cfg(any(test, feature = "test-support"))]
-        WHOLE_NORMALIZATION_FACTS.with(|count| count.set(count.get() + retained.len()));
-        let mut slots = retained.iter().cloned().map(Some).collect::<Vec<_>>();
+        // The explicit input determines candidate order. Projections are
+        // consequences of their supports, never independent merge operands.
+        // Keep them and cached expansions in place. Removing a support will
+        // retire exactly its dependent occurrences through remove_entry.
+        let mut protected = BTreeSet::new();
+        let mut removed = Vec::new();
+        let mut slots = Vec::new();
         let mut index = ResourceNormalizationIndex {
             byte_endpoints,
             written_only,
             ..Default::default()
         };
-        for (position, (_, fact)) in retained.iter().enumerate() {
-            index.insert(position, fact);
+        for (&entry, fact) in self.storage.facts.iter() {
+            let occurrence = self.occurrence(entry);
+            if self.storage.supported_by.contains_key(&entry) {
+                if let Some(binding) = self.borrow_dependency(occurrence) {
+                    protected.insert(
+                        self.storage
+                            .support_occurrence_by_projection
+                            .get(&entry)
+                            .copied()
+                            .unwrap_or(binding.support),
+                    );
+                }
+            } else if fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0) {
+                removed.push(entry);
+            } else {
+                index.insert(slots.len(), fact);
+                slots.push(Some((entry, Some(occurrence), fact.clone())));
+            }
         }
+        #[cfg(any(test, feature = "test-support"))]
+        WHOLE_NORMALIZATION_FACTS.with(|count| count.set(count.get() + slots.len()));
         // A merged fact is a new authority with no occurrence, so merging a
         // borrow-bound view would silently discard the dependency that
         // authorizes reading it. Under stable-borrow semantics the split
@@ -11134,7 +11053,7 @@ impl ResourceContext {
         };
         let mut i = 0;
         while i < slots.len() {
-            let Some((occurrence, fact)) = slots[i].clone() else {
+            let Some((entry, occurrence, fact)) = slots[i].clone() else {
                 i += 1;
                 continue;
             };
@@ -11145,23 +11064,24 @@ impl ResourceContext {
             let mut changed = false;
             for j in index.candidates_after(i, &fact, assumptions) {
                 crate::instrumentation::record_deterministic_work(1);
-                let Some((right_occurrence, right)) = slots[j].as_ref() else {
+                let Some((right_entry, right_occurrence, right)) = slots[j].as_ref() else {
                     continue;
                 };
                 if borrow_bound(right_occurrence) {
                     continue;
                 }
                 if let Some(merged) = normalize_resource_fact_pair(&fact, right, assumptions) {
-                    changed_facts.insert(fact.clone());
-                    changed_facts.insert(right.clone());
-                    changed_facts.insert(merged.clone());
+                    if occurrence.is_some() {
+                        removed.push(entry);
+                    }
+                    removed.push(*right_entry);
                     index.remove(i, &fact);
                     index.remove(j, right);
                     slots[j] = None;
                     // The merged fact is a new authority. Do not inherit
                     // either input occurrence, but keep every untouched slot
                     // tied to its original occurrence.
-                    slots[i] = Some((None, merged.clone()));
+                    slots[i] = Some((entry, None, merged.clone()));
                     index.insert(i, &merged);
                     changed = true;
                     break;
@@ -11171,8 +11091,31 @@ impl ResourceContext {
                 i += 1;
             }
         }
-        if !changed_facts.is_empty() {
-            self.replace_facts(slots.into_iter().flatten(), changed_facts);
+        if !removed.is_empty() {
+            for entry in removed {
+                self.remove_entry(entry);
+            }
+            // Retain the first position of each coalesced run, but give
+            // its final result a fresh occurrence. Intermediate merges
+            // never enter the resource journal or the caller's graph.
+            for (entry, occurrence, fact) in slots.into_iter().flatten() {
+                if occurrence.is_none() {
+                    self.insert_fact_with_support_at_entry(
+                        fact, None, None, None, None, entry, false,
+                    );
+                    // Unlike an append, the reused position can precede
+                    // another authority with the same fact and a cached view.
+                    let merged = self.fact(entry);
+                    if self
+                        .storage
+                        .expansions_by_support_entry
+                        .contains_key(merged)
+                    {
+                        self.rekey_cached_support_entries(&merged.clone());
+                    }
+                }
+            }
+            self.prepare_boundary_footprints();
         }
         // Normalization already visits the complete input, so it is an
         // attachment boundary even when no resource representation changed.
@@ -11227,27 +11170,6 @@ impl ResourceContext {
             }
         }
         self
-    }
-
-    fn cached_support_expansions(&self) -> Vec<(ResourceOccurrenceId, Vec<ResourceFact>)> {
-        self.storage
-            .expansions_by_support_occurrence
-            .iter()
-            .map(|(support_occurrence, expansion)| {
-                (*support_occurrence, expansion.as_ref().clone())
-            })
-            .collect()
-    }
-
-    /// Replace the storage root with one holding no cached support
-    /// expansions, leaving every fact, entry, occurrence and support index in
-    /// place. The caller advances the observable projection.
-    fn clear_cached_support_expansions(&mut self) {
-        self.replace_expansion_indexes(
-            PersistentMap::default(),
-            PersistentMap::default(),
-            self.storage.history.clone(),
-        );
     }
 
     fn restore_cached_support_expansions(
@@ -13874,12 +13796,30 @@ pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
 /// [`wide_memory_range_respelled`] once each of its no-wrap conditions is
 /// decided: then every product is the mathematical value and the two ranges
 /// name the same bytes, so either may stand for the other in coverage and
-/// subtraction. One decision per symbolic endpoint; nothing is scanned.
+/// subtraction. An `Int32` range is first read in 64-bit bounds, where its
+/// endpoints are checked to keep their values: `p[0..1]` of a 16-byte struct
+/// is `p[0u64..16u64]` of bytes. A fixed number of decisions per symbolic
+/// endpoint; nothing is scanned.
 fn wide_memory_range_in_element_width(
     range: &MemoryRange,
     width: u32,
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
+    let widened;
+    let range = if range.has_wide_bounds() {
+        range
+    } else {
+        let (start, end) = shared_wide_range_bounds(range, assumptions)?;
+        widened = MemoryRange::from_bound_operands(
+            range.base().clone(),
+            stored_range_endpoint(MachineIntegerType::UInt64, &start),
+            stored_range_endpoint(MachineIntegerType::UInt64, &end),
+            range.element_width(),
+            RangeIndexKind::UInt64,
+        )
+        .with_carrier_of(range);
+        &widened
+    };
     let respelled = wide_memory_range_respelled(range, width)?;
     respelled
         .no_wrap
@@ -14486,13 +14426,13 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
     .then_some(wide)
 }
 
-/// Coverage where either range is wide, for two equal-width ranges at one
-/// base. Each range's bounds are read as unsigned 64-bit values: a wide
-/// range's are its own, and an `Int32` range's are taken only when both
-/// are checked to retain their complete nonnegative values. The
-/// required range is covered when `available.start <= required.start` and
-/// `required.end <= available.end` are decided as 64-bit comparisons. Any
-/// other pairing is not covered.
+/// Coverage where either range is wide, for two equal-width ranges. Each
+/// range's bounds are read as unsigned 64-bit values: a wide range's are its
+/// own, and an `Int32` range's are taken only when both are checked to retain
+/// their complete nonnegative values. At one base the required range is
+/// covered when `available.start <= required.start` and `required.end <=
+/// available.end` are decided as 64-bit comparisons; at another base, by
+/// [`wide_memory_range_covers_window`].
 pub(in crate::kernel) fn wide_memory_range_covers(
     available: &MemoryRange,
     required: &MemoryRange,
@@ -14512,10 +14452,9 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        if !available.has_wide_bounds() {
+        let Some((start, end)) = shared_wide_range_bounds(available, assumptions) else {
             return false;
-        }
-        let (start, end) = available.retained_bounds();
+        };
         return wide_memory_range_covers_window(
             available.base(),
             available.element_width(),
@@ -14646,14 +14585,18 @@ fn wide_memory_range_covers_window(
         .unwrap_or_else(|| selected.clone());
     // `(base + index)[first..last]` starts at `index + first`, a sum the end
     // check below keeps exact. Taking `[0..first]` of the same window leaves
-    // an owner that starts at this sum as written.
+    // an owner that starts at this sum, as written or as its constant value.
     let starts_where_window_does = |index: MachineOperandView<'_>| {
         matches!(
             start_view.binary(),
             Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b]))
                 if a.same_predicate_operand(index) && b.same_predicate_operand(first_view)
                     || b.same_predicate_operand(index) && a.same_predicate_operand(first_view)
-        )
+        ) || first_view.uint64_constant() != Some(0)
+            && holds(
+                start_view,
+                wide_index_binary(MachineBinaryOp::Add, index, first_view).operand_view(),
+            )
     };
     let covers_index = |index: SharedMachineIntegerTerm| {
         let index = index.operand_view();

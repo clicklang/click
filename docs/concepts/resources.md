@@ -1324,6 +1324,25 @@ Missing guard inputs are reported as `Requires owns mutex_guard(...)`.
 
 ### Projecting a resource type
 
+An ordinary named child can declare an associated type. In
+`mdtests/type_of_child.md`, `package(id, ptr)` has an unconditional
+`owns element: cell(ptr)` clause. Projecting `wrapped.element` selects
+the family `cell` and the second input argument, here `s`.
+
+<!-- verified-example: mdtests/type_of_child.md -->
+```click
+    consumes wrapped: package(tag, s);
+    produces item: type_of(wrapped.element);
+```
+
+The helper still has to unfold the package or otherwise supply the cell.
+Only direct parameters of the parent declaration can supply child arguments.
+The order can change and unused parameters can drop out. Fields, witnesses,
+resource references and children specific to a match arm cannot determine
+the projected type. See `mdtests/type_of_observed_child.md`. A fixed child
+of a generic resource keeps its instantiated arguments, including nested
+constructors (`mdtests/type_of_nested_child.md`).
+
 A helper can name an input permission and project its payload type.
 `type_of(permission.payload)` takes the family and arguments of the protected
 resource. It gives the new instance its own fields and identity. A release can
@@ -1370,9 +1389,8 @@ through the saved pointer because the segment's address and bounds were
 captured at entry. Its contents can change.
 
 A named storage input to mutex initialization must cover the entire mutex
-representation. The following
-destruction returns that storage for reuse. Automatic local storage uses
-its existing scope authority and takes no storage name.
+representation. Destruction returns that storage for reuse. Automatic local
+storage uses its existing scope authority and takes no storage name.
 
 <!-- verified-example: mdtests/named_storage.md -->
 ```click
@@ -1422,6 +1440,72 @@ alias. Named folds retain the facts already checked at that point when
 evaluating those arguments; a model pointer without read authority is refused
 (`mdtests/fold_argument_reads_through_model_pointer.md` and
 `mdtests/fold_argument_model_pointer_needs_read_authority.md`).
+
+### Thread completions
+
+Under [the modeled pthread runtime](../reference/language/c.md#conditional-modeled-pthread-binding)
+a successful creation gives the parent one right to collect the worker's
+outputs. Name that right with the same call pattern as any other output.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    let { child: one } = step(pthread_create);
+```
+
+The name refers to this invocation only where its creation succeeded.
+On failure the caller keeps the worker's inputs. A second attempt cannot
+invalidate a live right. After two successes the parent can join in either
+order. Each step releases only the selected child's loans and postconditions.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    step(pthread_join, { child: two });
+    step(pthread_join, { child: one });
+```
+
+Passing a pointer transfers only the permissions the worker contract
+declares. A worker that merely returns its argument may take no resources.
+The parent keeps the cell and may write it before joining
+(`mdtests/worker_empty_input.md`). Loading or overwriting the cell in the
+worker still requires a view or ownership, respectively
+(`mdtests/worker_empty_input_read.md`, `mdtests/worker_empty_input_write.md`).
+
+A copied handle identifies the same invocation. It grants no additional
+right. A helper can preserve that right with `owns right: completion(h)`.
+The handle selects the right even if the caller omits the map
+(`mdtests/completion_implicit.md`). If supplied, the name must match
+the handle. A callback contract cannot hide the requirement to hold the
+right (`mdtests/completion_callback.md`, `mdtests/completion_refinement.md`).
+The preserving helper cannot itself collect the worker
+(`mdtests/completion_preserve_cannot_join.md`). See `mdtests/completion_preserve.md`
+for a rejected second join and `mdtests/completion_across_loop.md` for a loop
+that keeps the right live.
+
+A forwarding helper can give its output a different name. The invocation
+in the clause binds the new handle to a direct, verified, terminating worker
+and its argument. At a call the parent supplies the output slot and the
+worker's actual inputs.
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    if result == 0 {
+        produces pending: completion(*out, worker(job));
+    }
+```
+
+A collecting helper takes `consumes task: completion(h)`. The caller in
+`mdtests/completion_helpers.md` can read the worker's result after that call.
+`mdtests/completion_helper_early_read.md` rejects a read before collection.
+The [collecting call](../reference/program-points.md#values-a-region-names)
+names its own status with `R.result` and the worker's return with
+`R.completion.result`. This proof name works with a null C result slot and
+grants no permission to read through the returned pointer
+(`mdtests/completion_result_no_permission.md`).
+
+Both helpers must directly return the runtime call's status. They take
+only the parameters shown in that fixture. The runtime still requires
+null options, a unique joining parent and a resolved creation status before
+a second launch. A completion cannot be folded into another resource.
 
 ### Conditional and recursive bodies
 

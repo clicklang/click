@@ -234,8 +234,8 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
             ),
             true,
         );
-        // Removing a zero owner forces a real normalization replacement and
-        // renumbers the remaining entries; a no-op normalize is insufficient.
+        // Removing a zero owner forces a real normalization delta.
+        // The remaining entries keep their original positions.
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
             Resource::Memory(crate::kernel::test_terms::int32_width_range(
                 at(size + 2),
@@ -1583,7 +1583,7 @@ fn a_cold_small_memory_index_skips_unrelated_pointer_merge_history() {
         let resources = ResourceContext::new().unchecked_with_fact(view(&kept, 0, 4));
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.pair_memory_equalities_in_graph(
-                graph,
+                &graph,
                 false,
                 Some(MemoryQuery::Address(&kept)),
             )
@@ -1841,4 +1841,46 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
             "{ambient:?}"
         );
     }
+}
+
+#[test]
+fn normalization_registers_only_changes_and_preserves_unrelated_positions() {
+    use crate::instrumentation::memory_index;
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
+    let samples = [4_u32, 16, 64].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let base = Address::symbolic(Variable(859_195));
+        let owner = |n: u32| ResourceFact::own_memory(int32_width_range(base.clone(), n, n + 4, 1));
+        let input = ResourceContext::new_with_equalities(&facts)
+            .unchecked_with_facts([owner(0), owner(4), owner(8)])
+            .unchecked_with_facts((0..size).map(|i| owner(16 + i * 8)));
+        let unchanged = input.occurrence(u64::from(size) + 2);
+        let consumed = input.occurrence(0);
+        let _ = memory_index::take();
+        let before = ADDRESS_CLASS_REGISTRATIONS.get();
+        let normalized = input.clone().normalized_without_discovery(&facts);
+        let work = ADDRESS_CLASS_REGISTRATIONS.get() - before;
+        assert!(memory_index::take().is_empty());
+        assert_eq!(normalized.fact_count(), size as usize + 1);
+        assert_eq!(normalized.occurrence(u64::from(size) + 2), unchanged);
+        assert_ne!(normalized.occurrence(0), consumed);
+        assert_eq!(input.occurrence(0), consumed);
+        assert!(input.owned_fact_for_occurrence(consumed).is_some());
+        assert!(normalized.owned_fact_for_occurrence(consumed).is_none());
+        assert!(
+            normalized
+                .concrete_write_entries(&base, 12, &facts)
+                .unwrap()
+                .exact()
+        );
+        assert!(
+            !input
+                .concrete_write_entries(&base, 12, &facts)
+                .is_some_and(|entries| entries.exact())
+        );
+        assert_eq!(normalized.changed_facts_since(&input).unwrap().len(), 4);
+        work
+    });
+    crate::instrumentation::assert_constant_work(&samples);
 }

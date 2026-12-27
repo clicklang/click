@@ -525,6 +525,21 @@ impl Elaborator<'_> {
         }
     }
 
+    /// Select algebraic equality for a program enum or library value read
+    /// at a named point. Keep the state wrapper on the operand itself so
+    /// elaboration reads the value in exactly the scope used here.
+    fn comparison_reads_enum(&self, term: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        match term {
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => self.in_state_scope(Some(selector), typing, |scope| {
+                self.comparison_reads_enum(expression, scope)
+            }),
+            _ => self.enum_program_value_type(term, typing).is_some(),
+        }
+    }
+
     /// The typed Surface form of `left operator right`.
     pub(super) fn elaborate_comparison(
         &self,
@@ -625,8 +640,8 @@ impl Elaborator<'_> {
                 SurfaceProposition::Not(Box::new(equal))
             });
         }
-        let has_algebraic = self.enum_program_value_type(left, typing).is_some()
-            || self.enum_program_value_type(right, typing).is_some()
+        let has_algebraic = self.comparison_reads_enum(left, typing)
+            || self.comparison_reads_enum(right, typing)
             || contract_expression_is_algebraic(
                 left,
                 self.definitions.functions,
@@ -3088,6 +3103,25 @@ impl Elaborator<'_> {
     /// Use the selected scope when available. Otherwise keep the current
     /// typing, with call results read at the selected point, and let lowering
     /// resolve the state reference itself.
+    fn in_state_scope<R>(
+        &self,
+        selector: Option<&crate::surface::ProgramPointSelector>,
+        typing: &TypingEnvironment<'_>,
+        read: impl FnOnce(&TypingEnvironment<'_>) -> R,
+    ) -> R {
+        let scope = match selector {
+            Some(point) => typing.at_point(point, &self.point_inputs()).ok().flatten(),
+            None => typing.at_entry(&self.point_inputs()).ok(),
+        };
+        match &scope {
+            Some(scope) => read(&typing.over(&**scope)),
+            None => match selector {
+                Some(point) => read(&typing.at_call(point)),
+                None => read(typing),
+            },
+        }
+    }
+
     fn state_surface_term(
         &self,
         selector: Option<crate::surface::ProgramPointSelector>,
@@ -3095,17 +3129,9 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
         elaborate: impl FnOnce(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
     ) -> SurfaceTerm {
-        let scope = match &selector {
-            Some(point) => typing.at_point(point, &self.point_inputs()).ok().flatten(),
-            None => typing.at_entry(&self.point_inputs()).ok(),
-        };
-        let operand = Box::new(match &scope {
-            Some(scope) => elaborate(self, expression, &typing.over(&**scope)),
-            None => match &selector {
-                Some(point) => elaborate(self, expression, &typing.at_call(point)),
-                None => elaborate(self, expression, typing),
-            },
-        });
+        let operand = Box::new(self.in_state_scope(selector.as_ref(), typing, |scope| {
+            elaborate(self, expression, scope)
+        }));
         match selector {
             Some(selector) => SurfaceTerm::At { selector, operand },
             None => SurfaceTerm::Old { operand },

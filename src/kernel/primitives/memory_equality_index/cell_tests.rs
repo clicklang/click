@@ -1391,3 +1391,120 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
         }
     }
 }
+
+#[test]
+fn prepared_access_selection_does_not_extend_the_graph() {
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
+    let facts = PureFactContext::new();
+    let base = Address::symbolic(Variable(896_000));
+    let resources =
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view(&base, 0, 8));
+    resources.synchronize_memory_equalities(&facts);
+    let pointer = base.with_offset(AddressOffset::raw_add(
+        base.offset.clone(),
+        AddressOffset::constant(4),
+    ));
+    let index = resources.pair_memory_equalities(&facts, false, Some(&pointer));
+    let before = index.graph.clone();
+    let registrations = ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get());
+    assert!(ResourceContext::indexed_access_entries(&index, &pointer, 4, false).is_some());
+    let _ = ResourceContext::partial_start_entries(&index, &pointer, 4, false);
+    let _ = ResourceContext::relative_access_entries(&index, &pointer, 4, false);
+    assert!(
+        index
+            .query
+            .sole_access_supplier(&index.symbolic, &pointer, false)
+            .is_some()
+    );
+    let missing = Address::symbolic(Variable(896_001));
+    assert!(ResourceContext::indexed_access_entries(&index, &missing, 4, false).is_none());
+    assert_eq!(registrations, ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get()));
+    assert_eq!(before.term_count(), index.graph.term_count());
+    assert!(
+        index
+            .graph
+            .address_merges_since(&before)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        index
+            .graph
+            .pointer_merges_since(&before)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(index.graph.input_key() == before.input_key());
+}
+
+#[test]
+fn attached_resource_updates_advance_only_their_caller() {
+    let facts = PureFactContext::new();
+    let current = |r: &ResourceContext| {
+        let cache = r.memory_equalities.lock().unwrap();
+        std::sync::Arc::ptr_eq(&cache.published.as_ref().unwrap().resources, &r.storage)
+    };
+    let first = view(&Address::symbolic(Variable(896_010)), 0, 4);
+    let before = facts.equality_graph.term_count();
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(first.clone());
+    assert!(current(&resources));
+    assert!(facts.equality_graph.term_count() > before);
+    let count = facts.equality_graph.term_count();
+    let second = view(&Address::symbolic(Variable(896_011)), 0, 4);
+    let fork = resources.clone().unchecked_with_fact(second.clone());
+    assert_eq!(facts.equality_graph.term_count(), count);
+    let branch = facts.clone();
+    fork.synchronize_memory_equalities(&branch);
+    assert!(current(&fork));
+    assert!(branch.equality_graph.term_count() > count);
+    assert_eq!(facts.equality_graph.term_count(), count);
+    let fork = fork.without_exact_representation(&second).unwrap();
+    assert!(current(&fork));
+    assert!(current(&resources));
+    let resources = resources.without_exact_representation(&first).unwrap();
+    assert!(current(&resources));
+    assert!(resources.is_empty());
+}
+
+#[test]
+fn memory_index_census_distinguishes_publication_from_a_query_in_an_earlier_fork() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let _ = take();
+    let parent = PureFactContext::new();
+    let sibling = parent.clone();
+    let address = Address::symbolic(Variable(896_100));
+    let resources = ResourceContext::new().unchecked_with_facts([
+        view(&address, 0, 4),
+        view(&Address::symbolic(Variable(896_101)), 0, 4),
+    ]);
+    resources.synchronize_memory_equalities(&parent);
+    let initial = take();
+    assert_eq!(initial.len(), 1);
+    let build = &initial[&(false, MemoryIndexBuild::Initial)];
+    assert_eq!((build.calls, build.items), (1, 2));
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &sibling)
+            .unwrap()
+            .exact()
+    );
+    let query = take();
+    assert_eq!(query.len(), 1);
+    let build = &query[&(true, MemoryIndexBuild::AddressClasses)];
+    assert_eq!((build.calls, build.items), (1, 2));
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+}

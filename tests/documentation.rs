@@ -902,6 +902,7 @@ const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
     ("library/cpp/", "cpp"),
     ("library/rust/core.interface.click", "rust"),
     ("library/rust/index.interface.click", "rust"),
+    ("library/rust/borrowed.interface.click", "rust"),
     ("library/rust/integers.interface.click", "rust"),
     ("library/rust/str.interface.click", "rust"),
 ];
@@ -1367,6 +1368,17 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         let call = match (path, method.split('<').next().expect("contract name")) {
             (path, _) if path.starts_with("str::index_") => "[".to_string(),
             // Indexing opens the loan and the last use ends it.
+            // A method call on a vector reborrows the corresponding slice.
+            ("Vec::deref" | "Vec::deref::on_expiry", _) => ".iter(".to_string(),
+            ("Vec::deref_mut" | "Vec::deref_mut::on_expiry", _) => ".iter_mut(".to_string(),
+            // Rust inserts IntoIterator::into_iter at the for loop.
+            ("Iter::into_iter", _) => "in v.iter()".to_string(),
+            ("IterMut::into_iter", _) => "in v.iter_mut()".to_string(),
+            ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
+            ("Vec::get::on_expiry", _) => ".get(".to_string(),
+            ("Vec::get_mut::on_expiry", _) => ".get_mut(".to_string(),
+            ("Vec::first::on_expiry", _) => ".first(".to_string(),
+            ("Vec::last::on_expiry", _) => ".last(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
             ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
