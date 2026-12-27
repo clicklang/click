@@ -509,6 +509,7 @@ local libc++ copy, which is not included.
 | 403 | 14 | row 383's check is skipped while the resource hiding the new block is folded: `fill(&s); d = q == s.p;` with `unfold(bx(&s))` after the comparison verifies, before it is refused | the returned block is recorded as new only once its name is visible | verifies on b8b8c7999e (after #8079) | CONFIRMED real; fix 452835ca3c, to gate |
 | 404 | 3 | a resource `bx(b) { let q where b->p == q; owns b->p; }` lent with `owns bx(b)` may come back holding another block (callee unfolds it and calls an extern that consumes b->p and produces bx(b)), while the caller assumes b->p unchanged; proves 1, returns 0, no free, no UB | the exit check accepts any instance; the caller keeps the old witness | needs one honest extern; on b8b8c7999e | SAME CAUSE AS 228, closed by #7710 (lane 14: closed program with no extern, only malloc/free: verified callee replaces the block, f proves 1, returns 0; refused at 618d8eca85) |
 | 405 | 12 | a new block stored in `a[0]` and read back as `a[k]` with k unknown is compared with a stale pointer; `a[0] == q` is refused | the rule of 383/403 needs the cell's name | accepted on master and with 403 | open, lane 3 after 403 (15 lines, count losses) |
+| 406 | 17, 29 | (split from 380) a list's first node stays usable after the list was given back and freed under another name, moved to a second list, popped or deleted by key (15 of lane 17's 49) | which resource may hold the block isn't tracked | accepted on master and with 380 | open; simple rule closes 10 but loses 23 correct programs; needs >80 lines |
 
 ## Large findings
 
@@ -3646,3 +3647,4 @@ generated in resource bodies. Speed not measured.
 - 09:01 (real, 12-27): FIVE-WAY AUDIT CLEAN (9,303 mdtests, 195 files, nothing lost): condition for batch A items 2-5 met except GitHub's tests and lane 1's combined cJSON. Lane 16 -> audit batch B (403 a69c7303b5, loop-in-with, lane 20, lane 7 covering owner).
 - 09:06 (real, 12-27): 403 a69c7303b5 READY except lane 26's recount; pr403.md saved. Lane 3 -> 405.
 - 09:06 (real, 12-27): 46/95 FROZEN e0cd0e8d5b (lane 13): suite 11,359, 2,732 programs no false, 9 new losses; but history holds 2b9306d5de -> must be rebuilt clean on 78b56884ce+7cd47866d8; page notes/written-memory/decision.md @ c602caa1cd. Attackers 20 23 26 have the hash.
+- 09:08 (real, 12-27): 380 repaired head gating: false accepted 47->19->15 of 49, 4 of 35 lost. Rest = row 406. 381: R_ne 26 lines (standing approval if no loss), R_may list for USER.
