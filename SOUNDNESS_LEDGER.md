@@ -3828,3 +3828,4 @@ generated in resource bodies. Speed not measured.
 - 16:59 (real, 12-27): MERGED 8100; lane 19 told. Only 8105 left of the approved set.
 - 16:59 (real, 12-27): NEW rows 410, 411 (lane 14, mutex/publication; older than #8087). Lane 14 writes the fix on d182a9fb62; lane 17 the attack set. Full programs not pushed.
 - 16:59 (real, 12-27): 46/95 rebased on 524b18f183, two commits + fix of lane 20's loss (memcpy(t,s,8); return o[4]); validating, hash later; two of lane 20's losses remain.
+- 17:00 (real, 12-27): MERGED 8105. ALL of the 15:41 approval is on master (nine commits verified).
