@@ -4139,13 +4139,14 @@ fn execute_verified_function_applications_with_suspension(
             written_write_requirements.unwrap_or_else(|| {
                 // Ask nothing about an owner the written bounds ask nothing
                 // about, or an expansion owes more than the proof it replaces.
-                let Some(requirement) = bound_to_separate(
-                    bound,
-                    &interface.composite_resource_definitions,
-                    ledger,
-                    caller_state.resources(),
-                )
-                .and_then(|bound| ledger.resource_access_requirement(&bound)) else {
+                let keeps_held = interface.keeps_abstractly_held_memory();
+                let asked = |part: &Resource| {
+                    bounds_a_call_write(part, &interface.composite_resource_definitions, keeps_held)
+                        && !is_abstract_owner_beside_views(part, ledger, caller_state.resources())
+                };
+                let Some(requirement) = bound_to_separate(bound, &asked)
+                    .and_then(|bound| ledger.resource_access_requirement(&bound))
+                else {
                     return Vec::new();
                 };
                 vec![call_borrow_requirement(
@@ -8216,6 +8217,8 @@ fn prepare_verified_function_call<'a>(
             .borrow_ledger()
             .is_some_and(BorrowLedger::has_active_memory_borrows)
     {
+        let definitions = contract_interface.composite_resource_definitions();
+        let keeps_held = contract_interface.keeps_abstractly_held_memory();
         let mut sources = transition_inputs
             .clone()
             .filter_map(|input| match &input.fact {
@@ -8224,23 +8227,7 @@ fn prepare_verified_function_call<'a>(
                     Resource::Memory(canonical_memory_range(range.clone())),
                 )),
                 ResourceFact::Own(resource, _)
-                    if matches!(
-                        resource,
-                        Resource::Composite { .. }
-                            | Resource::Instance(_)
-                            | Resource::Iterated(_)
-                            | Resource::Parameter(_)
-                            | Resource::Footprint(_)
-                            | Resource::Star(_)
-                    ) =>
-                {
-                    Some((input.clause_position, resource.clone()))
-                }
-                // An abstract owner's memory is unnamed, so the owner
-                // itself bounds what the call writes there.
-                ResourceFact::Own(resource @ Resource::Token { name, .. }, _)
-                    if name != ResourceFact::ALLOCATION_RESOURCE_NAME
-                        && !contract_interface.keeps_abstractly_held_memory() =>
+                    if bounds_a_call_write(resource, definitions, keeps_held) =>
                 {
                     Some((input.clause_position, resource.clone()))
                 }
@@ -8248,12 +8235,8 @@ fn prepare_verified_function_call<'a>(
             })
             .collect::<Vec<_>>();
         sources.sort_by_key(|(position, _)| *position);
-        let definitions = contract_interface.composite_resource_definitions();
         let mut bounds = Vec::with_capacity(sources.len());
         for (_, resource) in sources {
-            if is_field_only_instance(&resource, definitions) {
-                continue;
-            }
             let guard = written_call_write_guard(
                 &resource,
                 definitions,
@@ -10689,6 +10672,32 @@ fn is_field_only_instance(
         })
 }
 
+/// Whether a call given `resource` may write memory through it, so that the
+/// resource bounds what the call writes there. A population's custody, a
+/// mutex right and the right to free a block hold no bytes the call writes;
+/// mutex storage is checked with the call's own mutex writes.
+fn bounds_a_call_write(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    keeps_abstractly_held_memory: bool,
+) -> bool {
+    match resource {
+        Resource::Memory(_)
+        | Resource::Composite { .. }
+        | Resource::Iterated(_)
+        | Resource::Parameter(_)
+        | Resource::Footprint(_)
+        | Resource::Star(_) => true,
+        Resource::Instance(_) => !is_field_only_instance(resource, definitions),
+        // An abstract owner's memory is unnamed, so the owner itself bounds
+        // what the call writes there.
+        Resource::Token { name, .. } => {
+            name != ResourceFact::ALLOCATION_RESOURCE_NAME && !keeps_abstractly_held_memory
+        }
+        _ => false,
+    }
+}
+
 /// Whether the caller's partition alone separates an abstract owner a call is
 /// given from the borrowed memory: the caller holds the owner, itself or
 /// inside a resource as a `Some`'s contents are, and that memory only as views
@@ -10702,30 +10711,19 @@ fn is_abstract_owner_beside_views(
 }
 
 /// The owners in a call's write bound that still have to be proved separate
-/// from the borrowed memory, or `None` when none is left. The cost is the
-/// parts of `bound`.
-fn bound_to_separate(
-    bound: &Resource,
-    definitions: &[CompositeResourceDefinition],
-    ledger: &BorrowLedger,
-    held: &ResourceContext,
-) -> Option<Resource> {
+/// from the borrowed memory, or `None` when none is left. `asked` chooses among
+/// the parts of `bound`, each visited once.
+fn bound_to_separate(bound: &Resource, asked: &impl Fn(&Resource) -> bool) -> Option<Resource> {
     crate::instrumentation::record_deterministic_work(1);
     match bound {
         Resource::Star(pair) => {
-            let [left, right] =
-                [&pair.0, &pair.1].map(|part| bound_to_separate(part, definitions, ledger, held));
+            let [left, right] = [&pair.0, &pair.1].map(|part| bound_to_separate(part, asked));
             match (left, right) {
                 (Some(left), Some(right)) => Some(Resource::star(left, right)),
                 (left, right) => left.or(right),
             }
         }
-        Resource::Emp => None,
-        // The right to free a block holds no bytes.
-        Resource::Token { name, .. } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => None,
-        part => (!is_abstract_owner_beside_views(part, ledger, held)
-            && !is_field_only_instance(part, definitions))
-        .then(|| part.clone()),
+        part => asked(part).then(|| part.clone()),
     }
 }
 
