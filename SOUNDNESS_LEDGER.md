@@ -3975,3 +3975,4 @@ generated in resource bodies. Speed not measured.
 - 23:33 (real, 12-27): 415 fix: lane 20 finds no way past, nothing lost; follow-up of 4 declaration checks at lane 19. 388 a38d7eb003 CLEARED by lane 26: 1 of 855 false (413), 38 of 2,256 lost (1.7%), 91/91 ordinary; lane 23 to put it directly on 377.
 - 23:35 (real, 12-27): FOURTH TREE DONE: 0/642 C, 0/160 Rust false; examples 183/195 (12 known); fact-stability 1 old; raise-lower +16 lines = upstream's own new test. Final tree next: + c1eb54716e + 4825307c2d + lend (lane 7 to push).
 - 23:37 (real, 12-27): lend (J) = be6568ee06 on claude/soundness-07-lent-body-boundary (pushed; gate running). Arrays draft 11c152f9a6: lane 7 finds no lost proof (135 + 9,265 cross-checked).
+- 23:37 (real, 12-27): lock fix 9aef9f7507 (arrays + viewed cells kept; gate 11,360+5; lane 17 reruns; texts to be updated). #7710 private merge e9a4ad9b86: one refusal test's message changed (7c76c732b9 refuses earlier); gate rerun.
