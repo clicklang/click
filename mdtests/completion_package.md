@@ -25,7 +25,12 @@ resource job(h: uint64) {
 }
 
 void *echo(void *p) { ensures result == p; }
-void keep(pthread_t h) { owns task: job(h); }
+void keep(pthread_t h) {
+    owns task: job(h);
+} by {
+    unfold(task);
+    fold(task);
+}
 
 int run(void *p) {
     ensures result == 0 or result == 1;

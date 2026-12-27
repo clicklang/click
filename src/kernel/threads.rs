@@ -525,10 +525,11 @@ impl Ord for PendingThreadCreate {
     }
 }
 
-/// Path-local completion authority stored with ordinary C execution state.
-/// Clones share the root; an insertion or removal touches only one map path.
-/// Like the borrow ledger, equality uses a fresh state identity so ordinary
-/// state comparisons never walk unrelated live children.
+/// Suspended applications and obligations in a modular thread proof.
+/// The parent owns join rights in its ordinary resource context. This
+/// ledger retains the evidence needed to apply a selected worker's outputs.
+/// Clones share the root. A fresh state identity makes comparison independent
+/// of the number of other live children.
 #[derive(Clone)]
 pub(super) struct ThreadLedger {
     storage: Arc<ThreadLedgerStorage>,

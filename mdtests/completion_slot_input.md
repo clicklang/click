@@ -1,6 +1,6 @@
 # A completion can be indexed by a handle read from memory
 
-The helper borrows the slot for reading and consumes the separate completion. Its caller gets the worker’s result and keeps the slot.
+The helper borrows the slot for reading and consumes the separate completion. The handle selects the unit without a binder or a call map. The caller gets the worker’s result and keeps the slot.
 
 ```c filename=completion_slot_input.c
 #include <pthread.h>
@@ -24,10 +24,10 @@ void *echo(void *p) { ensures result == p; }
 
 int collect(pthread_t *slot) {
     views *slot;
-    consumes child: completion(*slot);
+    consumes completion(*slot);
     ensures result == 0;
 } by {
-    step(pthread_join, { child: child });
+    step(pthread_join);
     step();
     close();
 }
@@ -38,7 +38,7 @@ int run(void *p) {
     step();
     let { child: job } = step(pthread_create);
     branch { true => { step(); close(); } false => {} }
-    step(collect, { child: job });
+    step(collect);
     have call(collect, 0).completion.result == p by close();
     step();
     close();
