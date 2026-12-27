@@ -6,12 +6,14 @@ Design check
 - Why this part: every evaluated pointer use must be checked for undefined behavior
 - Fast: a step that ends a block visits the pointers the facts equate with it, keyed by the block's address;
   a join visits the equalities, comparisons and marks its arms added since the split, by a diff of shared maps, and
-  records its arms under its program point; it visits no cell. A use of a pointer read from a cell looks up the join
-  that its read is named after, and asks each earlier join about that cell once. Scaling tests `marking_a_freed_blocks_pointers_visits_only_those_equal_to_it` (16, 64 and 256
+  records its arms under its program point; of the cells it visits those an arm changed. A use of a pointer read from a cell looks up the join
+  that its read is named after, only if the cell held a stale pointer on some path, and asks each earlier join about
+  that cell once. Cells that did hold one cost a visit per join. Scaling tests `marking_a_freed_blocks_pointers_visits_only_those_equal_to_it` (16, 64 and 256
   unrelated equalities and freed blocks; 8, 32 and 128 related ones) and
   `marking_what_an_arm_learned_visits_only_its_own_equalities` (16, 64, 256),
   `marking_what_an_arm_compared_visits_only_its_own_comparisons` (16, 64, 256) and
-  `asking_what_joined_arms_left_in_a_cell_visits_each_join_once` (8, 32 and 128 joins in a row)
+  `asking_what_joined_arms_left_in_a_cell_visits_each_join_once` and
+  `reading_many_cells_after_many_joins_asks_no_join_about_a_cell_never_stale` (8, 32 and 128 joins in a row)
 - Slow: none
 - Fact-stable: adds no fact and changes no term; it only selects a refusal
 - Failure: `use of a pointer into a freed allocation`, or `use of a pointer to a local whose lifetime has ended`

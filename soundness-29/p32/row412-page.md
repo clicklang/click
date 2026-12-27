@@ -19,7 +19,7 @@ straight-line code, the same use is refused.
 - the join remembers its two arms. When a pointer is later read from a memory cell, Click asks what each arm left in
   that cell, and refuses the use if one of them left a freed pointer or the address of a local that has ended.
 
-It uses row 377's marks, so it goes right after 377. It is about 430 source lines.
+It uses row 377's marks, so it goes right after 377. It adds 488 source lines and removes 25.
 
 An earlier version of the fix (ec029762bb) still accepted two shapes, which lane 17 found. Both are refused now:
 
@@ -71,6 +71,18 @@ correct:
 
 50 of the correct ones copy a freed pointer without using it.
 The set has no program that tests the same condition twice, so it doesn't show that loss.
+
+**What it costs in time.** A join visits only what its arms changed. Reading a pointer cell afterwards asks the
+earlier joins about it only if that cell held a freed pointer at some time on a path. Measured in Click's work units:
+
+| Joins in a row, and different cells read once after them | 8 | 32 | 128 |
+|---|---|---|---|
+| Making the joins | 703 | 2,863 | 11,503 |
+| Reading the cells, none ever stale | 988 | 4,012 | 16,108 |
+| Reading the cells, all of them once stale | 18,206 | 281,006 | not measured |
+
+Here each join may change every cell. The last row is quadratic: about 273 units for each pair of a cell and a join. Each
+answer is kept, so reading a cell again costs one lookup. An earlier version (d1bcd620eb) paid that for every cell.
 
 **Still accepted after it, though false:**
 - Row 414: a pointer copied in one arm, when the block is freed after the arms meet:
