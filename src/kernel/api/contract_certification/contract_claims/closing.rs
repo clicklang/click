@@ -21,20 +21,15 @@ pub struct ContractClosingContext {
     effect_claims: Vec<FunctionContractClaim>,
     retained_entry: Option<Arc<PreparedContractEntryCases>>,
     entry: OnceLock<Result<RetainedClosingFootprint, ContractClosingRefusal>>,
-    // Both bindings use the exact caller snapshot captured at completion.
-    // A retry still checks the current outcome and its current assumptions.
-    transition_caller: ExecutionState,
+    // Bound to `caller` once. A retry still checks the current outcome and
+    // its current assumptions.
     transition_entry: OnceLock<Option<crate::kernel::functions::ReturnResourceEntry>>,
 }
 
 impl ContractClosingContext {
     #[cfg(test)]
     pub(crate) fn new(execution: &CheckedFunctionExecution) -> Arc<Self> {
-        Self::for_resource_prefix(
-            execution,
-            execution.function.resource_ensures().len(),
-            execution.allocation_entry_state(),
-        )
+        Self::for_resource_prefix(execution, execution.function.resource_ensures().len())
     }
 
     /// A clause-specific proof owes its jointly returned prefix, not clauses
@@ -42,7 +37,6 @@ impl ContractClosingContext {
     pub fn for_resource_prefix(
         execution: &CheckedFunctionExecution,
         resource_prefix: usize,
-        transition_caller: &ExecutionState,
     ) -> Arc<Self> {
         crate::instrumentation::record_deterministic_work(execution.arguments.len() + 1);
         let complete_boundary = resource_prefix >= execution.function.resource_ensures().len();
@@ -73,6 +67,9 @@ impl ContractClosingContext {
         Arc::new(Self {
             completion_keys: completion_keys.into(),
             function: execution.function.clone(),
+            // Not the state execution began in: a resource opened before the
+            // first step lists its body there, and the caller would seem to
+            // keep that body beside the resource the function returns.
             caller: execution.allocation_entry_state().clone(),
             arguments: execution.function_arguments().to_vec(),
             entry_assumptions: execution.assumptions.clone(),
@@ -86,7 +83,6 @@ impl ContractClosingContext {
                 .as_ref()
                 .map(|authority| authority.cases().clone()),
             entry: OnceLock::new(),
-            transition_caller: transition_caller.clone(),
             transition_entry: OnceLock::new(),
         })
     }
@@ -315,7 +311,7 @@ impl ContractExitObligations {
         outcome: FunctionOutcome,
         assumptions: &PureFactContext,
     ) -> Result<(Self, FunctionOutcome), String> {
-        let caller_state = &self.context.transition_caller;
+        let caller_state = &self.context.caller;
         let function = &self.context.function;
         let arguments = &self.context.arguments;
         // The transition replaces the body's resources with the ones the
@@ -414,7 +410,7 @@ impl ContractExitObligations {
         let context = &self.context;
         let entry = context.transition_entry.get_or_init(|| {
             crate::kernel::functions::ReturnResourceEntry::bind(
-                &context.transition_caller,
+                &context.caller,
                 &context.function,
                 &context.arguments,
             )
@@ -425,7 +421,7 @@ impl ContractExitObligations {
             "return resources: clause meaning",
             || {
                 crate::kernel::functions::undefined_return_resource_clause(
-                    &context.transition_caller,
+                    &context.caller,
                     &context.function,
                     &context.arguments,
                     outcome,

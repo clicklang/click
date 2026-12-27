@@ -4148,6 +4148,8 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,
     resource_transition_applied: &mut bool,
+    // A scope opened before the exit still has to give its resource back.
+    resource_scope_open: bool,
     pending_resource_transition_error: &mut Option<String>,
     path_surface_post_tactics: &mut Vec<ProofTactic>,
     path_grouped_surface_closers: &mut Vec<ProofTactic>,
@@ -4294,7 +4296,10 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     // already; a transition that does not apply yet
     // (an open composite still to fold) leaves the
     // body's own context in place.
-    if !*resource_transition_applied
+    if resource_scope_open {
+        // The exit still holds the scope's body. A closer after the scope
+        // reads the returned resources.
+    } else if !*resource_transition_applied
         && matches!(
             outcome,
             FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. }
@@ -5575,7 +5580,6 @@ fn finish_ordered_proof<'a>(
         let closing_context = crate::kernel::ContractClosingContext::for_resource_prefix(
             &completed_execution,
             resource_prefix,
-            pre_state,
         );
         let mut contract_owner = outcome_substrate.open_contract_execution(
             completed_execution.clone(),
@@ -6053,6 +6057,25 @@ fn finish_ordered_proof<'a>(
                     // have the same binder as the root. Only the full slot
                     // path identifies the scope that the fold can restore.
                     let mut named_open_templates = BTreeMap::new();
+                    // The last close of a scope that execution left open, and
+                    // the last written `fold`. No closer reads the returned
+                    // resources before that scope has closed. A `have` also
+                    // leaves them to the fold; a `close()` asks for them.
+                    let mut last_scope_close = post_execution_tactics.iter().rfind(|deferred| {
+                        matches!(
+                            deferred.tactic,
+                            PostExecutionTactic::CloseOpen {
+                                restoration: Some(_),
+                                ..
+                            }
+                        )
+                    });
+                    let mut last_fold = post_execution_tactics.iter().rfind(|deferred| {
+                        matches!(
+                            deferred.tactic,
+                            PostExecutionTactic::Leaf(ProofTactic::FoldResource(_))
+                        )
+                    });
                     for deferred in post_execution_tactics.iter() {
                         if let PostExecutionTactic::CloseOpen {
                             resource: OpenTarget::Composite(ResourceClause::Named { binding, .. }),
@@ -6126,6 +6149,9 @@ fn finish_ordered_proof<'a>(
                     } {
                         let post_execution_index = post_execution_count;
                         post_execution_count += 1;
+                        for last in [&mut last_scope_close, &mut last_fold] {
+                            last.take_if(|last| std::ptr::eq(*last, deferred));
+                        }
                         visits_selected_capture |= path_capture.is_some_and(|capture| {
                             deferred.tactic_index == capture.tactic_index
                                 && deferred.source_index == capture.source_index
@@ -6339,6 +6365,7 @@ fn finish_ordered_proof<'a>(
                                     &mut opened_claim,
                                     &mut closures,
                                     &mut resource_transition_applied,
+                                    last_scope_close.is_some(),
                                     &mut pending_resource_transition_error,
                                     &mut path_surface_post_tactics,
                                     &mut path_grouped_surface_closers,
@@ -6790,7 +6817,9 @@ fn finish_ordered_proof<'a>(
                                 // count arguments read the returned population.
                                 // Keep the selected resource's open body until
                                 // the enclosing scope restores it.
-                                if !return_sequence.has_open_scopes()
+                                if last_scope_close.is_none()
+                                    && last_fold.is_none()
+                                    && !return_sequence.has_open_scopes()
                                     && !opened_claim
                                         .as_ref()
                                         .is_some_and(|opened| opened.introduces_scope)
@@ -7007,6 +7036,7 @@ fn finish_ordered_proof<'a>(
                                 // it an expanded `close()` cannot reproduce the
                                 // claim its own certificate reports closed.
                                 if is_known
+                                    && last_scope_close.is_none()
                                     && !resource_transition_applied
                                     && !known_transition_attempted
                                     && matches!(

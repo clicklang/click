@@ -6881,11 +6881,24 @@ impl RecordedStates {
         moment
             .point_id()
             .and_then(|id| self.recorded_point_holding(id))
-            .filter(|(_, state)| moment.is_of(state.memory()))
+            .filter(|(_, state)| moment.is_of(state))
             .or_else(|| {
                 self.point_holding_shared_memory(moment.shared_memory())
-                    .filter(|(_, state)| moment.is_of(state.memory()))
+                    .filter(|(_, state)| moment.is_of(state))
             })
+    }
+
+    /// As [`Self::point_describing`], at the point's oldest name: the state
+    /// the point was reached with, before a proof step there opened or folded
+    /// anything.
+    fn first_point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&moment.point_id()?)?.oldest();
+        let state = self.get_exact(selector)?;
+        moment.is_of(state).then_some((selector, state))
     }
 
     /// The recorded point a memory first occurred at, when it has a name.
