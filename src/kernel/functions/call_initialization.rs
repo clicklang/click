@@ -1391,7 +1391,7 @@ pub fn held_range_is_written(
             let parts: Vec<_> = state
                 .resources()
                 .memory_ranges_beside(&rest)
-                .filter_map(|held| held.written_part(assumptions))
+                .flat_map(|held| held.written_parts(assumptions))
                 .collect();
             if parts
                 .iter()
@@ -1423,7 +1423,7 @@ pub fn held_range_is_written(
                 state
                     .resources()
                     .memory_ranges_beside(&first)
-                    .filter_map(|held| held.written_part(assumptions))
+                    .flat_map(|held| held.written_parts(assumptions))
                     .find_map(|piece| rest_after_piece(&piece, &first, &rest, assumptions))
                     .or_else(|| is_supplied_written(&first).then_some(after))
             });

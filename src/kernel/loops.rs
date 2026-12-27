@@ -7616,7 +7616,10 @@ fn loses_written_claim_of(
                         assumptions,
                     )
             };
-            !range.written_part(assumptions).is_some_and(shown)
+            range
+                .claimed_windows()
+                .filter(|window| !range.window_misses(window, assumptions))
+                .any(|window| !range.written_part(window, assumptions).is_some_and(shown))
         })
 }
 

@@ -510,6 +510,41 @@ fn a_range_held_in_written_pieces_is_followed_a_bounded_way() {
     );
 }
 
+/// A call that borrows `count` pieces, every other one written, visits each
+/// once and gives back a bounded number of windows, all of them written.
+#[test]
+fn borrowing_many_pieces_visits_each_once() {
+    let samples = [8, 32, 128, 512].map(|count: i32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = parameter_address(995_000);
+        let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+        let range = |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
+        let pieces = (0..count)
+            .map(|index| {
+                ResourceFact::own_memory(
+                    range(index, index + 1).claimed_written(index % 2 == 0),
+                )
+            })
+            .collect::<Vec<_>>();
+        let whole = ResourceFact::own_memory(range(0, count));
+        let assumptions = PureFactContext::new();
+        let (borrowed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::primitives::borrowed_with_claims_of_pieces(
+                &whole,
+                pieces.iter(),
+                &assumptions,
+            )
+        });
+        let borrowed = borrowed.expect("some pieces are written");
+        let windows = borrowed.memory_range().unwrap().claimed_windows();
+        let windows = windows.map(ResourceFact::own_memory).collect::<Vec<_>>();
+        assert!((1..=4).contains(&windows.len()), "{windows:?}");
+        assert!(windows.iter().all(|window| pieces.iter().step_by(2).any(|piece| piece == window)));
+        work / count as usize
+    });
+    assert!(samples.iter().all(|&each| each <= samples[0] + 1), "{samples:?}");
+}
+
 /// `p[0..12]` in three written pieces, the middle one held as `(p + i)[0..count]`
 /// with `i` the constant 3, beside `unrelated` clauses and unwritten objects over
 /// other parameters. Answers by the clauses alone, and as a `fold` would.
@@ -1520,7 +1555,7 @@ fn a_loop_exit_drops_claims_beside_any_number_of_others() {
             let kept = frame.memory_ranges_beside(&lent[0]);
             assert!(
                 kept.into_iter()
-                    .all(|kept| { *kept != lent[0] || kept.written_part(&assumptions).is_none() })
+                    .all(|kept| { *kept != lent[0] || kept.claimed_windows().next().is_none() })
             );
             samples.push(work);
         }

@@ -890,6 +890,26 @@ impl SymbolicMemory {
         }
     }
 
+    /// The same for a clause that returns the `width` bytes at `start`
+    /// written, as `memset` returns a struct a call was lent before.
+    pub(in crate::kernel) fn with_padding_written_under_every_name(
+        mut self,
+        start: &Address,
+        width: u32,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        if self.heap.padded_objects.is_empty() {
+            return self;
+        }
+        let base = intern_derivation_base(&mut self);
+        let before = self.heap.clone();
+        self.write_padding_under_every_name(start, width, assumptions);
+        if !Arc::ptr_eq(&before, &self.heap) {
+            record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
+        }
+        self
+    }
+
     /// Whether the `bytes` bytes at `start` may be left unwritten: a local or
     /// heap block records it, and a clause's object allows it in its padding.
     pub(in crate::kernel) fn may_leave_unwritten(&self, start: &Address, bytes: u32) -> bool {
