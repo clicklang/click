@@ -3848,3 +3848,4 @@ generated in resource bodies. Speed not measured.
 - 17:30 (real, 12-27): equal pointer HELD: lookup linear in coverage facts of a class (new for many equal names); lane 12 designs an index; merged 399b16f830 ungated. Names attack 0/320 false, two-level 0/202 (118 real).
 - 17:35 (real, 12-27): third combination units -0.152% vs master (equal pointer the only notable rise; nearest step 1,593,400 of 2M). Lane 1 on 6619ef600e+752325403e, ~17:50.
 - 17:40 (real, 12-27): ITEM 7 = af7fd0c3ea, ITEM 8 = 77de7d7e54, both READY on 752325403e. Format/foreign prechecks done for items 1,2,4,5,7,8.
+- 17:40 (real, 12-27): lane 12: 0 of 706 false on 6619ef600e (twins being counted). 407 option 2 (refuse at call only if a new block is live, 80-150 lines): lane 3 counting build with lane 23. Landing prep local at lane 3: casts 180d84a90b, +405 4dbadfe12b, gates running.
