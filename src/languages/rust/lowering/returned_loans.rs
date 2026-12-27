@@ -14,8 +14,10 @@ pub(super) struct ReturnedLoan<'a> {
     /// when false. Only the definition has two distinct opening blocks.
     pub alternative: Option<(usize, Box<ReturnedLoan<'a>>)>,
     /// Block opening the loan, absent on a library or generic instance.
+    /// Companion and unused field for a direct projection of a split.
+    pub retired: Option<(String, usize)>,
     pub origin: Option<usize>,
-    library: &'a Function,
+    pub(super) library: &'a Function,
     pub interface: LoanInterface,
     pub expiry: String,
     pub snapshot: Option<usize>,
@@ -27,6 +29,7 @@ impl<'a> ReturnedLoan<'a> {
         Some(Self {
             alternative: None,
             origin: None,
+            retired: None,
             library: f,
             interface: LoanInterface {
                 operation: f.name.clone(),
@@ -92,10 +95,10 @@ impl<'a> FunctionIndex<'a> {
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
-            // Only an optional reference and a borrowed iterator have
-            // a single supported backing loan among aggregate results.
+            // A split pair shares one origin, as does an option containing
+            // one reference. Other aggregates cannot forward a loan.
             if f.core_method.is_none()
-                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut"))
+                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut" | "SliceRef" | "SliceMut"))
                     || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
             {
                 return Err(located(
@@ -130,13 +133,18 @@ impl<'a> FunctionIndex<'a> {
             if (matches!(
                 f.return_type,
                 Type::Reference { .. } | Type::Borrowed { .. }
-            ) || f.return_type.optional_loan_element().is_some())
+            ) || f.return_type.split_half().is_some()
+                || f.return_type.optional_loan_element().is_some())
                 && !f.return_type.is_wide_reference()
                 && f.core_method.is_none()
                 && !index.returns.contains_key(&f.name)
             {
                 index.resolve(f).map_err(|e| {
-                    let message = if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
+                    let message = if e == NO_ORIGIN
+                        && (f.return_type.slice_handle().is_some() || f.return_type.split_half().is_some())
+                    {
+                        "unsupported Rust construct: a returned split must have one vector origin and a captured midpoint".into()
+                    } else if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
                         "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
                     } else if e == NO_ORIGIN && f.return_type.optional_loan_element().is_some() {
                         OPTIONAL_ORIGIN.into()
@@ -210,6 +218,7 @@ impl<'a> FunctionIndex<'a> {
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         let call = Forwarding {
+                            projection: None,
                             block,
                             inputs,
                             transparent: true,
@@ -340,6 +349,49 @@ impl<'a> FunctionIndex<'a> {
         let ty = element(f)?;
         let mut operation = generic.clone();
         let mut expiry = expiry_path.clone();
+        let single = f.return_type.slice_handle().is_some();
+        if single {
+            if library.return_type.split_half().is_none() {
+                return Err(NO_ORIGIN.into());
+            }
+            names::push_path_segment(&mut operation, "half");
+            expiry = operation.clone();
+            names::push_path_segment(&mut expiry, "on_expiry");
+        }
+        source.retired = None;
+        if let Some(index) = call.and_then(|c| c.projection) {
+            let mut retire = generic.clone();
+            names::push_path_segment(&mut retire, "end_half");
+            names::push_type_argument(&mut retire, &ty);
+            if self.functions.contains_key(retire.as_str()) {
+                return Err("colliding Rust loan companion".into());
+            }
+            let method = library.core_method.as_ref().ok_or(NO_ORIGIN)?;
+            self.companions.entry(retire.clone()).or_insert_with(|| {
+                let mut receiver = input_type(f, inputs[0]).clone();
+                if let (
+                    Type::Reference { mutable, .. },
+                    Type::Reference {
+                        mutable: actual, ..
+                    },
+                ) = (&library.parameters[0].value_type, &mut receiver)
+                {
+                    *actual = *mutable;
+                }
+                charon::core_declaration(
+                    &retire,
+                    Type::Unit,
+                    [
+                        ("v", receiver),
+                        ("mid", Type::Usize),
+                        ("slot", f.return_type.clone()),
+                    ],
+                    format!("{method}::end_half"),
+                    f.span.clone(),
+                )
+            });
+            source.retired = Some((retire, 1 - index));
+        }
         names::push_type_argument(&mut operation, &ty);
         names::push_type_argument(&mut expiry, &ty);
         // A generic call may be the only use of this element type.
@@ -352,6 +404,9 @@ impl<'a> FunctionIndex<'a> {
             self.companions.entry(expiry.clone()).or_insert_with(|| {
                 let mut instance = library.clone();
                 instance.return_type = f.return_type.clone();
+                if single {
+                    instance.core_method.as_mut().unwrap().push_str("::half");
+                }
                 for (parameter, &argument) in instance.parameters.iter_mut().zip(inputs.iter()) {
                     let mut ty = input_type(f, argument).clone();
                     // A shared reborrow of a mutable input still uses
@@ -432,8 +487,15 @@ fn accepts(expected: &Type, input: &Type) -> bool {
 
 fn element(f: &Function) -> Result<String, String> {
     let pointee = match &f.return_type {
-        Type::Reference { pointee, .. } => pointee,
-        Type::Borrowed { element, .. } => element,
+        Type::Reference { pointee, .. } => pointee.as_ref(),
+        Type::Borrowed { element, .. } => element.as_ref(),
+        Type::Tuple { .. } => {
+            f.return_type
+                .split_half()
+                .and_then(Type::slice_handle)
+                .ok_or(NO_ORIGIN)?
+                .0
+        }
         Type::Enum { .. } => {
             return f
                 .return_type
@@ -470,6 +532,7 @@ fn local(mut expr: &E) -> Option<&MirLocalId> {
 }
 
 struct Forwarding {
+    projection: Option<usize>,
     block: usize,
     inputs: Vec<LoanInput>,
     transparent: bool,
@@ -536,6 +599,9 @@ fn returned_call<'a>(
     }
     let mut name = &mir.return_place;
     let mut expected = &f.return_type;
+    // Only a single projection of a verified pair can select a half.
+    // Both halves share the same captured arguments and expiry template.
+    let mut projected = None;
     let (block, callee, arguments) = loop {
         crate::instrumentation::record_deterministic_work(1);
         match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
@@ -551,6 +617,12 @@ fn returned_call<'a>(
                     return Err(NO_ORIGIN.into());
                 };
                 let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
+                if projected.is_some() {
+                    if method.return_type.split_half() != Some(expected) {
+                        return Err(NO_ORIGIN.into());
+                    }
+                    break (block, target.as_str(), arguments);
+                }
                 if &method.return_type != expected {
                     return Err(NO_ORIGIN.into());
                 }
@@ -564,6 +636,18 @@ fn returned_call<'a>(
                 };
                 expected = &parameter.value_type;
                 name = local(receiver).ok_or(NO_ORIGIN)?;
+            }
+            Definition::Copy(E::TupleField {
+                base,
+                components,
+                index,
+            }) if projected.is_none()
+                && expected.slice_handle().is_some()
+                && *index < 2
+                && components.as_slice() == [expected.clone(), expected.clone()] =>
+            {
+                projected = Some(*index);
+                name = local(base).ok_or(NO_ORIGIN)?;
             }
             Definition::Copy(value) => name = local(value).ok_or(NO_ORIGIN)?,
         }
@@ -606,6 +690,7 @@ fn returned_call<'a>(
         Forwarding {
             block,
             inputs,
+            projection: projected,
             transparent: transparent && calls == 1,
         },
         callee,
