@@ -1523,7 +1523,16 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
         assert_eq!(first_binding.borrow, second_binding.borrow);
         assert_eq!(first_binding.scope, second_binding.scope);
         assert_ne!(first_binding.share, second_binding.share);
-        assert!(second.parent().resources().facts().is_empty());
+        // The shared local stays implicit. Only the two completion units
+        // are present, and either join removes just the selected one.
+        let live = second.parent().resources();
+        assert_eq!(live.fact_count(), 2);
+        for handle in [a, b] {
+            assert!(
+                live.unique_owned_occurrence_for_fact(&handle.completion_fact())
+                    .is_some()
+            );
+        }
         let (once, _) = second
             .join(
                 if reverse { b } else { a },
@@ -1531,6 +1540,11 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
                 &PureFactContext::new(),
             )
             .unwrap();
+        let remaining = if reverse { a } else { b };
+        assert_eq!(
+            once.parent().resources().facts(),
+            &[remaining.completion_fact()]
+        );
         assert!(
             once.parent()
                 .thread_ledger
@@ -1706,7 +1720,9 @@ fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
                 &PureFactContext::new(),
             )
             .err(),
-        Some("no live completion right for this handle")
+        Some(RuntimeError::FunctionContract(
+            "no live completion right for this handle".into()
+        ))
     );
     assert_eq!(
         first
@@ -1716,7 +1732,9 @@ fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
                 &PureFactContext::new(),
             )
             .err(),
-        Some("no live completion right for this handle"),
+        Some(RuntimeError::FunctionContract(
+            "no live completion right for this handle".into()
+        )),
         "a handle from a later path cannot recover a sibling here"
     );
     assert!(

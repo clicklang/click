@@ -157,19 +157,18 @@ In `src/kernel/threads.rs`, `PreparedThreadCreate::success_as` adds one
 `Resource::Completion` to the parent’s resource context. The handle word
 contains the fresh creation ID. The ordinary authority table binds an
 optional name to this exact owned occurrence. The thread ledger retains
-the suspended application by creation ID, including the definitions for
-returning its outputs. This record alone cannot authorize a join.
+the suspended application by creation ID, including termination evidence,
+captured arguments, outstanding loans and the checked outputs. This record
+alone cannot authorize a join.
 
 A direct join takes the selected occurrence. A verified collecting call
 uses the same input partition as other contracts. Both paths then recover
 the deferred result in the current parent. Checking a copied argument may
 use an established handle equality. Lowering keeps the written argument.
 
-A completion binds a fresh creation identity to the worker invocation,
-including termination evidence, captured arguments, outstanding loans and
-the deferred result. The handle identifies the invocation. The completion
-authorizes collection. Copying the handle preserves the identity and leaves
-exactly one right. Reusing the output slot cannot retarget an earlier right.
+The handle identifies the invocation. Ownership of its completion authorizes
+collection. Copying the handle leaves exactly one right. Reusing the output
+slot cannot retarget an earlier right.
 
 | Outcome | Effect on the parent |
 | --- | --- |

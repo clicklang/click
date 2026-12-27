@@ -112,15 +112,12 @@ Other intervening operations and additional pending creates are refused until
 their guarded authority can be represented and checked.
 
 The selected `library/c/pthread.interface.click` declares the six contracts.
-A completion name denotes the one right already owned by the parent. It
-becomes available only on the zero-status path of creation. Joining with a
-name checks the same invocation as joining by handle. Either form consumes
-the right. A failed creation leaves every earlier right unchanged. Preserving
-a right frames its outstanding loans, including across a loop.
-
-The completion is one owned resource. A name or a copy of the handle cannot
-substitute for it. Only its parent can collect it. The suspended application
-retains its loans and checked result while the parent holds the resource.
+Creation gives the parent one owned completion on the zero-status path.
+Failure leaves every earlier right unchanged. Only the parent can collect
+the completion. Joining by name or by handle requires and consumes the same
+owned occurrence. A name or a copy of the handle cannot substitute for it.
+The suspended application retains its loans and checked result while the
+parent holds the resource, including across a loop or preserving call.
 
 A launch helper must prove one suspension with the declared worker, argument
 and slot and return its status unchanged. A collecting helper must join each

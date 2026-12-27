@@ -1510,17 +1510,19 @@ The proof checks the effect on every returning path. A launch helper can
 save the status in a local or return another launch helper’s status. It
 must return the status of exactly the declared invocation. A return of zero
 is valid where the path establishes that the launch succeeded
-(`mdtests/completion_launch_branch.md`). A collecting
-helper can call another collector, do other work with its own resources
-and return a value specified by its own contract. See
-`mdtests/completion_nested.md` for both cases. A path that skips collection
-cannot satisfy `consumes` (`mdtests/completion_partial_join.md`).
+(`mdtests/completion_launch_branch.md`).
+
+A collecting helper can call another collector, do other work with its
+own resources and return a value specified by its own contract.
+`mdtests/completion_nested.md` shows both a nested launch and a nested
+collection. A path that skips collection cannot satisfy `consumes`
+(`mdtests/completion_partial_join.md`).
 
 A completion is one owned unit. Counts and duplicable views are unavailable
-(`mdtests/completion_no_quantity.md`, `mdtests/completion_no_view.md`). Passing the same handle twice cannot
-supply two inputs (`mdtests/completion_alias_inputs.md`).
-A folded resource can hold it. Unfold it
-before joining, as in `mdtests/completion_package.md`. A proof name from
+(`mdtests/completion_no_quantity.md`, `mdtests/completion_no_view.md`).
+Passing the same handle twice cannot supply two inputs
+(`mdtests/completion_alias_inputs.md`). A folded resource can hold the unit.
+Unfold it before joining, as in `mdtests/completion_package.md`. A proof name from
 before the fold cannot reach inside the package
 (`mdtests/completion_folded_join.md`). The unique parent keeps custody of
 the worker. The runtime requires null options and a resolved creation

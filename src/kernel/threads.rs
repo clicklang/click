@@ -1023,8 +1023,13 @@ impl ExecutionState {
             }
         };
         // Resolving a name already checked its exact owned occurrence.
-        if named == Some(&fact) {
-            return Ok(fact);
+        // A different live occurrence can be rejected immediately as well.
+        if let Some(named) = named {
+            return if named == &fact {
+                Ok(fact)
+            } else {
+                Err("the selected completion does not belong to this thread handle")
+            };
         }
         if self
             .resources
@@ -1646,16 +1651,11 @@ impl ThreadContext {
     pub(super) fn join(
         &self,
         handle: ThreadHandle,
-        _runtime: JoinRuntimeAssumption,
+        runtime: JoinRuntimeAssumption,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, crate::kernel::ExecutionFacts), &'static str> {
-        self.join_selected(
-            handle,
-            None,
-            JoinRuntimeAssumption::ValidJoinSucceeds,
-            assumptions,
-        )
-        .map(|(next, returned)| (next, returned.facts))
+    ) -> Result<(Self, crate::kernel::ExecutionFacts), RuntimeError> {
+        self.join_selected(handle, None, runtime, assumptions)
+            .map(|(next, returned)| (next, returned.facts))
     }
 
     #[cfg(test)]
@@ -1665,12 +1665,11 @@ impl ThreadContext {
         selected: Option<super::AuthorityId>,
         runtime: JoinRuntimeAssumption,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, WorkerReturn), &'static str> {
+    ) -> Result<(Self, WorkerReturn), RuntimeError> {
         let word = StoredMachineTerm::from_root(handle.machine_root()).expect("a thread handle");
-        let (parent, returned) = self
-            .parent
-            .join_completion(&word, selected, runtime, assumptions)
-            .map_err(|_| "join refused")?;
+        let (parent, returned) =
+            self.parent
+                .join_completion(&word, selected, runtime, assumptions)?;
         Ok((Self { parent }, returned.expect("concrete child")))
     }
 
