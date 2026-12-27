@@ -56,5 +56,5 @@ termination by {
 ```
 
 ```expect
-fail: required evidence: separate(list(q), memory(p[0..n]))
+fail: unproved obligation: `separate(list(q), memory(
 ```
