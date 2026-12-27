@@ -12025,6 +12025,9 @@ pub struct ExecutionState {
         program_point::ProgramPointId,
         Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
     >,
+    /// Blocks standing for a pointer some loop pass may have left freed: the
+    /// head's or the exit's unknown value of a local. Using one is refused.
+    pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12152,6 +12155,7 @@ impl ExecutionState {
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
+            maybe_freed: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

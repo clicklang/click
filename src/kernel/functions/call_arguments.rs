@@ -373,7 +373,7 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.memory().has_no_stale_pointers()
+        || state.has_no_stale_pointers()
     {
         return None;
     }
@@ -391,7 +391,7 @@ pub(super) fn freed_pointer_argument_conversion(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     interface
@@ -415,7 +415,7 @@ pub(super) fn stale_pointer_contract_argument(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     parameters
@@ -1135,6 +1135,7 @@ fn callee_entry_state(
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.kept_since = caller_state.kept_since.clone();
+    callee_state.maybe_freed = caller_state.maybe_freed.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
