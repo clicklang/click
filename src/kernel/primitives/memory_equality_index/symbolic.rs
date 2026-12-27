@@ -407,10 +407,9 @@ impl ResourceContext {
         supplier: Option<ResourceOccurrenceId>,
         owned: bool,
     ) -> Option<bool> {
-        let paired = self.pair_memory_equalities_in_graph(
+        let paired = self.memory_query_in_graph(
             &assumptions.equality_graph,
-            false,
-            Some(MemoryQuery::Footprint(required)),
+            MemoryQuery::Footprint(required),
         );
         if !paired.points_initialized {
             return None;
@@ -762,7 +761,7 @@ mod wide_range_reader_tests {
         let held = ResourceFact::view_memory(wide.clone());
         let resources = ResourceContext::new().unchecked_with_fact(held.clone());
         // Register the resource input at publication, before bounded queries.
-        resources.pair_memory_equalities(&facts, true, None);
+        resources.admit_memory_input(&facts);
         let supplier = resources.occurrences_for_fact(&held)[0];
         assert_eq!(
             resources.symbolic_range_read_supported(&wide.with_base(alias), &facts, Some(supplier)),

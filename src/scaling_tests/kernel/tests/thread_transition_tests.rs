@@ -185,9 +185,7 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
                 }
             }
             let state = parent(if aliases { 1 } else { size + 1 });
-            state
-                .resources()
-                .synchronize_memory_equalities(&assumptions);
+            state.resources().admit_memory_input(&assumptions);
             let context = ThreadContext::new(state).unwrap();
             let (context, handle) = context
                 .spawn(
