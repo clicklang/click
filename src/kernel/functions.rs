@@ -6629,7 +6629,7 @@ fn call_hides_unwritten_bytes(
         || interface.resource_ensures().iter().any(|clause| {
             clause
                 .contained_definition_name()
-                .is_some_and(|name| family_may_hold_unwritten(name, definitions))
+                .is_some_and(|name| family_hides_unwritten_bytes(name, definitions))
         })
 }
 
@@ -27294,7 +27294,7 @@ pub use call_initialization::{
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
-    dropped_memory_is_written_again, family_may_hold_unwritten, handed_over_bytes,
+    dropped_memory_is_written_again, family_hides_unwritten_bytes, handed_over_bytes,
     holds_unwritten_clause, iterated_elements_are_written, new_marks_touch_only_folded_memory,
     owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_folded_body_initialization,
     without_drops_written_again, without_given_written_records, without_hidden_written_records,

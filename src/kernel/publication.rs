@@ -458,6 +458,7 @@ fn release_store(
             ),
             &payload,
             &ranges,
+            kept.as_ref(),
             &environment.modeled_mutex_definition_list,
             assumptions,
         );

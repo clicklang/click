@@ -2191,6 +2191,7 @@ impl MutexLedger {
                 ),
                 invariant,
                 &ranges,
+                kept.as_ref(),
                 definitions,
                 assumptions,
             )

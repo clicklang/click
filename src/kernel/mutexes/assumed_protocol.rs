@@ -759,6 +759,7 @@ fn forget_released_protected_memory(
         ),
         released,
         &ranges,
+        kept.as_ref(),
         definitions,
         assumptions,
     );
@@ -862,6 +863,7 @@ pub(super) fn fresh_protected_payload(
             ),
             &fact,
             &ranges,
+            None,
             std::slice::from_ref(definition),
             assumptions,
         )

@@ -860,6 +860,65 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
     }
 }
 
+/// What the caller still holds stays written across calls that take memory no
+/// clause names. Each record is placed once; a later call visits only what
+/// changed since.
+#[test]
+fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
+    let unnamed = [MemoryRange::unnamed_footprint()];
+    let work = |records: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let object = |index: u32| parameter_address(1_000_000 + u64::from(index));
+        let written = |memory: SymbolicMemory, index: u32| {
+            memory
+                .with_uninitialized_object(object(index), 4)
+                .with_initialized_object(&object(index), 4)
+        };
+        let mut memory = (0..records).fold(SymbolicMemory::new(), written);
+        let held = (0..=records).map(|index| {
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                object(index),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
+                4,
+            ))
+        });
+        let kept = super::call_kept_ownership(
+            &ResourceContext::new().unchecked_with_facts(held.collect::<Vec<_>>()),
+            &Arc::from([]),
+            &assumptions,
+        );
+        let forget = |memory: &mut SymbolicMemory| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                memory.forget_written_ranges(unnamed.iter(), Some(&kept), &assumptions)
+            })
+        };
+        let first = forget(&mut memory);
+        let again = forget(&mut memory);
+        // One more held record, and one that is given away.
+        memory = written(memory, records);
+        memory = written(memory, records + 1);
+        let changed = forget(&mut memory);
+        assert!(!first.0 && !again.0 && changed.0);
+        assert!(memory.has_initialized_bytes_under(&object(0), 4, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(records), 4, &assumptions));
+        assert!(!memory.has_initialized_bytes_under(&object(records + 1), 4, &assumptions));
+        [first.1, again.1, changed.1]
+    };
+    let small = work(8);
+    for records in [32, 128, 512] {
+        let [first, again, changed] = work(records);
+        assert!(
+            first <= small[0] * (records as usize / 8) + 64,
+            "{records}: {first}, {small:?}"
+        );
+        // One path of a balanced map, which grows by a level or two.
+        assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
+        assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+    }
+}
+
 /// An unfold records what each folded child claims. The whole proof over C
 /// source runs nightly, as
 /// `unfolding_children_with_unwritten_parts_scales_near_linearly`.

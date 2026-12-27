@@ -4834,6 +4834,9 @@ impl CallKeptOwnership {
 pub(in crate::kernel) struct HandedOverBytes {
     /// Ranges where it may have recorded its own writes.
     pub(in crate::kernel) written: Vec<MemoryRange>,
+    /// The memory clauses the call borrows. Asked only where a range of
+    /// `written` is unnamed, and empty otherwise.
+    pub(in crate::kernel) lent: ResourceContext,
     /// Objects it recorded as unwritten.
     pub(in crate::kernel) unwritten: Vec<Address>,
 }
@@ -5848,14 +5851,16 @@ impl SymbolicMemory {
 
     /// [`Self::forget_written_record`] for whole ranges, each under every
     /// address the facts state equal to its own. A footprint no clause names
-    /// may be anywhere, so it drops all evidence. Returns whether any went.
+    /// may be anywhere but in what `kept` still holds, so it drops all other
+    /// evidence. Returns whether any went.
     pub(in crate::kernel) fn forget_written_ranges<'a>(
         &mut self,
         ranges: impl Iterator<Item = &'a MemoryRange>,
+        kept: Option<&CallKeptOwnership>,
         assumptions: &PureFactContext,
     ) -> bool {
         let mut before = self.clone();
-        let changed = self.drop_written_records(ranges, None, assumptions);
+        let changed = self.drop_written_records(ranges, &ResourceContext::new(), kept, assumptions);
         if changed {
             let base = intern_derivation_base(&mut before);
             record_memory_derivation(self, MemoryDerivation::CellsForgotten { base });
@@ -5865,10 +5870,12 @@ impl SymbolicMemory {
 
     /// [`Self::forget_written_ranges`] as part of a transition its caller
     /// records. A call's footprint may cover more than was handed over:
-    /// evidence for bytes `kept` still holds stays.
+    /// evidence for bytes `kept` still holds stays, and where the footprint
+    /// has no name, for bytes the call was `lent` by a clause of their own.
     fn drop_written_records<'a>(
         &mut self,
         ranges: impl Iterator<Item = &'a MemoryRange>,
+        lent: &ResourceContext,
         kept: Option<&CallKeptOwnership>,
         assumptions: &PureFactContext,
     ) -> bool {
@@ -5878,8 +5885,37 @@ impl SymbolicMemory {
         let mut changed = false;
         for range in ranges {
             if range.is_unnamed_footprint() {
-                if self.heap.initialized != Default::default() {
-                    std::sync::Arc::make_mut(&mut self.heap).initialized = Default::default();
+                let outside;
+                let holding = match kept {
+                    Some(kept) => kept,
+                    None => {
+                        outside = CallKeptOwnership::new(
+                            ResourceContext::new(),
+                            CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                            assumptions,
+                        );
+                        &outside
+                    }
+                };
+                let (mut runs, mut bits) =
+                    self.cells.unheld_written(&self.heap.initialized, holding);
+                let stays = |at: &Address, bytes: u32| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    is_kept(at, bytes)
+                        || assumptions
+                            .readable_member_holding_access(
+                                lent,
+                                at,
+                                crate::kernel::AccessExtent::Bytes(bytes),
+                            )
+                            .is_some()
+                };
+                runs.retain(|(at, bytes)| !stays(at, *bytes));
+                bits.retain(|at| !stays(at, 1));
+                if !runs.is_empty() || !bits.is_empty() {
+                    std::sync::Arc::make_mut(&mut self.heap)
+                        .initialized
+                        .forget_entries(runs.iter().map(|(at, _)| at), &bits);
                     changed = true;
                 }
                 continue;
@@ -8358,7 +8394,12 @@ impl SymbolicMemory {
         }
         // Published with this edge too: it already describes the transfer.
         if let Some(handed_over) = handed_over {
-            self.drop_written_records(handed_over.written.iter(), kept, assumptions);
+            self.drop_written_records(
+                handed_over.written.iter(),
+                &handed_over.lent,
+                kept,
+                assumptions,
+            );
             for object in &handed_over.unwritten {
                 self.forget_uninitialized_object(object);
             }
@@ -14053,18 +14094,30 @@ impl ExecutionState {
     }
 
     /// Drop the evidence that the bytes of `ranges` were written, under every
-    /// address the facts state equal to theirs. The state is unchanged where
-    /// there is none.
+    /// address the facts state equal to theirs, and the cached values of the
+    /// scalar locals at `slots`, which are evidence of their own. Says whether
+    /// there was any.
     pub(in crate::kernel) fn without_written_records<'a>(
         self,
         ranges: impl Iterator<Item = &'a MemoryRange>,
+        slots: &[Address],
+        kept: Option<&CallKeptOwnership>,
         assumptions: &PureFactContext,
-    ) -> Self {
+    ) -> (Self, bool) {
         let mut memory = self.memory().clone();
-        if !memory.forget_written_ranges(ranges, assumptions) {
-            return self;
+        let mut before = memory.clone();
+        let mut changed =
+            memory.drop_written_records(ranges, &ResourceContext::new(), kept, assumptions);
+        for slot in slots {
+            crate::instrumentation::record_deterministic_work(1);
+            changed |= Arc::make_mut(&mut memory.cells).remove(slot).is_some();
         }
-        self.with_same_bytes(|_| memory)
+        if !changed {
+            return (self, false);
+        }
+        let base = intern_derivation_base(&mut before);
+        record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+        (self.with_same_bytes(|_| memory), true)
     }
 
     /// A joined state keeps one arm's clauses, which are compared without

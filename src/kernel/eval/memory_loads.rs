@@ -3368,26 +3368,31 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
-/// Whether each byte a scalar read takes was written on its own. Writes at an
-/// offset that is not constant are recorded apart, so a value stored byte by
-/// byte through an equal pointer has no one record covering the whole read.
-fn each_byte_is_initialized(
+/// Whether the bytes a scalar read takes were written through an equal
+/// pointer, by one write or each on its own. Writes at an offset that is not
+/// constant are recorded apart, so a value stored byte by byte has no one
+/// record covering the whole read.
+fn is_initialized_through_equal_pointers(
     written: &SymbolicMemory,
     pointer: &Address,
     width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    width > 1
-        && (0..width).all(|at| {
-            let byte = pointer.offset_by_bytes(at);
-            written.has_initialized_bytes_under(&byte, 1, assumptions)
-                || crate::kernel::functions::bytes_are_written_through_an_alias(
-                    written,
-                    &byte,
-                    1,
-                    assumptions,
-                )
-        })
+    let through_an_alias = |start: &Address, width: u32| {
+        crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            start,
+            width,
+            assumptions,
+        )
+    };
+    through_an_alias(pointer, width)
+        || (width > 1
+            && (0..width).all(|at| {
+                let byte = pointer.offset_by_bytes(at);
+                written.has_initialized_bytes_under(&byte, 1, assumptions)
+                    || through_an_alias(&byte, 1)
+            }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3507,7 +3512,12 @@ fn finish_unresolved_load(
             assumptions,
         )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
-        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
+        && !is_initialized_through_equal_pointers(
+            written,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
     {
         owe_initialized_read(
             purpose,

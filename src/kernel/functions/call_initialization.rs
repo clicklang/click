@@ -946,11 +946,21 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
 ) -> HandedOverBytes {
     // Memory a clause of its own lends stays apart from every folded body, so
     // what the caller wrote there is still written.
+    let lent_clauses = lent
+        .iter()
+        .filter(|input| input.fact.memory_range().is_some())
+        .map(|input| input.fact.clone());
+    let lent_beside_unnamed = if effects.iter().any(MemoryRange::is_unnamed_footprint) {
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(lent_clauses)
+    } else {
+        ResourceContext::new()
+    };
     let lent = lent
         .iter()
         .filter_map(|input| input.fact.memory_range())
         .collect::<BTreeSet<_>>();
     HandedOverBytes {
+        lent: lent_beside_unnamed,
         written: effects
             .iter()
             .filter(|range| !lent.contains(range))
@@ -969,26 +979,51 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
 
 /// Whether `fact` owns a folded resource that may hold unwritten bytes, at
 /// any depth. Whoever it is handed to may leave them unwritten, so what this
-/// function wrote there before is no evidence after. A family without a
-/// definition here counts.
+/// function wrote there before is no evidence after.
 pub(in crate::kernel) fn owns_hidden_unwritten_bytes(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
 ) -> bool {
-    let name = match fact.resource() {
-        Resource::Composite { name, .. } => name.as_str(),
-        Resource::Instance(instance) => instance.name(),
-        _ => return false,
-    };
-    fact.is_own() && family_may_hold_unwritten(name, definitions)
+    fact.is_own() && resource_hides_unwritten_bytes(fact.resource(), definitions)
+}
+
+fn resource_hides_unwritten_bytes(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    match resource {
+        Resource::Composite { name, .. } | Resource::Token { name, .. } => {
+            family_hides_unwritten_bytes(name, definitions)
+        }
+        Resource::Instance(instance) => family_hides_unwritten_bytes(instance.name(), definitions),
+        Resource::Parameter(_) => true,
+        Resource::Star(pair) => {
+            resource_hides_unwritten_bytes(&pair.0, definitions)
+                || resource_hides_unwritten_bytes(&pair.1, definitions)
+        }
+        _ => false,
+    }
+}
+
+/// Whether an owner of family `name` may hold bytes left unwritten: its body
+/// says so at some depth, or it is or owns an abstract resource, which holds
+/// whatever was moved into it.
+pub(in crate::kernel) fn family_hides_unwritten_bytes(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    match definitions.binary_search_by(|definition| definition.name().cmp(name)) {
+        Ok(index) => {
+            definitions[index].may_hold_unwritten()
+                || definitions[index].owns_an_abstract_resource()
+        }
+        Err(_) => crate::kernel::primitives::token_may_hold_memory(name),
+    }
 }
 
 /// Whether a resource of family `name` may hold unwritten bytes at any depth.
 /// A family without a definition here counts.
-pub(in crate::kernel) fn family_may_hold_unwritten(
-    name: &str,
-    definitions: &[CompositeResourceDefinition],
-) -> bool {
+fn family_may_hold_unwritten(name: &str, definitions: &[CompositeResourceDefinition]) -> bool {
     definitions
         .binary_search_by(|definition| definition.name().cmp(name))
         .map_or(true, |index| definitions[index].may_hold_unwritten())
@@ -996,21 +1031,25 @@ pub(in crate::kernel) fn family_may_hold_unwritten(
 
 /// `memory` after `given`, whose footprint is `ranges`, went to another
 /// thread: a mutex or a publication hands it back as its body describes it.
+/// `kept` is what this thread still holds, where a range has no name.
 pub(in crate::kernel) fn without_given_written_records(
     mut memory: SymbolicMemory,
     given: &ResourceFact,
     ranges: &[MemoryRange],
+    kept: Option<&CallKeptOwnership>,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> SymbolicMemory {
     if owns_hidden_unwritten_bytes(given, definitions) {
-        memory.forget_written_ranges(ranges.iter(), assumptions);
+        memory.forget_written_ranges(ranges.iter(), kept, assumptions);
     }
     memory
 }
 
 /// `state`, a loop head, without the evidence of what the function wrote
-/// inside the folded resources it holds: an earlier pass had them.
+/// inside the folded resources it holds: an earlier pass had them. Memory it
+/// owns by a clause of its own is apart from every folded resource; a view may
+/// be the reading a folded resource lends, so it keeps nothing.
 pub(in crate::kernel) fn without_hidden_written_records(
     state: ExecutionState,
     definitions: &[CompositeResourceDefinition],
@@ -1025,7 +1064,57 @@ pub(in crate::kernel) fn without_hidden_written_records(
             );
         }
     }
-    state.without_written_records(ranges.iter(), assumptions)
+    let owned = if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        let owned = state
+            .resources()
+            .flat_owned_memory_ranges()
+            .keys()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .cloned()
+            .map(ResourceFact::own_memory)
+            .collect::<Vec<_>>();
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owned)
+    } else {
+        ResourceContext::new()
+    };
+    let kept = CallKeptOwnership::new(
+        owned.clone(),
+        CallKeptRanges::new(ResourceContext::new(), vec![], None),
+        assumptions,
+    );
+    // The object of a scalar local, which its cached value is evidence for.
+    let scalar_at = |slot: &Address| {
+        crate::instrumentation::record_deterministic_work(1);
+        state
+            .locals
+            .name_for_slot(slot)
+            .and_then(|name| state.locals.scalar_object_type(name))
+            .map(crate::kernel::AccessExtent::of_type)
+    };
+    let mut slots = Vec::new();
+    for range in &ranges {
+        if range.is_unnamed_footprint() {
+            let reachable = state.locals.pointer_reachable_slots();
+            let left = reachable.filter(|slot| {
+                scalar_at(slot).is_some_and(|extent| {
+                    owned
+                        .owned_memory_member_covering_extent(slot, extent, assumptions)
+                        .is_none()
+                })
+            });
+            slots.extend(left.cloned());
+        } else if range.base().base.is_local_block() {
+            let slot = range.base().with_offset(AddressOffset::constant(0));
+            slots.extend(scalar_at(&slot).map(|_| slot));
+        }
+    }
+    let (mut state, forgot) =
+        state.without_written_records(ranges.iter(), &slots, Some(&kept), assumptions);
+    // A local's binding says again whether its bytes are written.
+    if forgot {
+        refresh_locals_after_forgetting(&mut state, &ranges, &owned, assumptions);
+    }
+    state
 }
 
 /// The ranges the bodies of the folded `owners` hold as `uninitialized(...)`,

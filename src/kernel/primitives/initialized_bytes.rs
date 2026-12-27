@@ -559,6 +559,21 @@ impl InitializedBytes {
         !forgotten.is_empty() || !partial.is_empty()
     }
 
+    /// Forgets the whole entries at `runs` and the partly written bytes at
+    /// `bits`. Removing whole entries keeps the run invariant.
+    pub(crate) fn forget_entries<'a>(
+        &mut self,
+        runs: impl IntoIterator<Item = &'a Address>,
+        bits: impl IntoIterator<Item = &'a Address>,
+    ) {
+        for at in runs {
+            self.entries.remove(at);
+        }
+        for at in bits {
+            self.partial.remove(at);
+        }
+    }
+
     /// Forgets every entry of `block`: its object's lifetime ended, so a
     /// later object must start uninitialized.
     pub(crate) fn forget_block(&mut self, block: &AddressBase) {
