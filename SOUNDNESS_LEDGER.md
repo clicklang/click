@@ -3695,3 +3695,4 @@ generated in resource bodies. Speed not measured.
 - 10:56 (real, 12-27): #7710 option 2 (names per box): 90-130 kernel lines; 129 lost/41 gained of 750; lane 20 sorting; prototype on private branch if it recovers >= half.
 - 10:57 (real, 12-27): USER LIST: surface scaling 668 run, only master's 2 fail. All scaling tests clean for 402,377,six rows,lend,403,three fixes.
 - 10:59 (real, 12-27): landing combination with 8cb32e374b: cJSON 33/33, json-c 16/16. Lane 1 next: 408 fix 5366558b4a.
+- 11:01 (real, 12-27): 403 a69c7303b5 OFF THE LIST: refuses 10 of 85 ordinary programs (box folded across a call that takes a token or another box). Lane 3 repairing. User list now: docs, 402, 377, six rows, lend, three fixes, 401 document.
