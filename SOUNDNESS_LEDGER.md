@@ -3617,3 +3617,4 @@ generated in resource bodies. Speed not measured.
 - 08:03 (real, 12-27): 403 now 1b3339e846 on d5098900f2 (a[i] loss repaired, abstract resources included, 226 src lines); corpus/gate/Clippy + lane 26 recount running.
 - 08:06 (real, 12-27): 402 d3da015e36 READY for user (505/506, 0 false). Lane 23 prepares 377-after-402 merge + gate, then attacks loans/#8094.
 - 08:10 (real, 12-27): SIX ROWS READY for user: slow examples + 13 linux-rbtree proofs all verify with 2b9306d5de; page 4a6273f835. Lane 17 -> attacks 380 6b72d677cb.
+- 08:13 (real, 12-27): lane 29 tip fixed (8408262bcb). 380 call c962109207 gate 11,329+5 OK; loop 6b72d677cb gating; ONE PR for both.
