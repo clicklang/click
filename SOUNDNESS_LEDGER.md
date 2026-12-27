@@ -3620,3 +3620,4 @@ generated in resource bodies. Speed not measured.
 - 08:13 (real, 12-27): lane 29 tip fixed (8408262bcb). 380 call c962109207 gate 11,329+5 OK; loop 6b72d677cb gating; ONE PR for both.
 - 08:13 (real, 12-27): lane 19 found cause of the last #8073 losses: opened resource's body never registered in the receiving graph; fix registers it once at admission (adds one entry to build_support/search_boundary.rs: USER must see). Both proofs verify without edits. Local on d5098900f2; new hash to come, 3b58bfe3d1 superseded.
 - 08:17 (real, 12-27): BATCH A ASKED to user: docs, 401 document, 402, 377, six rows, lend (edits one test). Text pr-lend.md saved.
+- 08:18 (real, 12-27): lane 1: 377 adds no cJSON work; old 403 head cJSON OK; 403 new ~08:34, 380 ~08:48, 377 90b21cd4ff ~09:02, reference ~09:32.
