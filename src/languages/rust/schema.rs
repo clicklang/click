@@ -180,6 +180,32 @@ impl Type {
         }
     }
 
+    /// The element and mutability of an opaque generic slice loan.
+    pub(super) fn slice_handle(&self) -> Option<(&Type, bool)> {
+        match self {
+            Self::Borrowed {
+                constructor,
+                element,
+            } => match constructor.as_str() {
+                "SliceRef" => Some((element, false)),
+                "SliceMut" => Some((element, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A split returns two handles with identical element type and mutability.
+    pub(super) fn split_half(&self) -> Option<&Type> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let [left, right] = components.as_slice() else {
+            return None;
+        };
+        (left == right && left.slice_handle().is_some()).then_some(left)
+    }
+
     /// The element type and mutability of `&[T]` or `&mut [T]`. A string
     /// reference first needs a conversion such as `str::as_bytes`.
     pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {

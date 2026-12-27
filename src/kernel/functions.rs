@@ -13038,10 +13038,12 @@ fn candidate_planning_resources(
     bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
-    let mut resources = caller_resources.clone();
-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
-        return resources;
+    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
+        return caller_resources.clone();
     }
+    // A closed scope can leave the caller's index a step behind its registered
+    // state. A body opened from that index would miss its symbolic ranges.
+    let mut resources = caller_resources.fork_with_equalities(assumptions);
     let is_viewed_composite = |requirement: &CheckedResourceFact| {
         requirement.fact.is_view()
             && matches!(requirement.fact.resource(), Resource::Composite { .. })
