@@ -12688,7 +12688,35 @@ pub enum OperatorKind {
     Ternary,
 }
 
+impl SpecProposition {
+    /// Whether this says that the variable `name` is not null, as `name != 0`.
+    pub(in crate::kernel) fn compares_unequal_to_null(&self, name: &BindingName) -> bool {
+        let is_name = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::ProgramExpression(ProgramExpression::Variable(variable))
+                if variable == name)
+        };
+        let is_null = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::Value(value)
+                if value.pointer().is_some_and(Pointer::is_null)
+                    || value.machine_literal().is_some_and(|literal| literal.bits() == 0))
+        };
+        matches!(self, Self::Comparison { left, operator: ComparisonOperator::NotEqual, right }
+            if is_name(left) && is_null(right) || is_name(right) && is_null(left))
+    }
+}
+
 impl ProgramExpression {
+    /// The variable a pointer expression is formed from.
+    pub(in crate::kernel) fn root_variable(&self) -> Option<&BindingName> {
+        match self {
+            Self::Variable(name) => Some(name),
+            Self::Cast { expression, .. } => expression.root_variable(),
+            Self::PointerOffsetBytes { pointer, .. } => pointer.root_variable(),
+            Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
+            _ => None,
+        }
+    }
+
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }

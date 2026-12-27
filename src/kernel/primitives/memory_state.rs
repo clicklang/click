@@ -4450,6 +4450,52 @@ impl CallKeptRanges {
         )
     }
 
+    /// Whether a composite the caller kept folded owns `pointer` by a clause its
+    /// arguments place, whatever else the body owns. Selects the owner by the
+    /// address or its block, as [`Self::range_holding`] does.
+    pub(in crate::kernel) fn folded_clause_holds(
+        &self,
+        assumptions: &PureFactContext,
+        pointer: &Address,
+        bytes: u32,
+    ) -> bool {
+        let (Some(definitions), Some(residual)) = (&self.direct, &self.residual) else {
+            return false;
+        };
+        let _placing = PlacingKeptRange::enter();
+        let holds = |fact: &ResourceFact| {
+            let Resource::Composite { name, .. } = fact.resource() else {
+                return false;
+            };
+            let Some(part) = definitions
+                .binary_search_by(|definition| definition.name().cmp(name))
+                .ok()
+                .and_then(|index| definitions[index].argument_direct_part())
+            else {
+                return false;
+            };
+            crate::kernel::functions::argument_direct_composite_ranges(
+                fact,
+                std::slice::from_ref(&part),
+            )
+            .iter()
+            .any(|range| assumptions.kept_range_holds_access(range, pointer, bytes))
+        };
+        let bases = assumptions.kept_frame_address_keys(pointer);
+        bases
+            .iter()
+            .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
+            .any(holds)
+            || bases
+                .iter()
+                .map(|base| &base.base)
+                .chain([&pointer.base])
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|block| residual.unique_owned_composite_with_argument_block(block))
+                .any(holds)
+    }
+
     /// Recorded caller ranges, for state diagnostics: the listed
     /// ranges and those of every argument-direct composite.
     pub fn diagnostic_ranges(&self) -> ResourceContext {
