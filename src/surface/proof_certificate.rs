@@ -608,6 +608,21 @@ impl ProofCertificate {
 }
 
 impl ProofStep {
+    /// Whether an execution suffix after this step goes inside it, to one or
+    /// more of its nested bodies, rather than after it.
+    pub(in crate::surface) fn holds_nested_leaves(&self) -> bool {
+        matches!(
+            self,
+            Self::If { .. }
+                | Self::Branch { .. }
+                | Self::Cases { .. }
+                | Self::CallOutcomes { .. }
+                | Self::Match { .. }
+                | Self::Dispatch { .. }
+                | Self::Open { .. }
+        )
+    }
+
     pub(in crate::surface) fn ends_refuted_path(&self) -> bool {
         match self {
             Self::CloseUnreachable => true,

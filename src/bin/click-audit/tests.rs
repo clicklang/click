@@ -1452,6 +1452,31 @@ fn cpp_theorem_expansion_uses_imported_record_layouts() {
     run_audit(arguments).unwrap();
 }
 
+/// Expansions that name a string literal, an address in a local array or a
+/// member of a global record, or that split a finished arm's outcome.
+#[test]
+fn expansions_of_arguments_and_finished_arms_verify() {
+    for name in [
+        "a_byte_stored_at_an_index_of_an_equal_pointer_reads_back",
+        "a_written_int_placed_by_a_known_index_is_returned",
+        "a_member_address_argument_is_written_by_name",
+        "an_obtained_nat_in_a_return_split_and_a_branch_interface",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{name}.md"));
+        let arguments = parse_arguments([path.display().to_string()]).unwrap();
+        run_audit(arguments).unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/a_callee_views_constant_storage_up_to_its_end.md");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "ensures n == 3 implies result == 0"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).unwrap();
+}
+
 /// A loop clause written into an expansion names a generic object as `*this`.
 /// `this[0..sizeof(Box<T>)]` would count objects at an instance.
 #[test]

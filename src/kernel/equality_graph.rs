@@ -3242,13 +3242,13 @@ impl EqualityGraph {
         // External C pointers share a block. Preserve their raw addresses
         // so a transitive chain can equate two offsets in that original
         // block, independently of the affine representative's coordinates.
-        let address_changed = if left.base != right.base
+        let retains_addresses = left.base != right.base
             && (needs_raw_addresses
                 || matches!(left.base, AddressBase::ExternalArgument)
                 || matches!(right.base, AddressBase::ExternalArgument)
                 || EqualityGraphState::is_storage_block(&left.base)
-                || EqualityGraphState::is_storage_block(&right.base))
-        {
+                || EqualityGraphState::is_storage_block(&right.base));
+        let address_changed = if retains_addresses {
             let left_address = state.register_pointer_address(left);
             let right_address = state.register_pointer_address(right);
             state
@@ -3270,7 +3270,11 @@ impl EqualityGraph {
                 .add_address_equality(left_address, right_address);
         }
         let changed = address_changed || offset_changed || pointer_changed;
-        if changed {
+        // Definitions can already imply the equality of two addresses a query
+        // registered. A checkpoint replays inputs alone, so without this one it
+        // never learns the spelling the equality names, whose index carries the
+        // stated bounds.
+        if changed || retains_addresses {
             state.remember_input(inputs::Input::Address(left.clone(), right.clone()));
         }
         changed
