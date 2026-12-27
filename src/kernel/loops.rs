@@ -5769,7 +5769,11 @@ pub(super) fn prepare_loop_top_state(
             .is_none()
             .then(|| checked_owned_entry_footprint(entry_state.resources()))
             .flatten();
-        loop_head_borrow_requirements(ledger, loop_havoc_ranges.as_deref().or(fallback.as_deref()))
+        loop_head_borrow_requirements(
+            ledger,
+            loop_havoc_ranges.as_deref().or(fallback.as_deref()),
+            entry_state.resources(),
+        )
     } else {
         Ok(Vec::new())
     };
@@ -5803,9 +5807,7 @@ pub(super) fn prepare_loop_top_state(
         variables,
         budget,
         loop_havoc_ranges.as_deref(),
-        withheld
-            .as_ref()
-            .map(|frame| CallKeptRanges::new(frame.clone(), Vec::new(), None)),
+        kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
         statement_may_make_a_block(body)
             && loop_may_hold_a_block(entry_state, resource_specs, definitions),
     )?;
@@ -8840,22 +8842,86 @@ fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<Memo
         .collect()
 }
 
+/// The memory the loop's step records as kept: what the function withholds
+/// from the body and, when the body may write memory no range names, what its
+/// live views protect. The loop owes separation from those views
+/// ([`loop_head_borrow_requirements`]).
+fn kept_across_loop(
+    entry_state: &ExecutionState,
+    ranges: Option<&[MemoryRange]>,
+    withheld: Option<&ResourceContext>,
+) -> Option<CallKeptRanges> {
+    let viewed = entry_state
+        .borrow_ledger()
+        .filter(|_| {
+            ranges.is_some_and(|ranges| ranges.iter().any(MemoryRange::is_unnamed_footprint))
+        })
+        .map(super::borrows::BorrowLedger::protected_resources)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|resource| match resource {
+            Resource::Memory(range) => Some(ResourceFact::own_memory(range)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if withheld.is_none() && viewed.is_empty() {
+        return None;
+    }
+    let kept = withheld
+        .cloned()
+        .unwrap_or_default()
+        .unchecked_with_facts(viewed);
+    Some(CallKeptRanges::new(kept, Vec::new(), None))
+}
+
 /// Retain separation from the entry ledger for each checked write range.
+///
+/// A body that may write memory no range names writes only what the function
+/// owns where the loop is entered, so each of those owners is separated from
+/// the borrowed memory instead, as a call's opaque write bound is. An owner
+/// held beside the views, as members of one partition, is separate from them.
 fn loop_head_borrow_requirements(
     ledger: &super::borrows::BorrowLedger,
     ranges: Option<&[MemoryRange]>,
+    owned: &ResourceContext,
 ) -> Result<Vec<ProofObligation>, &'static str> {
-    let Some(ranges) =
-        ranges.filter(|ranges| ranges.iter().all(|range| !range.is_unnamed_footprint()))
-    else {
+    let Some(ranges) = ranges else {
         return Err(
             "loop memory havoc has no checked write set while a stable-view borrow is active",
         );
     };
-    Ok(ranges
+    let context = "loop head write separation";
+    let mut requirements = ranges
         .iter()
-        .filter_map(|range| loop_borrow_separation(ledger, range, "loop head write separation"))
-        .collect())
+        .filter(|range| !range.is_unnamed_footprint())
+        .filter_map(|range| loop_borrow_separation(ledger, range, context))
+        .collect::<Vec<_>>();
+    if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        let partitioned = ledger.protects_only_views_of(owned);
+        for fact in owned.facts().iter().filter(|fact| fact.is_own()) {
+            crate::instrumentation::record_deterministic_work(1);
+            if partitioned && owned.holds_as_member(fact.resource()) {
+                continue;
+            }
+            // The right to free a block, or custody of a population, holds
+            // no bytes.
+            if matches!(fact.resource(), Resource::PopulationAuthority(_))
+                || matches!(fact.resource(), Resource::Token { name, .. }
+                    if name == ResourceFact::ALLOCATION_RESOURCE_NAME)
+            {
+                continue;
+            }
+            requirements.extend(ledger.resource_access_requirement(fact.resource()).map(
+                |requirement| {
+                    ProofObligation::verification_condition(requirement)
+                        .with_live_view_write()
+                        .with_statement_entry_required(true)
+                        .with_context(context)
+                },
+            ));
+        }
+    }
+    Ok(requirements)
 }
 
 fn loop_borrow_separation(
@@ -8870,26 +8936,25 @@ fn loop_borrow_separation(
     })
 }
 
-/// Whether what a loop keeps from one iteration to the next can own an
-/// allocation: a resource it declares, or without declarations one it is
+/// Whether what a loop keeps from one iteration to the next can own a block: a resource it declares, or without declarations one it is
 /// entered with.
 fn loop_may_hold_a_block(
     entry_state: &ExecutionState,
     resource_specs: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
 ) -> bool {
-    let may_own = |name: &str| {
+    let may_hide = |name: &str| {
         definitions
             .binary_search_by(|definition| definition.name().cmp(name))
-            .is_ok_and(|index| definitions[index].may_own_allocation())
+            .is_ok_and(|index| definitions[index].may_hide_a_block())
     };
     if resource_specs.is_empty() {
         let resources = entry_state.resources();
         return resources.has_owned_allocation_tokens()
-            || resources.owned_folded_of_families(may_own).next().is_some()
+            || resources.may_hide_a_block(may_hide)
             || resources
                 .owned_subscribers()
-                .any(|(_, payload)| may_own(payload));
+                .any(|(_, payload)| may_hide(payload));
     }
     resource_specs
         .iter()
@@ -8898,10 +8963,12 @@ fn loop_may_hold_a_block(
             ResourceTerm::Publication { payload, .. } => payload
                 .resource
                 .contained_definition_name()
-                .is_none_or(may_own),
-            _ => spec.contained_definition_name().is_some_and(|name| {
-                name == ResourceFact::ALLOCATION_RESOURCE_NAME || may_own(name)
-            }),
+                .is_none_or(may_hide),
+            ResourceTerm::Token { name, .. } => {
+                name == ResourceFact::ALLOCATION_RESOURCE_NAME
+                    || super::primitives::token_may_hold_memory(name)
+            }
+            _ => spec.contained_definition_name().is_some_and(may_hide),
         })
 }
 
