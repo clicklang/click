@@ -1250,6 +1250,17 @@ pub(in crate::kernel) fn freed_address_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
+    may_point_into_freed_block(state, &address, assumptions)
+        .then_some(UndefinedBehavior::FreedPointerUse)
+}
+
+/// Whether `address` is known to point into a freed block, or was read from a
+/// cell that some pass of a loop may have left freed.
+pub(in crate::kernel) fn may_point_into_freed_block(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
@@ -1262,33 +1273,34 @@ pub(in crate::kernel) fn freed_address_use(
     let mut place = Some(address.clone());
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
-        let earlier = place?;
+        let Some(earlier) = place else {
+            return false;
+        };
         let memory = state.memory();
-        if memory
+        let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .is_some()
-            || memory
-                .deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(&address, freed) || known_apart(&earlier, freed)
+            .or_else(|| {
+                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
+                    known_apart(address, freed) || known_apart(&earlier, freed)
                 })
-                .is_some()
-        {
-            return Some(UndefinedBehavior::FreedPointerUse);
+            });
+        if freed.is_some() {
+            return true;
         }
         place = match state.read_across_loop(&earlier, assumptions) {
             Some((true, _))
-                if ![&address, &earlier].into_iter().any(|place| {
+                if ![address, &earlier].into_iter().any(|place| {
                     known_apart(place, Default::default())
                         || state.folded_shows_live(place, assumptions)
                 }) =>
             {
-                return Some(UndefinedBehavior::FreedPointerUse);
+                return true;
             }
             Some((_, before)) => before,
             None => state.read_before_kept(&earlier, &mut member, assumptions),
         };
     }
-    None
+    false
 }
 
 /// Whether the facts of this path say that `place` is null.

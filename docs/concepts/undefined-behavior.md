@@ -283,8 +283,7 @@ before writing it, whatever name reaches the cell
 `mdtests/a_loop_pass_may_read_a_field_no_pass_leaves_freed.md`). In a body that
 frees, a read whose address depends on the pass, such as `a[i]`, is refused where
 it happens if the body may leave that cell freed. Which pass runs is not
-considered: `if (i == 0)` around the free does not help. Clear the pointer after
-the free, or free it last through a local.
+considered: `if (i == 0)` around the free does not help.
 
 A call frees the allocations that its contract consumes and does not produce,
 directly or inside a resource, also when it goes through a function pointer. So
