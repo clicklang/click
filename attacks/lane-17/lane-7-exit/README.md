@@ -15,3 +15,6 @@ covering the cell), compared with 78b56884ce, which it is built on.
 | Generated, true accepted, of 2,925 | 357 | 891 |
 | By hand, false accepted, of 125 | 0 | 0 |
 | By hand, true accepted, of 72 | 19 | 64 |
+
+`internal-error/` holds an unrelated program: a loop inside a `with` stops with an internal error on
+both builds, and on master d5098900f2.
