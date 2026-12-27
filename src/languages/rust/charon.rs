@@ -635,29 +635,40 @@ pub(super) fn core_declaration<'a>(
 
 /// An expiry takes the saved inputs and, for an element loan, the
 /// returned slot. A mutable receiver can also supply its entry value.
-pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out::Function {
+pub(super) fn expiry_declaration(
+    function: &out::Function,
+    loan: &super::ReturnedLoan,
+) -> out::Function {
+    // The declaration has library parameter order, even for a caller that
+    // binds the receiver to a different parameter or supplies a constant.
     let inputs = function
         .parameters
         .iter()
-        .filter(|_| !super::standard_library::detached_result(function))
+        .take(1 + loan.arguments.len())
+        .filter(|_| !loan.detached())
         .map(|p| {
             (
                 p.name.source_name().expect("library parameter"),
                 p.value_type.clone(),
             )
         });
+    let before = loan.snapshot().map(|_| {
+        let Type::Reference { pointee, .. } = &function.parameters[0].value_type else {
+            unreachable!("a mutable library receiver is a reference")
+        };
+        ("before", (**pointee).clone())
+    });
     core_declaration(
-        expiry,
+        loan.expiry.name(),
         Type::Unit,
         inputs
-            .chain(super::standard_library::expiry_backing(function).map(|ty| ("v", ty)))
+            .chain(loan.parent_type().map(|ty| ("v", ty.clone())))
             .chain(
-                super::standard_library::expiry_uses_slot(function)
+                loan.expiry
+                    .uses_result()
                     .then(|| ("slot", function.return_type.clone())),
             )
-            .chain(
-                super::standard_library::expiry_snapshot(function).map(|ty| ("before", ty.clone())),
-            ),
+            .chain(before),
         format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
         function.span.clone(),
     )
@@ -4385,7 +4396,7 @@ pub(super) fn decode_with_interfaces(
     // Each source file parsed once, for its functions' statements as written.
     let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
     for (id, name) in &adapter.functions {
-        if !used_names.insert(name) {
+        if !used_names.insert(name.as_str()) {
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
@@ -4934,7 +4945,7 @@ pub(super) fn decode_with_interfaces(
             continue;
         }
         for function in adapter.interface_functions(id)? {
-            if used_names.contains(&function.name) {
+            if used_names.contains(function.name.as_str()) {
                 return Err(unsupported("colliding proof function names"));
             }
             functions.push(function);
@@ -4952,7 +4963,7 @@ pub(super) fn decode_with_interfaces(
     // the generic function's, which is verified once for every type.
     for (target, (id, types)) in adapter.generic_instances.borrow().iter() {
         let name = target.contract_name();
-        if used_names.contains(&name) {
+        if used_names.contains(name.as_str()) {
             return Err(unsupported("colliding proof function names"));
         }
         let generic_name = adapter
@@ -4990,15 +5001,16 @@ pub(super) fn decode_with_interfaces(
         // The crate `Box`'s own `new<T>` would take the contract of the
         // library's, which its instances name alike, `Box::new<T>`.
         let (generic, _) = super::names::split_type_arguments(&name);
-        if used_names.contains(&name) || used_names.contains(&generic) {
+        if used_names.contains(name.as_str()) || used_names.contains(generic.as_str()) {
             return Err(unsupported("colliding proof function names"));
         }
-        if let Some(expiry) = super::standard_library::on_expiry(&function) {
-            let (generic, _) = super::names::split_type_arguments(&expiry);
-            if used_names.contains(&expiry) || used_names.contains(&generic) {
+        if let Some(loan) = super::standard_library::returned_loan(&function) {
+            let expiry = loan.expiry.name();
+            let (generic, _) = super::names::split_type_arguments(expiry);
+            if used_names.contains(expiry) || used_names.contains(generic.as_str()) {
                 return Err(unsupported("colliding proof function names"));
             }
-            functions.push(expiry_declaration(&function, &expiry));
+            functions.push(expiry_declaration(&function, &loan));
         }
         functions.push(function);
     }

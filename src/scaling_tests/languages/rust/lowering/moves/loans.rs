@@ -1,5 +1,17 @@
 use super::*;
 
+fn opened<'a>(
+    method: &'a Function,
+    spec: &'a LoanResult<returned_loans::Origin<'_>>,
+    order: usize,
+    parent: Option<usize>,
+) -> Loan<'a> {
+    let mut steps = 1..;
+    let mut loan = Loan::bind(order, 0, method, spec, || steps.next().unwrap()).unwrap();
+    loan.parents.extend(parent);
+    loan
+}
+
 /// A chain in nonnumeric block order. One arm uses the innermost loan,
 /// the other only the root. Each dependent must end before its inputs.
 #[test]
@@ -11,6 +23,8 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
         terminator,
     };
     for n in [8usize, 64, 512] {
+        let method = tests::split_method();
+        let spec = LoanResult::Whole(returned_loans::Origin::library(&method).unwrap());
         let mut plan = Loans::default();
         let mut uses = vec![Vec::new(); n + 3];
         let mut blocks = vec![block(T::Return); n + 3];
@@ -22,23 +36,8 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
             blocks[id] = block(T::Goto {
                 target: chain.get(i + 1).copied().unwrap_or(n),
             });
-            plan.opened.insert(
-                id,
-                Loan {
-                    second: None,
-                    order: n - i,
-                    parents: parent.into_iter().collect(),
-                    captures: vec![],
-                    slot: i as u32,
-                    expiry_uses_slot: true,
-                    alternative: None,
-                    expiry: Expiry {
-                        function: "release".into(),
-                        inputs: vec![],
-                        before: None,
-                    },
-                },
-            );
+            plan.opened
+                .insert(id, opened(&method, &spec, n - i, parent));
         }
         blocks[n] = block(T::If {
             condition: E::Boolean { value: true },
@@ -74,6 +73,8 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
 fn sibling_loans_expire_before_their_shared_parent() {
     use crate::languages::rust::{schema::MirBlock, test_support::mir_function};
     for n in [8usize, 64, 512] {
+        let method = tests::split_method();
+        let spec = LoanResult::Whole(returned_loans::Origin::library(&method).unwrap());
         let mut plan = Loans::default();
         let mut blocks = Vec::new();
         let mut uses = vec![Vec::new(); n + 2];
@@ -83,23 +84,8 @@ fn sibling_loans_expire_before_their_shared_parent() {
                 terminator_site: None,
                 terminator: T::Goto { target: id + 1 },
             });
-            plan.opened.insert(
-                id,
-                Loan {
-                    second: None,
-                    order: n - id,
-                    parents: (id != 0).then_some(0).into_iter().collect(),
-                    captures: vec![],
-                    slot: id as u32,
-                    expiry_uses_slot: true,
-                    alternative: None,
-                    expiry: Expiry {
-                        function: "release".into(),
-                        inputs: vec![],
-                        before: None,
-                    },
-                },
-            );
+            plan.opened
+                .insert(id, opened(&method, &spec, n - id, (id != 0).then_some(0)));
             if id != 0 {
                 uses[n + 1].push((id, 1));
             }
@@ -124,5 +110,35 @@ fn sibling_loans_expire_before_their_shared_parent() {
             (0..=n).rev().collect::<Vec<_>>()
         );
         assert!(work >= n && work < n * 8, "n={n}, work={work}");
+    }
+}
+
+/// One scalar can appear many times in a composed midpoint. Bind each
+/// occurrence in the final expression, but save the parameter only once.
+#[test]
+fn expiry_binding_visits_the_composed_inputs_once() {
+    let method = tests::split_method();
+    for leaves in [4_usize, 32, 256] {
+        let mut sum = LoanInput::Parameter(1);
+        for _ in 0..leaves.ilog2() {
+            sum = LoanInput::binary(LoanOperator::Add, sum.clone(), sum).unwrap();
+        }
+        let mut origin = returned_loans::Origin::library(&method).unwrap();
+        origin.loan.arguments[0] = sum;
+        let result = LoanResult::Whole(origin);
+        let mut allocated = 0;
+        let (bound, work) = crate::instrumentation::measure_deterministic_work(|| {
+            Loan::bind(0, 0, &method, &result, || {
+                allocated += 1;
+                allocated
+            })
+            .unwrap()
+        });
+        assert_eq!(allocated, 3, "receiver, scalar, snapshot");
+        assert_eq!(bound.snapshots.len(), 1);
+        assert!(
+            work >= 2 * leaves && work <= 4 * leaves,
+            "leaves={leaves}, work={work}"
+        );
     }
 }

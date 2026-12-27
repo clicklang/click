@@ -3,7 +3,7 @@
 The [Rust design](abstract-types.md) explains how a generic function can
 move and drop an unknown value. This document compares the four clients
 of Click's generic machinery and [assesses the architecture](#architecture-assessment)
-after adding computed borrow origins.
+after adding computed borrow origins and consolidating returned loans.
 
 ## Verifier design check
 
@@ -256,7 +256,7 @@ left afterwards. The shared proof rules can express this distinction.
 Source adapters still have to account for C's explicit ownership policy,
 C++ destruction after a move and Rust's borrow frontiers.
 
-**Loan composition is the weak point.** Consider
+**Resolve a returned loan once.** Consider
 [`after_mut(skip, v, start)`](charon-trial/computed-origins/ranges.rs).
 Following the call to `next_mut(v, start + skip)` gives one receiver
 and one index, `(start + skip) + 1`. The [origin analysis](../src/languages/rust/lowering/returned_loans/inputs.rs)
@@ -266,15 +266,33 @@ use that same expression. The definition proves Rust's panic checks,
 and expiry uses the operands saved at the call. This works independently
 of whether the element is a word or an `Option<Box<T>>`.
 
-Three costs showed up in this example.
+The [library mapping](../src/languages/rust/standard_library.rs) describes
+how a library call passes its receiver, optional parent pointer, result
+and entry snapshot to its expiry companion. The [Click interfaces](../library/rust/borrowed.interface.click)
+specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans.rs)
+binds these operations to a receiver and argument expressions in the
+current function. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
+composes those bindings at each forwarding call. Only the definition
+needs the MIR blocks that open a loan and retire unused siblings.
 
-- [ReturnedLoan](../src/languages/rust/lowering/returned_loans.rs)
-  distinguishes a second field that also expires, an alternative that
-  expires only on its branch and siblings that expire locally.
-  [LoanInterface](../src/languages/rust.rs) carries a separate projection
-  of that information into contract rewriting. The [library mapping](../src/languages/rust/standard_library.rs)
-  also records which operations forward a range or need a saved backing.
-  A new result shape can require coordinated edits in all three places.
+`LoanResult` distinguishes three cases. The shape determines the
+contract defaults, which captures can be shared, and their last uses.
+
+| Result | Contract | Expiry |
+| --- | --- | --- |
+| Whole loan, including [siblings from one split](charon-trial/split-loans/halves.click) | One method's resource clauses | One call, with the whole result when the method needs it |
+| [Fields from independent vectors](charon-trial/computed-origins/ranges.click) | Each loan has its own result field and private view labels | Both calls run, each with its own receiver |
+| [Choice of two loans](charon-trial/conditional-loans/pick.click) | One shared projection or explicit conditional ownership | The saved boolean selects one call |
+
+In `mixed(a, b, n)`, the first field uses `n` and the second uses `n + 1`.
+The caller saves `n` once. The second expiry is its last use. For a
+choice, each arm has its own last use. A nested mutable slice takes
+its backing pointer from the selected parent field. Each child passes
+the saved pointer along one edge, so a deep split never needs to walk
+back up the chain at expiry.
+
+**Two translation risks remain.**
+
 - [Generic resource composition](../src/surface/parser/generic_resources/composition.rs)
   substitutes into source type spellings. Returned loans similarly
   render arithmetic back into contract tokens. Correctness depends on
@@ -288,16 +306,6 @@ Three costs showed up in this example.
   require an overflow exclusion. The resource evaluator has to check
   that premise in the incoming context. Passing a source expression
   through unchanged can accidentally apply the execution rules twice.
-
-**Consolidate loan handling next.** Before extending the list of vector
-operations, make one typed description per returned loan carry the result
-path, guard, backing, saved operands and expiry operation. Derive the
-contract bindings and the final uses of captures from it. Keep MIR block
-numbers and local retirement in Rust lowering. Keep the ownership
-transitions in the existing Click interfaces. A useful migration test
-is a pair with distinct backings and one scalar used in both indices.
-The current [pair](charon-trial/computed-origins/ranges.click) exercises
-that case with `n` and `n + 1`.
 
 The next boundary is an observation computed inside the callee, such
 as `let n = v.len(); v.split_at_mut(n / 2).1`. Today `take_stride`

@@ -459,7 +459,7 @@ pub(in crate::surface) struct ProgramLayouts {
     /// Each verified definition returning a loan, with the library
     /// operation that specifies the resources of that loan.
     pub(in crate::surface) rust_returned_loans:
-        BTreeMap<String, crate::languages::rust::LoanInterface>,
+        std::sync::Arc<BTreeMap<String, crate::languages::rust::LoanResult>>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
