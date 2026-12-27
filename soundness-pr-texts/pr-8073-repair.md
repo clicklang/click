@@ -20,6 +20,8 @@ Design check
 
 Known loss: a read of `c->w` across `free(m)`, with only `b->w` viewed and `c == b`, verifies on master and is refused here, as it was before #8073. It needs two neighbouring viewed fields, another field owned under the equal name, and a `free` in between. Viewing `c->w` directly, or rewriting `c` to `b`, proves it.
 
+Because proofs get further, some false programs that master refuses early now reach soundness gaps that are already open on master. Each one found is refused by a separate pending fix; this change adds no wrong rule that we know of.
+
 Tested: all 33 cJSON files verify (32 on master) and all 16 json-c files; `scripts/check.sh` and Clippy on the head of both PRs; all nightly scaling tests on the same code, none newly failing. The rest of nightly was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
