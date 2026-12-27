@@ -3696,8 +3696,8 @@ fn loop_exit_residual_difference(
 }
 
 /// Whether two exits hold the same resources: structurally, or after each
-/// context drops only its exact owner-supported observations and identity
-/// expansion caches, then is normalized once. An independent view, a live
+/// context drops only its exact owner-supported observations, its unbound
+/// views of a range it owns, and identity expansion caches, then is normalized once. An independent view, a live
 /// borrow-bound view, a nontrivial expansion, or different quantities stay distinct.
 fn loop_exit_resources_agree(
     left: &ResourceContext,
