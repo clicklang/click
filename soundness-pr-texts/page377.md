@@ -42,8 +42,11 @@ A second worker counted the correct programs that Click accepts today and this c
 | Loops with calls that free, 1,420 correct | 80 (5.6%) | 215 | 583 of 896 | 0 |
 | Loops that free nothing, 1,494 correct | 0 | 26 | none | none |
 
-Programs that only copy a freed pointer are counted apart: 80 of 124 and 58 of 90 are lost. These counts are from
-762f8f2cfd, the version to merge.
+These counts are from 762f8f2cfd. Programs that only copy a freed pointer were counted apart, on an earlier
+version: 80 of 124 and 58 of 90 were lost.
+
+A third worker tried loops in C++ and Rust: of 406 false C++ programs, 212 are accepted today and none with this
+change, and none of 416 + 26 correct programs is lost. cJSON (33 of 33) and json-c (16 of 16) still verify.
 
 An earlier version of this page listed too little here: it missed loops that free
 the block in a call, such as `make(&d); drop(d);`. Those now verify.
