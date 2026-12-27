@@ -14,7 +14,7 @@ use crate::kernel::termination::collect_spec_program_reads;
 use crate::persistent::PersistentMap;
 
 /// The pointer locals a pass of `body` may leave freed: those it assigns
-/// before it reads them, and those whose address is taken that some path
+/// before it reads them through their name or a pointer, and those whose address is taken that some path
 /// frees last. The second kind could not return to the head otherwise, so
 /// marking one loses nothing. The loop's own clauses are read at every head.
 /// Two walks of the loop.
@@ -22,6 +22,7 @@ pub(super) fn pointers_overwritten_before_read(
     entry: &ExecutionState,
     body: &ProgramStatement,
     escaped: &BTreeSet<BindingName>,
+    may_write_memory: bool,
     invariant_checks: &[LoopInvariantCheck],
     resource_specs: &[ResourceSpec],
     effect_checks: &[LoopEffectCheck],
@@ -33,6 +34,14 @@ pub(super) fn pointers_overwritten_before_read(
         value.is_some_and(|value| value.pointer().is_some())
     };
     names.retain(|name| !escaped.contains(name) && is_pointer(name));
+    // `escaped` is known only for a body that may write memory. Any other body
+    // can still read a local through a pointer, which names no local.
+    if !may_write_memory && !names.is_empty() && may_read_memory(body) {
+        names.retain(|name| {
+            let slot = SymbolicMemory::local_pointer(name.clone());
+            crate::kernel::primitives::block_is_never_address_taken_local(&slot.base)
+        });
+    }
     let mut freed_last = BTreeSet::new();
     if !escaped.is_empty() {
         let mut open = PersistentMap::default();
@@ -63,6 +72,49 @@ pub(super) fn pointers_overwritten_before_read(
     names.retain(|name| !read.contains(name));
     names.extend(freed_last);
     names
+}
+
+/// Whether `statement` may read memory through a pointer. One walk, which
+/// ends at the first such read.
+fn may_read_memory(statement: &ProgramStatement) -> bool {
+    fn loads(expression: &ProgramExpression) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(
+            expression,
+            ProgramExpression::Load(_)
+                | ProgramExpression::TypedLoad { .. }
+                | ProgramExpression::Index(..)
+        ) || crate::kernel::program_expression::any_child(expression, loads)
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
+        ProgramStatement::Assign { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Return(_)
+        | ProgramStatement::StepValue { .. } => {
+            let mut found = false;
+            visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
+                found = found || loads(expression);
+            });
+            found
+        }
+        ProgramStatement::Seq(items) => items.iter().any(|item| may_read_memory(item)),
+        ProgramStatement::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => loads(condition) || may_read_memory(then_branch) || may_read_memory(else_branch),
+        // A call may read what it is given, and an inner loop is not walked.
+        _ => true,
+    }
 }
 
 /// Add to `freed` the locals in `open` that some path through `statement`
