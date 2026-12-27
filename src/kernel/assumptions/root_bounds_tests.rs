@@ -29,8 +29,8 @@ fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
     );
     assert!(after.access_provenance_match(read.access_provenance(), &held));
     assert!(!before.access_provenance_match(read.access_provenance(), &held));
-    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(held));
-    resources.admit_memory_input(&after);
+    let resources = ResourceContext::new_with_equalities(&after)
+        .unchecked_with_fact(ResourceFact::own_memory(held));
     let required = ResourceFact::own_memory(
         crate::kernel::test_terms::int32_literal_range(read.address().clone(), 0, 8)
             .with_pointer_carrier(&read),

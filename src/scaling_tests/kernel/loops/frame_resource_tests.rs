@@ -313,7 +313,9 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         let declared =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view.clone());
         declared.admit_memory_input(&facts);
-        let resources = withheld.clone().unchecked_with_fact(view.clone());
+        let resources = withheld
+            .fork_with_equalities(&facts)
+            .unchecked_with_fact(view.clone());
         resources.admit_memory_input(&facts);
         let entry = ExecutionState::new()
             .with_memory(memory)

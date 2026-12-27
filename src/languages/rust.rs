@@ -32,10 +32,32 @@ pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 
 /// The value of an argument to the operation opening a returned loan.
 /// Both the contract and the expiry call use this same substitution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoanInput {
     Parameter(usize),
     Usize(u64),
+    Computed(std::sync::Arc<LoanCalculation>),
+}
+
+/// A pure expression over the values captured at the call boundary.
+/// The definition still executes and proves the Rust panic checks.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LoanCalculation {
+    pub operator: LoanOperator,
+    pub left: LoanInput,
+    pub right: LoanInput,
+    // Bound the size *after* substitution, before writing either tree.
+    pub(super) depth: usize,
+    pub(super) operations: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoanOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
 }
 
 /// Where the implicit resources of a Rust loan result come from.

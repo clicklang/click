@@ -425,18 +425,26 @@ impl AffineOffset {
     }
 
     /// Where a range edge lies: its address without the constant part, and
-    /// that part in bytes. Sums, constant multiples and the widening of an
-    /// `int32` inside an index are read as exact, so `a[i + 1]`,
+    /// that part in bytes. Sums, constant multiples and conversions between
+    /// `int32`, `int64` and `uint64` inside an index are read as exact, so `a[i + 1]`,
     /// `(char *)(a + i) + 4` and `a[(uint64)i + 1]` meet at one key.
     ///
     /// That reading is false where an addition wraps, so the result is a
     /// lookup key only. It never says two addresses are equal.
     pub(in crate::kernel) fn edge_key(pointer: &Address) -> Option<(Address, i128)> {
+        Self::edge_key_and_spelling(pointer).map(|(key, _)| key)
+    }
+
+    /// [`Self::edge_key`], and whether it spells the symbolic part otherwise
+    /// than `pointer` does: `a + (int64)i * 20` is keyed as `a[i]`.
+    pub(in crate::kernel) fn edge_key_and_spelling(
+        pointer: &Address,
+    ) -> Option<((Address, i128), bool)> {
         use crate::kernel::{MachineBinaryOp, MachineOperandView};
         let written = Self::of(&pointer.offset)?;
         let mut key = Self::constant(written.constant);
         let mut pending = Vec::new();
-        for (atom, coefficient) in written.terms {
+        for (atom, coefficient) in written.terms.clone() {
             match atom {
                 OffsetAtom::Variable(_) => key.add_atom(atom, coefficient)?,
                 OffsetAtom::Int32(value) => {
@@ -465,10 +473,15 @@ impl AffineOffset {
             }
             let first = opened.insert(value.id());
             if first
-                && let Some((_, MachineIntegerType::Int32, _, operand)) = view.cast()
-                && ty == MachineIntegerType::UInt64
+                && let Some((
+                    _,
+                    ty @ (MachineIntegerType::Int32
+                    | MachineIntegerType::Int64
+                    | MachineIntegerType::UInt64),
+                    _,
+                    operand,
+                )) = view.cast()
             {
-                let ty = MachineIntegerType::Int32;
                 pending.push((operand.retain(ty), ty, coefficient));
                 continue;
             }
@@ -502,7 +515,9 @@ impl AffineOffset {
             }
         }
         let distance = std::mem::take(&mut key.constant);
-        Some((pointer.with_offset(key.to_offset_term()?), distance))
+        let respelled = key.terms != written.terms;
+        let root = pointer.with_offset(key.to_offset_term()?);
+        Some(((root, distance), respelled))
     }
 
     /// The offset term this form denotes, or `None` when an atom's

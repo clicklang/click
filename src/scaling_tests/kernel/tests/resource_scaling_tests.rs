@@ -214,7 +214,7 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
                 true,
             );
         }
-        let base = ResourceContext::new()
+        let base = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(heap_base(1), 0, 1),
             ))
@@ -232,7 +232,6 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
                 ),
             ));
         }
-        resources.admit_memory_input(&assumptions);
         let (observed, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.observable_facts_assuming_valid(&assumptions)
         });
@@ -1063,7 +1062,14 @@ const FIRST_PARAMETER: u64 = 98_000;
 /// `examples/arena`'s pipeline, whose four parameters, their regions, and
 /// the objects the callees return all share one block.
 fn parameter_frame(count: usize) -> (ResourceContext, PureFactContext) {
-    let frame = ResourceContext::new()
+    let frame = parameter_frame_in(count, ResourceContext::new());
+    let assumptions =
+        PureFactContext::new().assume_proposition(Proposition::ResourceComposition(frame.clone()));
+    (frame, assumptions)
+}
+
+fn parameter_frame_in(count: usize, resources: ResourceContext) -> ResourceContext {
+    resources
         .unchecked_with_facts(
             (0..count as u64).map(|index| parameter_object(FIRST_PARAMETER + index)),
         )
@@ -1072,10 +1078,7 @@ fn parameter_frame(count: usize) -> (ResourceContext, PureFactContext) {
             vec![crate::kernel::test_terms::int32_pointer(parameter_base(
                 FIRST_PARAMETER - 1,
             ))],
-        ));
-    let assumptions =
-        PureFactContext::new().assume_proposition(Proposition::ResourceComposition(frame.clone()));
-    (frame, assumptions)
+        ))
 }
 
 const PARAMETER_SIZES: [usize; 4] = [8, 16, 32, 64];
@@ -1324,7 +1327,8 @@ fn validity_of_parameter_objects_is_linear() {
 #[test]
 fn parameter_validity_still_refuses_related_overlaps() {
     let size = 32;
-    let (frame, _) = parameter_frame(size);
+    let none = PureFactContext::new();
+    let frame = parameter_frame_in(size, ResourceContext::new_with_equalities(&none));
     let target = FIRST_PARAMETER + 5;
     let overlaps = |extra: &ResourceFact, assumptions: &PureFactContext| {
         // Publish this explicitly supplied equality input at the producer;
@@ -1349,8 +1353,6 @@ fn parameter_validity_still_refuses_related_overlaps() {
         assert_eq!(whole, incremental, "both checks decide {extra:?} alike");
         whole
     };
-    let none = PureFactContext::new();
-
     assert!(
         overlaps(&parameter_object(target), &none),
         "the same object owned twice"
@@ -1368,7 +1370,8 @@ fn parameter_validity_still_refuses_related_overlaps() {
     assert!(!overlaps(&aliased, &none), "an unrelated parameter");
     // Both index terms pinned to one constant: the equality class relates
     // the two roots, and the endpoints then decide the overlap.
-    let pinned = PureFactContext::new()
+    let pinned = none
+        .clone()
         .assume_condition_field(
             root_condition::int32_equal(int32_var(Variable(other)), int32_literal(7)),
             true,
@@ -1381,7 +1384,7 @@ fn parameter_validity_still_refuses_related_overlaps() {
         overlaps(&aliased, &pinned),
         "a parameter pinned to the address of an owned one"
     );
-    let equal_pointer = PureFactContext::new().assume_condition_field(
+    let equal_pointer = none.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&parameter_base(other), &parameter_base(target)),
         true,
     );
@@ -2111,11 +2114,10 @@ fn observable_projection_queries_do_not_enumerate_retained_owners() {
     let mut costs = Vec::new();
     for size in [4, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let context = ResourceContext::new().unchecked_with_facts(
+        let assumptions = PureFactContext::new();
+        let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts(
             (0..size).map(|index| owned_range(heap_base(index as u64 + 1), 0, 4)),
         );
-        let assumptions = PureFactContext::new();
-        context.admit_memory_input(&assumptions);
         let expected = context.observable_composition();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
@@ -2474,7 +2476,10 @@ const WRITTEN_INT_HEAP: u64 = TARGET_HEAP + 1;
 /// A caller holding `unrelated` live heap allocations beside the target,
 /// each reached from its own never-address-taken pointer local, whose
 /// automatic storage the caller owns, as C lowering leaves `int *u = malloc(..)`.
-fn caller_beside_unrelated_allocations(unrelated: usize) -> ExecutionState {
+fn caller_beside_unrelated_allocations(
+    unrelated: usize,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
     let locals = (0..unrelated)
         .map(|index| (format!("u{index}"), index as u64 + 1))
         .chain([("p".to_owned(), TARGET_HEAP)])
@@ -2487,7 +2492,10 @@ fn caller_beside_unrelated_allocations(unrelated: usize) -> ExecutionState {
             .collect(),
     );
     let (mut memory, mut resources) = locals.iter().fold(
-        (SymbolicMemory::new(), ResourceContext::new()),
+        (
+            SymbolicMemory::new(),
+            ResourceContext::new_with_equalities(assumptions),
+        ),
         |caller, (_, identity)| with_live_allocation(caller, *identity, 16),
     );
     // Writing the `int` retyped its bytes: the caller owns them as one
@@ -2571,7 +2579,8 @@ fn a_view_lending_call_and_its_observation_ignore_unrelated_allocations() {
     let mut samples = Vec::new();
     for size in [2usize, 4, 8, 16] {
         let _session = crate::kernel::VerificationSession::enter();
-        let caller = caller_beside_unrelated_allocations(size).with_local("observed", int32(0));
+        let caller = caller_beside_unrelated_allocations(size, &assumptions)
+            .with_local("observed", int32(0));
         // The steps before the call have already published the caller's
         // resources to the equality graph, counted its memory's variables,
         // and observed its resources; each of those is a one-time cost of

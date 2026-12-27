@@ -80,11 +80,8 @@ fn missing_boundary_has_no_successor_and_accepts_its_explicit_premise() {
 #[test]
 fn cold_and_prepared_overlap_conflict_without_search() {
     let facts = PureFactContext::new();
-    let parent = ResourceContext::new().unchecked_with_facts([
-        owner(at(0), 0, 4),
-        owner(at(1), 0, 4),
-        guard(),
-    ]);
+    let inputs = [owner(at(0), 0, 4), owner(at(1), 0, 4), guard()];
+    let parent = ResourceContext::new().unchecked_with_facts(inputs.clone());
     let _fast = crate::kernel::search::FastOperationScope::enter("cold ownership boundary");
     assert!(matches!(
         parent
@@ -94,7 +91,7 @@ fn cold_and_prepared_overlap_conflict_without_search() {
             ResourceContextValidityError::OverlappingOwnedMemoryResources { .. }
         )
     ));
-    parent.admit_memory_input(&facts);
+    let parent = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(inputs);
     assert!(matches!(
         parent
             .clone()
@@ -134,12 +131,13 @@ fn cold_return_boundary_keeps_the_aliased_held_fact_and_parent_partition() {
     let facts = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
     let piece = owner(at(0), 0, 4);
-    let parent = ResourceContext::new().unchecked_with_fact(owner(at(1), 4, 8));
+    let input = owner(at(1), 4, 8);
+    let parent = ResourceContext::new().unchecked_with_fact(input.clone());
     assert!(matches!(
         parent.checked_frontier_boundary_conflict(std::slice::from_ref(&piece), &facts),
         Ok(None)
     ));
-    parent.admit_memory_input(&facts);
+    let parent = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(input);
     assert!(
         parent
             .checked_frontier_boundary_conflict(std::slice::from_ref(&piece), &facts)
@@ -301,7 +299,8 @@ fn private_frame_coverage_is_scoped_to_its_registry_and_defers_to_local_aliases(
         "boundary_private".into(),
     ]));
     let local = crate::kernel::SymbolicMemory::local_pointer("boundary_private");
-    let frame = ResourceContext::new().unchecked_with_fact(owner(local.clone(), 0, 4));
+    let held = owner(local.clone(), 0, 4);
+    let frame = ResourceContext::new().unchecked_with_fact(held.clone());
     let output = owner(at(90), 0, 4);
     let facts = PureFactContext::new();
     let _fast = crate::kernel::search::FastOperationScope::enter("private owner partition");
@@ -321,7 +320,7 @@ fn private_frame_coverage_is_scoped_to_its_registry_and_defers_to_local_aliases(
     let aliased = facts
         .clone()
         .assume_condition_field(StoredConditionTerm::address_equal(&at(90), &local), true);
-    frame.admit_memory_input(&aliased);
+    let frame = ResourceContext::new_with_equalities(&aliased).unchecked_with_fact(held);
     assert!(matches!(
         frame.admit_without_discovery([output], &aliased),
         OwnershipAdmission::Conflict(_)
@@ -362,13 +361,14 @@ fn cold_singleton_and_prepared_aliases_keep_the_selected_held_fact() {
     let facts = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
     let piece = owner(at(0), 0, 4);
-    let parent = ResourceContext::new().unchecked_with_fact(owner(at(1), 4, 8));
+    let input = owner(at(1), 4, 8);
+    let parent = ResourceContext::new().unchecked_with_fact(input.clone());
     let _fast = crate::kernel::search::FastOperationScope::enter("bounded aliased return boundary");
     assert!(matches!(
         parent.admit_returned_frontier(std::slice::from_ref(&piece), &facts),
         FlatBodyAdmission::Admitted
     ));
-    parent.admit_memory_input(&facts);
+    let parent = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(input);
     assert!(matches!(
         parent.admit_returned_frontier(std::slice::from_ref(&piece), &facts),
         FlatBodyAdmission::Admitted

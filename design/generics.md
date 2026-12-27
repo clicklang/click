@@ -1,8 +1,9 @@
 # Generics across Click, C, C++ and Rust
 
-Proposal. The [Rust design](abstract-types.md) explains how a generic
-function can move and drop an unknown value. The next test is whether
-the same declaration can describe an optional owner in all four settings.
+The [Rust design](abstract-types.md) explains how a generic function can
+move and drop an unknown value. This document compares the four clients
+of Click's generic machinery and [assesses the architecture](#architecture-assessment)
+after adding computed borrow origins.
 
 ## Verifier design check
 
@@ -201,7 +202,7 @@ the result and the new state to the same pure operation. A caller with
 an abstract receiver can rely only on its interface. Associated types
 still need their own selection rules.
 
-## Implementation order
+## Checked cases and limits
 
 1. [Owned generics](charon-trial/owned-generics/owned.click) puts
    `duplicate<T: Copy>` beside `discard<T>`. The import distinguishes
@@ -221,7 +222,8 @@ still need their own selection rules.
    checks the same policy in two class templates. Moving a cell with
    `take` and `insert` clears the source before both destructors run.
    A borrowing slot can go out of scope while the caller still owns the
-   cell. Checking mismatched callback contracts remains separate work.
+   cell. A [callback with the wrong write effect](../mdtests/generic_callback_wrong_effect.md)
+   fails even when its result satisfies the logical model.
 3. [Owned options](charon-trial/owned-options/slot.click) now use program
    enums, variant-derived resources and drop, and the ordinary
    [`Option::take<T>` contract](../library/rust/core.interface.click).
@@ -231,8 +233,76 @@ still need their own selection rules.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
    enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
    for layouts where the compiler's alignment differs from the model width.
-4. Shared and mutable element loans, push, pop, drop and nested owners
-   now use type resources. Borrowing a backing slice remains open.
-   Exercise a bound with a comparator and a clone that
-   allocates. Refuse a stronger precondition and a clone that gives away
-   the same allocation twice.
+4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
+   between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
+   return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)
+   and [nested splits](charon-trial/deep-splits/ranges.click) lend
+   elements while the owner of the backing storage is suspended.
+   [Computed origins](charon-trial/computed-origins/ranges.click) carry
+   arithmetic on entry values through helpers, including into the update
+   that restores the owner.
+
+## Architecture assessment
+
+**Keep the split between values, resources and method contracts.** The
+[Click](../mdtests/generic_resource_composition.md) and
+[C](../mdtests/generic_resource_composition_c.md) examples specialize a
+resource inside another resource. Opening the outer one supplies exactly
+the selected inner permission. The [dispatch example](../examples/trait-dispatch/README.md)
+shows why a separate method contract matters. The pure model selects
+the value to write. A C function pointer, a C++ virtual method and a
+Rust trait object each need evidence for the write and for the state
+left afterwards. The shared proof rules can express this distinction.
+Source adapters still have to account for C's explicit ownership policy,
+C++ destruction after a move and Rust's borrow frontiers.
+
+**Loan composition is the weak point.** Consider
+[`after_mut(skip, v, start)`](charon-trial/computed-origins/ranges.rs).
+Following the call to `next_mut(v, start + skip)` gives one receiver
+and one index, `(start + skip) + 1`. The [origin analysis](../src/languages/rust/lowering/returned_loans/inputs.rs)
+substitutes parameters simultaneously. The [contract](../src/surface/parser/rust_generic_functions.rs)
+and the [expiry call](../src/languages/rust/lowering/moves/loans.rs)
+use that same expression. The definition proves Rust's panic checks,
+and expiry uses the operands saved at the call. This works independently
+of whether the element is a word or an `Option<Box<T>>`.
+
+Three costs showed up in this example.
+
+- [ReturnedLoan](../src/languages/rust/lowering/returned_loans.rs)
+  distinguishes a second field that also expires, an alternative that
+  expires only on its branch and siblings that expire locally.
+  [LoanInterface](../src/languages/rust.rs) carries a separate projection
+  of that information into contract rewriting. The [library mapping](../src/languages/rust/standard_library.rs)
+  also records which operations forward a range or need a saved backing.
+  A new result shape can require coordinated edits in all three places.
+- [Generic resource composition](../src/surface/parser/generic_resources/composition.rs)
+  substitutes into source type spellings. Returned loans similarly
+  render arithmetic back into contract tokens. Correctness depends on
+  preserving grouping, binder scope and machine types through that second
+  parse. In particular, the `usize` binder in the frame for untouched
+  elements must still be unsigned when a proof is printed and replayed.
+- One expression can occur in a source program and in its logical
+  contract. In `stride_mut`, Rust requires a nonzero divisor for `%`.
+  In a [resource argument](../mdtests/quotients_in_resource_arguments.md)
+  the same operation is total at zero. A signed quotient can still
+  require an overflow exclusion. The resource evaluator has to check
+  that premise in the incoming context. Passing a source expression
+  through unchanged can accidentally apply the execution rules twice.
+
+**Consolidate loan handling next.** Before extending the list of vector
+operations, make one typed description per returned loan carry the result
+path, guard, backing, saved operands and expiry operation. Derive the
+contract bindings and the final uses of captures from it. Keep MIR block
+numbers and local retirement in Rust lowering. Keep the ownership
+transitions in the existing Click interfaces. A useful migration test
+is a pair with distinct backings and one scalar used in both indices.
+The current [pair](charon-trial/computed-origins/ranges.click) exercises
+that case with `n` and `n + 1`.
+
+The next boundary is an observation computed inside the callee, such
+as `let n = v.len(); v.split_at_mut(n / 2).1`. Today `take_stride`
+reads the length once in the caller. Supporting a callee-local observation
+would require a way to relate a saved value to the entry state through
+the verified contract. Replaying a method call at expiry could observe a
+different state or repeat an effect. That decision belongs at the
+interface boundary and should also work for a user-defined collection.
