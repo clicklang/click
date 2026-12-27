@@ -20,7 +20,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     for size in [16u64, 64, 256, 1024] {
         let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
         let mut resources =
-            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
         for i in 0..size {
             let end = int32_var(Variable(921_000 + i));
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
@@ -29,8 +29,6 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
                 end,
             )));
         }
-        // Apply the explicit equality delta before measuring steady queries.
-        resources.admit_memory_input(&facts);
         let required = range(&alias, int32_literal(0), n.clone());
         let supplier = resources.occurrences_for_fact(&held)[0];
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
@@ -86,7 +84,7 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
-        let mut resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held);
+        let mut resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
                 &base,
@@ -94,7 +92,6 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
                 int32_var(Variable(961_000 + i)),
             )));
         }
-        resources.admit_memory_input(&facts);
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(crate::kernel::resource_context_has_symbolic_range_read(
