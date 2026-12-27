@@ -13210,12 +13210,43 @@ fn candidate_planning_resources(
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
+    // The folded resources this call takes whole. Built only for a view that a
+    // folded resource supplies.
+    let taken_whole = std::cell::OnceCell::<BTreeSet<&ResourceFact>>::new();
+    let is_taken_whole = |folded: &ResourceFact| {
+        taken_whole
+            .get_or_init(|| {
+                requirements
+                    .iter()
+                    .map(|requirement| &requirement.fact)
+                    .filter(|fact| {
+                        fact.is_own() && matches!(fact.resource(), Resource::Composite { .. })
+                    })
+                    .collect()
+            })
+            .contains(folded)
+    };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
-        resources
-            .directly_supporting_owned_entry(&requirement.fact, assumptions)
-            .is_some()
+        let owner = resources.directly_supporting_owned_entry(&requirement.fact, assumptions);
+        // A folded resource publishes a view of what its body owns. The
+        // planner lends the memory itself, so that view is no backing unless
+        // the resource holds a borrow. One this call also takes stays folded,
+        // and the planner refuses the view.
+        if let Some((owner, folded)) = owner
+            && let Some(viewed) = requirement.fact.memory_view_range()
+            && matches!(folded.resource(), Resource::Composite { .. })
+            && !super::primitives::memory_range_is_proven_empty(viewed, assumptions)
+        {
+            return bindings.holds(owner)
+                || is_taken_whole(folded)
+                || bindings
+                    .select_bound_view(&requirement.fact, resources, assumptions)
+                    .is_some();
+        }
+        owner.is_some()
             || (requirement.fact.is_view()
                 && !resources
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
@@ -15131,6 +15162,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &stable_requirements,
             interface.composite_resource_definitions(),
             &caller_state.program_point(),
+            &caller_state.borrow_bindings(),
             assumptions,
         )
     } else {
