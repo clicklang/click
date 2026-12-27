@@ -3614,23 +3614,28 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             remaining.publish_memory_changes_from(&residual, assumptions);
             split_origins = origins;
             residual = remaining;
-        } else if residual.take_exact_memory_owner_without_footprint(
-            occurrence,
-            &requirement.fact,
-            &mut split_origins,
-        ) {
-            footprint_pending = true;
         } else {
-            if std::mem::take(&mut footprint_pending) {
-                residual.prepare_boundary_footprints();
+            let before = residual.clone();
+            if residual.take_exact_memory_owner_without_footprint(
+                occurrence,
+                &requirement.fact,
+                &mut split_origins,
+            ) {
+                // A later clause may name what is left through an alias.
+                residual.publish_memory_changes_from(&before, assumptions);
+                footprint_pending = true;
+            } else {
+                if std::mem::take(&mut footprint_pending) {
+                    residual.prepare_boundary_footprints();
+                }
+                residual = residual
+                    .without_fact_incrementally_with_origins(
+                        &requirement.fact,
+                        assumptions,
+                        &mut split_origins,
+                    )
+                    .ok_or_else(|| missing_own_requirement(&requirement.fact))?;
             }
-            residual = residual
-                .without_fact_incrementally_with_origins(
-                    &requirement.fact,
-                    assumptions,
-                    &mut split_origins,
-                )
-                .ok_or_else(|| missing_own_requirement(&requirement.fact))?;
         }
         callee_resources = callee_resources
             .install_established_partition([requirement.fact.clone()], assumptions)
