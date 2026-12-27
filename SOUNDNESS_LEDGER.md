@@ -511,6 +511,7 @@ local libc++ copy, which is not included.
 | 405 | 12 | a new block stored in `a[0]` and read back as `a[k]` with k unknown is compared with a stale pointer; `a[0] == q` is refused | the rule of 383/403 needs the cell's name | accepted on master and with 403 | open, lane 3 after 403 (15 lines, count losses) |
 | 406 | 17, 29 | (split from 380) a list's first node stays usable after the list was given back and freed under another name, moved to a second list, popped or deleted by key (15 of lane 17's 49) | which resource may hold the block isn't tracked | accepted on master and with 380 | open; simple rule closes 10 but loses 23 correct programs; needs >80 lines |
 | 407 | 23 | a freed pointer crosses a call inside a cell: `o->a = m; free(m); return g(o)` with `g` reading `o->a == 0` (or a callee leaves one in a cell and the caller compares it) | only pointer arguments are checked, not cells lent | seen on master+402+377; no wrong value known (UB only) | open; no fix now, look for a wrong value first; returned form is documented |
+| 408 | 17 | SEVERE (Click proves result == 5, compiled program returns 7, both externs keep their contracts): inside `with (cell(p))` a loop pass gives `*p` away and returns to the loop head without it; code after the loop still owns `*p` | back edge compares resource contexts with the open resource expanded into its contents (loops.rs, resource_contexts_equal_unit_for_unit) | yes, d5098900f2 (loop in a `branch`/`if` arm or outer `maintain`) | open, lane 12 fixing first; fcac6ca99d ON HOLD (makes it easier to reach) |
 
 ## Large findings
 
@@ -3672,3 +3673,4 @@ generated in resource bodies. Speed not measured.
 - 09:58 (real, 12-27): HOLD 0408a083f7: cost commit loses 4 of 72 hand-written correct programs (two aliases) vs d745653983; lane 7 looking. Lane 16's combined tree contains 0408a083f7.
 - 10:01 (real, 12-27): row 407 added. 374 sets running on e0cd0e8d5b; 388 prototype: 59 of 60 false refused, 6 correct lost, reworked to real addresses. Total 404 holes, 349 fixed.
 - 10:06 (real, 12-27): 46/95 attacked by lane 26: 0 of ~2,800 false, 2 newly accepted via existing gap (to identify), gains 207+~1,000, two losses (memset element + lending loop; byte via two call pointers) -> lane 13 repairs first. 405 a0f3b14903: 40 of 44 closed; replacement 38ae26b955 coming. Lane 26 -> #7710 542fd7b440 random sets.
+- 10:09 (real, 12-27): ROW 408 SEVERE found by lane 17 on master. fcac6ca99d WITHDRAWN from the user's list. Total 405, 349 fixed.
