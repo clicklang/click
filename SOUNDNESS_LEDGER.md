@@ -3755,3 +3755,4 @@ generated in resource bodies. Speed not measured.
 - 14:00 (real, 12-27): lane 17: equal-pointer 24e495bdef clean (84 real attacks, +7 correct); stored-block clean vs 60df966ebc; mdtests/examples for both running. Then attack 46/95 4a6f937b47.
 - 14:06 (real, 12-27): 46/95 4a6f937b47 + aef7dfb08a cJSON 33/33, json-c 16/16 (with its one contract-line edit). 403 5df53b70b4 cJSON ~14:21. Lane 1 never ran a69c7303b5 (ran 49f4e6f2, 1b3339e8).
 - 14:07 (real, 12-27): nightly complete: 81 slow tests failed.
+- 14:07 (real, 12-27): loop-in-with 87e379eb7b ready (gate, Clippy), lane 20 to attack; expand fix d6def94b16 (gate running); lane 7's six-rows fix 283a196283 exists.
