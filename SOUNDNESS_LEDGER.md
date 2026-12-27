@@ -515,6 +515,7 @@ local libc++ copy, which is not included.
 | 409 | 17 | SEVERE (Click proves result == 5, compiled program returns 7): a loop pass moves `*p` into `buf(h)` (`attach(h, p)`), the back edge accepts it as returning both, after the loop `*p` is owned twice; no `with` needed | back edge compares contexts without using anything up, and the counting step leaves plain memory out | yes, d5098900f2 | FIXED, PR #8096 merged |
 | 410 | 14 | SEVERE (complete C program, no threads: Click proves result == 1, compiled program returns 0; also with a worker): a function's FIRST lock through a borrowed `mutex_use` keeps what was believed at entry about the protected memory, so lock-read-unlock "returns old(c->value)" and a protected value survives a call that locks and writes | `mutex_exchange` forgets payload memory only with own live workers; `havoc_protected_for_call` skips mutexes not in the function's ledger (mutexes.rs, assumed_protocol.rs, pthread.rs) | yes, d5098900f2 and 44a6449d83 | open, lane 14 writing the fix, lane 17 attack set |
 | 411 | 14 | SEVERE (natively false in 19,985 of 20,000 runs): a worker's acquire load of a one-shot publication keeps an older value of the published memory | probably the same gap as 410 | yes, both masters | open, with 410 |
+| 412 | 26 | a freed pointer is forgotten where two paths join: `if (k) { dropat(&d); } else { dropat(&d); } u = d == 0;` verifies when `dropat` frees through `&d` and promises `*x` unchanged; refused without the `if` | the join drops the fact equating d with the freed block (same cause as 377's do-while exit) | yes | open, lane 29, own commit |
 
 ## Large findings
 
@@ -3843,3 +3844,4 @@ generated in resource bodies. Speed not measured.
 - 17:26 (real, 12-27): 410+411 fix built (~140 lines, 0 of 397 pthread mdtests lost, no proof edits); gate next; then lane 17's set (55 false); standing approval applies if <150 lines + no losses. master 524b18f183 cJSON 33/33.
 - 17:26 (real, 12-27): 46/95 must land after item 1 (needs 78b56884ce, contained in 6619ef600e); lane 13 validates on 6619ef600e+master. 0 wrong accepted of 2,108; lookups never disagree.
 - 17:27 (real, 12-27): 405 f54377460d gate 11,340+5+Clippy OK (branch claude/soundness-03-405-stored-new-block), waits for lane 26's broad sets. Casts f80334c0ce docs check OK: ready but needs rename after item 1; lane 3 preparing on 6619ef600e. Lock set now 61 false (37 accepted on master), 49 twins, 124 everyday.
+- 17:30 (real, 12-27): NEW row 412. master 36dab3feaf (#8106, user's other session; no conflicts).
