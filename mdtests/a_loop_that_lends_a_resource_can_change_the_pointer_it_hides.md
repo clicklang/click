@@ -1,18 +1,19 @@
 # A loop that lends a resource can change the pointer it hides
 
-Each `rep` may put another block in `b->d`, so the pointer saved before the loop
+Each `rep` may put another block in `b->d`, so the address saved before the loop
 need not be the one there after it.
 
 ```c filename=t.c
+#include <stdint.h>
 struct buf { int *d; int n; };
 void rep(struct buf *b);
 int f(struct buf *b, int n) {
-    int *d = b->d;
+    uintptr_t d = (uintptr_t)b->d;
     while (n > 0) {
         rep(b);
         n = n - 1;
     }
-    return d == b->d;
+    return d == (uintptr_t)b->d;
 }
 ```
 
