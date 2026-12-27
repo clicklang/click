@@ -9280,12 +9280,12 @@ pub(crate) fn storage_writes_outside_owned_footprint(
         }
     };
     let mut outside = Vec::new();
-    let joined = JoinedFootprint::new(&owned, entry.memory());
+    let joined = JoinedFootprint::new(&owned, entry.memory(), assumptions);
     for (pointer, write_extent) in storage_writes {
         let within = match write_extent {
             crate::kernel::AccessExtent::Bytes(write_bytes) => {
                 storage_write_within_owned_footprint(pointer, *write_bytes, &owned, assumptions)
-                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent), assumptions)
+                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent))
             }
             // A whole object of abstract size lies in an owned range that
             // covers it.
@@ -9313,7 +9313,7 @@ pub(crate) fn storage_writes_outside_owned_footprint(
                 parent,
                 assumptions,
             )
-        }) && !joined.covers(range, assumptions)
+        }) && !joined.covers(range)
         {
             outside.push(StorageWriteOutsideFootprint::Range(range.clone()));
         }
@@ -9328,6 +9328,9 @@ pub(crate) fn storage_writes_outside_owned_footprint(
 pub(in crate::kernel) struct JoinedFootprint<'a> {
     ranges: &'a [MemoryRange],
     memory: &'a SymbolicMemory,
+    // Both grouping and coverage use this branch. The placed ranges
+    // can refer to one object through different written bases.
+    assumptions: &'a PureFactContext,
     /// The ranges written from one base.
     spelled: std::cell::OnceCell<JoinedRanges>,
     /// The ranges the facts place in one block, as a parameter equal to a
@@ -9339,20 +9342,22 @@ pub(in crate::kernel) struct JoinedFootprint<'a> {
 type JoinedRanges = std::collections::BTreeMap<AddressBase, ResourceContext>;
 
 impl<'a> JoinedFootprint<'a> {
-    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange], memory: &'a SymbolicMemory) -> Self {
+    pub(in crate::kernel) fn new(
+        ranges: &'a [MemoryRange],
+        memory: &'a SymbolicMemory,
+        assumptions: &'a PureFactContext,
+    ) -> Self {
         Self {
             ranges,
             memory,
+            assumptions,
             spelled: std::cell::OnceCell::new(),
             placed: std::cell::OnceCell::new(),
         }
     }
 
-    pub(in crate::kernel) fn covers(
-        &self,
-        range: &MemoryRange,
-        assumptions: &PureFactContext,
-    ) -> bool {
+    pub(in crate::kernel) fn covers(&self, range: &MemoryRange) -> bool {
+        let assumptions = self.assumptions;
         let storage = |range: &MemoryRange| {
             assumptions
                 .equality_graph
@@ -9400,7 +9405,13 @@ impl<'a> JoinedFootprint<'a> {
         }
         blocks
             .into_iter()
-            .map(|(block, facts)| (block, ResourceContext::new().unchecked_with_facts(facts)))
+            .map(|(block, facts)| {
+                (
+                    block,
+                    ResourceContext::new_with_equalities(self.assumptions)
+                        .unchecked_with_facts(facts),
+                )
+            })
             .collect()
     }
 }

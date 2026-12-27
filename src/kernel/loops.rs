@@ -7479,7 +7479,8 @@ pub(super) fn unabstracted_loop_write(
     let outside = |pointer: &Address| {
         is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
     };
-    let joined = super::functions::JoinedFootprint::new(forgotten, head.entry.memory());
+    let joined =
+        super::functions::JoinedFootprint::new(forgotten, head.entry.memory(), assumptions);
     let accesses = recorded
         .accesses
         .iter()
@@ -7488,7 +7489,7 @@ pub(super) fn unabstracted_loop_write(
                 && !extent.bytes().is_some_and(|bytes| {
                     forgotten.iter().any(|range| {
                         loop_effect_segment_contains_pointer(range, pointer, bytes, assumptions)
-                    }) || joined.covers(&MemoryRange::of_access(pointer, *extent), assumptions)
+                    }) || joined.covers(&MemoryRange::of_access(pointer, *extent))
                 })
         })
         .collect::<Vec<_>>();
