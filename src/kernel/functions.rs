@@ -5554,6 +5554,20 @@ fn execute_verified_function_applications_with_suspension(
                     })
             })
             .map(|pointer| pointer.object_base())
+            .chain(
+                // Later openings name a pointer such a resource hides, so this
+                // records only that one of them may be to a new block.
+                output_resources
+                    .owned_folded_of_families(|name| {
+                        owns_blocks(name)
+                            && crate::kernel::declared_resource_hides_pointer(
+                                name,
+                                interface.composite_resource_definitions(),
+                            )
+                    })
+                    .next()
+                    .map(|_| Address::some_hidden_block()),
+            )
             .collect();
         memory = memory.with_returned_starts(returned);
         // The call's exit: its allocation effects and the initialization of

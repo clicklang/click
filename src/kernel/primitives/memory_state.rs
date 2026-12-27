@@ -6455,11 +6455,14 @@ impl SymbolicMemory {
 
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
-    /// that existed before it can be to the same object. Three keyed lookups.
+    /// that existed before it can be to the same object. Once a call returned a
+    /// block its resource hides, any hidden pointer may be to that block. Four
+    /// keyed lookups.
     pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
-        self.heap
-            .returned_allocations
-            .contains(&pointer.object_base())
+        let returned = &self.heap.returned_allocations;
+        returned.contains(&pointer.object_base())
+            || crate::kernel::functions::hidden_pointer_block(pointer).is_some()
+                && returned.contains(&Address::some_hidden_block())
             || self.is_unfreed_own_allocation(pointer)
     }
 

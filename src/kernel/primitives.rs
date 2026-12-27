@@ -10203,8 +10203,10 @@ pub(super) struct HeapMemory {
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
     /// The starts of blocks a call returned ownership of, or may have in a
-    /// resource it returned about them. An allocation this function makes itself has a heap
-    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
+    /// resource it returned about them. A block such a resource hides has no
+    /// settled name, so [`Address::some_hidden_block`] stands for it. An
+    /// allocation this function makes itself has a heap block of its own; see
+    /// [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
@@ -13375,6 +13377,14 @@ pub enum InstanceConsumption {
 struct InstanceConsumptions {
     instances: PersistentMap<InstanceId, InstanceConsumption>,
     witnesses: PersistentMap<Variable, crate::persistent::PersistentSet<(InstanceId, String)>>,
+}
+
+impl Address {
+    /// Stands for every pointer a resource body hides, where a set of blocks
+    /// has to hold one whose name is not settled until an opening.
+    pub(in crate::kernel) fn some_hidden_block() -> Self {
+        Self::symbolic(Variable::produced(Producer::ResourceWitness, 0))
+    }
 }
 
 /// The variable naming a pointer a resource body hides, for the pointer itself.
