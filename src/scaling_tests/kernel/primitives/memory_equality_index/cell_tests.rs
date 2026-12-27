@@ -1716,6 +1716,111 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
     );
 }
 
+/// A branch that registered one revision and then receives a later one, as
+/// after a join. Returns the work of its first and second lookup.
+fn missed_change_work(missed: u64, unrelated: u64, earlier: u64) -> [usize; 2] {
+    let at = |id| Address::symbolic(Variable(988_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let receiver = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+    let mut held = ResourceContext::new().unchecked_with_fact(owner(1));
+    for id in 0..unrelated {
+        held = held.unchecked_with_fact(owner(1_000 + id));
+    }
+    held.admit_memory_input(&receiver);
+    for id in 0..earlier {
+        let next = held.clone().unchecked_with_fact(owner(100_000 + id));
+        next.publish_memory_changes_from(&held, &receiver);
+        held = next;
+    }
+    // The changes are made on resources no graph follows.
+    let mut later = held.clone();
+    for id in 0..missed {
+        later = later.unchecked_with_fact(owner(500_000 + id));
+    }
+    assert!(MemoryFrames::get(&receiver.equality_graph, &later.storage).is_none() || missed == 0);
+    let sibling = receiver.clone();
+    let lookup = || {
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            later.memory_write_range(&at(0), 4, &receiver).is_some()
+        });
+        assert!(found, "the branch lost memory owned under an equal name");
+        work
+    };
+    let work = [lookup(), lookup()];
+    assert!(
+        MemoryFrames::get(&sibling.equality_graph, &later.storage).is_none() || missed == 0,
+        "a lookup registered resources in another branch"
+    );
+    work
+}
+
+#[test]
+fn a_lookup_applies_missed_changes_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let missed = [4, 16, 64, 256].map(|n| missed_change_work(n, 4, 4));
+    let unrelated = [4, 16, 64, 256].map(|n| missed_change_work(4, n, 4));
+    let earlier = [4, 16, 64, 256].map(|n| missed_change_work(4, 4, n));
+    assert!(
+        missed
+            .windows(2)
+            .all(|pair| pair[1][0] <= 4 * pair[0][0] + 64),
+        "work grew faster than the missed changes: {missed:?}"
+    );
+    for samples in [unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[0] <= samples[0][0] + 64),
+            "catching up read unrelated or earlier changes: {samples:?}"
+        );
+    }
+    for samples in [missed, unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[1] <= samples[0][1] + 64),
+            "a second lookup caught up again: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_of_an_unregistered_input_does_not_read_its_history() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let at = |id| Address::symbolic(Variable(989_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let samples = [4u64, 16, 64, 256].map(|size| {
+        let facts = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+        ResourceContext::new()
+            .unchecked_with_fact(owner(2))
+            .admit_memory_input(&facts);
+        let mut other = ResourceContext::new();
+        for id in 0..size {
+            other = other.unchecked_with_fact(owner(1 + id));
+        }
+        crate::instrumentation::measure_deterministic_work(|| {
+            assert!(other.memory_frame(&facts.equality_graph).is_none());
+        })
+        .1
+    });
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}
+
 fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
     let at = |id| Address::symbolic(Variable(987_000 + id));
     let mut base = PureFactContext::new();
@@ -1924,4 +2029,121 @@ fn normalization_registers_only_changes_and_preserves_unrelated_positions() {
         work
     });
     crate::instrumentation::assert_constant_work(&samples);
+}
+
+/// Opening a resource states its body as a composition fact. The body was
+/// prepared on another fork, and its addresses must still answer under an
+/// equal name. Later compositions file only what changed.
+#[test]
+fn an_admitted_composition_answers_under_an_equal_name() {
+    let mut samples = Vec::new();
+    for size in [4u64, 32, 256] {
+        let base = Address::symbolic(Variable(991_000));
+        let alias = Address::symbolic(Variable(991_001));
+        let own = |address: Address| {
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                address, 0, 4, 1,
+            ))
+        };
+        let initial = PureFactContext::new();
+        let producer = initial.clone();
+        let receiver = initial.assume_condition_field(
+            StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
+            true,
+        );
+        let mut body = ResourceContext::new().unchecked_with_fact(own(base.clone()));
+        for i in 0..size {
+            body = body.unchecked_with_fact(own(Address::symbolic(Variable(991_100 + i))));
+        }
+        body.admit_memory_input(&producer);
+        let mut facts = receiver.assume_proposition(Proposition::ResourceComposition(body.clone()));
+        let spelling = |facts: &PureFactContext| {
+            facts
+                .composition_object_resources
+                .memory_address_spelling(&alias, facts)
+        };
+        assert_eq!(spelling(&facts), Some(base.clone()));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for i in 0..8 {
+                body = body
+                    .clone()
+                    .unchecked_with_fact(own(Address::symbolic(Variable(991_900 + i))));
+                facts = facts
+                    .clone()
+                    .assume_proposition(Proposition::ResourceComposition(body.clone()));
+                assert_eq!(spelling(&facts), Some(base.clone()));
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples[2] <= samples[0] + samples[0] / 4,
+        "a later composition filed the earlier ones again: {samples:?}"
+    );
+}
+
+/// Each opened body is filed once in the graph that receives it. The work
+/// follows the bodies, not a composition the context already held.
+#[test]
+fn opened_bodies_are_filed_once_beside_an_unrelated_composition() {
+    let own = |id: u64| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            Address::symbolic(Variable(id)),
+            0,
+            4,
+            1,
+        ))
+    };
+    let body = |first: u64, parts: u64, producer: &PureFactContext| {
+        let body = ResourceContext::new().unchecked_with_facts((0..parts).map(|i| own(first + i)));
+        body.admit_memory_input(producer);
+        Proposition::ResourceComposition(body)
+    };
+    let work = |held: u64, opened: u64, parts: u64| {
+        let producer = PureFactContext::new();
+        let alias = Address::symbolic(Variable(993_000));
+        let mut facts = producer
+            .clone()
+            .assume_proposition(body(994_000, held, &producer))
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(997_000)),
+                    &alias.clone(),
+                ),
+                true,
+            );
+        let bodies = (0..opened)
+            .map(|i| body(997_000 + i * 1_000, parts, &producer))
+            .collect::<Vec<_>>();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for body in bodies {
+                facts = facts.clone().assume_proposition(body);
+            }
+        });
+        assert_eq!(
+            facts
+                .composition_object_resources
+                .memory_address_spelling(&alias, &facts),
+            Some(Address::symbolic(Variable(997_000)))
+        );
+        work
+    };
+    // The held index is a persistent map, whose depth changes the work by a
+    // few units per body. A visit of its parts would cost 64 times more.
+    let held = [32, 256, 2048].map(|held| work(held, 8, 2));
+    assert!(
+        held[2] <= held[0] * 2,
+        "opening a body visited the held composition: {held:?}"
+    );
+    let opened = [8, 16, 32].map(|opened| work(4, opened, 2));
+    assert!(
+        opened[2] <= opened[0] * 5,
+        "later bodies filed the earlier ones again: {opened:?}"
+    );
+    let parts = [16, 64, 256].map(|parts| work(4, 1, parts));
+    assert!(
+        // Linear, with the depth of the ordered indexes that hold the parts.
+        parts[2] <= parts[0] * 32,
+        "one body costs more than its parts: {parts:?}"
+    );
 }

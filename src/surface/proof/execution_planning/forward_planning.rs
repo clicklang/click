@@ -223,9 +223,9 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     invariant_checks,
                     effect_checks,
                     resource_specs,
-                    environment.function_environment,
                     environment.function.composite_resource_definitions(),
                     &pass_body,
+                    Some(environment.function_environment),
                     &assumptions,
                     context.next_kernel_variable,
                 )
@@ -828,13 +828,11 @@ fn advance_execution_proof_statement(
                     *exit_state.clone(),
                 );
                 recorded_states.record_read_events(statement_index, &transition.execution_facts);
-                if let Some(result) = &transition.call_result {
-                    recorded_states.record_call_transition_result(
-                        statement_index,
-                        result.clone(),
-                        transition.native_step.completion_result().cloned(),
-                    );
-                }
+                recorded_states.record_call_transition_result(
+                    statement_index,
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
+                );
             }
             if matches!(statement, ProgramStatement::Loop { .. }) {
                 let loop_index = loop_index.expect("a loop statement has a checked loop index");

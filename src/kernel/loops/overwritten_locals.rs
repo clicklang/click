@@ -88,7 +88,7 @@ pub(super) fn pointers_overwritten_before_read(
 /// What the contracts of the functions a loop calls say about their pointer
 /// arguments.
 pub(super) struct CallsThatFree<'a> {
-    environment: &'a ExecutionEnvironment,
+    environment: Option<&'a ExecutionEnvironment>,
     definitions: &'a [CompositeResourceDefinition],
     by_name: std::cell::OnceCell<BTreeMap<&'a str, &'a CompositeResourceDefinition>>,
 }
@@ -103,7 +103,7 @@ enum Reached<'a> {
 
 impl<'a> CallsThatFree<'a> {
     pub(super) fn new(
-        environment: &'a ExecutionEnvironment,
+        environment: Option<&'a ExecutionEnvironment>,
         definitions: &'a [CompositeResourceDefinition],
     ) -> Self {
         Self {
@@ -189,7 +189,9 @@ impl<'a> CallsThatFree<'a> {
         function_name: &str,
         arguments: &'s [ProgramExpression],
     ) -> (Vec<&'s BindingName>, Reached<'s>) {
-        let function = self.environment.get_function(function_name);
+        let function = self
+            .environment
+            .and_then(|environment| environment.get_function(function_name));
         let mut freed = Vec::new();
         let mut reached = Reached::Only(Vec::new());
         for (index, argument) in arguments.iter().enumerate() {
@@ -365,6 +367,7 @@ fn clause_reads(clause: &ResourceSpec, read: &mut BTreeSet<BindingName>) {
         ResourceTerm::PopulationAuthority { protected, .. } => {
             clause_reads(&protected.resource, read)
         }
+        ResourceTerm::Completion { handle, .. } => collect_variable_names(handle, read),
         ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
             collect_variable_names(mutex, read)
         }
