@@ -117,6 +117,7 @@ fn propagate_population_reach_with(
                 .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
     }
     propagate_allocation_ownership_with(definitions, dependents);
+    propagate_live_parameters_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -178,6 +179,188 @@ fn propagate_allocation_ownership_with(
             }
         }
     }
+}
+
+/// Finds each definition's parameters that are null or live in every instance.
+fn propagate_live_parameters_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let by_name: BTreeMap<String, usize> = definitions
+        .iter()
+        .enumerate()
+        .map(|(index, definition)| (definition.name().to_owned(), index))
+        .collect();
+    for definition in definitions.iter_mut() {
+        definition.live_parameters.clear();
+    }
+    let mut changed: VecDeque<_> = (0..definitions.len()).collect();
+    while let Some(index) = changed.pop_front() {
+        let live = live_parameters(&definitions[index], |family| {
+            by_name
+                .get(family)
+                .map_or(&[], |index| &definitions[*index].live_parameters)
+        });
+        if live.len() > definitions[index].live_parameters.len() {
+            definitions[index].live_parameters = live;
+            changed.extend(&dependents[index]);
+        }
+    }
+}
+
+/// The parameters of `definition` that are null or live in every instance,
+/// given those of the definitions its body owns.
+fn live_parameters<'a>(
+    definition: &'a CompositeResourceDefinition,
+    of_family: impl Fn(&str) -> &'a [usize],
+) -> Vec<usize> {
+    use super::object_types::contract_requirements::zero;
+    use super::{ComparisonOperator, SpecExpression, SpecProposition};
+    let named = |expression: &SpecExpression| {
+        let mut expression = expression;
+        while let SpecExpression::Cast(inner, _) | SpecExpression::PointerCoercion(inner, _) =
+            expression
+        {
+            expression = inner;
+        }
+        let SpecExpression::ProgramExpression(expression) = expression else {
+            return None;
+        };
+        named_parameter(definition, expression)
+    };
+    // The parameters `fact` compares with null by `with`.
+    let against_null = |fact: &SpecProposition, with: ComparisonOperator| match fact {
+        SpecProposition::Comparison {
+            left,
+            operator,
+            right,
+        } if *operator == with => {
+            if zero(right) {
+                named(left)
+            } else if zero(left) {
+                named(right)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let through_family = |family: &str, arguments: &[SpecExpression]| {
+        of_family(family)
+            .iter()
+            .filter_map(|index| named(arguments.get(*index)?))
+            .collect::<Vec<_>>()
+    };
+    let owned = |clause: &super::ResourceSpec| {
+        if clause.access() != super::ResourceAccessMode::Own || clause.guard().is_some() {
+            return Vec::new();
+        }
+        let term = match clause.term() {
+            super::ResourceTerm::Instance { resource, .. } => resource,
+            term => term,
+        };
+        match term {
+            super::ResourceTerm::Memory(range) => {
+                let ends = (literal_word(&range.start), literal_word(&range.end));
+                matches!(ends, (Some(0), Some(end)) if end > 0 && range.guard.is_none())
+                    .then(|| named_parameter(definition, &range.base))
+                    .flatten()
+                    .into_iter()
+                    .collect()
+            }
+            super::ResourceTerm::Token {
+                name, arguments, ..
+            } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => match arguments.as_slice() {
+                [block, size] if positive(size) => named(block).into_iter().collect(),
+                _ => Vec::new(),
+            },
+            super::ResourceTerm::Composite {
+                name, arguments, ..
+            } => through_family(name, arguments),
+            _ => Vec::new(),
+        }
+    };
+    let held = |clauses: &[super::ResourceSpec], children: &[super::ResourceChildSpec]| {
+        clauses
+            .iter()
+            .flat_map(owned)
+            .chain(
+                children
+                    .iter()
+                    .flat_map(|child| through_family(&child.resource, &child.arguments)),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut live = held(&definition.contains, &definition.children);
+    if let Some(matched) = &definition.matched {
+        let mut arms = matched.arms.iter().map(|arm| {
+            let mut live = held(&arm.contains, &arm.children);
+            let null = arm
+                .facts
+                .iter()
+                .filter_map(|fact| against_null(fact, ComparisonOperator::Equal));
+            live.extend(null);
+            live
+        });
+        let first = arms.next().unwrap_or_default();
+        live.extend(arms.fold(first, |live, arm| &live & &arm));
+    }
+    if let Some(condition) = &definition.condition {
+        // Without the body the parameter is null.
+        let guarded = against_null(condition, ComparisonOperator::NotEqual);
+        live.retain(|index| Some(*index) == guarded);
+    }
+    live.into_iter().collect()
+}
+
+/// The parameter of `definition` that `expression` names, casts aside.
+fn named_parameter(
+    definition: &CompositeResourceDefinition,
+    expression: &super::ProgramExpression,
+) -> Option<usize> {
+    let mut expression = expression;
+    while let super::ProgramExpression::Cast {
+        expression: inner, ..
+    } = expression
+    {
+        expression = inner;
+    }
+    let super::ProgramExpression::Variable(name) = expression else {
+        return None;
+    };
+    definition.parameters.iter().position(|parameter| {
+        parameter.binding_name() == name
+            || matches!(name, super::BindingName::Named(name) if name == parameter.name())
+    })
+}
+
+/// Whether `size` is a constant other than zero.
+fn positive(size: &super::SpecExpression) -> bool {
+    match size {
+        super::SpecExpression::Value(value) => word(value).is_some_and(|word| word > 0),
+        super::SpecExpression::ProgramExpression(size) => {
+            literal_word(size).is_some_and(|word| word > 0)
+        }
+        super::SpecExpression::Cast(size, _) => positive(size),
+        _ => false,
+    }
+}
+
+/// A literal integer that is not negative.
+fn literal_word(expression: &super::ProgramExpression) -> Option<u64> {
+    match expression {
+        super::ProgramExpression::Value(value) => word(value),
+        _ => None,
+    }
+}
+
+fn word(value: &super::StoredProgramValue) -> Option<u64> {
+    let (_, word) = value.value().written_machine()?;
+    let bits = match word.written_literal_bits() {
+        Some((_, bits)) => bits,
+        None => word.written_input_view().written_word32()?.into(),
+    };
+    i32::try_from(bits).ok()?.try_into().ok()
 }
 
 /// For each definition, the definitions that contain or name it as a child.
@@ -282,6 +465,64 @@ pub(super) fn confined_resource_name<'a>(
 mod tests {
     use super::*;
     use crate::kernel::{ResourceAccessMode, ResourceSpec, SpecProposition};
+
+    /// A parameter counts as live only when every instance owns a byte or the
+    /// block there, or the instance is there only when it is not null.
+    #[test]
+    fn a_resource_shows_a_parameter_live_only_when_every_instance_owns_there() {
+        use super::super::{
+            ComparisonOperator, MemorySegment, ProgramExpression, ProgramParameter, ProgramType,
+            SpecExpression,
+        };
+        let name = |name: &str| ProgramExpression::Variable(name.into());
+        let int = |value| crate::kernel::program_expression::int32_literal(value);
+        let block = |size| {
+            ResourceSpec::token(
+                ResourceAccessMode::Own,
+                ResourceFact::ALLOCATION_RESOURCE_NAME.into(),
+                vec![name("p"), size],
+                vec![ProgramType::Void.ptr(), ProgramType::Int32],
+            )
+        };
+        let bytes = |start, end| {
+            ResourceSpec::owned_memory(MemorySegment::new(name("p"), int(start), int(end)))
+        };
+        let nonzero = |tested: &str| SpecProposition::Comparison {
+            left: SpecExpression::ProgramExpression(name(tested)),
+            operator: ComparisonOperator::NotEqual,
+            right: SpecExpression::ProgramExpression(int(0)),
+        };
+        let mut found = Vec::new();
+        for (condition, owned) in [
+            (None, block(int(4))),
+            (None, bytes(0, 1)),
+            (Some(nonzero("p")), block(int(4))),
+            (None, block(int(0))),
+            (None, block(name("n"))),
+            (None, bytes(0, 0)),
+            (None, bytes(0, u32::MAX)),
+            (None, bytes(1, 2)),
+            (Some(nonzero("n")), block(int(4))),
+        ] {
+            let mut definitions = vec![CompositeResourceDefinition::new(
+                "r",
+                vec![
+                    ProgramParameter::new("p", ProgramType::Void.ptr()),
+                    ProgramParameter::new("n", ProgramType::Int32),
+                ],
+                condition,
+                false,
+                vec![owned],
+                vec![],
+            )];
+            propagate_body_reach(&mut definitions);
+            found.push(!definitions[0].live_parameters.is_empty());
+        }
+        assert_eq!(
+            found,
+            [true, true, true, false, false, false, false, false, false]
+        );
+    }
 
     #[test]
     fn a_bodyless_member_can_move_but_an_authority_control_is_confined() {

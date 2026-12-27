@@ -6712,6 +6712,30 @@ impl SymbolicMemory {
         self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
     }
 
+    /// Whether all `bytes` at `cell` surely lie in one freed block of its
+    /// base: nothing reads or writes them any more. Entries of one block only.
+    pub(in crate::kernel) fn lies_in_freed_block(
+        &self,
+        cell: &Address,
+        bytes: i64,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let candidates = AliasCandidates::only_block(&cell.base);
+        candidates
+            .entries(&self.heap.deallocated_allocations)
+            .any(|(base, size)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let place = cell
+                    .offset_from_base(base)
+                    .and_then(|by| assumptions.indexed_byte_displacement(&by));
+                place
+                    .zip(size.constant_bytes())
+                    .is_some_and(|((low, high), size)| {
+                        low >= 0 && high.saturating_add(bytes) <= i64::from(size)
+                    })
+            })
+    }
+
     /// [`Self::deallocated_heap_allocation_holding`], where a block named from
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
@@ -14030,6 +14054,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.cells_across_loops = from.cells_across_loops.clone();
+        self.loop_definitions = from.loop_definitions.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14076,6 +14102,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.cells_across_loops = from.cells_across_loops.clone();
+        self.loop_definitions = from.loop_definitions.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14132,7 +14160,9 @@ impl ExecutionState {
         written: Option<(Address, u32)>,
     ) {
         let may_free = kept.has_owned_allocation_tokens();
-        if (may_free || !self.memory().heap_has_no_stale_pointers())
+        let may_be_stale =
+            !self.memory().heap_has_no_stale_pointers() || !self.cells_across_loops.is_empty();
+        if (may_free || may_be_stale)
             && let Some(id) = self.program_point().id()
         {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
@@ -14151,11 +14181,26 @@ impl ExecutionState {
                 self.maybe_freed.insert(block.clone(), mark);
             }
         }
+        let own = self.cells_across_loops.clone();
+        for (step, ours, theirs) in own.changed_entries(&other.cells_across_loops) {
+            if let Some(theirs) = theirs {
+                let across = match ours {
+                    Some(ours) => ours.either(theirs),
+                    None => theirs.clone(),
+                };
+                self.cells_across_loops.insert(*step, across);
+            }
+        }
+        if self.loop_definitions.is_none() {
+            self.loop_definitions = other.loop_definitions.clone();
+        }
     }
 
     /// Whether no pointer value held here can be stale.
     pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
-        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
+        self.maybe_freed.is_empty()
+            && self.cells_across_loops.is_empty()
+            && self.memory().has_no_stale_pointers()
     }
 
     /// `pointer`, read from a cell that the step its read is named after

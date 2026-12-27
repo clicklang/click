@@ -6910,6 +6910,21 @@ impl ResourceContext {
         })
     }
 
+    /// The owned range that holds `pointer`, found in the containment indexes.
+    pub(in crate::kernel) fn owned_range_holding(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        contains_pointer: impl Fn(&Address, &MemoryRange) -> bool,
+    ) -> Option<&MemoryRange> {
+        self.owned_memory_candidates_at(&pointer.base, pointer, assumptions)
+            .into_iter()
+            .find_map(|entry| {
+                let range = self.fact(entry).memory_own_range()?;
+                contains_pointer(pointer, range).then_some(range)
+            })
+    }
+
     fn direct_match_candidate_positions(&self, fact: &ResourceFact) -> Option<&ResourceEntryIds> {
         let index = &self.storage.index;
         match OwnedMemberKey::of(fact) {

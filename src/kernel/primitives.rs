@@ -7172,6 +7172,10 @@ pub struct CompositeResourceDefinition {
     /// Whether an instance can own a heap allocation, itself or through a
     /// contained family. Computed when definitions are installed.
     pub(super) may_own_allocation: bool,
+    /// The parameters that are null or point to an object that no free ended
+    /// in every instance: the instance owns a byte or the block there.
+    /// Computed when definitions are installed.
+    pub(super) live_parameters: Vec<usize>,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -12097,6 +12101,13 @@ pub struct ExecutionState {
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
+    /// For each loop's step on this path, the pointer cells its passes may
+    /// have left freed. It selects nothing but a refusal.
+    pub(super) cells_across_loops:
+        PersistentMap<program_point::ProgramPointId, Arc<super::loops::CellsAcrossLoop>>,
+    /// The declared resources, once the path enters a loop. A folded instance
+    /// shows that a pointer it takes is live. It selects nothing but a refusal.
+    pub(super) loop_definitions: Option<Arc<[CompositeResourceDefinition]>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12225,6 +12236,8 @@ impl ExecutionState {
             held_since: _,
             kept_since: _,
             maybe_freed: _,
+            cells_across_loops: _,
+            loop_definitions: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

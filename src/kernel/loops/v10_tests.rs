@@ -163,7 +163,7 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
             &[],
             &[spec],
             &crate::kernel::ExecutionEnvironment::new(),
-            &[],
+            &Default::default(),
             &body,
             &assumptions,
             &mut ExecutionBudget::default(),

@@ -3,6 +3,7 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+pub(super) use freed_cells::CellsAcrossLoop;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
@@ -11,6 +12,8 @@ use overwritten_locals::{
 
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
+mod calls_that_free;
+mod freed_cells;
 mod head_locals;
 mod overwritten_locals;
 
@@ -1103,6 +1106,8 @@ fn loop_state_components_match_at_back_edge_inner(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        cells_across_loops: _,
+        loop_definitions: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1820,6 +1825,13 @@ fn join_loop_exits(
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
+        if !invariant_state_unchanged {
+            let contexts = exits
+                .iter()
+                .map(|(_, _, _, _, context)| context.clone())
+                .collect::<Vec<_>>();
+            freed_cells::note_joined_cells(head, &states, &mut exit_state, &contexts, assumptions);
+        }
     }
     let source_exits = exits
         .iter()
@@ -3853,6 +3865,8 @@ fn loop_exit_state_difference(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        cells_across_loops: _,
+        loop_definitions: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -4021,7 +4035,8 @@ fn execute_program_loop_exit_paths(
         }
     }
 
-    let composite_resource_definitions = environment_composite_resource_definitions(environment);
+    let composite_resource_definitions: std::sync::Arc<[_]> =
+        environment_composite_resource_definitions(environment).into();
     // A proof-checked body ran from a head the kernel already built; its
     // exits, back edges and this rule's guard exit share that one head.
     let head = match back_edges.first() {
@@ -5299,6 +5314,13 @@ pub(super) fn collect_loop_preservation_summary(
                             .err()
                             .or_else(|| {
                                 freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                                    .or_else(|| {
+                                        freed_cells::freed_cell_read_next_pass(
+                                            head,
+                                            &next_state,
+                                            &path_assumptions,
+                                        )
+                                    })
                             })
                         };
                         if let Some(message) = join_failure {
@@ -5577,6 +5599,10 @@ pub(super) struct LoopHead {
     settled_marks: overwritten_locals::SettledMarks,
     /// Some pass that returns to the head frees an allocation, or may.
     passes_free: bool,
+    /// The loop's own step, which reads of the memory it forgot name.
+    step: Option<crate::kernel::primitives::program_point::ProgramPointId>,
+    entered_at: freed_cells::EnteredAt,
+    expected: std::sync::Arc<freed_cells::ExpectedCells>,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -5809,7 +5835,7 @@ pub(super) fn prepare_loop_top_state(
     invariant_checks: &[LoopInvariantCheck],
     resource_specs: &[ResourceSpec],
     environment: &ExecutionEnvironment,
-    definitions: &[CompositeResourceDefinition],
+    definitions: &std::sync::Arc<[CompositeResourceDefinition]>,
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -5904,6 +5930,7 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
+    let entered_at = freed_cells::EnteredAt::new(entry_state, budget);
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5913,13 +5940,25 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
     )?;
+    top_state.loop_definitions = Some(definitions.clone());
+    let step = top_state.program_point().id();
+    if let Some(step) = step
+        && !entry_state.has_no_stale_pointers()
+    {
+        let across = CellsAcrossLoop {
+            entry: Some(entry_state.program_point()),
+            ..Default::default()
+        };
+        top_state.cells_across_loops.insert(step, across.into());
+    }
+    let calls = calls_that_free::CallsThatFree::new(environment);
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,
         body,
         &escaped,
         include_mutable_summaries,
-        &overwritten_locals::CallsThatFree::new(environment, definitions),
+        &calls,
         invariant_checks,
         resource_specs,
         &effect_checks,
@@ -6354,6 +6393,27 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
+    let expected = std::sync::Arc::new(freed_cells::ExpectedCells::of(
+        body,
+        &calls,
+        &body_state,
+        &entered_at,
+        assumptions,
+        budget,
+    ));
+    if let Some(step) = step
+        && !expected.is_empty()
+    {
+        let across = CellsAcrossLoop {
+            entry: body_state
+                .cells_across_loops
+                .get(&step)
+                .and_then(|across| across.entry.clone()),
+            left: Default::default(),
+            expected: Some(expected.clone()),
+        };
+        body_state.cells_across_loops.insert(step, across.into());
+    }
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -6367,6 +6427,9 @@ pub(super) fn prepare_loop_top_state(
         overwritten,
         settled_marks: Default::default(),
         passes_free: false,
+        step,
+        entered_at,
+        expected,
     })
 }
 
@@ -7528,7 +7591,9 @@ pub(super) fn unabstracted_loop_write(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions)
+        .or_else(|| freed_cells::freed_cell_read_next_pass(head, state, assumptions))
+    {
         return Some(refusal);
     }
     let entry_locals = &head.entry.locals;

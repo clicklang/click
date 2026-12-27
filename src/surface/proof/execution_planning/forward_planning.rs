@@ -224,7 +224,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     effect_checks,
                     resource_specs,
                     environment.function_environment,
-                    environment.function.composite_resource_definitions(),
+                    environment.function.shared_composite_resource_definitions(),
                     &pass_body,
                     &assumptions,
                     context.next_kernel_variable,

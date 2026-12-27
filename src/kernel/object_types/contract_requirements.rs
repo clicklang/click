@@ -295,7 +295,8 @@ pub(in crate::kernel) fn declared_return_class(
 pub(in crate::kernel) fn direct_result(value: &SpecExpression) -> bool {
     matches!(value, SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == &CONTRACT_RESULT)
 }
-fn zero(value: &SpecExpression) -> bool {
+/// Whether `value` is a literal zero or null.
+pub(in crate::kernel) fn zero(value: &SpecExpression) -> bool {
     match value {
         SpecExpression::Value(value)
         | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {

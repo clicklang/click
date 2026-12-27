@@ -546,7 +546,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &[],
                     &[],
                     &crate::kernel::ExecutionEnvironment::new(),
-                    &[],
+                    &Default::default(),
                     &body,
                     &assumptions,
                     size,

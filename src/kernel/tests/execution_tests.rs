@@ -1701,7 +1701,7 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
         &[],
         &[],
         &crate::kernel::ExecutionEnvironment::new(),
-        &[],
+        &Default::default(),
         &body,
         &PureFactContext::new(),
         0,

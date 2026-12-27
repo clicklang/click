@@ -2530,6 +2530,11 @@ impl ProgramFunction {
         self.contract_interface.composite_resource_definitions()
     }
 
+    /// The same table, shared by every function of the file.
+    pub fn shared_composite_resource_definitions(&self) -> &Arc<[CompositeResourceDefinition]> {
+        &self.contract_interface.composite_resource_definitions
+    }
+
     pub fn predicate_unfoldings(&self) -> &[PredicateUnfolding] {
         self.contract_interface.predicate_unfoldings()
     }
@@ -2674,6 +2679,7 @@ impl CompositeResourceDefinition {
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
+            live_parameters: Vec::new(),
             owned_footprint_unnamed: false,
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
@@ -5390,6 +5396,17 @@ impl ExecutionEnvironment {
     /// The static storage a direct call of `name` reads: its function's, as
     /// a storage-only function. A synthesized caller's entry installs it.
     pub fn direct_callee_static_storage(&self, name: &str) -> Option<ProgramFunction> {
+        self.callee_declaration(name)
+            .map(ProgramFunction::static_storage_only)
+    }
+
+    /// The function whose contract a virtual call of `name` answers to.
+    pub(in crate::kernel) fn virtual_callee(&self, name: &str) -> Option<&ProgramFunction> {
+        self.cpp_virtual_rules.get(name).map(|rule| &rule.function)
+    }
+
+    /// The function a direct call of `name` calls, with its contract.
+    pub(in crate::kernel) fn callee_declaration(&self, name: &str) -> Option<&ProgramFunction> {
         self.verified_function_rules
             .get(name)
             .map(|rule| &rule.function)
@@ -5399,7 +5416,6 @@ impl ExecutionEnvironment {
                     .map(|rule| &rule.function)
             })
             .or_else(|| self.get_function(name))
-            .map(ProgramFunction::static_storage_only)
     }
 
     pub(in crate::kernel) fn get_verified_function_termination_rule(
