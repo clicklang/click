@@ -8,7 +8,9 @@ writes small programs to a temporary directory, runs `click profile` on them
 and prints one row per tactic: its work beside 2, 8, 32 and 128 unrelated lists
 for each binary. `GROWS` marks a row that grows by more than 8 units beyond the
 baseline. `plain` lists own no allocation; `allocated` ones do; `cells` runs own
-one int each instead of a list.
+one int each instead of a list, `buffers` a resource holding a pointer cell, and
+`arrays` one that also holds the two ints it points to. `give up` calls a
+function that consumes what it is given; `give away` consumes a buffer.
 
 Rows below one millisecond are not reported by `click profile` and show `-`.
 """
@@ -29,6 +31,8 @@ resource list_at(p: struct node*) {
     }
 }
 resource cell(p: int32*) { owns *p; }
+resource buf(q: int32**) { owns *q; }
+resource arr(q: int32**) { owns *q; owns (*q)[0..2]; }
 """
 # name: (C prototypes, Click externs, C body, contract clauses, proof)
 PROGRAMS = {
@@ -44,6 +48,13 @@ PROGRAMS = {
         "drop(q);\n drop(r);",
         "consumes xq: list_at(q);\nconsumes xr: list_at(r);",
         "step(drop, { x: xq });\nstep(drop, { x: xr });",
+    ),
+    "give away": (
+        "void release(int **p);",
+        "extern void release(int32** p) { consumes buf(p); }",
+        "release(d);\n release(e);",
+        "consumes buf(d);\nconsumes buf(e);",
+        "step(release);\nstep(release);",
     ),
     "branch": (
         "", "", "if (k < 3) { *a = 1; } else { *a = 2; }\n *a = 3;", "owns *a;",
@@ -72,14 +83,19 @@ def write(directory, program, unrelated, kind):
         c = c.replace("struct node *", "int *")
         click = click.replace("struct node* ", "int32* ")
         owns = "".join(f"owns *p{i};\n" for i in range(unrelated))
+    if kind in ("buffers", "arrays"):
+        name = {"buffers": "buf", "arrays": "arr"}[kind]
+        c = c.replace("struct node *", "int **")
+        click = click.replace("struct node* ", "int32** ")
+        owns = "".join(f"owns {name}(p{i});\n" for i in range(unrelated))
     allocation = "            owns allocation(p, sizeof(struct node));\n" if allocated else ""
     (directory / "t.c").write_text(
         "struct node { struct node *next; int v; };\n" + prototypes
-        + f"\nvoid f(int *a, int k, struct node *q, struct node *r{c}) {{ {body} }}\n"
+        + f"\nvoid f(int *a, int k, struct node *q, struct node *r, int **d, int **e{c}) {{ {body} }}\n"
     )
     head = (
         'verifying "t.c";\n' + RESOURCES % allocation + externs
-        + f"\nvoid f(int32* a, int32 k, struct node* q, struct node* r{click}) {{\n{clauses}\n{owns}}} by {{\n"
+        + f"\nvoid f(int32* a, int32 k, struct node* q, struct node* r, int32** d, int32** e{click}) {{\n{clauses}\n{owns}}} by {{\n"
     )
     (directory / "t.click").write_text(head + proof + "\nstep_until(function.exit);\nclose();\n}\n")
     return head.count("\n")
@@ -105,7 +121,7 @@ def main():
     if not clicks:
         sys.exit(__doc__)
     for program in PROGRAMS:
-        for kind in ("plain", "allocated", "cells"):
+        for kind in ("plain", "allocated", "cells", "buffers", "arrays"):
             table = {}
             for size in SIZES:
                 with tempfile.TemporaryDirectory() as name:
