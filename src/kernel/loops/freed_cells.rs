@@ -997,7 +997,10 @@ impl ExpectedCells {
                 .map(|interface| calls.blocks(interface))
                 .collect()
         };
-        let mut written = WrittenCells::of(body, !state.has_no_stale_pointers(), &mut called);
+        // A local that a pass may leave freed is no cell to copy from.
+        let freed_before =
+            !state.memory().heap_has_no_stale_pointers() || !state.cells_across_loops.is_empty();
+        let mut written = WrittenCells::of(body, freed_before, &mut called);
         if !written.frees && !written.calls {
             return Self::default();
         }

@@ -13,9 +13,10 @@ struct box {
 int *make(void);
 int f(struct box *b, struct box *c, int *r) {
     int same = 0;
+    int *m = 0;
     int i = 0;
     while (i < 2) {
-        int *m = make();
+        m = make();
         free(m);
         same = c->p == r;
         *c = *b;
