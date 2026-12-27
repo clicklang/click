@@ -8235,16 +8235,18 @@ fn resource_clause_to_resource_spec_with_metadata(
             let access = resource_access_to_kernel(*access);
             let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
                 let (inner, point) = crate::surface::lowering::resource_argument_source(term);
-                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
-                    let lower = lower_argument.ok_or_else(|| {
-                        ClickError::new("specification calls in resource arguments require a function contract")
-                            .with_kind(ClickErrorKind::Unsupported)
-                    })?;
-                    lower(inner, result_type)?
-                } else {
-                    crate::kernel::SpecExpression::ProgramExpression(
+                let value = match (inner, lower_argument) {
+                    (SyntaxTerm::Call { .. }
+                    | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)), Some(lower)) => {
+                        lower(inner, result_type)?
+                    }
+                    (SyntaxTerm::Call { .. }, None) => {
+                        return Err(ClickError::new("specification calls in resource arguments require a function contract")
+                            .with_kind(ClickErrorKind::Unsupported));
+                    }
+                    _ => crate::kernel::SpecExpression::ProgramExpression(
                         crate::surface::lowering::resource_argument_to_typed_program_expression(inner, *ty)?
-                    )
+                    ),
                 };
                 Ok((value, point))
             }).collect::<Result<Vec<_>, ClickError>>()?;

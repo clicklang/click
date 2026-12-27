@@ -882,7 +882,7 @@ mod tests {
                 Join,
                 "completion(thread)",
                 "completion(missing)",
-                wrong_call,
+                "unbound variable `missing`",
             ),
         ] {
             rejects_transfer(op, old, new, reason);
