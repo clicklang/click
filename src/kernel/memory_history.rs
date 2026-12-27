@@ -3060,8 +3060,7 @@ pub(in crate::kernel) fn indexed_store_byte_separation_evidence(
         })
         .or_else(|| {
             assumptions
-                .separated_address_classes
-                .candidates(write, pointer, &assumptions.equality_graph)
+                .separated_address_candidates(write, pointer)
                 .iter()
                 .find_map(check_stated)
         })

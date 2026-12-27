@@ -3716,6 +3716,30 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         ),
         ("load<volatile int32>(p)", (ProgramType::Int32, true, false)),
         (
+            "load<int32[4]>(p)",
+            (ProgramType::Int32.array(4), false, false),
+        ),
+        (
+            "load<int32[2][3]>(p)",
+            (ProgramType::Int32.array(3).array(2), false, false),
+        ),
+        (
+            "load<const uint8[4]>(p)",
+            (ProgramType::UInt8.array(4), false, true),
+        ),
+        (
+            "load<volatile uint8[4]>(p)",
+            (ProgramType::UInt8.array(4), true, false),
+        ),
+        (
+            "load<uint8*[4]>(p)",
+            (ProgramType::UInt8.ptr().array(4), false, false),
+        ),
+        (
+            "load<struct node[4]>(p)",
+            (ProgramType::struct_type("node").array(4), false, false),
+        ),
+        (
             "load<int32 (*)(int32, uint8*)>(p)",
             (
                 ProgramType::Function(ProgramType::qualified_function_pointer_signature(
@@ -3752,7 +3776,15 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         let (_, relowered) = lowered_load(&raised);
         assert_eq!(relowered, lowered, "lowering the raised `{raised}`");
     }
-    for refused in ["load<const int32>(p)", "load<void>(p)", "load<pointer>(p)"] {
+    for refused in [
+        "load<const int32>(p)",
+        "load<void>(p)",
+        "load<pointer>(p)",
+        "load<struct node>(p)",
+        "load<void[4]>(p)",
+        "load<int32[]>(p)",
+        "load<int32[n]>(p)",
+    ] {
         assert!(
             parser::parse_file_items(&format!(
                 "function read(p: uint64*) -> Integer {{ {refused} }}"

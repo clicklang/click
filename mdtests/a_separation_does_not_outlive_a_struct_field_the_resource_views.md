@@ -22,5 +22,5 @@ void f(struct h* p, int32* d) {
 ```
 
 ```expect
-fail: did not retain a complete proof
+fail: the contract's `views` clause overlaps its own `owns` clause
 ```

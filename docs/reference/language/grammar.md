@@ -96,8 +96,13 @@ read can have:
 - a data pointer, such as `void*`, `int32*`, or `uint8**`
 - a function pointer, written `R (*)(A, ...)`
 
+`load<T[N]>(p)`, such as `load<int32[4]>(p)`, names the array at `p`, as an
+array member `q->f` does: it reads no element and decays to the address of the
+first one, a `T*`. `load<T[M][N]>` is an array of `M` rows. Expansion writes it
+for an array member of an indexed struct, `a[1].f`.
+
 `volatile T` makes the access volatile. `const T*` reads a pointer whose
-pointee is `const`. A struct is not read whole: read its fields.
+pointee is `const`; on an array both qualify the elements. A struct is not read whole: read its fields.
 
 A C read such as `*p`, `p->f`, or `p[i]` already names its place. A
 specification writes `load<T>` for a read whose address has no such place,
@@ -131,7 +136,7 @@ documentation inventory keep the following accepted words synchronized.
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
 | `type_of` | Quotes the static type of an unevaluated expression. In a named resource clause, `type_of(input)` or `type_of(input.slot)` [projects a resource type](../../concepts/resources.md#projecting-a-resource-type) from an earlier input. A slot can be a fixed named child or the associated `payload` of a mutex permission. |
-| `completion` | A [deferred invocation](../../concepts/resources.md#thread-completions) under the selected thread runtime. A caller can name a zero-status output and select it as an input to a preserving or collecting call. |
+| `completion` | A [deferred invocation](../../concepts/resources.md#thread-completions) under the selected thread runtime. A caller can name a zero-status output and select it as an input to a preserving or collecting call. At a collecting call `R`, [`R.completion.result`](../program-points.md#values-a-region-names) names the invocation's return value. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
 | `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
@@ -168,7 +173,7 @@ documentation inventory keep the following accepted words synchronized.
 | `sizeof`, `byte_offset`, `address` | Supported scalar, pointer, and struct-layout sizes, byte-granularity pointer-offset expressions, and the LP64 integer representation of an object pointer. |
 | `with_address` | Pointer expression `with_address(p, word)`: the pointer with `p`'s provenance, bounds, and type at the `uint64` address `word`, the value a C conversion `(T *)word` of a word computed from `p` takes. It claims nothing about bounds or alignment. |
 | `is_a` | Type-evidence proposition `is_a<T>(p)`: the object `p` points to is a `T`, a struct type `struct S` or a pointer to one `struct S*`. It holds where the proof has that evidence, such as an opened resource body's typed call. See [Type evidence](#type-evidence). |
-| `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, or function pointer `R (*)(A, ...)`; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
+| `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, function pointer `R (*)(A, ...)`, or array `T[N]`, which decays to its first element's address; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
 | `by` | Introduces a proof. |
 | `deduce` | Closes the goal from its listed proposition arguments. |
 | `using` | Retired premise-list keyword. |

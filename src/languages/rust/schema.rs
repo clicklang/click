@@ -196,6 +196,24 @@ impl Type {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
     }
 
+    /// Borrowed Option instances keep the reference spelling in their
+    /// importer identity, even when the lowered pointer looks like a box.
+    pub(crate) fn optional_loan_element(&self) -> Option<String> {
+        let Self::Enum { name } = self else {
+            return None;
+        };
+        let (path, args) = super::names::split_type_arguments(name);
+        let [arg] = args.as_slice() else {
+            return None;
+        };
+        if path != super::names::path_name(&["core", "option", "Option"]) || arg == "&str" {
+            return None;
+        }
+        arg.strip_prefix("&mut ")
+            .or_else(|| arg.strip_prefix('&'))
+            .map(str::to_owned)
+    }
+
     pub fn is_wide_reference(&self) -> bool {
         self.is_str_ref() || self.as_slice_ref().is_some()
     }

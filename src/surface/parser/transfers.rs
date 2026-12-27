@@ -88,10 +88,9 @@ fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
     )?;
     parser.resource_ids = runtime_binder_ids();
     parser.deferred_types = true;
-    let file = validation::expand_declared_resource_clauses_for_project(
-        parser.parse_file_items(&[])?,
-        &BTreeMap::new(),
-    )?;
+    // This built-in interface is a complete library. Its declarations
+    // depend only on the header above and the built-in resource families.
+    let file = validation::expand_library_resource_clauses(parser.parse_file_items(&[])?)?;
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let definitions = SpecDefinitions::without_structs(&predicates, &functions);
@@ -665,8 +664,10 @@ mod tests {
 
     #[test]
     fn declarations_link_resource_types_by_id_and_preserve_the_input_permission() {
+        let setups = validation::library_setup_count();
         let interface = runtime_interface().unwrap();
         let rebuilt = load_interface(runtime::INTERFACE).unwrap();
+        assert_eq!(validation::library_setup_count(), setups);
         assert_eq!(interface.binding, rebuilt.binding);
         let mut ids = BTreeSet::from([runtime::atomic_init_payload().variable()]);
         for (op, roles) in [
@@ -745,20 +746,64 @@ mod tests {
 
     #[test]
     fn runtime_maps_follow_the_declaration_even_when_all_resource_binders_are_renamed() {
+        use CalleeResourceBinderKind::{Produced, Supplied};
         let renamed = runtime::INTERFACE
+            .replace("storage:", "bytes:")
+            .replace("lifetime", "owner")
             .replace("access", "permission")
             .replace("state:", "contents:")
-            .replace("guard:", "held_lock:");
+            .replace("guard:", "held_lock:")
+            .replace("child:", "invocation:")
+            .replace("if result == 0", "if (0 == result)")
+            .replace("ensures result == 0", "ensures 0 == result")
+            .replace("requires attr == 0", "requires 0 == attr")
+            .replace("requires retval == 0", "requires 0 == retval");
         let runtime = load_interface(&renamed).unwrap();
-        let lock = &runtime.binders[Lock.name()];
-        assert_eq!(lock.len(), 3);
+        let init = &runtime.binders[Init.name()];
+        let destroy = &runtime.binders[Destroy.name()];
+        assert_eq!(init["bytes"].kind, Supplied);
+        assert_eq!(init["owner"].kind, Produced);
+        assert_eq!(destroy["bytes"].kind, Produced);
         assert_eq!(
-            lock["contents"].transfer.as_ref().unwrap().source,
-            TransferSource::Payload(lock["permission"].identity)
+            destroy["contents"].transfer.as_ref().unwrap().source,
+            TransferSource::Payload(destroy["owner"].identity)
         );
-        assert_eq!(lock["held_lock"].kind, CalleeResourceBinderKind::Produced);
-        for invalid in ["missing.payload", "guard.payload", "access.unknown"] {
-            assert!(load_interface(&renamed.replace("permission.payload", invalid)).is_err());
+        for (op, kind) in [(Lock, Produced), (Unlock, Supplied)] {
+            let binders = &runtime.binders[op.name()];
+            assert_eq!(binders.len(), 3);
+            assert_eq!(
+                binders["contents"].transfer.as_ref().unwrap().source,
+                TransferSource::Payload(binders["permission"].identity)
+            );
+            assert_eq!(binders["held_lock"].kind, kind);
+        }
+        check_completion_transfers(&runtime);
+    }
+
+    // Load just the affected declaration. Its own error must precede the
+    // completeness check for a runtime with missing operations.
+    fn rejects_transfer(op: impl PthreadName, old: &str, new: &str, expected: &str) {
+        let signature = format!("int {}(", op.name());
+        let declaration = runtime::INTERFACE
+            .split("\n\n")
+            .find(|item| item.contains(&signature))
+            .expect("runtime declaration");
+        let changed = declaration.replacen(old, new, 1);
+        assert_ne!(changed, declaration);
+        let error = load_interface(&changed)
+            .err()
+            .expect("invalid transfer accepted");
+        assert!(error.message().contains(expected), "{new}: {error}");
+    }
+
+    #[test]
+    fn a_projection_requires_an_earlier_input_with_that_association() {
+        for (invalid, reason) in [
+            ("missing.payload", "type_of requires an earlier input"),
+            ("guard.payload", "type_of requires an earlier input"),
+            ("access.unknown", "input does not declare this association"),
+        ] {
+            rejects_transfer(Lock, "access.payload", invalid, reason);
         }
     }
 
@@ -786,20 +831,11 @@ mod tests {
         assert!(load_interface(omitted).is_err());
     }
 
-    #[test]
-    fn completion_transfers_are_linked_to_parameters_and_the_success_edge() {
+    fn check_completion_transfers(linked: &RuntimeInterface) {
         use crate::kernel::DeferredWorker;
         use runtime::PthreadOperation::{Create, Join};
-        let source = runtime::INTERFACE.replace("child:", "invocation:");
-        let linked = load_interface(&source).unwrap();
-        let reversed = source
-            .replace("if result == 0", "if (0 == result)")
-            .replace("ensures result == 0", "ensures 0 == result")
-            .replace("requires attr == 0", "requires 0 == attr")
-            .replace("requires retval == 0", "requires 0 == retval");
-        let alternate = load_interface(&reversed).unwrap();
-        assert_eq!(alternate.binding.null_parameter(Join.name()), Some(1));
-        assert_eq!(alternate.binding.null_parameter(Create.name()), Some(1));
+        assert_eq!(linked.binding.null_parameter(Join.name()), Some(1));
+        assert_eq!(linked.binding.null_parameter(Create.name()), Some(1));
         for (op, role, source) in [
             (
                 Create,
@@ -827,14 +863,35 @@ mod tests {
                 linked.binders[op.name()]["invocation"].identity
             );
         }
-        for (old, new) in [
-            ("if result == 0", "if result != 0"),
-            ("start_routine(arg)", "start_routine(attr)"),
-            ("start_routine(arg)", "missing(arg)"),
-            ("completion(thread)", "completion(retval)"),
-            ("completion(thread)", "completion(missing)"),
+    }
+
+    #[test]
+    fn a_completion_must_match_the_invocation_and_success_condition() {
+        use runtime::PthreadOperation::{Create, Join};
+        let wrong_call = "the declared completion must refer to this invocation and handle";
+        for (op, old, new, reason) in [
+            (
+                Create,
+                "if result == 0",
+                "if result != 0",
+                "a completion is produced only under",
+            ),
+            (
+                Create,
+                "start_routine(arg)",
+                "start_routine(attr)",
+                wrong_call,
+            ),
+            (Create, "start_routine(arg)", "missing(arg)", wrong_call),
+            (Join, "completion(thread)", "completion(retval)", wrong_call),
+            (
+                Join,
+                "completion(thread)",
+                "completion(missing)",
+                "completion needs a handle parameter",
+            ),
         ] {
-            assert!(load_interface(&source.replace(old, new)).is_err(), "{new}");
+            rejects_transfer(op, old, new, reason);
         }
     }
 }

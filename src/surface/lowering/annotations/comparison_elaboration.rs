@@ -525,6 +525,21 @@ impl Elaborator<'_> {
         }
     }
 
+    /// Select algebraic equality for a program enum or library value read
+    /// at a named point. Keep the state wrapper on the operand itself so
+    /// elaboration reads the value in exactly the scope used here.
+    fn comparison_reads_enum(&self, term: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        match term {
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => self.in_state_scope(Some(selector), typing, |scope| {
+                self.comparison_reads_enum(expression, scope)
+            }),
+            _ => self.enum_program_value_type(term, typing).is_some(),
+        }
+    }
+
     /// The typed Surface form of `left operator right`.
     pub(super) fn elaborate_comparison(
         &self,
@@ -625,8 +640,8 @@ impl Elaborator<'_> {
                 SurfaceProposition::Not(Box::new(equal))
             });
         }
-        let has_algebraic = self.enum_program_value_type(left, typing).is_some()
-            || self.enum_program_value_type(right, typing).is_some()
+        let has_algebraic = self.comparison_reads_enum(left, typing)
+            || self.comparison_reads_enum(right, typing)
             || contract_expression_is_algebraic(
                 left,
                 self.definitions.functions,
@@ -1060,6 +1075,29 @@ impl AnnotationLowerer<'_> {
         Ok(lowered.pop().expect("lowered proposition has one root"))
     }
 
+    /// A read of `value_type` at `pointer`. An array designates its storage:
+    /// it decays to its first element's address and reads no memory.
+    fn lower_typed_read(
+        &mut self,
+        pointer: &SurfaceTerm,
+        value_type: ProgramType,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let address = Box::new(self.lower_surface_native(pointer, environment)?);
+        if let ProgramType::Array(element, _) = value_type {
+            return Ok(SpecExpression::PointerCoercion(
+                address,
+                element.get().ptr(),
+            ));
+        }
+        Ok(SpecExpression::MemoryLoad {
+            point: environment.term_read_point(pointer)?,
+            pointer: address,
+            value_type,
+            exact: false,
+        })
+    }
+
     /// Lower a native Surface term. A native operation is lowered to the
     /// operator's Spec node over its operands' lowerings. Nothing before
     /// those arms applies to these operators: they are never pointer
@@ -1291,22 +1329,12 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
                 ..
-            } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer)?,
-                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
-                value_type: *value_type,
-                exact: false,
-            }),
+            } => self.lower_typed_read(pointer, *value_type, environment),
             // Reads through a typed load.
             SurfaceTerm::Dereference {
                 pointer,
                 value_type,
-            } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer)?,
-                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
-                value_type: *value_type,
-                exact: false,
-            }),
+            } => self.lower_typed_read(pointer, *value_type, environment),
             SurfaceTerm::At { selector, operand } => {
                 self.lower_surface_native_at(selector, operand, environment)
             }
@@ -3048,6 +3076,25 @@ impl Elaborator<'_> {
     /// Use the selected scope when available. Otherwise keep the current
     /// typing, with call results read at the selected point, and let lowering
     /// resolve the state reference itself.
+    fn in_state_scope<R>(
+        &self,
+        selector: Option<&crate::surface::ProgramPointSelector>,
+        typing: &TypingEnvironment<'_>,
+        read: impl FnOnce(&TypingEnvironment<'_>) -> R,
+    ) -> R {
+        let scope = match selector {
+            Some(point) => typing.at_point(point, &self.point_inputs()).ok().flatten(),
+            None => typing.at_entry(&self.point_inputs()).ok(),
+        };
+        match &scope {
+            Some(scope) => read(&typing.over(&**scope)),
+            None => match selector {
+                Some(point) => read(&typing.at_call(point)),
+                None => read(typing),
+            },
+        }
+    }
+
     fn state_surface_term(
         &self,
         selector: Option<crate::surface::ProgramPointSelector>,
@@ -3055,17 +3102,9 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
         elaborate: impl FnOnce(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
     ) -> SurfaceTerm {
-        let scope = match &selector {
-            Some(point) => typing.at_point(point, &self.point_inputs()).ok().flatten(),
-            None => typing.at_entry(&self.point_inputs()).ok(),
-        };
-        let operand = Box::new(match &scope {
-            Some(scope) => elaborate(self, expression, &typing.over(&**scope)),
-            None => match &selector {
-                Some(point) => elaborate(self, expression, &typing.at_call(point)),
-                None => elaborate(self, expression, typing),
-            },
-        });
+        let operand = Box::new(self.in_state_scope(selector.as_ref(), typing, |scope| {
+            elaborate(self, expression, scope)
+        }));
         match selector {
             Some(selector) => SurfaceTerm::At { selector, operand },
             None => SurfaceTerm::Old { operand },
@@ -3525,7 +3564,20 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<String> {
-        match self.contract_expression_click_type(operand, typing)? {
+        // A contract's lowering context binds a parameter's value, not its
+        // type, which the declaration gives.
+        let ty = self
+            .contract_expression_click_type(operand, typing)
+            .or_else(|| match operand {
+                SyntaxTerm::Binding(name)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) => self
+                    .program_name_type(name.as_str(), typing)
+                    .map(|ty| ClickType::Program(InterfaceType::from(ty))),
+                _ => None,
+            });
+        match ty? {
             ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             })
@@ -6819,17 +6871,26 @@ impl Elaborator<'_> {
         }
         // A state reference's operand is typed where it is read, in that
         // point's scope, or in this one where the point has none here.
-        if let SyntaxTerm::Old(operand)
-        | SyntaxTerm::At {
+        if let SyntaxTerm::Old(operand) = term {
+            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
+        }
+        // The entry needs no recorded state. No call has returned there, so
+        // a call result in the operand is refused.
+        if let SyntaxTerm::At {
             selector:
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                selector @ ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Function,
                     kind: ProgramPointKind::Entry,
                 }),
             expression: operand,
         } = term
         {
-            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
+            return self.state_surface_term(
+                None,
+                *operand,
+                &typing.at_call(&selector),
+                Self::algebraic_surface_term,
+            );
         }
         if let SyntaxTerm::At {
             selector,

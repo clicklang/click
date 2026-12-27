@@ -243,31 +243,6 @@ impl ResourceContext {
         });
     }
 
-    /// Mirror a producer that dropped every cached support expansion while
-    /// keeping all facts, entries and support links (normalization does this
-    /// before restoring its supported pairs). Expansion caches are part of a
-    /// composition's identity, so the view drops its own; nothing else
-    /// changes. This is exactly what recomputing would give: the uncached
-    /// projection removes the private-local entries from a source that now
-    /// holds no expansions, and removing an entry never adds one, so it has
-    /// the same facts and support links as the old view and no expansions.
-    /// The work is constant: the view's maps are replaced, not walked.
-    pub(super) fn advance_observable_expansions_cleared(
-        &mut self,
-        previous: &std::sync::Arc<ResourceContextStorage>,
-    ) {
-        self.advance_observable_projection(previous, false, |_, composition| {
-            if !composition
-                .storage
-                .expansions_by_support_occurrence
-                .is_empty()
-                || !composition.storage.expansions_by_support_entry.is_empty()
-            {
-                composition.clear_cached_support_expansions();
-            }
-        });
-    }
-
     pub(super) fn advance_observable_expansion(
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,

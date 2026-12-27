@@ -861,7 +861,7 @@ fn materialize_symbolic_access_resource_cells(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        match resource {
+        match resource.without_name() {
             // A resource held only under a condition seeds nothing: its
             // memory is not known to be held at entry.
             ResourceClause::Conditional { .. } | ResourceClause::Named { .. } => {}
@@ -910,7 +910,7 @@ fn mark_uninitialized_resource_memory(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        let segments = match resource {
+        let segments = match resource.without_name() {
             ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
                 std::slice::from_ref(segment)
             }
@@ -2758,6 +2758,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
         )),
+        // A tuple projection is a total field read of the one constructor.
+        // Use the same checked field expression as a program tuple read.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+        {
+            Ok(ProgramExpression::EnumField {
+                value: Box::new(resource_argument_to_program_expression(scrutinee)?),
+                variant: arms[0].variant.clone(),
+                index,
+            })
+        }
         SyntaxTerm::Package {..} | SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }
         | SyntaxTerm::AlgebraicMatch { .. } => Err(ClickError::new(
@@ -3331,7 +3342,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<Vec<(String, ConcreteMemoryRangeSeed)>, ClickError> {
-    let segments = match resource {
+    let segments = match resource.without_name() {
         ResourceClause::Conditional { .. } => return Ok(vec![]),
         ResourceClause::Named { .. } => return Ok(vec![]),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {

@@ -67,7 +67,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
                 1,
             ),
         ));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.permits_memory_read(&query, 1, &facts)
         });
@@ -154,7 +154,7 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
                 true,
             );
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.permits_memory_read(&query, 1, &facts)
         });
@@ -262,7 +262,7 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
             t::uint64_range(bytes.clone(), t::uint64_literal(0), length, 1)
                 .with_pointer_carrier(&bytes_value),
         ));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let query = cursor.offset_by_typed_elements(t::view(&advance), 1, true, true);
         let permits = |resources: &ResourceContext,
                        query: &Address,
@@ -357,7 +357,7 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 index * 8 + 6,
             ))
         }));
-        resources.synchronize_memory_equalities(&prefix);
+        resources.admit_memory_input(&prefix);
         // A late base alias must update the indexed payload, not force a
         // search through all the other spans relative to that same base.
         let facts = prefix
@@ -370,7 +370,7 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 StoredConditionTerm::address_equal(&cursor.clone(), &model),
                 true,
             );
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             cursor.clone(),
             4,
@@ -439,7 +439,7 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
                 8,
             ))
         }));
-        resources.synchronize_memory_equalities(&prefix);
+        resources.admit_memory_input(&prefix);
         // Publish the cursor alias after the suppliers. Only address
         // applications affected by this equality may be reindexed.
         let facts = prefix
@@ -452,7 +452,7 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
                 StoredConditionTerm::address_equal(&cursor.clone(), &model),
                 true,
             );
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.permits_memory_read(&cursor.offset_by_bytes(16), 8, &facts)
         });
@@ -484,12 +484,12 @@ fn mixed_span_read_hits_and_misses_do_not_scan_unrelated_ranges() {
                 resources.unchecked_with_fact(view(&base, index * 8, index * 8 + 1 + index % 2));
         }
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let facts = empty.assume_condition_field(
             StoredConditionTerm::address_equal(&base, &alias.clone()),
             true,
         );
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let at = |offset| alias.with_offset(AddressOffset::constant(offset));
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -527,7 +527,7 @@ fn a_read_does_not_materialize_all_covering_views() {
         for end in 1..=size {
             resources = resources.unchecked_with_fact(view(&base, 0, end));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (allowed, work) = crate::persistent::measure_persistent_work(|| {
             resources.permits_memory_read(&base, 1, &facts)
         });
@@ -560,7 +560,7 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
                 ),
             ));
         }
-        resources.synchronize_memory_equalities(&PureFactContext::new());
+        resources.admit_memory_input(&PureFactContext::new());
         let mut context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources))
             .assume_condition_field(
@@ -613,7 +613,7 @@ fn prepared_access_provenance_misses_do_not_scan_overlapping_suppliers() {
                 crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
             ));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         assert!(resources.permits_designated_memory_read(
             &base.offset_by_bytes(1),
             Some((&base, None)),
@@ -654,7 +654,7 @@ fn prepared_object_provenance_lookup_does_not_enumerate_same_object_views() {
                 crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
             ));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 assert!(resources.memory_object_evidence(&base, &facts).is_some());
@@ -684,7 +684,7 @@ fn prepared_write_and_storage_refusals_do_not_scan_owner_buckets() {
                 crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
             ));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         assert!(
             resources
                 .designated_memory_write_range(&query, Some((&base, None)), 4, &facts)
@@ -748,7 +748,7 @@ fn check_constant_owner_overlap_population(views: bool, late: bool) {
                 ResourceFact::own_memory(footprint)
             });
         }
-        frame.synchronize_memory_equalities(if late { &empty } else { &facts });
+        frame.admit_memory_input(if late { &empty } else { &facts });
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let _operation = crate::kernel::search::FastOperationScope::enter(
                 "constant indexed owner insertion",
@@ -872,9 +872,10 @@ fn memory_index_registers_each_range_endpoint_once() {
                     1,
                 ))
             }));
-            let graph = PureFactContext::new().equality_graph.clone();
+            let facts = PureFactContext::new();
             let before = registrations.get();
-            let index = resources.registered_memory_index(&graph);
+            resources.admit_memory_input(&facts);
+            let index = MemoryFrames::get(&facts.equality_graph, &resources.storage).unwrap();
             let objects = if shared { 0 } else { count };
             assert_eq!(registrations.get() - before, (count * 2 + objects) as usize);
             assert_eq!(index.points.entries.len(), count as usize);
@@ -922,12 +923,12 @@ fn wide_read_keeps_the_bounded_index_beside_other_wide_aliases() {
                 true,
             );
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         assert!(!resources.permits_memory_read(&query, 1, &facts));
         let with_alias = facts
             .clone()
             .assume_condition_field(StoredConditionTerm::address_equal(&query, &bounded), true);
-        resources.synchronize_memory_equalities(&with_alias);
+        resources.admit_memory_input(&with_alias);
         let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.permits_memory_read(&query, 1, &with_alias)
         });

@@ -110,6 +110,22 @@ impl std::fmt::Display for SourceLanguage {
     }
 }
 
+/// Refuses to read a source as C when its name says it is C++. The two
+/// languages give some of the same text different values, so C++ is read only
+/// from a capture. A `.h` name belongs to both and is read as C.
+pub fn check_not_cpp_name(path: &str) -> Result<(), String> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    match extension {
+        Some("cpp" | "cc" | "cxx" | "hpp" | "hh" | "C" | "H") => Err(format!(
+            "`{path}` is a C++ source, and Click reads C++ only from a capture; list it in a C++ unit of `{}` and run `click capture`",
+            crate::project::FILE_NAME
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Immutable compiler-owned inputs shared by the verification tools.
 #[derive(Clone, Debug)]
 pub enum PreparedProgram {
