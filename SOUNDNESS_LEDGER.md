@@ -3758,3 +3758,4 @@ generated in resource bodies. Speed not measured.
 - 14:07 (real, 12-27): loop-in-with 87e379eb7b ready (gate, Clippy), lane 20 to attack; expand fix d6def94b16 (gate running); lane 7's six-rows fix 283a196283 exists.
 - 14:07 (real, 12-27): six rows cost FIXED 283a196283 (6 lines, gate 11,341; flat; calls giving up a list 421 vs 349). Comparison of 1,914 verdicts running; then merge master, lend + covering owner rebased; three hashes to come.
 - 14:08 (real, 12-27): widen-index law PROVED (no axioms): 5fb8b10609 (gate 11,328+5, Clippy) -> next list, needs PR text. Lane 19 running nightly list.
+- 14:10 (real, 12-27): READY LIST (items 1-8) as one tree CLEAN at lane 16: 11,339+5, Clippy, 9,232 mdtests all verify, 183 of 195 examples (12 modules), six failing examples repaired. Next tree adds 403, 24e495bdef, 87e379eb7b, 5fb8b10609, d6def94b16 + expansion audit.
