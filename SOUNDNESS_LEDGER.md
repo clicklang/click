@@ -3624,3 +3624,4 @@ generated in resource bodies. Speed not measured.
 - 08:19 (real, 12-27): lane 26 SEVEN-FIX COMBINATION ok: ~11,000 programs; 320 false newly refused, 94 still accepted all known (77 row 380, 14 46/95, 3 mislabelled); 127 of 4,407 correct lost (377: 60, 322: 36, six rows: 30, only combined: 1), 110 gained.
 - 08:24 (real, 12-27): LOOP IN WITH ready fcac6ca99d (gate on e0d2c68929 + 1 test line; 0 of 80 false) -> USER batch B, pr-loop-in-with.md rewritten. Lane 12 attacks 403 1b3339e846.
 - 08:24 (real, 12-27): 377-after-402 = 7cd47866d8 (lane 23; gate+Clippy running; resolution same as lane 16). #8094 attacked: 53 functions, 0 false.
+- 08:24 (real, 12-27): #7710 618d8eca85 gate 11,335+5+Clippy OK (claude/soundness-14-witness-merge, on d5098900f2). Order: after 403, six rows, 402, 377, 380; lane 14 checks conflicts and prepares; page numbers last.
