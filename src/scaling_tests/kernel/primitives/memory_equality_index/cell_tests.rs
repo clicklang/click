@@ -54,6 +54,8 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
                         let _ = input.concrete_read_entries(&alias, 4, &initial);
                     }
                     let resources = if raw_input {
+                        // Only a scope's admitted input is registered.
+                        input.admit_memory_input(&facts);
                         input.normalized(&facts)
                     } else {
                         input
@@ -343,6 +345,8 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
+        // The sibling registers the input itself; a lookup does not.
+        resources.admit_memory_input(&sibling);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -1445,7 +1449,9 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let range = t::int32_width_range(base.clone(), 0, &n, 4);
     let owner = ResourceFact::own_memory(range.clone());
     let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
-    resources.admit_memory_input(&empty);
+    for context in [&empty, &bounds, &facts] {
+        resources.admit_memory_input(context);
+    }
     assert_eq!(
         resources.memory_write_range(&captured, 4, &facts),
         Some(&range)
@@ -2029,6 +2035,51 @@ fn normalization_registers_only_changes_and_preserves_unrelated_positions() {
         work
     });
     crate::instrumentation::assert_constant_work(&samples);
+}
+
+/// Nothing was added to an empty input, so it has no registered revision to
+/// look up. It still answers from its (empty) index and does not walk the
+/// aliases of the pointer it is asked about.
+#[test]
+fn an_empty_input_is_searched_without_walking_aliases() {
+    let samples = [4u64, 16, 64].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(871_000));
+        let alias = |i: u64| Address::symbolic(Variable(871_001 + i));
+        let facts = (0..size).fold(PureFactContext::new(), |facts, i| {
+            facts.assume_condition_field(StoredConditionTerm::address_equal(&base, &alias(i)), true)
+        });
+        let boxed = |pointer: Address| {
+            ResourceFact::own_composite(
+                "boxed".into(),
+                vec![crate::kernel::test_terms::int32_pointer(pointer)],
+            )
+        };
+        let empty = ResourceContext::new_with_equalities(&facts);
+        // Register the queried address before measuring the lookup.
+        let wanted = boxed(base.clone());
+        assert!(
+            empty
+                .direct_match_candidates_for(&wanted, &facts)
+                .is_empty()
+        );
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            empty.direct_match_candidates_for(&wanted, &facts).len()
+        });
+        assert_eq!(found, 0);
+        // An owner added later is a candidate under an equal name.
+        let held = boxed(alias(size - 1));
+        let context = empty.unchecked_with_fact(held.clone());
+        assert_eq!(
+            context.direct_match_candidates_for(&wanted, &facts),
+            [&held]
+        );
+        work
+    });
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "a lookup in an empty input walked aliases: {samples:?}"
+    );
 }
 
 /// Opening a resource states its body as a composition fact. The body was

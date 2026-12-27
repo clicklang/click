@@ -4238,12 +4238,23 @@ fn constant_ownership_query_scales_with_selected_pieces(native: bool) {
         samples.push((count, queries));
     }
     eprintln!("constant selected pieces native={native}, count/work/maps: {samples:?}");
+    // Four times the pieces may take at most five times the work and six times
+    // the map visits, whose cost per piece grows with the depth of the maps.
+    // Compare the two largest inputs; setup dominates the smallest.
     assert!(
         samples[3]
             .1
             .iter()
-            .zip(&samples[0].1)
-            .all(|(big, small)| big.0 <= small.0 * 96 + 256 && big.1 <= small.1 * 192 + 1024),
+            .zip(&samples[2].1)
+            .all(|(big, small)| big.0 <= small.0 * 5 && big.1 <= small.1 * 6),
+        "{samples:?}"
+    );
+    // Growth alone would accept a version slower by the same factor everywhere.
+    assert!(
+        samples[2]
+            .1
+            .iter()
+            .all(|(work, maps)| *work <= 8_000 && *maps <= 120_000),
         "{samples:?}"
     );
 }
@@ -5223,6 +5234,49 @@ fn unit_for_unit_equality_scales_with_the_units_held() {
         };
         let (equal, equal_work) = compare(&same);
         let (unequal, unequal_work) = compare(&short);
+        assert!(equal);
+        assert!(!unequal);
+        (size, equal_work, unequal_work)
+    });
+    for pair in samples.windows(2) {
+        assert!(pair[1].1 <= 2 * pair[0].1 + 128, "{samples:?}");
+        assert!(pair[1].2 <= 2 * pair[0].2 + 128, "{samples:?}");
+    }
+}
+
+/// The owned ranges left beside equal units are taken off one by one, where
+/// the right side holds them all and where one of them is gone.
+#[test]
+fn unit_for_unit_equality_scales_with_the_ranges_held() {
+    let samples = [16, 32, 64, 128].map(|size| {
+        let token = || ResourceFact::own_token("token".to_string(), Vec::new());
+        let range = |index: usize| {
+            ResourceFact::own_memory(MemoryRange::object(
+                Address::symbolic(Variable(70_000 + index as u64)),
+                crate::kernel::LayoutSize::Bytes(4),
+            ))
+        };
+        let context = |units: usize, ranges: usize| {
+            ResourceContext::new()
+                .unchecked_with_facts((0..units).map(|_| token()).chain((0..ranges).map(range)))
+        };
+        let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
+        let left = context(1, size);
+        let compare = |right: &ResourceContext| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
+                    &[],
+                    &point,
+                    &left,
+                    &point,
+                    right,
+                    &PureFactContext::new(),
+                    true,
+                )
+            })
+        };
+        let (equal, equal_work) = compare(&context(2, size));
+        let (unequal, unequal_work) = compare(&context(2, size - 1));
         assert!(equal);
         assert!(!unequal);
         (size, equal_work, unequal_work)

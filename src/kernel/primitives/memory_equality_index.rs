@@ -2604,6 +2604,10 @@ impl ResourceContext {
         let coordinates = query.register(graph);
         let mut index = if let Some(index) = self.current_memory_index(graph) {
             index
+        } else if shape_points::payload_is_empty(&self.storage) {
+            // Frames are keyed by change history, which an input nothing was
+            // added to does not have. Its index is complete all the same.
+            self.apply_memory_updates(graph, None, Vec::new())
         } else {
             // A raw frame has only structural coordinates. A positive
             // nomination is checked against the live fact by the consumer.

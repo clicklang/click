@@ -188,8 +188,14 @@ fn check_later_result(source: &str, collected: bool) {
         if collected {
             points.record_call_transition_result(
                 index,
-                int32(0).into(),
-                Some(ProgramValue::typed_pointer(address.clone(), ProgramType::Void.ptr()).into()),
+                Some(int32(0).into()),
+                Some(
+                    [Some(
+                        ProgramValue::typed_pointer(address.clone(), ProgramType::Void.ptr())
+                            .into(),
+                    )]
+                    .into(),
+                ),
             );
         } else {
             points.record_call_result(
@@ -224,7 +230,7 @@ fn check_later_result(source: &str, collected: bool) {
         });
         let (region, spelling) = if collected {
             assert!(matches!(&result, CodeRegionRef::Path(steps)
-                if steps.last() == Some(&SourcePathStep::Completion)));
+                if steps.last() == Some(&SourcePathStep::Completion(None))));
             assert!(
                 points
                     .call_result_bindings()
