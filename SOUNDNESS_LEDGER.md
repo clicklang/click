@@ -3601,3 +3601,4 @@ generated in resource bodies. Speed not measured.
 - 07:36 (real, 12-27): #8095 MERGED (399 follow-up). All six approved tonight are in. Master d5098900f2 incl. user's #8094 (multi-splits; lane 20 to attack later).
 - 07:37 (real, 12-27): SIX ROWS page c3917a2f47 (attacks/lane-17/six-rows/page.md), PR text saved pr-sixrows.md (cJSON clause to come). ~1,800 source lines added. Two shapes no known way round. Lane 17 runs the four slow examples + linux-rbtree on 78b56884ce + 2b9306d5de: last open point.
 - 07:37 (real, 12-27): lane 20 three fixes a460b5f364, f2ecaffa9c, ee2603bfb3 gated on 7d4cbb6d1c, 0 of 528 false; told: merge d5098900f2, gate + Clippy, PR text, 4th defect -> USER.
+- 07:44 (real, 12-27): 402 e0e6d0c1e2 + 3b58bfe3d1: cJSON 33/33, json-c 16/16, work unchanged. Lane 1 next: 377, 403, 380.
