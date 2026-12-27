@@ -41,6 +41,7 @@ pub enum LoanInput {
 /// Where the implicit resources of a Rust loan result come from.
 #[derive(Clone, Debug)]
 pub struct LoanInterface {
+    pub second: Option<Box<LoanInterface>>,
     pub operation: String,
     pub inputs: Vec<LoanInput>,
     /// The original call is the only effect on the entire forwarding path.

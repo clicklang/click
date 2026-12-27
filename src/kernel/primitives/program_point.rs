@@ -108,6 +108,9 @@ pub(crate) struct StepLog {
     produced: SharedMemory,
     previous: Option<Arc<StepLog>>,
     named_cells_origin: Option<NamedCellsOrigin>,
+    /// The memory before the allocation-claim changes that end this log.
+    claims_start: Option<SharedMemory>,
+    call_tail: Option<CallTail>,
     first_base: SharedMemory,
     contiguous: bool,
     // Every step in this batch is a direct non-static store or setup
@@ -117,6 +120,58 @@ pub(crate) struct StepLog {
     preserves_external_arrays: bool,
     // Every step in this batch is one `keeps_folded_resources` lists.
     keeps_folded_resources: bool,
+}
+
+/// The end of a log that only finishes a call: changes to allocation claims,
+/// retirements of blocks the callee held, and the storage declared for the
+/// call's result. Kept as steps are pushed, so a read after a call that
+/// freed many blocks does not walk them.
+#[derive(Clone, Default)]
+struct CallTail {
+    /// The call's `CallHavoc` step, and the memory before the claims recorded
+    /// for it; none when the whole log is the tail of an earlier point's call.
+    call: Option<(Arc<MemoryDerivation>, SharedMemory)>,
+    /// The result's block. A call declares at most one.
+    declared: Option<AddressBase>,
+}
+
+impl CallTail {
+    fn after(
+        previous: Option<&StepLog>,
+        claims_start: Option<&SharedMemory>,
+        step: &Arc<MemoryDerivation>,
+    ) -> Option<Self> {
+        if matches!(&**step, MemoryDerivation::CallHavoc { .. }) {
+            let start = claims_start.unwrap_or(step.base()).clone();
+            return Some(Self {
+                call: Some((step.clone(), start)),
+                declared: None,
+            });
+        }
+        let mut tail = match previous {
+            Some(log) => log.call_tail.clone()?,
+            None => Self::default(),
+        };
+        match &**step {
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. } => Some(tail),
+            MemoryDerivation::BlockDeclared { block, .. } if tail.declared.is_none() => {
+                tail.declared = Some(block.clone());
+                Some(tail)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A call found by [`PathLink::recorded_call_havoc_past_claims`].
+pub(in crate::kernel) struct CallPastClaims {
+    /// The call's `CallHavoc` edge.
+    pub(in crate::kernel) step: Arc<MemoryDerivation>,
+    /// The memory it started from, before the claims recorded for it.
+    pub(in crate::kernel) start: SharedMemory,
+    /// The point it was made from.
+    pub(in crate::kernel) before: PathLink,
 }
 
 /// The exact source of a suffix that only names existing cells. The log
@@ -195,11 +250,20 @@ impl StepLog {
             && previous
                 .as_ref()
                 .is_none_or(|old| old.keeps_folded_resources);
+        let earlier_claims = previous.as_ref().and_then(|log| log.claims_start.clone());
+        let call_tail = CallTail::after(previous.as_deref(), earlier_claims.as_ref(), &step);
+        let claims_start = matches!(
+            &*step,
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+        )
+        .then(|| earlier_claims.unwrap_or_else(|| step.base().clone()));
         Arc::new(Self {
             step,
             produced,
             previous,
             named_cells_origin,
+            claims_start,
+            call_tail,
             first_base,
             contiguous,
             only_nonstatic_stores,
@@ -1550,6 +1614,51 @@ impl PathLink {
         self.witness_names_mut()
             .proposals
             .insert((key, index), pointer);
+    }
+
+    /// The call that produced `after`, apart from the changes to allocation
+    /// claims recorded around it and the retirements recorded after it. A
+    /// claim changes no byte, and a retired allocation is one the callee
+    /// held, never memory the caller kept. The declaration of the storage for
+    /// the call's result is passed too, unless it is `cell`'s own block. The
+    /// retirements may be a point of their own after the call's effect, so at
+    /// most one predecessor is asked.
+    pub(in crate::kernel) fn recorded_call_havoc_past_claims(
+        &self,
+        after: &SharedMemory,
+        cell: &Address,
+    ) -> Option<CallPastClaims> {
+        let tail_of = |steps: &StepLog| {
+            crate::instrumentation::record_deterministic_work(1);
+            steps
+                .call_tail
+                .clone()
+                .filter(|tail| steps.contiguous && tail.declared.as_ref() != Some(&cell.base))
+        };
+        let steps = self.steps()?;
+        if steps.produced != *after {
+            return None;
+        }
+        let (point, (step, start)) = match tail_of(&steps)?.call {
+            Some(call) => (self.clone(), call),
+            None => {
+                let [effect] = &*self.predecessors() else {
+                    return None;
+                };
+                if !effect.is_call_effect() || !effect.matches_indexed_view(&steps.first_base) {
+                    return None;
+                }
+                (effect.clone(), tail_of(&*effect.steps()?)?.call?)
+            }
+        };
+        let [before] = &*point.predecessors() else {
+            return None;
+        };
+        Some(CallPastClaims {
+            step,
+            start,
+            before: before.clone(),
+        })
     }
 
     /// The steps before the last one, newest first, as far as they run
@@ -3096,11 +3205,12 @@ impl ProgramPoint {
     pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let mut node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
+        let cell = stored.as_ref().unwrap_or(pointer);
         loop {
-            let version = node
-                .touch_index
-                .last_change(stored.as_ref().unwrap_or(pointer), bytes)
-                .node()?;
+            if let Some(start) = Self::constant_since(&node, &cell.base) {
+                return Some(start);
+            }
+            let version = node.touch_index.last_change(cell, bytes).node()?;
             let point = Self::of_node(&version, ReadSelection::CellVersion);
             // A call is a possible write. Only its recorded partition can
             // show that the caller retained every byte of this selected cell.
@@ -3128,11 +3238,36 @@ impl ProgramPoint {
     ) -> Option<Self> {
         match extent {
             crate::kernel::AccessExtent::Bytes(bytes) => self.unchanged_since(pointer, bytes),
-            crate::kernel::AccessExtent::Object(_) => {
+            crate::kernel::AccessExtent::Object(parameter) => {
                 let stored = Self::stored_cell(pointer);
-                self.block_unchanged_since(&stored.as_ref().unwrap_or(pointer).base)
+                let block = &stored.as_ref().unwrap_or(pointer).base;
+                let mut point = self.block_unchanged_since(block)?;
+                // As for counted bytes, a call the caller kept the whole
+                // object across did not change it.
+                while let Some(before) =
+                    crate::kernel::eval::call_kept_object_source_point(&point, pointer, parameter)
+                        .and_then(|before| before.block_unchanged_since(block))
+                {
+                    crate::instrumentation::record_deterministic_work(1);
+                    point = before;
+                }
+                Some(point)
             }
         }
+    }
+
+    /// The path's start, when `block` is a constant of static storage there:
+    /// no store, call or loop changes its bytes.
+    fn constant_since(node: &PointNode, block: &AddressBase) -> Option<Self> {
+        if !node.memory.memory().is_permanent_constant_block(block) {
+            return None;
+        }
+        let start = node.touch_index.path_start().node()?;
+        start
+            .memory
+            .memory()
+            .is_permanent_constant_block(block)
+            .then(|| Self::of_node(&start, ReadSelection::CellVersion))
     }
 
     /// A cell reached through a pointer read is in the object that read's
@@ -3150,11 +3285,11 @@ impl ProgramPoint {
     /// [`Self::unchanged_since`] for every byte of the object `block`: the
     /// newest point after which nothing could have changed any of them.
     pub(crate) fn block_unchanged_since(&self, block: &AddressBase) -> Option<Self> {
-        let version = self
-            .memory_node()?
-            .touch_index
-            .last_block_change(block)
-            .node()?;
+        let node = self.memory_node()?;
+        if let Some(start) = Self::constant_since(&node, block) {
+            return Some(start);
+        }
+        let version = node.touch_index.last_block_change(block).node()?;
         Some(Self::of_node(&version, ReadSelection::CellVersion))
     }
 

@@ -2019,7 +2019,7 @@ impl Adapter<'_> {
 /// boundary as a pair of integers does: a write through a mutable one uses
 /// the `owns` its holder has of the range. A tuple holding any other borrow
 /// stays inside a body. Generic split results are checked separately by
-/// returned loan analysis, which requires one vector origin.
+/// returned loan analysis, which requires one vector origin per field.
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()

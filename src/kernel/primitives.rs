@@ -7186,6 +7186,11 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether an instance owns an abstract resource, itself or through a
+    /// family it contains, so that a call can change what it covers without
+    /// writing any memory. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) owns_an_abstract_resource: bool,
     /// Whether what an instance covers is read from memory: the same name and
     /// arguments can cover other bytes in another state. Computed when
     /// definitions are installed (`owned_footprint_reach`).
@@ -10209,6 +10214,10 @@ pub(super) struct HeapMemory {
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
+    /// Live allocations a call moved into an abstract owner. The next call
+    /// that may open such an owner may end them; see
+    /// `apply_verified_heap_allocation_delta`.
+    pub(super) sealed_allocations: HashedOrdMap<Address, AllocationSize>,
 }
 
 impl std::hash::Hash for HeapMemory {
@@ -10249,6 +10258,10 @@ impl std::hash::Hash for HeapMemory {
             "padded_objects".hash(state);
             self.padded_objects.hash(state);
         }
+        if !self.sealed_allocations.is_empty() {
+            "sealed_allocations".hash(state);
+            self.sealed_allocations.hash(state);
+        }
     }
 }
 
@@ -10274,6 +10287,7 @@ impl HeapMemory {
             reallocating_blocks: _,
             returned_allocations: _,
             effective_types: _,
+            sealed_allocations,
         } = self;
         *live_allocations == other.live_allocations
             && *deallocated_allocations == other.deallocated_allocations
@@ -10283,6 +10297,7 @@ impl HeapMemory {
             && *uninitialized_objects == other.uninitialized_objects
             && *zeroed_pending_allocations == other.zeroed_pending_allocations
             && *pending_reallocations == other.pending_reallocations
+            && *sealed_allocations == other.sealed_allocations
     }
 
     /// Equality of two heap states derived from `base`; see
@@ -10336,6 +10351,9 @@ impl HeapMemory {
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
+            && self
+                .sealed_allocations
+                .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
@@ -10355,6 +10373,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == other.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == other.zeroed_pending_allocations
             && self.pending_reallocations == other.pending_reallocations
+            && self.sealed_allocations == other.sealed_allocations
     }
 
     /// Whether `next` has this heap's allocation lifetimes except for
@@ -10379,6 +10398,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
             && self.pending_reallocations == next.pending_reallocations
+            && self.sealed_allocations == next.sealed_allocations
             && self
                 .deallocated_allocations
                 .diff(&next.deallocated_allocations)
@@ -12422,6 +12442,23 @@ pub enum ReferenceBindingSlot {
     Argument(usize),
 }
 
+const CPP_LOAN_FAMILY: &str = "C++ reference loan";
+const RUST_LOAN_FAMILY: &str = "Rust shared reference loan";
+
+/// Whether an abstract resource of this family may hold memory moved into it.
+/// An allocation token is the right to free, and a conversion's loan names
+/// the memory it returns.
+pub(crate) fn token_may_hold_memory(family: &str) -> bool {
+    family != ResourceFact::ALLOCATION_RESOURCE_NAME && !is_reference_loan_family(family)
+}
+
+/// Whether `family` is the private family of a reference conversion's loan.
+/// No source can spell it, so only the conversion's own release takes the
+/// loan, and that names the memory it returns.
+pub(crate) fn is_reference_loan_family(family: &str) -> bool {
+    family.starts_with(CPP_LOAN_FAMILY) || family.starts_with(RUST_LOAN_FAMILY)
+}
+
 /// One conversion between checked C++ record layouts.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CppObjectConversion {
@@ -12440,7 +12477,7 @@ impl CppObjectConversion {
     /// The private composite family used by the shared resource checker.
     /// This spelling cannot be a declared source identifier.
     pub fn loan_family(&self) -> String {
-        format!("C++ reference loan ({:?}, {:?})", self.derived, self.base)
+        format!("{CPP_LOAN_FAMILY} ({:?}, {:?})", self.derived, self.base)
     }
 }
 
@@ -12531,7 +12568,7 @@ impl RustObjectConversion {
     // A source declaration cannot spell this key.
     pub fn loan_family(&self) -> String {
         format!(
-            "Rust shared reference loan ({:?}, {:?})",
+            "{RUST_LOAN_FAMILY} ({:?}, {:?})",
             self.record, self.trait_name
         )
     }
@@ -13708,11 +13745,8 @@ impl std::hash::Hash for ResourceContext {
                 entry.hash(state);
             }
         }
-        // Hash the same structure-derived keys `compare_borrow_dependencies`
-        // orders by, so two contexts that compare equal never hash apart.
-        for dependency in stable_borrow_dependencies(self) {
-            dependency.hash(state);
-        }
+        // The borrow dependencies are left to `Eq`: they grow with the live
+        // borrows, and equal contexts hash alike without them.
     }
 }
 

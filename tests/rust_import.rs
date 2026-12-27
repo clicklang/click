@@ -4631,8 +4631,8 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: split halves need one vector and a recoverable midpoint"]
-fn charon_returned_splits_reject_unrelated_origins() {
+#[ignore = "nightly: every returned half needs a recoverable midpoint"]
+fn charon_returned_splits_reject_unknown_midpoints() {
     for (root, source) in [
         (
             "ranges::shifted",
@@ -4640,8 +4640,8 @@ fn charon_returned_splits_reject_unrelated_origins() {
         ),
         (
             "ranges::mixed",
-            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {
-            (v.split_at_mut(1).0, w.split_at_mut(1).1)
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>, n: usize) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(n + 1).1)
         }",
         ),
     ] {
@@ -4652,7 +4652,7 @@ fn charon_returned_splits_reject_unrelated_origins() {
         fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
         let error = p.refresh().unwrap_err();
         assert!(
-            error.contains("a returned split must have one vector origin"),
+            error.contains("each returned split field must have a vector origin"),
             "{source}: {error}"
         );
     }
@@ -4697,6 +4697,29 @@ fn charon_deep_split_returns_preserve_the_selected_range() {
                 "take",
                 "vec::set(old(*v), start + skip",
                 "vec::set(old(*v), skip",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: each returned split field follows its own backing"]
+fn charon_returned_halves_keep_independent_vectors() {
+    check_split_claims(
+        "design/charon-trial/multi-splits",
+        include_str!("../design/charon-trial/multi-splits/ranges.click"),
+        [
+            ("select", "result.1) == *b", "result.1) == *a"),
+            ("select_mut", "j <= b.len()", "j <= a.len()"),
+            ("inspect", "i < a.len()", "i <= a.len()"),
+            ("exchange", "0u64 < j", "0u64 <= j"),
+            ("exchange", "i, old(b[0u64])", "i, old(a[i])"),
+            ("exchange", "0u64, old(a[i])", "0u64, old(b[0u64])"),
+            (
+                "take_second",
+                "vec::set(old(*b), i, Option<Box<T>>::None)",
+                "old(*b)",
             ),
         ],
     );
@@ -5846,6 +5869,47 @@ fn charon_vec_values_read_as_the_library_vec() {
         // A bounded search refusal names the whole contract root, while a
         // direct failed check can name its individual ensures clause.
         assert!(rendered.contains(&function), "{rendered}");
+    }
+}
+
+// `bump` takes the box out of the vector, writes 7 and pushes it back. Its
+// contract keeps the vector's length and pointer and says nothing about what
+// the box holds, so `go` returns 7, not the 5 it pushed. `plain` calls only the
+// library, and reads its 5. `beside` and `inner` drop a vector and then read
+// a slice the caller kept, which needs no proof step. `boxed` does the same
+// with a boxed value of a type parameter. `visited` is `go` with the write
+// made through `iter_mut`, and returns 7 too.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
+    let source = include_str!("fixtures/rust-verification/vec-owner-contents/vecs.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/vec-owner-contents");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    for function in [
+        "fn vb::bump",
+        "fn vb::plain",
+        "fn vb::beside",
+        "fn vb::inner",
+        "fn vb::wide",
+        "fn vb::array",
+        "fn vb::maybe",
+        "fn vb::either",
+        "fn vb::arm",
+        "fn vb::popped",
+        "fn vb::boxed",
+        "fn vb::poke",
+        "fn vb::set",
+    ] {
+        verify_rust_proof_after(source, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+    }
+    for function in ["fn vb::go", "fn vb::visited"] {
+        let error = verify_rust_proof_after(source, &prepared, function)
+            .expect_err("the boxed value may have changed");
+        assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+        assert!(format!("{error:?}").contains("5"), "{function}: {error:?}");
     }
 }
 
@@ -7230,7 +7294,7 @@ pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; w
 fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
-fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == old(b.n); }
 fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
@@ -7247,7 +7311,11 @@ fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8
             "result.n == 9u32",
             "fn borrow::written<",
         ),
-        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        (
+            "result.n == old(b.n)",
+            "result.n == 9u32",
+            "fn borrow::second<",
+        ),
         ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
     ] {
         assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");

@@ -1015,6 +1015,62 @@ fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
     );
 }
 
+/// Asks for the freed block a pointer lies in through one comparison, as the
+/// pointers compared equal to it and to the block's own pointer grow.
+#[test]
+fn a_freed_block_is_found_beside_any_number_of_compared_pointers() {
+    let place = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(997_000 + id)),
+        )
+    };
+    let equal = |left: &Address, right: &Address| {
+        Proposition::condition_is(
+            StoredConditionTerm::numeric_pointer_address_equal(left, right),
+            true,
+        )
+    };
+    let (mut samples, mut admissions) = (Vec::new(), Vec::new());
+    for count in [16u64, 64, 256] {
+        let (named, used) = (place(0), place(1));
+        let freed = named.offset_by_bytes(8);
+        let (facts, admission) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut facts = PureFactContext::new();
+            for index in 0..count {
+                facts = facts
+                    .assume_proposition(equal(&place(2 + index), &named))
+                    .assume_proposition(equal(&used, &place(1_002 + index)));
+            }
+            facts.assume_proposition(equal(&used, &named.offset_by_bytes(12)))
+        });
+        admissions.push(admission / count as usize);
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(8)))
+            .expect("a fresh claim")
+            .free_heap_block(&freed, &facts)
+            .expect("a live block");
+        memory.retain_freed_allocations(&facts);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (pointer, found) in [(&used, true), (&place(1_002), true), (&place(2), false)] {
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(pointer, &facts),
+                    found.then(|| freed.clone())
+                );
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 48),
+        "{samples:?}"
+    );
+    assert!(
+        admissions.windows(2).all(|pair| pair[1] <= pair[0] * 2),
+        "{admissions:?}"
+    );
+}
+
 /// Asks whether a pointer displaced from a freed block through equalities is
 /// freed, as the chain of displacements it ends, and its class, grow.
 #[test]

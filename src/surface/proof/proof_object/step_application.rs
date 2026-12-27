@@ -750,6 +750,31 @@ impl<'a> Proof<'a> {
         self.preserve_from_regions(facts, records, &regions, Some(field))
     }
 
+    /// The frame rule over the regions the goal's own reads name that are one
+    /// call each and may write unnamed memory, where a footprint separation
+    /// is stated: indexed lookups only.
+    fn close_across_named_calls(&self) -> Option<KernelProofHandle> {
+        let facts = self.facts().implicit_transport_assumptions();
+        let goal = self.goal()?;
+        if !facts.has_nonmemory_separations()
+            || !crate::kernel::proof::preservation::compares_observations(goal)
+        {
+            return None;
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        regions.retain(|region| {
+            matches!(records.footprint(region), Ok(Resource::Footprint(footprint))
+                if footprint.writes_unnamed_across_one_call())
+        });
+        if regions.is_empty() || self.facts().available(goal) {
+            return None;
+        }
+        self.preserve_from_regions(facts, records, &regions, None)
+    }
+
     /// Replay the frame rule over each region's footprint and the observed
     /// cell or field.
     fn preserve_from_regions(
@@ -789,6 +814,11 @@ impl<'a> Proof<'a> {
 
     /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
+        // Comparing the goal with every earlier fact about the same cell
+        // resolves both reads each time. A stated separation answers at once.
+        if let Some(closed) = self.close_across_named_calls() {
+            return Ok(closed);
+        }
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
             ProofContext::Execution(_) => PropositionKnownContext::Materialized,

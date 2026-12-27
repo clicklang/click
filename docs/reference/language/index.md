@@ -2414,6 +2414,29 @@ It grants no access before return. These are separate promises. A call
 can move a resource into a sealed container and a later call can move it
 out. Neither clause protects memory against intervening writes.
 
+A contract with either clause also promises that the call leaves the
+memory and allocations held by any other abstract owner it is given
+unchanged. Any other call given an abstract owner may take out what the
+owner holds, so it may
+[change that memory](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_change_the_memory_it_holds.md)
+or [free it](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_free_the_block_it_holds.md).
+A separation from the owner that held earlier, before memory was
+[moved into it](https://github.com/clicklang/click/blob/master/mdtests/an_abstract_owner_separate_at_entry_may_hold_the_memory_later.md),
+does not show that the call misses that memory.
+After such a call the caller keeps the values of memory it
+[owns or views itself](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_abstract_owners_keeps_a_cell_of_a_range.md)
+and of `static const` objects. It does not keep the values behind another
+abstract owner it holds, of the same family or not: which memory each owner
+holds is not recorded, so a contract that leaves them alone must say so.
+A call given no owner
+[changes nothing an owner holds](https://github.com/clicklang/click/blob/master/mdtests/an_unrelated_call_keeps_the_memory_an_abstract_owner_holds.md).
+
+A block returned by `moves_out` is the one moved in only when a clause such
+as `ensures result == p` says so. Freeing one that nothing identifies
+[may free any block still held](https://github.com/clicklang/click/blob/master/mdtests/freeing_a_block_moved_out_unnamed_may_free_the_one_moved_in.md),
+even one another owner holds, so the values in those blocks are lost too.
+Take a block out before such a free to keep its value.
+
 The clauses apply to unconditional, unit, owned resources. They cannot
 be used in a body proof, even when selecting a previously assumed
 interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)

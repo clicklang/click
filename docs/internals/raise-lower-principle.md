@@ -876,6 +876,12 @@ Normalization selects the arm and compares the resulting Integer values.
 Pure, obligation-free algebraic-valued matches in comparisons also retain
 their scrutinee and arms with a known constructor. Algebraic equality
 rewriting keeps the match available for reduction during normalization.
+A single-arm projection of an algebraic or type-parameter field from a
+written constructor retains its match even when the constructor contains
+program results. For example, substituting two slice handles into
+`result.1` can leave `(left, right).1` in a fact. Replaying that spelling
+must preserve the projection and the obligations of both components.
+Checking can then identify the selected field.
 Equality, disequality, and standalone order comparisons over a pure `int32`
 match with literal arms or direct `int32` payload selections keep the machine
 comparison and scoped match. Exact rewriting preserves the match.
