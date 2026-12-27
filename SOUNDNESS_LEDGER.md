@@ -3542,3 +3542,4 @@ generated in resource bodies. Speed not measured.
 - 05:20 (real, 12-27): lane 20: #8083 CLEAN (0 of 792 false; 248 of 260 true). 6 correct multi-write nested-split proofs not closing, cause unclear. Now #8086, #8085 on 7d4cbb6d1c.
 - 05:23 (real, 12-27): 380 call part ac126079a4 on a02ccaa159: gate 11,308+5 + Clippy OK, 1 of 27 lost (gives back abstract resource that doesn't say it holds the block); Rust untested; waits lane 26 list sets, then USER (pr380-call.md).
 - 05:29 (real, 12-27): check-in, next 06:25. Lane 20 looks at 14 accepted false programs on #8085's window index (unconfirmed).
+- 05:32 (real, 12-27): lane 17 ONE-LINE fix for variable-length closed-with loss (8c56d5efd2 patch + 2 mdtests), at lane 12 for gate on master 7d4cbb6d1c. Folded-swap loss has way round (~10 lines; with a field also needs a requires separate). Page/PR text: claude/soundness-17-allocation 4dfe3582dd attacks/lane-17/six-rows/.
