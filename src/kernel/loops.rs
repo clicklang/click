@@ -7,6 +7,7 @@ pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
     freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
+    with_equal_pointers_freed,
 };
 
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
@@ -1739,8 +1740,9 @@ fn join_loop_exits(
     budget: &mut ExecutionBudget,
 ) -> Option<StatementExecutionPath> {
     let mut exits = exits;
-    for (state, ..) in &mut exits {
+    for (state, facts, _, _, context) in &mut exits {
         head.settled_marks.apply(head, state);
+        *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
     let states = exits
@@ -5911,6 +5913,8 @@ pub(super) fn prepare_loop_top_state(
         entry_state,
         body,
         &escaped,
+        include_mutable_summaries,
+        &overwritten_locals::CallsThatFree::new(environment, definitions),
         invariant_checks,
         resource_specs,
         &effect_checks,
