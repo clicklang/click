@@ -3950,3 +3950,4 @@ generated in resource bodies. Speed not measured.
 - 21:52 (real, 12-27): private #7710 merge 4d303c6f89 (local, lane 14; first list + 377) builds, gate running. Lock fix: array loss reproduced, repair under way.
 - 21:59 (real, 12-27): 412 d1bcd620eb: cJSON 33/33, json-c 16/16, +0.007% (max +0.78%). Lane 1 next: lock 41bc1f1838 ~22:15.
 - 22:07 (real, 12-27): 413 trial 9153dd8e8f refuses swap-remove (a common correct idiom) -> must be fixed by lane 3 before any page; 0 of 1,022 holds only for 6b9986f117.
+- 22:15 (real, 12-27): **FOURTH TREE 1d4d4061c0 (both lists) PASSES** gate 11,393+5, Clippy, scaling 3,315/3,319 (the 4 of plain master). 46/95 7224573f02: lane 20 finds 0 false of ~4,650, +620/-98 correct vs master.
