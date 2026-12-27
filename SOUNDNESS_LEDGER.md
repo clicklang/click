@@ -3683,3 +3683,4 @@ generated in resource bodies. Speed not measured.
 - 10:30 (real, 12-27): cJSON contract check: only maybe_bytes needs uninitialized; forwarded to lane 13. 8cb32e374b cost on cJSON -0.040%.
 - 10:38 (real, 12-27): 408 FIX 5366558b4a (lane 12) gating, lane 17 attacking; 24e495bdef inner pointer gated OK, PR text to come.
 - 10:38 (real, 12-27): COVERING OWNER FINAL 24147cb608 READY (gate 11,340, fmt, history OK), after six rows; pr-covering-owner.md.
+- 10:42 (real, 12-27): USER'S LIST TREE: kernel nightly scaling tests 2,321 run, only master's own 9 fail, no count up >5%. Surface scaling tests running; then one-footprint gate.
