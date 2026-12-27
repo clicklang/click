@@ -23194,11 +23194,15 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 },
                 None => description,
             };
+            let requirement = || format!("Requires owns authority({}(...))", description.family());
+            if resource.role() != ResourceTransferRole::Borrow
+                || resource.access() != ResourceAccessMode::Own
+                || resource.quantity() != &ResourceQuantity::One
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(requirement())));
+            }
             let owned = ResourceFact::own(Resource::PopulationAuthority(description.clone()));
-            if resource.role() == ResourceTransferRole::Borrow
-                && resource.access() == ResourceAccessMode::Own
-                && resource.quantity() == &ResourceQuantity::One
-                && state.recognizes_population_authority(&description)
+            if state.recognizes_population_authority(&description)
                 && state.resources().satisfies_fact(&owned, assumptions)
             {
                 // Evaluation only names an already owned authority. The
@@ -23206,10 +23210,8 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 // standalone proof entry may recognize one opaque input.
                 Ok(Ok(owned))
             } else {
-                Ok(Err(RuntimeError::InvalidContractResource(format!(
-                    "Requires owns authority({}(...))",
-                    description.family(),
-                ))))
+                // The clause is valid, but the caller cannot supply its input.
+                Ok(Err(RuntimeError::FunctionContract(requirement())))
             }
         }
         ResourceTerm::Completion {

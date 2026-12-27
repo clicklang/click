@@ -810,7 +810,7 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_00")]
-fn thread_input_refusals_distinguish_runtime_limits_from_contract_errors() {
+fn thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority() {
     for (path, expected) in [
         (
             "mdtests/completion_for_condition.md",
@@ -819,6 +819,10 @@ fn thread_input_refusals_distinguish_runtime_limits_from_contract_errors() {
         (
             "mdtests/modeled_pthread_worker_consumes_authority_rejected.md",
             VerificationOutcome::ContractError,
+        ),
+        (
+            "mdtests/modeled_pthread_counted_pending_helper.md",
+            VerificationOutcome::TacticError,
         ),
     ] {
         let (source, sources) = super::expansion_tests::mdtest_sources(path);
@@ -4536,7 +4540,7 @@ test_batches! {
         unclosed_have_script_retains_its_remaining_goal_and_introduced_premise,
         unclosed_theorem_script_retains_its_remaining_goal_and_introduced_premise,
         missing_write_permission_explains_the_available_view_and_failed_check,
-        thread_input_refusals_distinguish_runtime_limits_from_contract_errors,
+        thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority,
     ],
     diagnostic_batch_01: [
         first_operation_failure_retains_the_required_access_and_empty_resources,
