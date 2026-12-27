@@ -3829,3 +3829,4 @@ generated in resource bodies. Speed not measured.
 - 16:59 (real, 12-27): NEW rows 410, 411 (lane 14, mutex/publication; older than #8087). Lane 14 writes the fix on d182a9fb62; lane 17 the attack set. Full programs not pushed.
 - 16:59 (real, 12-27): 46/95 rebased on 524b18f183, two commits + fix of lane 20's loss (memcpy(t,s,8); return o[4]); validating, hash later; two of lane 20's losses remain.
 - 17:00 (real, 12-27): MERGED 8105. ALL of the 15:41 approval is on master (nine commits verified).
+- 17:01 (real, 12-27): LANDING HEAD 6619ef600e (six rows + exit repair; gate 11,371; 8 rows 313 346 348 360 379 386 389 400; loses 15 of 283; pr-sixrows.md). LIST ASKED: 1 eight-hole 6619ef600e; 2 loop-in-with ed7b712dba; 3 casts (choice A); 4 expand 46e527bda7; 5 widen-index 5fb8b10609; 6 8093 repair 0244cdceb5; 7 test limits; 8 doc link. Lend 020b197210 later.
