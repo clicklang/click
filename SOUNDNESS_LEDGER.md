@@ -3533,3 +3533,4 @@ generated in resource bodies. Speed not measured.
 - 05:03 (real, 12-27): 322 page + PR text: private artifact slug 2c291f8c-dad9-4ae7-99b5-383d834303e4; nightly named 137/137 on 2815c0bd0f; lane 16 builds audit base b273d57405.
 - 05:10 (real, 12-27): lane 7: store proposal ON HOLD (stores x folded resources: +40% at 32; same cost already on master for resources with fields, 0.417s) -> try caching for both kinds. Lend repair: gate on de37e95f6a now.
 - 05:10 (real, 12-27): lane 26 PASS on ebd92b35fd (0/1,543 false, base 78; 72 correct lost, all already on 282a6ad18c; one shape w/o way round: buffer swap between two folded resources then separate from third pointer) -> lane 17 page.
+- 05:15 (real, 12-27): de37e95f6a NOT final: any variable-length resource after a closed with loses a one-cell view call (common). Decided (a): wait for lane 17's patch by 05:45 (06:15 if cause known), whole family checked, then regate; else list as loss. Lanes 16, 7 told to wait.
