@@ -11890,6 +11890,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Continue(());
         };
         let goal = goal.clone();
+        let _scope = SolveFallbackScope::enter(SolveFallback::RewrittenGoal);
         let attempted_closures = std::cell::RefCell::new(BTreeSet::new());
         // Pointer equalities between scaled offsets are candidates too:
         // `rewrite` carries one through the address of a load, so a

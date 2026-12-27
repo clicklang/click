@@ -864,8 +864,14 @@ impl<'a> Proof<'a> {
             let facts = self.with_separations_of_recorded_owners(facts, goal);
             let facts = facts.with_containments_in_held_owners(goal, held);
             let facts = facts.with_separations_of_containers(goal);
-            // The goal can name part of a range the partition owns whole.
-            let facts = facts.with_selected_held_resource_separation(goal, held);
+            // The goal can name part of a range the partition owns whole. The
+            // lookup follows equalities itself, so it is not repeated for the
+            // goals a search rewrites this one to.
+            let facts = if crate::surface::proof::smart_closures::closing_rewritten_goal() {
+                facts
+            } else {
+                facts.with_selected_held_resource_separation(goal, held)
+            };
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
