@@ -1326,8 +1326,13 @@ pub(super) fn describe_loop_head_refusal(refusal: &crate::kernel::LoopHeadRefusa
         crate::kernel::LoopHeadRefusal::Message(message)
         | crate::kernel::LoopHeadRefusal::Contract(message)
         | crate::kernel::LoopHeadRefusal::Tactic(message)
-        | crate::kernel::LoopHeadRefusal::ResourceEvaluation(message)
-        | crate::kernel::LoopHeadRefusal::GuardEvaluation(message) => return message.clone(),
+        | crate::kernel::LoopHeadRefusal::ResourceEvaluation(message) => return message.clone(),
+        crate::kernel::LoopHeadRefusal::GuardEvaluation(message, site) => {
+            let site = site
+                .as_deref()
+                .map(|(site, kind)| describe_located_undefined_behavior(Some(site.clone()), kind));
+            return format!("{message}{}", site.unwrap_or_default());
+        }
         crate::kernel::LoopHeadRefusal::UnheldResource { fact, state } => {
             let (parameters, arguments) = local_naming_tables(state);
             return format!(

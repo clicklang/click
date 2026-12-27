@@ -1328,7 +1328,11 @@ pub enum LoopHeadRefusal {
     /// A declared loop resource could not be read at the loop entry.
     ResourceEvaluation(String),
     /// The loop test did not produce a value on a reachable path.
-    GuardEvaluation(String),
+    /// With the operation it reached undefined behavior at, when it has one.
+    GuardEvaluation(
+        String,
+        Option<Box<(UndefinedBehaviorSite, UndefinedBehavior)>>,
+    ),
     /// A premise the head's guard owes that the entry context does not
     /// discharge. The invariants owe none here: their side conditions are
     /// invariant content, assumed at the head and owed at entry and at every
@@ -1544,8 +1548,21 @@ pub fn loop_phase_preservation_context(
             // A guard operand this function may not read leaves the head's
             // premises undefined; there is no iteration to describe here.
             if let Some(outcome) = assumption.undecided_outcome() {
+                let site = match (outcome, condition) {
+                    (StatementOutcome::UndefinedBehavior(kind), Some(condition)) => {
+                        locate_undefined_behavior_in_condition(
+                            &top_state,
+                            condition,
+                            &assumptions_with_path_context(assumptions, &invariant_facts, &[]),
+                            kind,
+                        )
+                        .map(|site| Box::new((site, kind.clone())))
+                    }
+                    _ => None,
+                };
                 return Err(LoopHeadRefusal::GuardEvaluation(
                     undecided_loop_guard_context(outcome),
+                    site,
                 ));
             }
             let ConditionAssumption {
