@@ -77,3 +77,57 @@ fn borrowed_payloads_flow_outward_without_confusing_boxes_and_references() {
         assert_eq!(work, 3 * count);
     }
 }
+
+#[test]
+fn conditional_origins_follow_each_arm_once() {
+    let mut get = library();
+    get.core_method = Some("Vec::get".into());
+    get.name = names::path_name(&["Vec", "get"]);
+    names::push_type_argument(&mut get.name, "u32");
+    get.return_type = Type::Enum {
+        name: names::option_type_name("&u32"),
+    };
+    for n in [8usize, 64, 512] {
+        let mut f = wrapper("pick", &get.name);
+        f.return_type = get.return_type.clone();
+        f.parameters.push(Place {
+            name: "flag".into(),
+            value_type: Type::Bool,
+            span: Span { line: 1, column: 1 },
+        });
+        let mir = f.mir.as_mut().unwrap();
+        let mut second = mir.blocks[0].clone();
+        let T::Call { arguments, .. } = &mut second.terminator else {
+            unreachable!()
+        };
+        arguments[1] = E::UsizeInteger { value: 0 };
+        mir.blocks.push(second);
+        let first = mir.blocks[0].clone();
+        for i in 0..n {
+            mir.blocks.push(MirBlock {
+                statements: vec![],
+                terminator_site: None,
+                terminator: T::Goto { target: i + 4 },
+            });
+        }
+        mir.blocks[0].terminator = T::If {
+            condition: E::Local {
+                name: "flag".into(),
+            },
+            then_target: 3,
+            else_target: 2,
+        };
+        mir.blocks.push(first);
+        let mut export = return_call_fixture("x");
+        export.functions = vec![f, get.clone()];
+        let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
+            FunctionIndex::new(&export).unwrap()
+        });
+        let selected = &index.returns["pick"];
+        let (guard, other) = selected.alternative.as_ref().unwrap();
+        assert_eq!(*guard, 2);
+        assert_eq!(selected.interface.inputs[1], LoanInput::Parameter(1));
+        assert_eq!(other.interface.inputs[1], LoanInput::Usize(0));
+        assert!(work >= n && work <= 16 * n, "n={n}, work={work}");
+    }
+}

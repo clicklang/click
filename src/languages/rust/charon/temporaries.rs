@@ -4174,7 +4174,7 @@ pub(super) fn vector_receivers(
             Some("Vec::get" | "Vec::first" | "Vec::last") => {
                 calls.insert(id, "Vec::deref");
             }
-            Some("Vec::get_mut") => {
+            Some("Vec::get_mut" | "Vec::first_mut" | "Vec::last_mut") => {
                 calls.insert(id, "Vec::deref_mut");
             }
             Some("Vec::deref" | "Vec::deref_mut") => {

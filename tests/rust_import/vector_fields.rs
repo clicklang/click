@@ -25,6 +25,23 @@ fn optional_vector_writebacks_round_trip_on_hit_and_miss() {
     assert!(writebacks >= 2, "{records}");
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn conditional_vector_loan_resources_keep_their_boolean_arguments() {
+    let records = check_vector_round_trip("design/charon-trial/conditional-loans", "pick.click");
+    for resource in ["at_front", "at_back", "untouched"] {
+        let prefix = format!("contains({resource}<");
+        assert!(
+            records
+                .lines()
+                .filter_map(|line| line.split('\t').nth(6))
+                .any(|fact| fact.starts_with(&prefix)),
+            "missing containment for {resource}"
+        );
+    }
+}
+
 #[cfg(not(feature = "fast-gate"))]
 fn check_vector_round_trip(directory: &str, sidecar: &str) -> String {
     let p = Project::from_fixture(directory);

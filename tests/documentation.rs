@@ -1377,6 +1377,8 @@ fn every_sidecar_library_contract_has_a_cited_use() {
             ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
             ("Vec::get::on_expiry", _) => ".get(".to_string(),
             ("Vec::get_mut::on_expiry", _) => ".get_mut(".to_string(),
+            ("Vec::first_mut::on_expiry", _) => ".first_mut(".to_string(),
+            ("Vec::last_mut::on_expiry", _) => ".last_mut(".to_string(),
             ("Vec::first::on_expiry", _) => ".first(".to_string(),
             ("Vec::last::on_expiry", _) => ".last(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
