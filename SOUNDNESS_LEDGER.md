@@ -3748,3 +3748,4 @@ generated in resource bodies. Speed not measured.
 - 13:39 (real, 12-27): 377 FROZEN 352f5f52c7 (keeps make(&d);drop(d); ~930 lines total; loses 10 of 356; 0 of 144 false), 380 = 2edef00247, stored-block 7d2f4e4a17, 381 = a4b0fe8b54; gates running. Lane 17: stored-block 4bcd7e0a38 nothing wrong (1,256 false, +102 correct). 388 to rebase on 2edef00247 sharing the callee helper.
 - 13:40 (real, 12-27): 46/95 candidate 4a6f937b47 (clean history; 11,380 with lane 19's; lanes 1, 20, 26 rerunning; lane 13 does growth table + everyday shapes + page).
 - 13:51 (real, 12-27): #8096 MERGED (master 75162a3fee). Rows 408, 409 fixed.
+- 13:54 (real, 12-27): 403 READY 5df53b70b4 (page403.md, pr403.md saved; merges clean with 75162a3fee; 0 foreign history); offered to user as item 10 on the 13:03 list. Casts 655e93ef3d: table per definition, runner check running.
