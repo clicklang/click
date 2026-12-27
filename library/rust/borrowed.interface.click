@@ -455,3 +455,17 @@ fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: Slice
     ensures *v == old(*v);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
 }
+
+// A returning split path leaves one root loan outstanding. End each
+// intermediate shared view and each unused child without restoring a parent.
+fn SliceRef::split_at::end_half<T>(slot: SliceRef<T>) {
+    consumes half_hold<T>(slot);
+}
+
+// The root already accounts for recovery of the vector. Dropping an
+// unused descendant grants no additional right to recover it.
+fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    ensures *v == old(*v);
+}

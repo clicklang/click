@@ -11998,6 +11998,11 @@ vector. A function returning one half ends the other loan locally. For
 mutable splits the caller receives a `retired_half` resource. The
 returned half and this resource restore the vector together.
 
+When a function returns a descendant, each split along that path ends
+its unused child. Shared splits also release the intermediate parent view.
+Mutable splits consume the parent as they open. Returning the final pair
+keeps both child permissions until the caller ends the borrow.
+
 ```click
 // Split handles use coordinates in the original sequence.
 function offset<T>(s: SliceRef<T>) -> uint64;
@@ -12173,10 +12178,25 @@ fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: Slice
     ensures *v == old(*v);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
 }
+
+// A returning split path leaves one root loan outstanding. End each
+// intermediate shared view and each unused child without restoring a parent.
+fn SliceRef::split_at::end_half<T>(slot: SliceRef<T>) {
+    consumes half_hold<T>(slot);
+}
+
+// The root already accounts for recovery of the vector. Dropping an
+// unused descendant grants no additional right to recover it.
+fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    ensures *v == old(*v);
+}
 ```
 
 **Verified use:** [Split loans](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.rs),
-[nested and returned halves](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.rs)
+[nested and returned halves](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.rs),
+[returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
 and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### `Vec<T>` methods
