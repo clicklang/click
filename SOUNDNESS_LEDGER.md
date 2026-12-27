@@ -3906,3 +3906,4 @@ generated in resource bodies. Speed not measured.
 - 20:04 (real, 12-27): lock fix HELD: lane 17 closes set (0 of 61; 46/49 twins; no everyday lost; 2,172 same) but a payload that depends on a tag (cs(c): a if tag==0 else b) forgets only the branch true before the lock; lane 14 repairing.
 - 20:05 (real, 12-27): lend repair passes on item 1 + 48d9f78f1d: 11,387 (acb40ffa94 local). Ready for NEXT LIST; edits one checked-in test.
 - 20:05 (real, 12-27): c420699565 WITHDRAWN; page-first-lock.md/pr-first-lock.md OUTDATED until lane 14's new hash (payload depending on memory => forget everything not owned).
+- 20:06 (real, 12-27): combined tree 3be12e7415: 11,394 of 11,395; one TEST of the casts (item 3) needs #8107's new setup; mdtests not run yet. Lane 3 updating both landing heads; lane 16 rerunning with a local fix.
