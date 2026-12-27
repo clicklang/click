@@ -816,6 +816,7 @@ impl ResourceContextIndex {
         if matches!(
             fact.resource(),
             Resource::PopulationAuthority(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -1222,6 +1223,7 @@ impl ResourceContextIndex {
         if matches!(
             fact.resource(),
             Resource::PopulationAuthority(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -1944,6 +1946,7 @@ impl ResourceContext {
         fact: &ResourceFact,
     ) -> Option<ResourceContextValidityError> {
         if let Resource::PopulationAuthority(_)
+        | Resource::Completion(_)
         | Resource::MutexGuard(_)
         | Resource::MutexLive(_)
         | Resource::MutexUse(_) = fact.resource()
@@ -11391,6 +11394,7 @@ impl ResourceNormalizationIndex {
             }
             Resource::PopulationAuthority(_)
             | Resource::Iterated(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -11572,6 +11576,7 @@ impl ResourceNormalizationIndex {
             }
             Resource::PopulationAuthority(_)
             | Resource::Iterated(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -11886,6 +11891,7 @@ impl OwnedMemberKey {
             Resource::Memory(_) => return None,
             resource @ (Resource::PopulationAuthority(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -12010,6 +12016,7 @@ fn resource_family_algebra(family: ResourceFamily) -> &'static dyn ResourceFamil
         ResourceFamily::Composite => &COMPOSITE_RESOURCE_ALGEBRA,
         ResourceFamily::Token => &TOKEN_RESOURCE_ALGEBRA,
         ResourceFamily::Instance => &INSTANCE_RESOURCE_ALGEBRA,
+        ResourceFamily::Completion => &COMPLETION_RESOURCE_ALGEBRA,
         ResourceFamily::MutexGuard => &MUTEX_GUARD_RESOURCE_ALGEBRA,
         ResourceFamily::MutexLive => &MUTEX_LIVE_RESOURCE_ALGEBRA,
         ResourceFamily::MutexUse => &MUTEX_USE_RESOURCE_ALGEBRA,
@@ -13061,6 +13068,22 @@ impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
     exclusive_resource_operations!();
 }
 
+impl ResourceFamilyAlgebra for CompletionResourceAlgebra {
+    fn family(&self) -> ResourceFamily {
+        ResourceFamily::Completion
+    }
+    fn pair_validity_error(
+        &self,
+        left: &ResourceFact,
+        right: &ResourceFact,
+        _: &PureFactContext,
+    ) -> Option<ResourceContextValidityError> {
+        (left.resource() == right.resource())
+            .then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()))
+    }
+    exclusive_resource_operations!();
+}
+
 impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
     fn family(&self) -> ResourceFamily {
         ResourceFamily::MutexGuard
@@ -13269,6 +13292,7 @@ pub(super) fn resource_fact_read_core_range(resource: &ResourceFact) -> Option<M
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -13337,6 +13361,7 @@ fn memory_resource_fact_permits_write(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -14734,6 +14759,7 @@ fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -14747,6 +14773,7 @@ fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -15716,6 +15743,7 @@ impl Resource {
             Self::Token { .. } => ResourceFamily::Token,
             Self::Instance(_) => ResourceFamily::Instance,
 
+            Self::Completion(_) => ResourceFamily::Completion,
             Self::ConditionalMutexGuard(_) | Self::MutexGuard(_) => ResourceFamily::MutexGuard,
             Self::MutexLive(_) => ResourceFamily::MutexLive,
             Self::MutexUse(_) => ResourceFamily::MutexUse,
@@ -15755,12 +15783,13 @@ impl ResourceFact {
         }
     }
 
-    fn has_valid_exclusive_access(&self) -> bool {
+    pub(in crate::kernel) fn has_valid_exclusive_access(&self) -> bool {
         !matches!(
             self.resource(),
             Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -15913,6 +15942,7 @@ impl ResourceFact {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -15987,6 +16017,7 @@ impl ResourceFact {
             Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16015,6 +16046,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16038,6 +16070,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16066,6 +16099,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16079,6 +16113,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)

@@ -12224,6 +12224,17 @@ impl ExecutionState {
         self.named_authorities.as_ref()?.resolve(identity, self)
     }
 
+    pub(in crate::kernel) fn name_of_authority(&self, fact: &ResourceFact) -> Option<AuthorityId> {
+        self.named_authorities.as_ref()?.name_of(fact, self)
+    }
+
+    pub(in crate::kernel) fn retire_authority_name(&mut self, name: AuthorityId) {
+        if let Some(aliases) = self.named_authorities.as_ref() {
+            let remaining = aliases.forget(name);
+            self.named_authorities = (!remaining.is_empty()).then(|| Arc::new(remaining));
+        }
+    }
+
     /// Attach an input name to the unique owner of the checked entry
     /// range. Its base and bounds may have required other entry clauses.
     pub fn bind_contract_memory_input(
