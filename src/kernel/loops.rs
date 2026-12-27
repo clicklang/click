@@ -3999,6 +3999,7 @@ fn execute_program_loop_exit_paths(
             resource_specs,
             &composite_resource_definitions,
             body,
+            Some(environment),
             assumptions,
             budget,
             variables,
@@ -5780,6 +5781,7 @@ pub(super) fn prepare_loop_top_state(
     resource_specs: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
     body: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
@@ -5881,7 +5883,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
-        statement_may_make_a_block(body)
+        statement_may_make_a_block(body, environment)
             && loop_may_hold_a_block(entry_state, resource_specs, definitions),
     )?;
     let mut overwritten = BTreeMap::new();
@@ -9058,8 +9060,8 @@ fn loop_borrow_separation(
     })
 }
 
-/// Whether what a loop keeps from one iteration to the next can own a block: a resource it declares, or without declarations one it is
-/// entered with.
+/// Whether what a loop keeps from one iteration to the next can own a block: a
+/// resource it declares, or without declarations one it is entered with.
 fn loop_may_hold_a_block(
     entry_state: &ExecutionState,
     resource_specs: &[ResourceSpec],
@@ -9085,15 +9087,55 @@ fn loop_may_hold_a_block(
     })
 }
 
-/// Whether running `statement` can produce an allocation: it allocates or calls.
-fn statement_may_make_a_block(statement: &ProgramStatement) -> bool {
-    matches!(
-        statement,
+/// Whether running `statement` can produce an allocation: it allocates, or calls
+/// a function not known to return none.
+fn statement_may_make_a_block(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult { function_name, .. } => {
+            !environment.is_some_and(|environment| returns_no_block(environment, function_name))
+        }
         ProgramStatement::CallConstruct { .. }
-            | ProgramStatement::Call { .. }
-            | ProgramStatement::CallResult { .. }
-            | ProgramStatement::HeapAllocate { .. }
-    ) || any_statement_child(statement, statement_may_make_a_block)
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::HeapAllocate { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_make_a_block(child, environment)
+        }),
+    }
+}
+
+/// Whether a call of `name` can leave no block with its caller: its contract
+/// returns neither an allocation nor a resource that may hold one. A call can
+/// also be checked against a named contract, so none may be declared.
+fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                !interface.resource_ensures().iter().any(|clause| {
+                    clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                        || clause.may_hide_a_block(|family| {
+                            interface
+                                .composite_resource_definition(family)
+                                .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+                        })
+                })
+            })
 }
 
 pub(super) fn statement_may_write_memory(

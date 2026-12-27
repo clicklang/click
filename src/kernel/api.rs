@@ -1408,6 +1408,7 @@ pub fn loop_preservation_context(
         resource_specs,
         definitions,
         body,
+        None,
         assumptions,
         next_kernel_variable,
     )
@@ -1437,6 +1438,7 @@ pub fn program_do_while_preservation_context(
         resource_specs,
         definitions,
         &pass,
+        None,
         assumptions,
         next_kernel_variable,
     )
@@ -1451,6 +1453,7 @@ pub fn loop_phase_preservation_context(
     resource_specs: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
     body: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
 ) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
@@ -1502,6 +1505,7 @@ pub fn loop_phase_preservation_context(
         resource_specs,
         definitions,
         body,
+        environment,
         assumptions,
         &mut budget,
         &mut variables,

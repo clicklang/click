@@ -5613,12 +5613,16 @@ fn execute_verified_function_applications_with_suspension(
             .collect();
         memory = memory.with_returned_starts(returned);
         // What a folded or abstract resource owns may be a block nothing here
-        // names. A call that writes memory recorded this on its own step.
-        if output_resources.may_hide_a_block(|name| {
-            interface
-                .composite_resource_definition(name)
-                .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-        }) {
+        // names. A call that writes memory recorded this on its own step. One
+        // that takes resources without a write set derived from them, a proof
+        // procedure, runs no C code and makes no block.
+        if (interface.resource_derived_mutable_frame() || interface.resource_requires().is_empty())
+            && output_resources.may_hide_a_block(|name| {
+                interface
+                    .composite_resource_definition(name)
+                    .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+            })
+        {
             memory = memory.with_unnamed_new_block();
         }
         // The call's exit: its allocation effects and the initialization of

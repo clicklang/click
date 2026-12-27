@@ -272,6 +272,13 @@ replace a block in it: after lending a list, `h->next == q` needs `q` to be
 owned or viewed at its first byte, as by `views q->next`. Memory unchanged
 since entry, or that the function kept across the call, still holds older
 pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
+So does a cell of a resource kept folded across the call, when a clause of the
+body names the cell by the resource's arguments, as `owns b->p` does
+(`mdtests/a_box_kept_folded_across_calls_still_holds_older_pointers.md`). Click
+looks back over at most 16 calls. A loop counts as making a block when it
+allocates, or calls a function that returns an allocation or a resource that may
+hold one, such as an abstract one
+(`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).

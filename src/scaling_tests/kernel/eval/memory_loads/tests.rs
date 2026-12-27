@@ -2449,3 +2449,106 @@ fn a_boolean_byte_obligation_is_flat_in_other_stores() {
         "{reads:?}"
     );
 }
+
+/// Whether a pointer read from memory the function kept is older than the
+/// calls since looks back over a fixed number of calls, and selects the folded
+/// owner of its cell without visiting the others.
+#[test]
+fn reads_kept_across_calls_are_dated_in_bounded_work() {
+    use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges, ProgramParameter};
+    let sample = |calls: u64, boxes: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let name = "bx";
+        let parameter = ProgramParameter::new("b", ProgramType::Int32.ptr().ptr());
+        let own = |base: ProgramExpression, width: u32| {
+            crate::kernel::ResourceSpec::owned_memory(
+                crate::kernel::MemorySegment::new(
+                    base,
+                    crate::kernel::program_expression::int32_literal(0),
+                    crate::kernel::program_expression::int32_literal(1),
+                )
+                .with_element_width(width),
+            )
+        };
+        let argument = || ProgramExpression::Variable("b".into());
+        let definitions: std::sync::Arc<[_]> =
+            vec![crate::kernel::CompositeResourceDefinition::new(
+                name,
+                vec![parameter],
+                None,
+                false,
+                vec![
+                    own(argument(), 8),
+                    own(ProgramExpression::Load(Box::new(argument())), 4),
+                ],
+                Vec::new(),
+            )]
+            .into();
+        let start = |index: u64| Address::symbolic(Variable(997_000 + index));
+        let folded = |index: u64| {
+            ResourceFact::own_composite(
+                name.to_string(),
+                vec![ProgramValue::Pointer(
+                    crate::kernel::primitives::Pointer::new(
+                        start(index),
+                        ProgramType::Int32.ptr().ptr(),
+                    ),
+                )],
+            )
+        };
+        let mut residual = ResourceContext::new();
+        for index in 0..boxes {
+            residual = residual.unchecked_with_fact(folded(index));
+        }
+        let kept = CallKeptOwnership::new(
+            residual,
+            CallKeptRanges::new(ResourceContext::new(), Vec::new(), Some(definitions)),
+            &facts,
+        )
+        .with_unnamed_block_if(true);
+        let written = [crate::kernel::test_terms::int32_literal_range(
+            Address::symbolic(Variable(996_900)),
+            0,
+            1,
+        )];
+        let mut state = ExecutionState::new().with_memory(SymbolicMemory::new());
+        for call in 0..calls {
+            let next = state.memory().clone().with_call_memory_havoc(
+                Variable(998_000 + call),
+                &written,
+                &facts,
+                Some(&kept),
+            );
+            state = state.with_memory(next);
+        }
+        let ProgramValue::Pointer(read) = canonicalized_symbolic_load_value_with_identity(
+            state.memory(),
+            ReadContext::at(&state.program_point()),
+            &start(0),
+            ProgramType::Int32.ptr(),
+            &mut Vec::new().into(),
+            &facts,
+            None,
+            LoadPurpose::Logical,
+        )
+        .unwrap() else {
+            panic!("expected a typed pointer read");
+        };
+        crate::instrumentation::measure_deterministic_work(|| {
+            read_predates_unnamed_blocks(read.address(), &facts)
+        })
+    };
+    let boxes = [2, 32, 128].map(|boxes| {
+        let (older, work) = sample(2, boxes);
+        assert!(older, "boxes={boxes}");
+        work
+    });
+    assert!(boxes[2] <= boxes[0] + 32, "{boxes:?}");
+    let calls = [2, 32, 128].map(|calls| {
+        let (older, work) = sample(calls, 2);
+        assert_eq!(older, calls as usize <= KEPT_CALLS_CHECKED, "calls={calls}");
+        work
+    });
+    assert!(calls[2] <= calls[1] + 32, "{calls:?}");
+}

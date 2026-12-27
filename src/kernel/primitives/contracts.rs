@@ -2778,6 +2778,22 @@ impl CompositeResourceDefinition {
     /// question about one address needs only the composites whose arguments
     /// spell its base (`memory_state::CallKeptRanges::range_holding`).
     pub(in crate::kernel) fn has_argument_direct_body(&self) -> bool {
+        self.witnesses.is_empty()
+            && self.condition.is_none()
+            && self.matched.is_none()
+            && self.instance_schema.is_none()
+            && !self.recursive
+            && !self.matched_recursive
+            && !self.owns_population_authority()
+            && !self.contains.is_empty()
+            && self
+                .contains
+                .iter()
+                .all(|child| self.is_argument_direct_clause(child))
+    }
+
+    /// Whether `child` owns memory whose place and size the arguments give.
+    fn is_argument_direct_clause(&self, child: &ResourceSpec) -> bool {
         let parameter =
             |name: &BindingName| self.parameters.iter().any(|p| p.binding_name() == name);
         fn direct(
@@ -2811,28 +2827,62 @@ impl CompositeResourceDefinition {
                 _ => false,
             }
         }
-        self.witnesses.is_empty()
-            && self.condition.is_none()
-            && self.matched.is_none()
-            && self.instance_schema.is_none()
-            && !self.recursive
-            && !self.matched_recursive
-            && !self.owns_population_authority()
-            && !self.contains.is_empty()
-            && self.contains.iter().all(|child| {
-                let ResourceTerm::Memory(segment) = child.term() else {
-                    return false;
-                };
-                child.access() == ResourceAccessMode::Own
-                    && child.quantity() == &ResourceQuantity::One
-                    && child.guard().is_none()
-                    && child.resource_arguments().is_empty()
-                    && segment.guard.is_none()
-                    && rooted(&segment.base, &parameter)
-                    && direct(&segment.base, &parameter)
-                    && direct(&segment.start, &parameter)
-                    && direct(&segment.end, &parameter)
+        let ResourceTerm::Memory(segment) = child.term() else {
+            return false;
+        };
+        child.access() == ResourceAccessMode::Own
+            && child.quantity() == &ResourceQuantity::One
+            && child.guard().is_none()
+            && child.view_iteration.is_none()
+            && child.resource_arguments().is_empty()
+            && segment.guard.is_none()
+            && rooted(&segment.base, &parameter)
+            && direct(&segment.base, &parameter)
+            && direct(&segment.start, &parameter)
+            && direct(&segment.end, &parameter)
+    }
+
+    /// The same family with only the clauses the arguments place, for a
+    /// question about one cell. What the other clauses own is left out. A body
+    /// that holds only when a pointer is not null keeps the clauses about that
+    /// pointer: no cell can be read through it otherwise.
+    pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
+        if self.matched.is_some()
+            || self.instance_schema.is_some()
+            || self.sealed
+            || self.owns_population_authority()
+        {
+            return None;
+        }
+        let not_null =
+            match &self.condition {
+                None => None,
+                Some(condition) => Some(self.parameters.iter().find(|parameter| {
+                    condition.compares_unequal_to_null(parameter.binding_name())
+                })?),
+            };
+        let clauses = self
+            .contains
+            .iter()
+            .filter(|child| {
+                self.is_argument_direct_clause(child)
+                    && not_null.is_none_or(|parameter| {
+                        matches!(child.term(), ResourceTerm::Memory(segment)
+                            if segment.base.root_variable() == Some(parameter.binding_name()))
+                    })
             })
+            .cloned()
+            .collect::<Vec<_>>();
+        (!clauses.is_empty()).then(|| {
+            Self::new(
+                self.name.clone(),
+                self.parameters.clone(),
+                None,
+                false,
+                clauses,
+                Vec::new(),
+            )
+        })
     }
 
     /// Every resource ingredient is determined by the head's typed pointer
@@ -5263,6 +5313,11 @@ impl ExecutionEnvironment {
             .insert(contract.name().to_string(), contract);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
+    }
+
+    /// Whether no named contract is declared.
+    pub(in crate::kernel) fn declares_no_function_contract(&self) -> bool {
+        self.function_contracts.is_empty()
     }
 
     pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {

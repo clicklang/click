@@ -5768,9 +5768,13 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
 }
 
-/// Whether the pointer read at `load` was already in memory before the call
-/// that versions it, when no block without a name could exist: `assumptions`
-/// place the cell in a range the caller kept across that call.
+/// The most calls a read looks back over for memory the caller kept.
+const KEPT_CALLS_CHECKED: usize = 16;
+
+/// Whether the pointer read at `load` was already in memory before every call
+/// that may have left a block without a name: `assumptions` place the cell in
+/// memory the caller kept across each call since then. Looks back over a fixed
+/// number of calls.
 pub(in crate::kernel) fn read_predates_unnamed_blocks(
     pointer: &Address,
     assumptions: &PureFactContext,
@@ -5779,21 +5783,29 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
         return false;
     };
     let cell = load.cell();
-    kept_read_source_point(load.point(), cell, &|kept| {
-        kept.range_holding(
-            assumptions,
-            None,
-            cell,
-            crate::kernel::primitives::C_POINTER_BYTE_WIDTH,
-        )
-        .is_some()
-    })
-    .is_some_and(|before| {
-        !before
-            .seen_memory()
-            .memory()
-            .may_have_an_unnamed_new_block()
-    })
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let mut point = load.point().clone();
+    for _ in 0..KEPT_CALLS_CHECKED {
+        let Some(before) = kept_read_source_point(&point, cell, &|kept| {
+            kept.range_holding(assumptions, None, cell, bytes).is_some()
+                || kept.folded_clause_holds(assumptions, cell, bytes)
+        }) else {
+            return false;
+        };
+        let marked =
+            |point: &ProgramPoint| point.seen_memory().memory().may_have_an_unnamed_new_block();
+        if !marked(&before) {
+            return true;
+        }
+        let Some(version) = before.unchanged_since(cell, bytes) else {
+            return false;
+        };
+        if !marked(&version) {
+            return true;
+        }
+        point = version;
+    }
+    false
 }
 
 /// [`call_kept_read_source_point`], where `holds` says whether a call's kept
