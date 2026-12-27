@@ -3909,3 +3909,4 @@ generated in resource bodies. Speed not measured.
 - 20:06 (real, 12-27): combined tree 3be12e7415: 11,394 of 11,395; one TEST of the casts (item 3) needs #8107's new setup; mdtests not run yet. Lane 3 updating both landing heads; lane 16 rerunning with a local fix.
 - 20:12 (real, 12-27): raise-lower cause: TermRewrite::value moves origin without address (9 of 10); fix idea 10-20 lines, LATER LIST. Arrays draft 11c152f9a6: lane 7's 85 aliasing programs same as master, no miss; more running.
 - 20:12 (real, 12-27): 388 b786ecad24 NOT READY: accepts a false loop 2c260e4687 refused (freed before loop, old n stored in b->p each pass); aad4f077bd newer, being checked. Also open via int **pp = &n.
+- 20:15 (real, 12-27): plain d072f3b1b0 cJSON 33/33. #8108 repair 7813a55004 (lane 19; +39/-18 src, 4 mdtests; narrower than reported, ways round exist, no checked-in proof affected): gate + attack + cJSON pending; NEXT LIST, not urgent.
