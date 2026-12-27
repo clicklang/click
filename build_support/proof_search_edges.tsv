@@ -109,7 +109,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_contract_claim	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have_kernel	driver	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_source_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_invariant_bundle_closure	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_arithmetic_fact_closure	try_arithmetic_fact_closure	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_authoritative_linear_script	driver	1
