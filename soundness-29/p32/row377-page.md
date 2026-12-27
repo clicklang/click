@@ -19,6 +19,11 @@ pass never really uses. Setting it to 0 after the free keeps the program valid.
 - A later loop resets the pointer. Click allows for that loop running no pass.
 - The next pass only copies the freed pointer.
 
+In random loop programs that are correct and accepted today, 240 of 2,729 (9%) are
+lost. These programs free pointers far more often than real code does. In 189 of the
+240, a local's address is taken. All 33 cJSON proofs and all 16 json-c proofs still
+pass.
+
 **Still accepted after it, though false:**
 - `z = p` inside the loop, then `free(p)` after it.
 - A struct field, `y.p`, or a global that a pass leaves freed.
