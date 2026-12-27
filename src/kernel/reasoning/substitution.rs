@@ -991,6 +991,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
+            live_parameters: definition.live_parameters.clone(),
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
@@ -1445,6 +1446,8 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
+        cells_across_loops: state.cells_across_loops.clone(),
+        loop_definitions: state.loop_definitions.clone(),
         maybe_freed: state.maybe_freed.iter().fold(
             Default::default(),
             |mut freed, (block, mark)| {

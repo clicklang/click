@@ -8,8 +8,9 @@
 //! may not end with it freed. Which kind a local is taken for decides only
 //! which of the two refusals applies.
 
+use super::calls_that_free::{CallsThatFree, Reached, variable_under_casts};
 use super::*;
-use crate::kernel::eval::freed_allocation_at;
+use crate::kernel::eval::may_point_into_freed_block;
 use crate::kernel::spec::walk::SpecNode;
 use crate::kernel::termination::collect_spec_program_reads;
 use crate::persistent::PersistentMap;
@@ -84,156 +85,6 @@ pub(super) fn pointers_overwritten_before_read(
     names.retain(|name| !read.contains(name));
     names.extend(freed_last);
     names
-}
-
-/// What the contracts of the functions a loop calls say about their pointer
-/// arguments.
-pub(super) struct CallsThatFree<'a> {
-    environment: Option<&'a ExecutionEnvironment>,
-    definitions: &'a [CompositeResourceDefinition],
-    by_name: std::cell::OnceCell<BTreeMap<&'a str, &'a CompositeResourceDefinition>>,
-}
-
-/// The locals a call may read or write through the pointers it is given.
-enum Reached<'a> {
-    /// Those whose addresses are arguments.
-    Only(Vec<&'a BindingName>),
-    /// Any whose address is taken.
-    Any,
-}
-
-impl<'a> CallsThatFree<'a> {
-    pub(super) fn new(
-        environment: Option<&'a ExecutionEnvironment>,
-        definitions: &'a [CompositeResourceDefinition],
-    ) -> Self {
-        Self {
-            environment,
-            definitions,
-            by_name: Default::default(),
-        }
-    }
-
-    /// Whether `function` consumes the allocation its parameter `index` points
-    /// to, stated directly or in a resource of that parameter.
-    fn consumes_block_of(&self, function: Option<&ProgramFunction>, index: usize) -> bool {
-        let Some(function) = function else {
-            return false;
-        };
-        let Some(parameter) = function.parameters().get(index) else {
-            return false;
-        };
-        function
-            .contract_interface()
-            .resource_requires()
-            .iter()
-            .any(|clause| {
-                crate::instrumentation::record_deterministic_work(1);
-                clause.role() == ResourceTransferRole::Consume
-                    && !clause.is_view()
-                    && self.names_block_of(clause.term(), parameter.binding_name(), true)
-            })
-    }
-
-    /// Whether `term` holds the allocation the pointer `name` points to.
-    fn names_block_of(&self, term: &ResourceTerm, name: &BindingName, unfold: bool) -> bool {
-        let is_name = |argument: &SpecExpression| {
-            let SpecExpression::ProgramExpression(expression) = argument else {
-                return false;
-            };
-            variable_under_casts(expression) == Some(name)
-        };
-        match term {
-            ResourceTerm::Instance { resource, .. } => self.names_block_of(resource, name, unfold),
-            ResourceTerm::Token {
-                name: token,
-                arguments,
-                ..
-            } => {
-                token == ResourceFact::ALLOCATION_RESOURCE_NAME
-                    && arguments.first().is_some_and(is_name)
-            }
-            ResourceTerm::Composite {
-                name: resource,
-                arguments,
-                ..
-            } if unfold => {
-                let Some(index) = arguments.iter().position(is_name) else {
-                    return false;
-                };
-                let by_name = self.by_name.get_or_init(|| {
-                    let named = |definition: &'a CompositeResourceDefinition| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        (definition.name(), definition)
-                    };
-                    self.definitions.iter().map(named).collect()
-                });
-                let Some(definition) = by_name.get(resource.as_str()) else {
-                    return false;
-                };
-                let Some(parameter) = definition.parameters().get(index) else {
-                    return false;
-                };
-                definition.contains().iter().any(|part| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    self.names_block_of(part.term(), parameter.binding_name(), false)
-                })
-            }
-            _ => false,
-        }
-    }
-
-    /// The locals the call passes by name whose blocks it consumes, and what
-    /// it may read or write through its other arguments.
-    fn arguments<'s>(
-        &self,
-        function_name: &str,
-        arguments: &'s [ProgramExpression],
-    ) -> (Vec<&'s BindingName>, Reached<'s>) {
-        let function = self
-            .environment
-            .and_then(|environment| environment.get_function(function_name));
-        let mut freed = Vec::new();
-        let mut reached = Reached::Only(Vec::new());
-        for (index, argument) in arguments.iter().enumerate() {
-            let name = variable_under_casts(argument);
-            if self.consumes_block_of(function, index) {
-                freed.extend(name);
-                continue;
-            }
-            let parameter = function.and_then(|function| function.parameters().get(index));
-            if parameter.is_some_and(|parameter| !parameter.program_type().is_pointer()) {
-                continue;
-            }
-            let mut inner = argument;
-            while let ProgramExpression::Cast { expression, .. } = inner {
-                inner = expression;
-            }
-            match (inner, &mut reached) {
-                (ProgramExpression::AddressOf(place), Reached::Only(names))
-                    if matches!(&**place, ProgramExpression::Variable(_)) =>
-                {
-                    names.extend(variable_under_casts(place));
-                }
-                (ProgramExpression::Value(_) | ProgramExpression::StringLiteral(_), _) => {}
-                _ => reached = Reached::Any,
-            }
-        }
-        (freed, reached)
-    }
-}
-
-fn variable_under_casts(mut expression: &ProgramExpression) -> Option<&BindingName> {
-    while let ProgramExpression::Cast {
-        expression: inner, ..
-    } = expression
-    {
-        expression = inner;
-    }
-    match expression {
-        ProgramExpression::Variable(name) => Some(name),
-        _ => None,
-    }
 }
 
 /// Add to `freed` the locals in `open` that some path through `statement`
@@ -653,8 +504,8 @@ pub(super) fn with_equal_pointers_freed(
     for pointer in equal {
         // All the caller's pointers share one block, so none is marked.
         if pointer.base != AddressBase::ExternalArgument
-            && freed_allocation_at(&state, &pointer, context).is_some()
-            && freed_allocation_at(&state, &pointer, kept).is_none()
+            && may_point_into_freed_block(&state, &pointer, context)
+            && !may_point_into_freed_block(&state, &pointer, kept)
         {
             state
                 .maybe_freed
@@ -699,7 +550,26 @@ pub(super) fn freed_local_read_next_pass(
 
 /// The overwritten locals of a loop's head that its passes leave freed.
 #[derive(Clone, Debug, Default)]
-pub struct LocalsLeftFreed(BTreeMap<AddressBase, FreedMark>);
+pub struct LocalsLeftFreed(
+    BTreeMap<AddressBase, FreedMark>,
+    BTreeSet<super::freed_cells::LeftCell>,
+    /// The cells written by each of these passes that freed a block.
+    Option<BTreeSet<Address>>,
+);
+
+/// The cells in both, where `None` is a side on which nothing was freed.
+fn rewritten_on_both(
+    left: Option<BTreeSet<Address>>,
+    right: Option<BTreeSet<Address>>,
+) -> Option<BTreeSet<Address>> {
+    match (left, right) {
+        (Some(mut left), Some(right)) => {
+            left.retain(|cell| right.contains(cell));
+            Some(left)
+        }
+        (left, right) => left.or(right),
+    }
+}
 
 impl LocalsLeftFreed {
     /// Add the locals of `head` that a pass ending in `state` leaves freed.
@@ -715,13 +585,21 @@ impl LocalsLeftFreed {
                 self.0.insert(block.clone(), mark);
             }
         }
+        let left = super::freed_cells::cells_left_freed(head, state, assumptions);
+        self.1.extend(left);
+        self.1 = super::freed_cells::bounded(std::mem::take(&mut self.1));
+        let rewritten = super::freed_cells::cells_rewritten(head, state);
+        self.2 = rewritten_on_both(self.2.take(), rewritten);
     }
 }
 
 /// What the marks of a head's overwritten locals become once every pass is
 /// checked: `None` for a value that no pass, nor the way in, left freed.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SettledMarks(BTreeMap<AddressBase, Option<FreedMark>>);
+pub(super) struct SettledMarks(
+    BTreeMap<AddressBase, Option<FreedMark>>,
+    std::sync::Arc<BTreeSet<super::freed_cells::LeftCell>>,
+);
 
 impl SettledMarks {
     /// `mark` with the settled heads it names replaced by what they became.
@@ -742,8 +620,33 @@ impl SettledMarks {
         result
     }
 
+    /// File the cells the passes left freed under the loop's step.
+    fn file_cells(
+        &self,
+        step: Option<crate::kernel::primitives::program_point::ProgramPointId>,
+        state: &mut ExecutionState,
+        rewritten: std::sync::Arc<BTreeSet<Address>>,
+    ) {
+        if let Some(step) = step
+            && (!self.1.is_empty() || state.cells_across_loops.contains_key(&step))
+        {
+            let across = super::CellsAcrossLoop {
+                entry: state
+                    .cells_across_loops
+                    .get(&step)
+                    .and_then(|across| across.entry.clone()),
+                left: self.1.clone(),
+                rewritten,
+                expected: None,
+            };
+            state.cells_across_loops.insert(step, across.into());
+        }
+    }
+
     /// Settle the marks `state` got inside the loop of `head`.
     pub(super) fn apply(&self, head: &LoopHead, state: &mut ExecutionState) {
+        // A path that leaves from inside a pass may free a block itself.
+        self.file_cells(head.step, state, Default::default());
         if self.0.is_empty() {
             return;
         }
@@ -765,18 +668,33 @@ impl SettledMarks {
 /// one is, so this is the least set of marks the passes support.
 pub(super) fn settle_marks<'a>(
     head: &mut LoopHead,
-    passes: impl Iterator<Item = &'a LocalsLeftFreed>,
+    passes: impl Iterator<Item = &'a LocalsLeftFreed> + Clone,
     entry: &ExecutionState,
     assumptions: &PureFactContext,
 ) {
     let mut supported = LocalsLeftFreed::default();
     supported.note_pass(head, entry, assumptions);
+    let cells = passes
+        .clone()
+        .flat_map(|pass| pass.1.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    let mut rewritten = passes
+        .clone()
+        .map(|pass| pass.2.clone())
+        .fold(None, rewritten_on_both)
+        .unwrap_or_default();
+    // A cell left freed before the loop stays so when no pass runs.
+    rewritten.retain(|cell| !super::freed_cells::holds_freed(entry, cell, assumptions));
+    let rewritten = std::sync::Arc::new(rewritten);
     for (block, mark) in passes.flat_map(|pass| &pass.0) {
         let mark = FreedMark::either(supported.0.remove(block), mark.clone());
         supported.0.insert(block.clone(), mark);
     }
     let blocks = std::mem::take(&mut head.overwritten);
-    let mut settled = SettledMarks(blocks.into_values().map(|block| (block, None)).collect());
+    let mut settled = SettledMarks(
+        blocks.into_values().map(|block| (block, None)).collect(),
+        super::freed_cells::bounded(cells).into(),
+    );
     let mut dependents: BTreeMap<&AddressBase, Vec<&AddressBase>> = BTreeMap::new();
     for (block, mark) in &supported.0 {
         if let FreedMark::OnlyIf(heads) = mark {
@@ -801,6 +719,7 @@ pub(super) fn settle_marks<'a>(
                 None => state.maybe_freed.remove(block),
             };
         }
+        settled.file_cells(head.step, state, rewritten.clone());
     }
     head.settled_marks = settled;
 }

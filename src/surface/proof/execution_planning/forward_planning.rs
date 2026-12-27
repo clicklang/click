@@ -223,7 +223,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     invariant_checks,
                     effect_checks,
                     resource_specs,
-                    environment.function.composite_resource_definitions(),
+                    environment.function.shared_composite_resource_definitions(),
                     &pass_body,
                     Some(environment.function_environment),
                     context.pure_facts.store().assumptions(),

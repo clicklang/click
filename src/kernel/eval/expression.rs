@@ -1224,32 +1224,35 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
-    if !state.maybe_freed.is_empty()
-        && state.maybe_freed.contains_key(address.atom())
-        && !address
-            .export()
-            .is_ok_and(|address| known_null(address, assumptions))
-    {
-        return Some(UndefinedBehavior::FreedPointerUse);
-    }
-    if state.memory().heap_has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    freed_address_use(state, address, assumptions)
+}
+
+/// [`freed_pointer_use`] for the address a pointer value holds.
+pub(in crate::kernel) fn freed_address_use(
+    state: &ExecutionState,
+    address: Address,
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    may_point_into_freed_block(state, &address, assumptions)
+        .then_some(UndefinedBehavior::FreedPointerUse)
 }
 
-/// The freed allocation that `address` is known to point into, if any.
-pub(in crate::kernel) fn freed_allocation_at(
+/// Whether `address` is known to point into a freed block, or was read from a
+/// cell that some pass of a loop may have left freed.
+pub(in crate::kernel) fn may_point_into_freed_block(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-) -> Option<Address> {
+) -> bool {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
@@ -1262,7 +1265,16 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut place = Some(address.clone());
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
-        let earlier = place?;
+        let Some(earlier) = place else {
+            return false;
+        };
+        // The unknown value of a local that some pass of a loop left freed.
+        if state.maybe_freed.contains_key(&earlier.base)
+            && !known_null(address.clone(), assumptions)
+            && !known_null(earlier.clone(), assumptions)
+        {
+            return true;
+        }
         let memory = state.memory();
         let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
@@ -1272,11 +1284,22 @@ pub(in crate::kernel) fn freed_allocation_at(
                 })
             });
         if freed.is_some() {
-            return freed;
+            return true;
         }
-        place = state.read_before_kept(&earlier, &mut member, assumptions);
+        place = match state.read_across_loop(&earlier, assumptions) {
+            Some((true, _))
+                if ![address, &earlier].into_iter().any(|place| {
+                    known_apart(place, Default::default())
+                        || state.folded_shows_live(place, assumptions)
+                }) =>
+            {
+                return true;
+            }
+            Some((_, before)) => before,
+            None => state.read_before_kept(&earlier, &mut member, assumptions),
+        };
     }
-    None
+    false
 }
 
 /// Whether the facts of this path say that `place` is null.

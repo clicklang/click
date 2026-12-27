@@ -309,7 +309,7 @@ fn check_requirement_slice<V>(
         })
 }
 
-mod contract_requirements;
+pub(in crate::kernel) mod contract_requirements;
 pub(super) use contract_requirements::{
     declared_requirements, declared_return_class, direct_result, result_nonnull,
 };

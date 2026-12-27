@@ -550,7 +550,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &[],
                     &[],
                     &[],
-                    &[],
+                    &Default::default(),
                     &body,
                     None,
                     &assumptions,

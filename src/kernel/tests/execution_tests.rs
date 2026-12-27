@@ -1700,7 +1700,7 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
         &[],
         &[],
         &[],
-        &[],
+        &Default::default(),
         &body,
         None,
         &PureFactContext::new(),

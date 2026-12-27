@@ -2511,6 +2511,11 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
+    /// How many steps lead to this point.
+    pub(in crate::kernel) fn depth(&self) -> Option<u32> {
+        Some(self.path.node()?.depth)
+    }
+
     /// Cross one transition of a call. The effect writes the callee's
     /// mutable ranges. The exit may then retire allocations whose full
     /// extents must also miss the observed object. Check only the log
