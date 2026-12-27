@@ -6694,14 +6694,16 @@ pub(crate) fn execution_evidence_states_match(
     left_without_ghost_difference.observed_population_families =
         right.observed_population_families.clone();
     left_without_ghost_difference == *right
-        && contract_certification::resource_contexts_definitionally_equal_with_definitions(
-            function.composite_resource_definitions(),
-            &left.program_point(),
-            left.resources(),
-            &right.program_point(),
-            right.resources(),
-            assumptions,
-        )
+        && left.resources_match_beside_open_members(right, assumptions, |held, other| {
+            contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                function.composite_resource_definitions(),
+                &left.program_point(),
+                held,
+                &right.program_point(),
+                other,
+                assumptions,
+            )
+        })
         && population_observations_equal(left, right)
 }
 
@@ -6720,14 +6722,16 @@ pub(crate) fn function_entry_representation_states_match(
         && left.memory().heap == right.memory().heap
         && left.local_cell_values().eq(right.local_cell_values())
         && memories_definitionally_equal(left.memory(), right.memory(), assumptions)
-        && contract_certification::resource_contexts_definitionally_equal_with_definitions(
-            function.composite_resource_definitions(),
-            &left.program_point(),
-            left.resources(),
-            &right.program_point(),
-            right.resources(),
-            assumptions,
-        )
+        && left.resources_match_beside_open_members(right, assumptions, |held, other| {
+            contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                function.composite_resource_definitions(),
+                &left.program_point(),
+                held,
+                &right.program_point(),
+                other,
+                assumptions,
+            )
+        })
         && population_observations_equal(left, right)
 }
 
