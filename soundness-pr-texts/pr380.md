@@ -1,4 +1,4 @@
-# Refuse a list's first node after a call or loop frees the list
+# Narrow the use of a list's first node after a call or loop frees the list
 
 ```text
 Design check
@@ -14,6 +14,8 @@ Design check
 - Fact-stable: adds no fact and changes no term; it only selects a refusal
 - Failure: `use of a pointer into a freed allocation`
 ```
+
+This narrows the gap and doesn't close it: see "Still accepted".
 
 ## Problem
 
@@ -46,7 +48,9 @@ One of the 46 correct programs written for this, 28 with calls and 18 with loops
 and gives back an abstract resource, `produces reg(p)`, whose definition says nothing about the block.
 Master already refuses the same program when the call takes `allocation(p, ...)` instead of a list.
 
-In a second worker's set of 35 correct programs, 4 are lost, all for that reason. In a third's, mostly random
+In a second worker's set, 4 correct programs are lost, all for that reason: a call keeps the list in an
+abstract resource, and the old pointer is then used or compared (`abs_inside_box`, `abs_not_mentioned`,
+`abs_put_get`, `store_abstract`). In a third's, mostly random
 programs, none of 5,139 is lost and 558 more false ones are refused. That set also has 71 programs that nobody
 could label, and 36 of them are newly refused: in those read, the call takes the list and gives back only an
 abstract token, `produces tok(k)`. If the callee keeps the list behind the token, they are correct.
@@ -62,11 +66,12 @@ one, and neither does any Rust example.
 
 ## Still accepted, and a compiler can give a wrong result
 
-Of 49 false programs in another worker's set, master accepts 47 and this change 15:
+Of 69 false programs in another worker's set, master accepts 63. With this change and the two that follow it,
+20 are still accepted. They are tracked as row 406:
 
 - Something given back could own the node but doesn't: a second list handed along, or a list that comes
   back and is freed later (`r = reverse(p); drop(r);`). The block isn't looked at again when that list goes
-  away. Refusing unless a returned resource names the node would close 10 of the 15, but it loses 23 more
+  away. Refusing unless a returned resource names the node would close many of these, but it loses 23 more
   correct programs, with push, append, insert, reverse and filter among them.
 - A list inside another object: a call takes `box(h)`, which owns the list at `h->first`, and the old
   `h->first` is used.
@@ -90,13 +95,14 @@ in a row cost the same as before, at 16 and 64.
 
 ## Checked
 
-On 5691322547, which is master d5098900f2 with rows 402 and 377 merged in first:
+On 85a32f0d5f, which is master d5098900f2 with rows 402 and 377 merged in first:
 
-- `scripts/check.sh` passes: 11,331 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 53,707 checks.
+- `scripts/check.sh` passes: 11,332 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 55,573 checks.
   Raise-lower lists 9 facts, as before the change.
 - cJSON (33 of 33) and json-c (16 of 16) verify on 8c343582f3, this change before it was merged with rows
   402 and 377. Neither frees a list, so this shows no harm, not that the new cases work.
+- No proof step costs more than on master beside 2 to 128 unrelated lists or integers.
 - Not run: the nightly suite, rbtree and Bitcoin.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
