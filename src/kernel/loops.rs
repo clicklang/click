@@ -1127,28 +1127,22 @@ fn loop_state_components_match_at_back_edge_inner(
     // that instance, which the head derives again on every visit. Ownership
     // is what a back edge has to return, so the two contexts are compared
     // without it.
-    let top_resources = top_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
-    let next_resources = next_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
     // The next pass starts in the memory this one ends in, so a named resource
     // the head holds covers what its body reads there. Read in the head's own
     // memory, `owns d[0..*n]` would be returned by the old cells after a store
     // to `*n`.
     let back_edge = next_state.program_point();
-    if !crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
-        composite_resource_definitions,
-        &back_edge,
-        &top_resources,
-        &back_edge,
-        &next_resources,
-        assumptions,
-        true,
-    ) {
+    if !top_state.resources_match_beside_open_members(next_state, assumptions, |top, next| {
+        crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
+            composite_resource_definitions,
+            &back_edge,
+            &top.clone().without_owned_instance_read_views(),
+            &back_edge,
+            &next.clone().without_owned_instance_read_views(),
+            assumptions,
+            true,
+        )
+    }) {
         changed.push("resource ownership");
     }
     if !crate::kernel::api::population_observations_equal(top_state, next_state)

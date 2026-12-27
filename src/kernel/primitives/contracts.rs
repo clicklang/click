@@ -5773,13 +5773,19 @@ impl ExecutionEnvironment {
             let state_matches = active_borrows(&rule.symbolic_entry_state) == active_borrows(state)
                 && rule.symbolic_entry_state.locals == state.locals
                 && rule.symbolic_entry_state.state_at().memory == state.state_at().memory
-                && crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
-                    &rule.composite_resource_definitions,
-                    &rule.symbolic_entry_state.program_point(),
-                    rule.symbolic_entry_state.resources(),
-                    &state.program_point(),
-                    state.resources(),
+                && rule.symbolic_entry_state.resources_match_beside_open_members(
+                    state,
                     assumptions,
+                    |entry, held| {
+                        crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                            &rule.composite_resource_definitions,
+                            &rule.symbolic_entry_state.program_point(),
+                            entry,
+                            &state.program_point(),
+                            held,
+                            assumptions,
+                        )
+                    },
                 );
             state_matches && assumptions_match()
         })
