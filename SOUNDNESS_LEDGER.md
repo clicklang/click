@@ -3471,3 +3471,4 @@ generated in resource bodies. Speed not measured.
 - 02:36 (real, 12-27): 401 NO NEW SYNTAX: (b) + existing condition 'requires q == n or address(q) != address(n)' (loop invariant likewise; 3 of 8 loop files verified). Lane 3 prototypes on all 22. (d) casts local 2d62fa904f, one example proof edit (marked_linked_list list_prepend), 2 documented gaps.
 - 02:39 (real, 12-27): six-row LOOP COST FIXED by lane 17's patch (U=32 204k vs master 193k; U=64 790k vs 766k), untested in gate; #8076 merged into lane 12's branch. arena (tactic 3744 now) + string-get-size STILL fail on master 6887426c12 -> lane 19.
 - 02:40 (real, 12-27): lane 20 attack on #8073 repair 852f5a1859 CLEAN; correct set 60/60 (fb810a79b5: 26). Now attacks 6887426c12.
+- 02:41 (real, 12-27): 372 da86d11876 cost cured (0% on frees; worst +59% store rounds), +166 src, gate OK -> USER with shared log. Needs merge with the three landing PRs (heap_tests.rs) + cJSON (lane 1). 377 9b6bec6d38 gate running.
