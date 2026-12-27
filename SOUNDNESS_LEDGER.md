@@ -3894,3 +3894,4 @@ generated in resource bodies. Speed not measured.
 - 19:25 (real, 12-27): ITEM 6 WITHDRAWN (#8110 covers it, all of lane 16's tests pass there). Fourth tree 9165a0c308 on #8107+#8110 with items 1,2,3,4,5,9 + equal pointer + 377 + 412: gate running.
 - 19:32 (real, 12-27): on d072f3b1b0: 377 = ce14c2b812, 412 = ec029762bb (on top; ~230 lines; 0 of 300 false, 276/276 correct kept), gates running (~1 h each). Order 377, 412, 380, stored+381. Texts saved.
 - 19:32 (real, 12-27): on 48d9f78f1d: A+B 6e7ea25faa, arrays draft 11c152f9a6; all checks running (lane 21).
+- 19:35 (real, 12-27): 412: `if(err) free(p); if(!err) use(p);` UNCHANGED by 377/412 (rejoined: refused on master too; split or early return: verifies on all). NEW CRASH on master: DoubleFree panic at eval/statements.rs:4089 (rejoined free then free of a get() local); lane 29 makes a small separate commit -> user's list.
