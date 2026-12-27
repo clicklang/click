@@ -3973,3 +3973,4 @@ generated in resource bodies. Speed not measured.
 - 23:23 (real, 12-27): slow call step: ~25,000 units per viewed cell; useless address arithmetic; lane 21 prototypes on top of arrays draft. Two test corrections written (test-only), not run.
 - 23:25 (real, 12-27): 415 fix c1eb54716e gate + Clippy pass, output identical on all files; pr-undeclared-names.md; waits USER (item F) + lane 20.
 - 23:33 (real, 12-27): 415 fix: lane 20 finds no way past, nothing lost; follow-up of 4 declaration checks at lane 19. 388 a38d7eb003 CLEARED by lane 26: 1 of 855 false (413), 38 of 2,256 lost (1.7%), 91/91 ordinary; lane 23 to put it directly on 377.
+- 23:35 (real, 12-27): FOURTH TREE DONE: 0/642 C, 0/160 Rust false; examples 183/195 (12 known); fact-stability 1 old; raise-lower +16 lines = upstream's own new test. Final tree next: + c1eb54716e + 4825307c2d + lend (lane 7 to push).
