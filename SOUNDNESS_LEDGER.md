@@ -520,6 +520,8 @@ local libc++ copy, which is not included.
 | 414 | 26 | a pointer copied in one arm (or in a loop body) and freed after the arms meet still reads as an ordinary pointer: `int *v = 0; if (k) { v = p; } free(p); return v == 0;`; comparing with a new block is refused; no wrong value known | the join forgets that v may be p, so a later free doesn't mark it | yes, all nine builds | open, lane 29 (with 412 if small) |
 | 415 | 20, 19 | inside a loop, a name a resource body uses without declaring it means the enclosing function's variable, so two functions open the same resource over different memory; gives a complete false result (wrong value; program not in the repository) | declarations don't refuse undeclared names in child arguments, ranges, tokens; loop states expose the function's variables to resource bodies | yes, old (36dab3feaf) | open, lane 19, small fix expected |
 | 416 | 23 | a local whose address was taken still reads as an ordinary pointer after a loop frees its block: `int **h = &x; x = m; while (j < 1) { free(m); j = j + 1; } return x == 0;` | the loop gives the local a fresh value that isn't tied to the freed block | yes, old | open, after 412/414 |
+| 417 | 17 | `memcpy` of a cell that holds a freed pointer gives a copy Click lets the program use; no wrong value known | the copy doesn't carry the freed mark | yes, old | open |
+| 418 | 17 | `free(a[k])`, then five stores to another field, then `a[k] == 0` is accepted (four are refused); no wrong value known | the check walks back a fixed number of stores | yes, old | open |
 
 ## Large findings
 
@@ -3952,3 +3954,4 @@ generated in resource bodies. Speed not measured.
 - 22:07 (real, 12-27): 413 trial 9153dd8e8f refuses swap-remove (a common correct idiom) -> must be fixed by lane 3 before any page; 0 of 1,022 holds only for 6b9986f117.
 - 22:15 (real, 12-27): **FOURTH TREE 1d4d4061c0 (both lists) PASSES** gate 11,393+5, Clippy, scaling 3,315/3,319 (the 4 of plain master). 46/95 7224573f02: lane 20 finds 0 false of ~4,650, +620/-98 correct vs master.
 - 22:17 (real, 12-27): pre-checks of next list done (fmt, foreign, conflicts); CONSOLIDATED QUESTION sent to user for both lists.
+- 22:17 (real, 12-27): 412 d1bcd620eb HELD again (2 ways past: five stores after the join; a[k] with k == 1). Rows 417 (memcpy), 418 (five-store limit) added; a[1]/a[k] = 413. 415 holes, 353 fixed. Lock 41bc1f1838 saved set = master.
