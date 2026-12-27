@@ -3557,3 +3557,4 @@ generated in resource bodies. Speed not measured.
 - 06:01 (real, 12-27): 569055355a cJSON 33/33, json-c 16/16, work +6 units, 3 wrong variants refused: item 6 fully clear. Plain master 7d4cbb6d1c cJSON ~06:16.
 - 06:01 (real, 12-27): lane 20 PASS on six-row 78b56884ce (0/109, 0/360 false; none lost; two forall programs back). Defects 1-3 in progress; #2: during call a[1..j+1] and (a+j)[1..2] joined, exit can't give back a[0..j+1].
 - 06:02 (real, 12-27): LANE 21 NIGHTLY-ONLY run on 7d4cbb6d1c: 80+ of 2,832 so far fail (~39 rbtree_erase_color_*, rbtree expansions, arena expansion, pinned_spanreader; 11 scaling tests; frozen_mutex (shared log); docs link). Bisecting 480d04b0b0..9b0dd23131; reconcile with lane 16's audit (1 failing).
+- 06:02 (real, 12-27): GitHub nightly baseline e3e13af0e9 (12-26 12:54): 26 failures, no rbtree/arena/scaling; so 50+ new since. Next GitHub nightly ~12:55-13:40 UTC.
