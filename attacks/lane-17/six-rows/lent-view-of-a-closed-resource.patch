@@ -1,0 +1,257 @@
+From 1532f7e6aa936c19aafdf2994bcb783fd6844ffc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 04:11:51 +0000
+Subject: [PATCH] Look up the folded resource a call borrows from
+
+A call that reads part of a folded resource opened the first held resource
+whose body supplied the view, trying each in turn. The view already names the
+resource that publishes it, so open that one. A resource the call takes or
+borrows whole stays folded, found by its occurrence, so an equal pointer
+counts too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ..._and_read_one_cell_of_a_closed_resource.md |  34 +++++
+ src/kernel/functions.rs                       | 124 +++++++++++-------
+ .../surface/tests/scaling_tests.rs            |  26 ++++
+ 3 files changed, 134 insertions(+), 50 deletions(-)
+ create mode 100644 mdtests/a_call_may_not_write_and_read_one_cell_of_a_closed_resource.md
+
+diff --git a/mdtests/a_call_may_not_write_and_read_one_cell_of_a_closed_resource.md b/mdtests/a_call_may_not_write_and_read_one_cell_of_a_closed_resource.md
+new file mode 100644
+index 0000000000..4e028469c1
+--- /dev/null
++++ b/mdtests/a_call_may_not_write_and_read_one_cell_of_a_closed_resource.md
+@@ -0,0 +1,34 @@
++# A call may not write and read one cell of a closed resource
++
++`both` takes the cell to write and lends it to read. Opening `buf(p)` for the
++read does not supply the cell twice: if it did, the contract would say that
++the cell both changed and did not.
++
++```c filename=a_call_may_not_write_and_read_one_cell_of_a_closed_resource.c
++int both(int *p, const int *q);
++int twice(int *p) { *p = 1; return both(p, p); }
++```
++
++```click
++verifying "a_call_may_not_write_and_read_one_cell_of_a_closed_resource.c";
++resource buf(p: int32*) { owns p[0..2]; }
++extern int32 both(int32* p, const int32* q) {
++    owns p[0..1];
++    views q[0..1];
++    ensures q[0] == old(q[0]);
++    ensures p[0] == 7;
++}
++int32 twice(int32* p) {
++    owns buf(p);
++    ensures 1 == 0;
++} by {
++    with (buf(p)) { step(); }
++    step();
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: overlaps a live borrow
++```
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index d7bf985f77..879decc9ff 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -13038,49 +13038,79 @@ fn candidate_planning_resources(
+     bindings: &super::borrows::BorrowBindings,
+     assumptions: &PureFactContext,
+ ) -> ResourceContext {
+-    // The folded resources this call takes whole. Built only for a view that a
+-    // folded resource supplies.
+-    let taken_whole = std::cell::OnceCell::<BTreeSet<&ResourceFact>>::new();
+-    let is_taken_whole = |folded: &ResourceFact| {
+-        taken_whole
++    let mut resources = caller_resources.clone();
++    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
++        return resources;
++    }
++    let is_viewed_composite = |requirement: &CheckedResourceFact| {
++        requirement.fact.is_view()
++            && matches!(requirement.fact.resource(), Resource::Composite { .. })
++    };
++    // Heads this call takes or borrows whole. They stay folded: a lent head
++    // backs every view of its body, and a taken one leaves nothing to lend.
++    // Built only for a view that a folded resource publishes.
++    let whole_heads = std::cell::OnceCell::<BTreeSet<ResourceOccurrenceId>>::new();
++    let is_used_whole = |support: ResourceOccurrenceId| {
++        whole_heads
+             .get_or_init(|| {
+                 requirements
+                     .iter()
+-                    .map(|requirement| &requirement.fact)
+-                    .filter(|fact| {
+-                        fact.is_own() && matches!(fact.resource(), Resource::Composite { .. })
++                    .filter(|requirement| {
++                        matches!(requirement.fact.resource(), Resource::Composite { .. })
+                     })
++                    .filter_map(|requirement| {
++                        caller_resources
++                            .directly_supporting_owned_entry(&requirement.fact, assumptions)
++                    })
++                    .map(|(support, _)| support)
+                     .collect()
+             })
+-            .contains(folded)
++            .contains(&support)
++    };
++    // A view a folded resource publishes is readable, but its bytes are lent
++    // from the body. That one resource has to be opened, unless the call
++    // uses it whole, the view is already a borrow, or it describes no cells.
++    let publishing_head = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
++        let (support, owner) =
++            resources.directly_supporting_owned_entry(&requirement.fact, assumptions)?;
++        (requirement.fact.is_view()
++            && matches!(owner.resource(), Resource::Composite { .. })
++            && !bindings.holds(support)
++            && bindings
++                .select_bound_view(&requirement.fact, resources, assumptions)
++                .is_none()
++            && !requirement.fact.memory_range().is_some_and(|range| {
++                super::primitives::memory_range_is_proven_empty(range, assumptions)
++            })
++            && !is_used_whole(support))
++        .then(|| owner.clone())
+     };
+     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
+-        let owner = resources.directly_supporting_owned_entry(&requirement.fact, assumptions);
+-        // A folded resource publishes a view of what its body owns. The
+-        // planner lends the memory itself, so that view is no backing unless
+-        // the resource holds a borrow. One this call also takes stays folded,
+-        // and the planner refuses the view.
+-        if let Some((owner, folded)) = owner
+-            && let Some(viewed) = requirement.fact.memory_view_range()
+-            && matches!(folded.resource(), Resource::Composite { .. })
+-            && !super::primitives::memory_range_is_proven_empty(viewed, assumptions)
+-        {
+-            return bindings.holds(owner)
+-                || is_taken_whole(folded)
+-                || bindings
+-                    .select_bound_view(&requirement.fact, resources, assumptions)
+-                    .is_some();
+-        }
+-        owner.is_some()
++        resources
++            .directly_supporting_owned_entry(&requirement.fact, assumptions)
++            .is_some()
+             || (requirement.fact.is_view()
+                 && !resources
+                     .view_occurrences_for_fact(&requirement.fact, assumptions)
+                     .is_empty())
+     };
+-    let mut resources = caller_resources.clone();
+-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
+-        return resources;
+-    }
++    let opens = |resources: &ResourceContext,
++                 composite: &ResourceFact,
++                 requirement: &CheckedResourceFact| {
++        crate::instrumentation::record_deterministic_work(1);
++        expand_composite_resource_fact(resources, composite, definitions, at, assumptions)
++            .filter(|expanded| {
++                supported(expanded, requirement) && publishing_head(expanded, requirement).is_none()
++            })
++            .map(|expanded| (expanded, composite.clone()))
++    };
++    let is_openable = |fact: &ResourceFact| {
++        fact.is_own()
++            && matches!(fact.resource(), Resource::Composite { name, .. }
++            if definitions.iter().any(|definition| {
++                definition.name() == name && !definition.is_recursive()
++            }))
++    };
+     for requirement in requirements {
+         // A viewed composite requirement is lent folded, through the checked
+         // composite backing, so opening it here would destroy the head that
+@@ -13088,31 +13118,25 @@ fn candidate_planning_resources(
+         // transferred, not lent: a held composite that contains it one level
+         // down is opened to supply it, exactly as the definitional route
+         // consumes it (the caller keeps the other pieces and refolds).
+-        if (requirement.fact.is_view()
+-            && matches!(requirement.fact.resource(), Resource::Composite { .. }))
+-            || supported(&resources, requirement)
+-        {
++        if is_viewed_composite(requirement) {
+             continue;
+         }
+         // Exactly one level, and only the composite that actually answers
+         // this requirement: an expansion that does not supply it is not a
+         // reason to destroy its packaging.
+-        let opened = resources
+-            .facts()
+-            .iter()
+-            .filter(|fact| {
+-                fact.is_own()
+-                    && matches!(fact.resource(), Resource::Composite { name, .. }
+-                    if definitions.iter().any(|definition| {
+-                        definition.name() == name && !definition.is_recursive()
+-                    }))
+-            })
+-            .find_map(|composite| {
+-                crate::instrumentation::record_deterministic_work(1);
+-                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
+-                    .filter(|expanded| supported(expanded, requirement))
+-                    .map(|expanded| (expanded, composite.clone()))
+-            });
++        let opened = if let Some(head) = publishing_head(&resources, requirement) {
++            is_openable(&head)
++                .then(|| opens(&resources, &head, requirement))
++                .flatten()
++        } else if supported(&resources, requirement) {
++            continue;
++        } else {
++            resources
++                .facts()
++                .iter()
++                .filter(|fact| is_openable(fact))
++                .find_map(|composite| opens(&resources, composite, requirement))
++        };
+         if let Some((opened, selected)) = opened {
+             call_supplier_selection::record(selected);
+             resources = opened;
+diff --git a/src/scaling_tests/surface/tests/scaling_tests.rs b/src/scaling_tests/surface/tests/scaling_tests.rs
+index 26f1bbd928..777f3150ce 100644
+--- a/src/scaling_tests/surface/tests/scaling_tests.rs
++++ b/src/scaling_tests/surface/tests/scaling_tests.rs
+@@ -14185,3 +14185,29 @@ fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
+     let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
+     assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
+ }
++
++/// A call that borrows from a folded resource opens the one that publishes
++/// the view, not each held resource in turn.
++#[test]
++fn a_call_opens_the_folded_resource_it_borrows_from() {
++    let works = [4, 8, 16].map(|count| {
++        let c = format!(
++            "int rd(const int *p);\nint probe({}, int *p) {{ return rd(p); }}\n",
++            pointers(count, ", ", |i| format!("int *u{i}"))
++        );
++        let click = format!(
++            r#"verifying "probe.c";
++resource buf(p: int32*) {{ owns p[0..2]; }}
++extern int32 rd(const int32* p) {{ views p[0..1]; ensures result == p[0]; }}
++int32 probe({}, int32* p) {{
++    {}
++    owns buf(p);
++    ensures result == old(p[0]);
++}} by {{ step(); step_until(function.exit); close(); }}"#,
++            pointers(count, ", ", |i| format!("int32* u{i}")),
++            pointers(count, "\n    ", |i| format!("owns buf(u{i});")),
++        );
++        verified_work_of(&c, &click, |name| name == "step")
++    });
++    assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
++}
+-- 
+2.43.0
+
