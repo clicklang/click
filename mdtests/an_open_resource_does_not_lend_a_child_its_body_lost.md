@@ -21,5 +21,5 @@ int32 f(int32* s) diverges { owns outer(s); } by { step(); observe(outer(s)); ob
 ```
 
 ```expect
-fail: missing resource fact `views s[0]`
+fail: invalid memory access
 ```
