@@ -404,7 +404,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         "the owned middle piece contains the queried position"
     );
     let zero = resources
-        .clone()
+        .fork_with_equalities(&facts)
         .without_exact_representation(&owner)
         .unwrap()
         .unchecked_with_fact(ResourceFact::own_quantity(owner.resource().clone(), 0u32));
