@@ -3863,3 +3863,4 @@ generated in resource bodies. Speed not measured.
 - 18:08 (real, 12-27): 407 form 2 callee rule: 6 of 3,953 C mdtests, 0 of 164 examples refused; caller half uncounted. 388 merged onto d5316f45ba locally, gate running.
 - 18:12 (real, 12-27): lane 20's 12 are on master too: master accepts 18 of 65, 6619ef600e 12, +third/fourth 12. So #8097's disclosure (12) was short by 6; item 1 closes those 6. Third+fourth fixes: scaling test asked, new hash to come; NEXT LIST. ~1,650 programs: 0 more false, 0 lost, 2 more verify.
 - 18:20 (real, 12-27): check-in. #8108 (user's, Rust computed borrow origins) merged, master 5deed95f9e; lane 19 asked to attack it. #8109 and #8107 (user's) open.
+- 18:21 (real, 12-27): 377 762f8f2cfd passes cJSON 33/33, json-c 16/16; waits lane 26's counts. Master 5deed95f9e merges cleanly with all nine items; lane 7 gating 6619ef600e on it.
