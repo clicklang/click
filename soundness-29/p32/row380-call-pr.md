@@ -22,24 +22,31 @@ block. The same contract written with `consumes allocation(p, ...)` was already 
 
 When a call takes a resource defined by a `match`, the blocks its cases own at the resource's own
 parameters are recorded as possibly freed, unless something the call gives back could own them. A
-block at a pointer known to be null isn't recorded.
+block at a pointer known to be null isn't recorded. This is decided once the call's `ensures` are
+known, so a returned list that they show to be empty doesn't count.
+
+The first commit repairs a loss that is on master already. After a call with `ensures result == p` and a
+call that frees the result, using an unrelated argument `r` was refused, because all the caller's
+pointers share one block in the graph. The freed block is now filed at `p`'s place among them.
 
 A checked function can't lose a list: Click refuses one that takes a list and neither frees it nor
 gives it back. So a block that's given up is a block that was freed.
 
-It is 193 source lines. The work grows by about 50 to 80 units for each list given to a call, and by
-nothing for lists the caller keeps.
+It is 229 source lines, and the first commit adds 54 more. The work grows by about 50 to 80 units for
+each list given to a call, and by nothing for lists the caller keeps. Many frees in a row cost the same
+as before, at 16 and 64.
 
 ## What is lost
 
-- One of 27 correct list programs written for this: the call takes the list and gives back an
+- One of 28 correct list programs written for this: the call takes the list and gives back an
   abstract resource, `produces reg(p)`, whose definition says nothing about the block. The caller
   can't use `p` after that. Master already refuses the same program when the call takes
   `allocation(p, ...)` instead of a list. `ensures result == p`, or giving the list or its block back
   under any name, keeps `p` usable.
 
-The other 26 include reversing, appending, inserting and filtering a list, splitting it in two,
-queues and slots that take it, and giving it back as another resource or inside a larger one.
+The other 27 include reversing, appending, inserting and filtering a list, splitting it in two,
+queues and slots that take it, a second list used after the first is freed, and giving it back as
+another resource or inside a larger one.
 
 In this repository, only `examples/cpp-stack` and 9 older mdtests have a contract that consumes such
 a resource, and they all still verify or are refused as they state. No sidecar in `integrations/`
@@ -54,10 +61,10 @@ defines one, and neither does any Rust example.
 
 ## Checked
 
-On master a02ccaa159:
+On master 7d4cbb6d1c:
 
-- `scripts/check.sh` passes: 11,308 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,144 checks.
+- `scripts/check.sh` passes: 11,312 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,145 checks.
   Raise-lower lists 8 facts that come back in another form, as before, and 1 that doesn't come back,
   which is on master too.
 - Not run: the nightly suite, cJSON, json-c, rbtree and Bitcoin.
