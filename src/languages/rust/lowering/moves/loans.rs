@@ -88,6 +88,9 @@ impl Loans {
         };
         let carries = |local: &MirLocalId| match local_types.get(local) {
             Some(Type::Reference { .. } | Type::Borrowed { .. }) => true,
+            Some(Type::Tuple { components }) => components
+                .iter()
+                .any(|ty| matches!(ty, Type::Borrowed { .. })),
             Some(Type::Enum { name }) => cx.loan_carriers.contains(name.as_str()),
             _ => false,
         };
@@ -278,7 +281,9 @@ impl Loans {
                     );
                 }
                 if let Some(expected) =
-                    crate::languages::rust::standard_library::expiry_backing(callee)
+                    crate::languages::rust::standard_library::expiry_backing(callee).or_else(|| {
+                        crate::languages::rust::standard_library::backing_input(callee).cloned()
+                    })
                 {
                     let Some(&origin) = parents.first().filter(|_| parents.len() == 1) else {
                         return Err("unsupported Rust construct: ambiguous backing loan".into());
@@ -522,7 +527,17 @@ impl Loans {
     ) -> Result<ProgramStatement, String> {
         let loan = &self.opened[&block];
         let callee = cx.callee(function)?;
-        let (mut prefix, values) = cx.prepared_arguments(callee, arguments)?;
+        let backed = crate::languages::rust::standard_library::backing_input(callee).is_some();
+        let (mut prefix, values) = if backed {
+            cx.typed_arguments(
+                callee.parameters[..callee.parameters.len() - 1]
+                    .iter()
+                    .map(|p| &p.value_type),
+                arguments,
+            )?
+        } else {
+            cx.prepared_arguments(callee, arguments)?
+        };
         let mut inputs = Vec::new();
         for ((value, parameter), &step) in values
             .into_iter()
@@ -536,6 +551,15 @@ impl Loans {
             let (capture, saved) = cx.capture_operand_at(step, value, &parameter.value_type)?;
             prefix = program_seq(prefix, capture);
             inputs.push(observe_operand(saved));
+        }
+        if backed {
+            inputs.push(
+                loan.expiry
+                    .inputs
+                    .last()
+                    .ok_or("missing Rust backing input")?
+                    .clone(),
+            );
         }
         for (receiver, step) in loan.expiry.before.into_iter().chain(
             loan.alternative
@@ -598,7 +622,8 @@ impl Loans {
 fn holds_exclusive(cx: &Context<'_>, ty: &Type) -> bool {
     match ty {
         Type::Reference { mutable, .. } => *mutable,
-        Type::Borrowed { constructor, .. } => constructor != "Iter",
+        Type::Borrowed { constructor, .. } => !matches!(constructor.as_str(), "Iter" | "SliceRef"),
+        Type::Tuple { components } => components.iter().any(|ty| holds_exclusive(cx, ty)),
         Type::Enum { name } => {
             cx.loan_carriers.contains(name.as_str()) && !ty.is_optional_shared_reference()
         }

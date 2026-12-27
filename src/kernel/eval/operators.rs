@@ -2994,6 +2994,11 @@ pub(in crate::kernel) fn points_into_live_object(
     } {
         return true;
     }
+    let nonempty = |range: &MemoryRange| {
+        range_is_nonempty(range, |condition| {
+            decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition) == Some(true)
+        })
+    };
     let holds = |pointer: &Address| {
         let fact = state
             .resources()
@@ -3005,16 +3010,23 @@ pub(in crate::kernel) fn points_into_live_object(
                     .is_some_and(|pointer| {
                         range.base().object_identity() == pointer.object_identity()
                     })
-                    && range_is_nonempty(range, |condition| {
-                        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition)
-                            == Some(true)
-                    })
+                    && nonempty(range)
             }) && (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
         })
+    };
+    // An object can be held under another name for the same pointer. Holding
+    // its byte or its allocation there shows it, without its identity.
+    let held_here = || {
+        let resources = state.resources();
+        resources.holds_byte_at(pointer, assumptions)
+            || resources
+                .owned_allocation_at(pointer, assumptions)
+                .is_some_and(|range| nonempty(&range))
     };
     // A call's result has a base of its own. Its equality to a place in an
     // object the caller passed in names that object.
     holds(pointer)
+        || held_here()
         || pointer.base != AddressBase::ExternalArgument
             && assumptions
                 .equality_graph

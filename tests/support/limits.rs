@@ -36,22 +36,25 @@ pub fn spawn<R: Send + 'static>(
 }
 
 fn report_memory_index_work() -> Result<(), String> {
-    use click::instrumentation::memory_index;
+    use click::instrumentation::memory_index::{self, Site};
     let Ok(mode) = std::env::var("CLICK_MEMORY_INDEX_CENSUS") else {
         return Ok(());
     };
     let thread = std::thread::current();
     let fixture = thread.name().unwrap_or("unnamed");
     let mut query_builds = 0;
-    for ((query, reason), count) in memory_index::take() {
-        let site = if query { "query" } else { "publication" };
+    for (site, count) in memory_index::take() {
+        let label = match site {
+            Site::Input => "publication",
+            Site::Query => {
+                query_builds += count.calls;
+                "query"
+            }
+        };
         eprintln!(
-            "memory index {fixture} {site} {reason:?} {} {}",
+            "memory index {fixture} {label} Initial {} {}",
             count.calls, count.items
         );
-        if query {
-            query_builds += count.calls;
-        }
     }
     if mode == "deny-query" && query_builds != 0 {
         return Err(format!(

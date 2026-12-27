@@ -18,7 +18,7 @@ fn mixed_composition_restores_symbolic_borrows_and_keeps_emitted_occurrence_orde
     let produced = owner(Address::symbolic(Variable(8_810_001)), 0, 1);
     let parent =
         ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner(pointer, 4, 5));
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     for produced_first in [false, true] {
         let (outputs, entry_borrows) = if produced_first {
             (vec![produced.clone(), borrow.clone()], vec![false, true])
@@ -78,7 +78,7 @@ fn raw_description_mode_never_authorizes_restoration_from_a_role_marker() {
     let facts = PureFactContext::new();
     let borrow = owner(Address::symbolic(Variable(8_810_010)), 0, 1);
     let parent = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(borrow.clone());
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     let descriptions = EvaluatedReturnResources::new(&facts)
         .admit(borrow, ReturnOwnershipOrigin::EntryBorrow, &facts)
         .unwrap();
@@ -1600,14 +1600,14 @@ fn flat_body_admission_keeps_selected_alias_diagnostics_and_branch_isolation() {
     // introduce a new exclusive footprint.
     let parent = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_facts([owner(alias.clone(), 4, 5), owner(alias.clone(), 6, 7)]);
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     assert!(matches!(
         parent.admit_returned_frontier(body.boundary(), &facts),
         FlatBodyAdmission::Admitted
     ));
     let overlapping = owner(alias, 2, 3);
     let branch = parent.clone().unchecked_with_fact(overlapping.clone());
-    branch.synchronize_memory_equalities(&facts);
+    branch.admit_memory_input(&facts);
     let FlatBodyAdmission::Conflict { piece, held } =
         branch.admit_returned_frontier(body.boundary(), &facts)
     else {
@@ -1655,7 +1655,7 @@ fn flat_body_admission_uses_cold_coordinates_but_refuses_general_geometry() {
         crate::kernel::test_terms::int32_variable(8_819_103),
     ));
     let general = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
-    general.synchronize_memory_equalities(&facts);
+    general.admit_memory_input(&facts);
     assert!(matches!(
         general.admit_returned_frontier(body.boundary(), &facts),
         FlatBodyAdmission::Unestablished(_)
@@ -1910,7 +1910,7 @@ fn nested_body_normalization_keeps_distinct_child_identities_and_checks_internal
     assert_eq!(body.expansion, vec![owner(pointer.clone(), 0, 1)]);
     let frame =
         ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner(pointer, 0, 1));
-    frame.synchronize_memory_equalities(&facts);
+    frame.admit_memory_input(&facts);
     assert!(matches!(
         frame.admit_returned_frontier(body.boundary(), &facts),
         FlatBodyAdmission::Conflict { .. }
@@ -2068,7 +2068,7 @@ fn viewed_children_keep_ownership_incremental_without_acquiring_ownership_origin
                 0,
                 1,
             ));
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             assert!(matches!(
                 frame.admit_returned_frontier(body.boundary(), &facts),
                 FlatBodyAdmission::Admitted
@@ -2600,7 +2600,7 @@ fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let context = context
         .unchecked_with_fact(head.clone())
         .with_cached_supported_expansion(&head, vec![whole.clone()]);
-    context.synchronize_memory_equalities(&facts);
+    context.admit_memory_input(&facts);
     let at = ExecutionState::new().program_point();
     let expanded = expand_all_composite_resource_facts(&context, &[], &at, &facts).unwrap();
     assert_eq!(expanded.owned_fact_for_occurrence(kept[0].1), Some(&left));

@@ -82,9 +82,26 @@ impl PureFactContext {
             }
             OffsetView::Int32Scaled { index, byte_width } => {
                 let term = index.operand_view();
+                // `p - n` is the index `0 - n`, whose bounds are those of `n`.
+                let subtracted = match term.binary() {
+                    Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [zero, by]))
+                        if is_int32_literal(zero, 0) =>
+                    {
+                        Some(by)
+                    }
+                    _ => None,
+                };
+                let term = subtracted.unwrap_or(term);
                 let range = match self.equality_graph.scalar_normalization_class_view(term) {
                     Some((_, SignedConstantResolution::Known(value))) => Some((value, value)),
                     _ => self.indexed_constant_interval_view(term, false),
+                };
+                let range = match subtracted {
+                    // `0 - n` wraps at the least `int` alone.
+                    Some(_) => range
+                        .filter(|(low, _)| *low > i64::from(i32::MIN))
+                        .map(|(low, high)| (-high, -low)),
+                    None => range,
                 };
                 (byte_width, range)
             }
@@ -105,8 +122,8 @@ impl PureFactContext {
             }
         };
         let (low, high) = range?;
-        (byte_width >= 0)
-            .then(|| Some((low.checked_mul(byte_width)?, high.checked_mul(byte_width)?)))?
+        let (first, second) = (low.checked_mul(byte_width)?, high.checked_mul(byte_width)?);
+        Some((first.min(second), first.max(second)))
     }
 
     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(
@@ -352,11 +369,7 @@ impl PureFactContext {
             );
             return self.decide_unrecorded(condition.producer_view());
         }
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide_overflow_query(query))
-        {
+        if let Some(value) = self.difference_graph.graph().decide_overflow_query(query) {
             if let Some(source) = self.stated_overflow_source(query, value) {
                 record_implicit_consulted_premises(self, source);
             }

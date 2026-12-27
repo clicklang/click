@@ -2681,8 +2681,37 @@ impl BodyAdapter<'_, '_> {
                 {
                     return Err(unsupported("borrow kind/pointee/type mismatch"));
                 }
+                // A generic slice is a handle. Index the handle directly,
+                // without materializing an unsized slice value.
+                let borrowed = if let a::PlaceKind::Projection(
+                    slice,
+                    a::ProjectionElem::Index {
+                        offset,
+                        from_end: false,
+                    },
+                ) = &place.kind
+                    && let a::PlaceKind::Projection(base, a::ProjectionElem::Deref) = &slice.kind
+                    && matches!(slice.ty.kind(), a::TyKind::Slice(..))
+                    && let Type::Borrowed {
+                        constructor,
+                        element,
+                    } = self.adapter.ty(&base.ty)?
+                {
+                    if *element != source
+                        || constructor != if mutable { "SliceMut" } else { "SliceRef" }
+                        || self.adapter.ty(offset.ty())? != Type::Usize
+                    {
+                        return Err(unsupported("slice element borrow type mismatch"));
+                    }
+                    E::Index {
+                        slice: Box::new(self.place(base)?),
+                        index: Box::new(self.operand(offset)?),
+                    }
+                } else {
+                    self.place(place)?
+                };
                 E::Borrow {
-                    place: Box::new(self.place(place)?),
+                    place: Box::new(borrowed),
                     value_type: destination,
                 }
             }
@@ -4782,6 +4811,7 @@ pub(super) fn decode_with_interfaces(
         protocol::split_next_branches(&mut blocks)?;
         user_iterators::test_user_next_results(&mut blocks, &adapter.user_iterator_nexts);
         panics::assert_branches(&mut blocks);
+        adapter.slice_index_calls(&mut blocks, &locals)?;
         let parameter_types = parameters
             .iter()
             .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))

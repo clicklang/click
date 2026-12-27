@@ -56,7 +56,7 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
                 ),
             ));
         }
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = ExecutionState::new()
             .with_local("cursor", ProgramValue::Pointer(cursor.clone()))
             .with_resource_context(resources);

@@ -2078,7 +2078,7 @@ impl ResourceContext {
     /// resource validity or authority: callers still check their selected facts.
     pub fn new_with_equalities(assumptions: &PureFactContext) -> Self {
         let context = Self::new();
-        context.synchronize_memory_equalities(assumptions);
+        context.capture_empty_memory_input(assumptions);
         context
     }
 
@@ -5052,6 +5052,7 @@ impl ResourceContext {
                 return None;
             }
             let support = self.occurrence(entry);
+            let before = self.storage.clone();
             if !self.consume_fact_from_candidates_with_origins(
                 &piece,
                 assumptions,
@@ -5062,6 +5063,11 @@ impl ResourceContext {
             }
             supports.push(support);
             cursor = cursor.checked_add(bytes)?;
+            // The next byte may be held under a different spelling. Its
+            // lookup needs the residual after this piece has been taken.
+            if cursor < end {
+                self.publish_memory_delta(&before, assumptions);
+            }
         }
         Some((self, supports))
     }
@@ -7308,9 +7314,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Self {
         let (mut residual, payload) = receipt.into_parts();
-        if residual.is_empty() {
-            residual.synchronize_memory_equalities(assumptions);
-        }
+        residual.capture_empty_memory_input(assumptions);
         residual.insert_fact(payload);
         residual.advance_prepared_memory_equalities(assumptions);
         residual
@@ -7329,9 +7333,7 @@ impl ResourceContext {
         // frame. Entry already established this memory partition; rediscovering
         // it through aliases would recheck the produced transfer. New produced
         // ownership and raw descriptions use the validating constructor below.
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         let mut inserted = Vec::new();
         for fact in outputs.facts() {
             let entry = frame.storage.next_entry_id;
@@ -7355,9 +7357,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("consumed cell return");
         let (mut frame, output, source, input) = transfer.into_parts();
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         let entry = frame.storage.next_entry_id;
         frame.insert_fact(output);
         let transfer = crate::kernel::functions::ReturnResourceTransfer {
@@ -7380,9 +7380,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("constructed body return");
         let (frame, outputs) = transfer.into_parts();
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         let (frame, inserted) =
             frame.unchecked_with_facts_and_occurrences(outputs.facts().iter().cloned());
         frame.advance_prepared_memory_equalities(assumptions);
@@ -7399,9 +7397,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("fresh allocation return");
         let (mut frame, output, source, allocation) = transfer.into_parts();
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         let entry = frame.storage.next_entry_id;
         frame.insert_fact(output);
         let transfer = crate::kernel::functions::ReturnResourceTransfer {
@@ -7507,9 +7503,7 @@ impl ResourceContext {
         let Some(mut next) = self.without_exact_representation(&parent) else {
             return Ok(None);
         };
-        if next.storage.facts.is_empty() {
-            next.synchronize_memory_equalities(assumptions);
-        }
+        next.capture_empty_memory_input(assumptions);
         for fact in body {
             let entry = next.storage.next_entry_id;
             next.insert_fact(fact.clone());
@@ -7671,9 +7665,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         let frame = self.clone();
         let mut context = self;
         let mut inserted = Vec::new();
@@ -7781,9 +7773,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         framed: bool,
     ) -> Result<Self, ResourceContextValidityError> {
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         let frame = self.clone();
         for (entry, fact) in outputs.storage.facts.iter() {
             crate::instrumentation::record_deterministic_work(1);
@@ -7877,9 +7867,7 @@ impl ResourceContext {
             fact,
             ResourceFact::View(Resource::Memory(_) | Resource::Composite { .. })
         ));
-        if self.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         let entry = self.storage.next_entry_id;
         self.insert_fact(fact.clone());
         self.advance_prepared_memory_equalities(assumptions);
@@ -7895,6 +7883,25 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn has_owned_allocation_tokens(&self) -> bool {
         !self.storage.index.owned_allocation_tokens.is_empty()
+    }
+
+    /// The bytes of one owned allocation that starts at `pointer`, under any
+    /// name for it: a lookup by the token's shape and the pointer's class.
+    pub(in crate::kernel) fn owned_allocation_at(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<MemoryRange> {
+        if !self.has_owned_allocation_tokens() {
+            return None;
+        }
+        let token = ResourceFact::own_allocation(pointer.clone(), 0u32);
+        let found = self.class_shape_candidates(&token, assumptions)?;
+        let fact = self.fact(*found.iter().next()?);
+        crate::instrumentation::record_deterministic_work(1);
+        let (base, size) = fact.allocation_size()?;
+        fact.has_proven_positive_quantity(assumptions)
+            .then(|| size.byte_range(base.address().clone()))
     }
 
     pub(in crate::kernel) fn owned_allocation_tokens(&self) -> impl Iterator<Item = &ResourceFact> {
@@ -10791,8 +10798,8 @@ impl ResourceContext {
         byte_endpoints: bool,
         written_only: bool,
     ) -> Self {
-        // One retained nonzero fact has no partner to coalesce. Preserve the
-        // normalizer's input attachment, but do not discover alias/endpoint
+        // One retained nonzero fact has no partner to coalesce. Advance
+        // only an inherited frame and do not discover alias/endpoint
         // candidates for a merge that cannot exist. Zero units still take
         // the ordinary cleanup path below.
         if self.storage.facts.len() <= 1
@@ -10800,7 +10807,7 @@ impl ResourceContext {
                 fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0)
             })
         {
-            self.synchronize_memory_equalities(assumptions);
+            self.advance_prepared_memory_equalities(assumptions);
             return self;
         }
         // The explicit input determines candidate order. Projections are
@@ -10917,10 +10924,7 @@ impl ResourceContext {
             }
             self.prepare_boundary_footprints();
         }
-        // Normalization already visits the complete input, so it is an
-        // attachment boundary even when no resource representation changed.
-        // Delta-only composition must never do this for an ambient context.
-        self.synchronize_memory_equalities(assumptions);
+        self.advance_prepared_memory_equalities(assumptions);
         self
     }
 

@@ -39,7 +39,7 @@ impl<'a> Proof<'a> {
                     .core
                     .state
                     .resources()
-                    .synchronize_memory_equalities(facts.assumptions());
+                    .admit_memory_input(facts.assumptions());
                 facts
             });
         // A fresh premise lineage cannot reuse contexts checked under the

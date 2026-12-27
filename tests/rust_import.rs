@@ -4631,6 +4631,64 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay projections of the saved split result"]
+fn charon_split_loan_tuple_projections_replay() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, vec::get(old(*v), old(v.len()) - 1));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: disjoint generic slice bounds and exact writeback"]
+fn charon_split_loans_preserve_both_updates() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("exchange", "i < mid", "i <= mid"),
+        ("exchange", "j < v.len() - mid", "j < v.len()"),
+        ("exchange", "mid + j, old(v[i])", "j, old(v[i])"),
+        (
+            "swap_ends",
+            "vec::set(old(*v), old(v.len()) - 1, old(v[0u64]))",
+            "old(*v)",
+        ),
+        (
+            "swap_ends",
+            "0u64, vec::get(old(*v), old(v.len()) - 1)",
+            "0u64, old(v[0u64])",
+        ),
+        ("inspect", "mid < v.len()", "mid <= v.len()"),
+    ] {
+        let head = format!("fn halves::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("each index needs its own bound and each slot its own writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: optional returned loans selected by a boolean argument"]
 fn charon_conditional_loans_write_back_only_the_selected_slot() {
     let source = include_str!("../design/charon-trial/conditional-loans/pick.click");
@@ -5058,6 +5116,13 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
              }}"
         )
     };
+    let halves = |body: &str| {
+        format!(
+            "{HELPERS} pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body}
+             }}"
+        )
+    };
     for source in [
         caller(&format!("{both} std::mem::swap(&mut a, &mut b);")),
         caller("let mut a = v.iter_mut(); let r = &mut a; *r = w.iter_mut();"),
@@ -5082,6 +5147,15 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
              exchange(&mut p, &mut q); let mut a = p.iter_mut();",
         ),
         caller(&format!("{both} let mut n = 1; around(&mut a, &mut n, &mut b);")),
+        // Halves of two vectors, alone and in the tuple a split returns.
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                exchange(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (m, _) = w.split_at_mut(1);
+                { let r = &mut l; *r = m; } std::mem::swap(&mut l[0], x);"),
+        halves("let mut p = v.split_at_mut(1); { let r = &mut p; *r = w.split_at_mut(1); }
+                std::mem::swap(&mut p.0[0], x);"),
         // Only one side's loan is opened here.
         format!(
             "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
@@ -5121,6 +5195,12 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
         // Values of two type parameters cannot be exchanged.
         caller("let mut a = v.iter_mut(); let mut n = 1; apart(&mut a, &mut n);"),
         caller(&format!("{both} apart(&mut a, &mut b);")),
+        // Halves of one vector share its loan, and each keeps its own offset.
+        halves(
+            "let (mut l, mut r) = v.split_at_mut(1); std::mem::swap(&mut l, &mut r);
+                std::mem::swap(&mut l[0], x);",
+        ),
+        halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
@@ -5131,6 +5211,57 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
     ] {
         import(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
     }
+}
+
+/// Storing the right half behind a reference to the left moves its offset too,
+/// so a write through the left local is a write to the right half.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and proofs for a stored vector half"]
+fn charon_a_stored_vector_half_keeps_its_offset() {
+    let p = Project::isolated(
+        "pub fn f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    let (mut l, r) = v.split_at_mut(1);
+    { let q = &mut l; *q = r; }
+    std::mem::swap(&mut l[0], x);
+}
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"import click::rust::vec;
+verifying "borrow.rs";
+resource payload<T>(x: T) { owns T(x); }
+fn borrow::f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    requires v.len() == 2u64;
+    ensures *v == vec::set(old(*v), 1u64, old(*x));
+} by {
+    step_until(statement(2).call(0).entry);
+    let { result: a } = step();
+    step_until(statement(2).call(1).entry);
+    have separate(memory(*v), memory(*a));
+    have separate(memory(*x), memory(*a));
+    step();
+    have *x == at(statement(2).call(0).effect, *a);
+    fold(payload<Option<Box<T>>>(*x));
+    unfold(payload<Option<Box<T>>>(*x));
+    fold(payload<Option<Box<T>>>(*a));
+    unfold(payload<Option<Box<T>>>(*a));
+    step_until(function.exit);
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let left = sidecar.replace("set(old(*v), 1u64", "set(old(*v), 0u64");
+    assert!(ProgramVerificationSession::new_program_prepared(&left, &prepared).is_err());
 }
 
 #[test]

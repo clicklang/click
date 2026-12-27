@@ -6510,14 +6510,15 @@ fn stated_separation_decides_pointer_forms_with_scoped_nonempty_evidence() {
             bare.decide_boolean_operand(comparison.producer_view()),
             None
         );
-        let rebuilt = {
-            let mut branch = branch.clone();
-            branch.rebuild_separated_anchor_offsets();
-            branch
-        };
+        let selected = branch.restricted_to_stored_facts(&[], std::slice::from_ref(&fact));
+        let unrelated = branch.restricted_to_stored_facts(&[], &[]);
         assert_eq!(
-            rebuilt.decide_pointer_disequality(comparison.operand_view()),
+            selected.decide_pointer_disequality(comparison.operand_view()),
             Some(false)
+        );
+        assert_eq!(
+            unrelated.decide_pointer_disequality(comparison.operand_view()),
+            None
         );
         for end in [int32_literal(0), int32_var(Variable(940_004))] {
             let unresolved = bare.clone().assume_proposition(separation(end));
