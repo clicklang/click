@@ -3857,3 +3857,4 @@ generated in resource bodies. Speed not measured.
 - 17:51 (real, 12-27): ITEM 1 READY: cJSON 33/33, json-c 16/16 on 6619ef600e+752325403e. Lane 1 now 405+casts+6619 (~18:07), 377 (~18:21), stack (~18:35).
 - 17:53 (real, 12-27): lane 12 APPROVES 6619ef600e: 251 of 706 false programs are strong evidence, 0 accepted. Item 1 fully checked.
 - 18:04 (real, 12-27): 377 762f8f2cfd gate 11,344+5, Clippy; texts page377/pr377; waits lane 26 + cJSON. 412 = own commit after 377, in progress.
+- 18:06 (real, 12-27): lane 26: 377 exit rule on 762f8f2cfd holds (73 of 1,044 accepted, all other rows/master); C++/Rust loops not covered; counts running.
