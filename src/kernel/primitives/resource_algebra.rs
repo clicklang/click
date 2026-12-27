@@ -10149,7 +10149,7 @@ impl ResourceContext {
                 return None;
             }
             let combined = match joined {
-                None => piece,
+                None => piece.clone(),
                 Some(ref prior) => {
                     // The part joined so far stays inside this walk. Only the
                     // request reaches a holder, so only it has to be proved to
@@ -10171,7 +10171,14 @@ impl ResourceContext {
             // Do not continue a chain outside the footprint the query names.
             // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
-                return None;
+                // Two owners that met inside this piece can have been joined
+                // past the request's end. The walk ends with the part of the
+                // piece the request still needs.
+                let prior = joined.as_ref()?.memory_own_range()?;
+                let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
+                let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                return resource_fact_entails(&whole, required, assumptions)
+                    .then(|| visit(next, &ResourceFact::own_memory(last)))?;
             }
             visit(next, available)?;
             // A strict prefix cannot satisfy the entire request. Avoid
@@ -16569,6 +16576,39 @@ fn join_chain_prefix(
         )
         .with_carrier_of(prefix),
     )
+}
+
+/// The part of `piece` from the end of `prefix` to the end of `request`, when
+/// `piece` starts where `prefix` ends and holds all of that part.
+fn last_piece_of_request(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    request: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(piece)
+        || !plain(request)
+        || piece.element_width() != request.element_width()
+        || piece.base() != request.base()
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (piece.stored_bounds(), request.stored_bounds());
+    let last = MemoryRange::from_bound_operands(
+        piece.base().clone(),
+        start.clone(),
+        end.clone(),
+        piece.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(piece);
+    memory_range_covers(piece, &last, assumptions).then_some(last)
 }
 
 /// Whether two ranges are named through one provenance.
