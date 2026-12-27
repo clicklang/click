@@ -3487,3 +3487,4 @@ generated in resource bodies. Speed not measured.
 - 03:13 (real, 12-27): lane 23 follow-up pushed 20bb55ead7 (claude/soundness-23-compared-places, +54/-16), gate restarted; if gate OK and NO loss vs master 9b0dd23131 -> standing approval applies. #8052/8056/8064/8075 attack: no new hole.
 - 03:18 (real, 12-27): STORE BESIDE FOLDED ready as proposal: bc46c9d804 (claude/soundness-07-store-beside-folded, +80/-38 verifier) on lend repair; gate OK, 15 of 245 more verify, 0 lost; after six rows -> USER optional.
 - 03:19 (real, 12-27): 401(d) cast rule c9c54bbd58 (claude/soundness-03-stale-casts) gate OK; edits marked_linked_list list_prepend (+test copy); loses harmless cast after unrelated free; lane 26 attacks; rebase after #8079 -> USER.
+- 03:21 (real, 12-27): 398 f89bd93bb9 passes lane 20; waits gate + lane 23 + merge with #8081. #8079 enqueued with 1bab60e5d8.
