@@ -6614,9 +6614,9 @@ fn structural_element_index(
     shared_element_index_from_offset_with_facts(right, element_width, assumptions)
 }
 
-/// The owned instances and composites of `resources` whose C pointer arguments name one of
-/// the additive base spellings of `pointer` (see [`additive_base_spellings`]),
-/// each once, keyed by entry: the heads whose body a cell at `pointer`
+/// The owned instances and composites of `resources` whose C pointer
+/// arguments name one of the additive base spellings of `pointer` (see
+/// [`additive_base_spellings`]), each once, keyed by entry: the heads whose body a cell at `pointer`
 /// could be owned by one layer down, found through the argument indexes. Cost
 /// is the access's spellings and the heads they name, never the
 /// context's other resources.

@@ -10392,7 +10392,8 @@ fn matched_instance_body_ownership(
 /// body's clauses evaluated, and its field-free composites expanded. `None`
 /// for anything whose definition is not unconditional, unmatched,
 /// witness-free and owning something, for a composite whose footprint reads
-/// a cell it does not own, and for a body that does not evaluate here. Charges one unit, plus the evaluation's own work.
+/// a cell it does not own, and for a body that does not evaluate here.
+/// Charges one unit, plus the evaluation's own work.
 fn open_unmatched_body(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -10473,7 +10474,8 @@ fn open_unmatched_body(
 /// when the state holds folded instances or composites whose bodies own
 /// cached cells: the owned member of `state`'s held partition that holds the
 /// written bytes, beside the owned memory one body layer inside each owned
-/// instance or composite of that partition whose pointer arguments name the base of a cell the store could drop.
+/// instance or composite of that partition whose pointer arguments name the
+/// base of a cell the store could drop.
 ///
 /// **Why it is true.** `state`'s context is a valid composition held at this
 /// point, and an owned instance owns exactly what its body owns, so the
