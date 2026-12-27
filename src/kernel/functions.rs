@@ -4687,11 +4687,15 @@ fn execute_verified_function_applications_with_suspension(
             post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
         }
         // The callee may hand back a resource it closed with other witnesses,
-        // unless it was given and returns nothing but memory.
-        let only_memory = interface.contract_resource_specs().all(|spec| {
-            spec.family() == ResourceFamily::Memory || spec.access() != ResourceAccessMode::Own
+        // unless it was given and returns only resources that have no body: a
+        // resource it did not get is still the one the caller closed.
+        let nothing_folded = interface.contract_resource_specs().all(|spec| {
+            matches!(
+                spec.family(),
+                ResourceFamily::Memory | ResourceFamily::Token
+            ) || spec.access() != ResourceAccessMode::Own
         });
-        if only_memory && helper_effect.is_none() {
+        if nothing_folded && helper_effect.is_none() {
             post_state.keep_witness_names_of(caller_state);
         } else {
             post_state.renew_witness_names();

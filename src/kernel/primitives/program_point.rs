@@ -1025,7 +1025,8 @@ pub struct PathLink(
 ///   where every step is one [`keeps_folded_resources`] lists, so an effect
 ///   nobody considered here gets new names, which can lose a proof but not
 ///   accept a false one. A call takes the caller's names back only when its
-///   contract transfers nothing but memory.
+///   contract transfers nothing but memory and abstract resources, which have
+///   no body to close.
 /// - A transfer that may record no memory step: a call by a proof, a lock, a
 ///   thread's join and a published payload. Each renews the names where it adds
 ///   the resource.
@@ -1528,7 +1529,7 @@ impl PathLink {
     }
 
     /// Take the names of `source`: a copy of this link, or the link before a
-    /// call that transferred nothing but memory.
+    /// call that transferred no resource with a body.
     pub(super) fn keep_witness_names_of(&mut self, source: &Self) {
         self.3.clone_from(&source.3);
     }
