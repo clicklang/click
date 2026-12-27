@@ -3838,3 +3838,4 @@ generated in resource bodies. Speed not measured.
 - 17:18 (real, 12-27): ITEM 7 READY 7a85555e14 (8 tests pass by name; gate/Clippy not run, CI will); text done. Item 8 remake pending at lane 19.
 - 17:18 (real, 12-27): loop speed A+B 177fefb463 gated, equal verdicts on 9,233 mdtests; ints@128 359,551->64,762; was dearer beside arr, refusal added, rerunning on 752325403e.
 - 17:19 (real, 12-27): lane 21 design check for arr index received, draft approved to write (key = block+pointer variable, falls back to whole block if a relating fact); lane 7 attacks.
+- 17:25 (real, 12-27): 377 do-while/break hole closed (+60 lines), triple-loop refusal fixed: 377 alone 762f8f2cfd, full stack d5316f45ba; gates running; lanes 1, 26 rerun. ~1,000 lines.
