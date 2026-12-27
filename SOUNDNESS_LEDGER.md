@@ -3459,3 +3459,4 @@ generated in resource bodies. Speed not measured.
 - 01:59 (real, 12-27): master fb810a79 still 31/33 cJSON; unicode-truncated reduced to 13 lines (sizeof("") arg + proof case split) -> lane 19. 391 cJSON ~02:11.
 - 02:07 (real, 12-27): LOOP GROWTH CONFIRMED on six rows 282a6ad18c: loop that opens a resource and restates U claims about it as invariants: close() 46k -> 857k at U=32, quadratic; blocks -> lane 12. #8073 FIX (lane 19): same omission in 4 producers (joins, loop commit, fold with proof, function return after join); all 13 rbtree files OK in separate builds; final build+gate next.
 - 02:15 (real, 12-27): USER 'Ok' to the three. OPENED #8078 (399), #8079 (383) auto-merge on; #8080 (391) auto-merge OFF until lane 1's cJSON verdict.
+- 02:15 (real, 12-27): 391 cJSON 33/33 -> #8080 auto-merge ON.
