@@ -10379,6 +10379,22 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
+    if let Resource::Completion(handle) = resource {
+        return Some(ResourceSubject::Declared {
+            kind: crate::surface::ResourceKind::Completion,
+            name: "completion".into(),
+            arguments: vec![raise_written_word(
+                handle.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?],
+            parameter_types: vec![crate::languages::interface::InterfaceType::UInt64(
+                crate::languages::c::target::LongRank::Long,
+            )],
+            whole_iterated: false,
+        });
+    }
     use crate::kernel::SpecMutexResourceKind;
     if let Some((kind, identity)) = match resource {
         Resource::MutexGuard(identity) => Some((SpecMutexResourceKind::Guard, identity)),
@@ -13027,12 +13043,12 @@ fn qualify_recorded_load_pointer(
         let points = points.as_ref()?;
         let parent = region.completion_call();
         let index = points
-            .result_region_index(parent.as_ref().unwrap_or(region))
+            .result_region_index(parent.as_ref().map_or(region, |(call, _)| call))
             .ok()?;
         let held = match &parent {
-            Some(_) if points.records_call_snapshots() => points
+            Some((_, slot)) if points.records_call_snapshots() => points
                 .call_results_at(selector)
-                .and_then(|calls| calls.completion(index)),
+                .and_then(|calls| calls.completion(index, *slot)),
             None if points.result_uses_snapshot(index) => points
                 .call_results_at(selector)
                 .and_then(|calls| calls.get(&index)),
@@ -13047,7 +13063,7 @@ fn qualify_recorded_load_pointer(
         // The point is the collecting call's exit. Only the value inside
         // `at` includes the projection onto the suspended invocation.
         Some(match parent {
-            Some(call) => (points.source_call_region(call), region.clone()),
+            Some((call, _)) => (points.source_call_region(call), region.clone()),
             None => {
                 let call = points.source_call_region(region.clone());
                 (call.clone(), call)
