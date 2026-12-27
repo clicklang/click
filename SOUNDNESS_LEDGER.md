@@ -3658,3 +3658,4 @@ generated in resource bodies. Speed not measured.
 - 09:26 (real, 12-27): lane 7 covering owner: cost now +0.4-3% (goal as written only), same 33 recovered; second commit gating, hash to come.
 - 09:27 (real, 12-27): 46/95: 67a1711c6a fetchable via branch tip 92a05a0e77 (DON'T merge tip). 9 lost of 896 (not 1,008). owned-vector +26% = one more clause per body, lowered on every fold/unfold/call; LATER idea: reuse lowered body while state unchanged.
 - 09:28 (real, 12-27): LANDING COMBINATION (402+377+six rows+lend+lane 19 on d5098900f2): cJSON 33/33, json-c 16/16, clean merge, same tree as lane 16's audit.
+- 09:30 (real, 12-27): #7710 DEPENDS ON 403: 618d8eca85 still accepts 2 programs (join, saved copy) with a hidden new block; private merge 542fd7b440 refuses both, attacked by lanes 7, 20. Swap capture refusal 029c69f8d9 (~35 lines, on d5098900f2) gating.
