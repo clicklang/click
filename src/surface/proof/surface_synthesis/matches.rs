@@ -34,7 +34,7 @@ pub(super) fn raise_match(
                 )
             }),
         shared_declaration_variable,
-        shared_declaration_pointer,
+        shared_declaration_type,
         |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
         |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
     )?;
@@ -121,23 +121,23 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
 }
 
 /// Read the type from the same declaration that gave the binder its name.
-fn shared_declaration_pointer(term: &KernelTerm) -> Option<ProgramType> {
+fn shared_declaration_type(term: &KernelTerm) -> Option<ProgramType> {
     use crate::kernel::KernelTermNode as N;
     match term.node() {
-        N::ProgramParameter { operand } => shared_declaration_pointer(operand),
-        N::ObservedPointer(observed) => shared_declaration_pointer(observed.source()),
+        N::ProgramParameter { operand } => shared_declaration_type(operand),
+        N::ObservedPointer(observed) => shared_declaration_type(observed.source()),
         N::Pointer(value)
         | N::PointerRead { value, .. }
         | N::PointerArithmetic { value, .. }
         | N::PointerCall { value, .. } => Some(value.node().program_type),
+        _ if let KernelType::Program(ty) = term.ty() => Some(*ty),
         _ => None,
     }
 }
 
-struct ArmScope(Vec<folds::Binding>, Vec<folds::PointerBinding>);
+struct ArmScope(Vec<folds::Binding>);
 impl Drop for ArmScope {
     fn drop(&mut self) {
-        while self.1.pop().is_some() {}
         while self.0.pop().is_some() {}
     }
 }
@@ -146,13 +146,13 @@ fn raise_arms<'a, T: 'a, D: 'a>(
     type_name: &str,
     inputs: impl ExactSizeIterator<Item = (&'a str, &'a crate::kernel::BindingNames, &'a [D], &'a T)>,
     declaration_variable: impl Fn(&D) -> Option<(BindingCarrier, Variable)>,
-    declaration_pointer: impl Fn(&D) -> Option<ProgramType>,
+    declaration_type: impl Fn(&D) -> Option<ProgramType>,
     raise_body: impl Fn(&T) -> Option<SyntaxTerm>,
     name_is_free: impl Fn(&str) -> bool,
 ) -> Option<Vec<crate::surface::AlgebraicMatchArm>> {
     let mut arms = Vec::with_capacity(inputs.len());
     for (variant, binding_names, declarations, body) in inputs {
-        let mut scopes = ArmScope(Vec::with_capacity(declarations.len()), Vec::new());
+        let mut scopes = ArmScope(Vec::with_capacity(declarations.len()));
         let mut names = Vec::with_capacity(declarations.len());
         for (index, declaration) in declarations.iter().enumerate() {
             let (carrier, variable) = declaration_variable(declaration)?;
@@ -162,14 +162,11 @@ fn raise_arms<'a, T: 'a, D: 'a>(
                 BindingCarrier::Algebraic => folds::BinderCarrier::Algebraic,
             };
             let name = folds::written_or_fresh(binding_names.get(index), &name_is_free);
-            scopes
-                .0
-                .push(folds::Binding::enter((carrier, variable), name.clone()));
-            if let Some(element) = declaration_pointer(declaration) {
-                scopes
-                    .1
-                    .push(folds::PointerBinding::enter(variable, element));
-            }
+            scopes.0.push(folds::Binding::enter(
+                (carrier, variable),
+                name.clone(),
+                declaration_type(declaration),
+            ));
             names.push(name);
         }
         let body = raise_body(body)?;

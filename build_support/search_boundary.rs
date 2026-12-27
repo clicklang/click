@@ -22,7 +22,7 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
 // Failure diagnostics and explicit memory inputs have narrowly reviewed entry points.
 fn allowance(path: &str, function: &str, name: &str) -> usize {
     match (path, function, name) {
-        // Only scope producers can admit a whole resource input. The
+        // Only scope producers can bind a registered resource input. The
         // contract entry has separate caller and bound argument states.
         (
             "src/kernel/api/contract_certification.rs",
@@ -39,11 +39,11 @@ fn allowance(path: &str, function: &str, name: &str) -> usize {
         | (
             "src/kernel/primitives/memory_equality_index.rs",
             "register_admitted_addresses",
-            "register_admitted_addresses" | "admit_memory_input",
+            "register_admitted_addresses",
         )
         | (
-            "src/kernel/assumptions.rs",
-            "insert_shared_proposition_fact",
+            "src/kernel/primitives/memory_equality_index.rs",
+            "admit",
             "register_admitted_addresses",
         )
         // Guard both entry helpers too. Otherwise a lookup could

@@ -398,6 +398,69 @@ void pack(int32* p) {{
     );
 }
 
+/// Completing a written fold files its exchanged resources in the graph of
+/// the obligation proofs. The work follows that exchange, not the other
+/// owners held or the other spellings of the folded address, and the read
+/// through an equal pointer still finds the owner the later unfold returns.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: written folds beside growing owners and aliases"]
+fn written_fold_files_its_exchange_beside_owners_and_aliases() {
+    for related in [false, true] {
+        let mut samples = Vec::new();
+        for size in [2, 8, 32] {
+            let parameters = (0..size).map(|i| format!(", int32 *k{i}"));
+            let parameters = parameters.collect::<String>();
+            let ambient = (0..size)
+                .map(|i| {
+                    if related {
+                        format!("requires k{i} == p; ")
+                    } else {
+                        format!("owns *k{i}; ")
+                    }
+                })
+                .collect::<String>();
+            let source = format!(
+                r#"
+verifying "fold.c";
+resource cell(p: int32*) {{ owns *p; fact 2 <= *p; }}
+int32 check(int32 *p, int32 *q{parameters}) {{
+    requires q == p; {ambient} owns *p; requires 2 <= *p; ensures 2 <= result;
+}} by {{
+    fold(cell(q)) by {{ close(); }}
+    unfold(cell(q));
+    step();
+    close();
+}}
+"#
+            );
+            let c = format!("int32 check(int32 *p, int32 *q{parameters}) {{ return *p; }}");
+            let sources = [("fold.c", c.as_str())];
+            let (result, events) =
+                crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+            result.unwrap_or_else(|error| panic!("related={related}, size={size}: {error}"));
+            let filed = events
+                .iter()
+                .filter_map(|event| match event {
+                    crate::instrumentation::VerificationEvent::OperationFinished {
+                        name,
+                        work,
+                        ..
+                    } if name == "resource fold: file exchanged resources" => Some(*work),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(filed.len(), 1, "related={related}, size={size}: {filed:?}");
+            samples.push(filed[0]);
+        }
+        assert!(samples[0] > 0, "related={related}: {samples:?}");
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 16),
+            "related={related}: {samples:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: three fold preparation forms"]
