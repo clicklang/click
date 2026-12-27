@@ -42,8 +42,8 @@ after:   consumes uninitialized(destination[0..bytes]);
 `memcpy` keeps its contract. Its destination counts as written when it is named as bytes and
 the caller shows every source byte written.
 
-**Existing proofs.** No C program changes. 3 examples change (+65 / -26 lines; each edit is
-listed in `details.md`), and 39
+**Existing proofs.** No C program changes. 4 examples change, 3 under `examples/` (+65 / -26
+lines) and cJSON's allocator contract (+1 / -1); each edit is listed in `details.md`. So do 39
 mdtests (+55 / -53):
 
 | mdtests | Change |
@@ -87,13 +87,13 @@ These use the new word, so master has no such programs or refuses them:
 
 | | Lines |
 |---|---|
-| Verifier source, without its test files | +3,867 / -376 |
-| Rust test files | +585 / -18 |
-| Examples | +65 / -26 |
+| Verifier source, without its test files | +4,256 / -393 |
+| Rust test files | +569 / -18 |
+| Examples, with cJSON | +66 / -27 |
 | Documentation | +32 / -6 |
 | Contract of `memset` | +2 / -1 |
 | Existing mdtests | +55 / -53, in 39 files |
-| New mdtests | 144 tests, in 152 files with their C++ captures |
+| New mdtests | 152 tests, in 160 files with their C++ captures |
 
 `arena`'s proof needs one line more than the others: Click no longer finds in time that an
 element is `defined` when two rewrites are needed, so the proof names the address.
@@ -125,21 +125,24 @@ the rule. One could, at the read, but it would refuse correct programs that pass
 Lanes 3, 20 and 26 each found no false proof in heads that had one. A clean attack is weak
 evidence here.
 
-**Checked at e0cd0e8d5b**, which includes master 7d4cbb6d1c, lane 12's 78b56884ce and lane 19's
-2b9306d5de. "Without this branch" means those three alone.
+**Checked at 4a6f937b47**, with lane 19's a36cf99360 and aef7dfb08a on top. It includes master d5098900f2 and
+lane 12's 78b56884ce.
 
-- All 11,359 tests of the fast suite, all 104 Rust import tests, all 61 examples, Clippy, formatting and
-  the 13 locked linux-rbtree proofs with their insertion check pass.
-- **One failure:** `check-augmentation.py` runs out of its search limit at
-  `rbtree_size_erase_repair.click:86`. It fails there on lane 19's branch without this one too.
-- Of 2,732 kept programs, every one that is truly false is refused. One named `bad`, `bad_brkcond_gh`,
-  verifies, and its C is correct. 153 correct ones are refused: 144 of them without this branch too,
-  and the other 9 are costs listed above.
-- Fact-stability audit: 0 failures. Raise-lower audit: 178 facts, 3 more than without this branch.
-  One of the 3 fails with plain contracts too. The other 2 are in a test that must be refused.
-- Lane 26 found no false proof in about 3,600 programs, on the earlier head c70a1eee00. Nobody else
-  has attacked this head yet.
-- Not run: the nightly suite, speed at this head, and `click expand` on every proof.
+- All 11,380 tests of the fast suite, all 104 Rust import tests, all 61 examples, Clippy, formatting, and
+  the 13 locked linux-rbtree proofs with their insertion and augmentation checks pass. Two lines in one
+  function and one in a test were restated for Clippy after that run, with the same meaning.
+- The 2,732 programs kept from the last count have the same verdicts as at e0cd0e8d5b: every one
+  that is truly false is refused, and 153 correct ones are refused, 144 of them without this branch too. 459 newer ones, most
+  about calls given an abstract resource: no false one verifies, and 9 correct ones are refused. Those 9
+  leave a loop by `break`; the 3 I tried are refused without this branch too.
+- Fact-stability audit: 0 failures. Raise-lower audit: 174 facts. Compared with a count made without this branch
+  on an older master, three mdtests have more (+2, +1) or fewer.
+- The 241 kernel scaling tests the gate skips: 8 fail, and the same 8 fail on master, with the same growth. The
+  work they count is 2% to 7% higher here.
+- Lanes 20 and 26 found no false proof in about 5,300 programs at e0cd0e8d5b. Nobody else has attacked
+  this commit yet.
+- cJSON (33 of 33) and json-c (16 of 16) verify, tested by lane 1 at 67a1711c6a with the cJSON edit.
+- Not run: the rest of the nightly suite, speed at this commit, and `click expand` on every proof.
 
 More in `details.md`: the other holes, the measurements, and every checked-in proof that
 changes.

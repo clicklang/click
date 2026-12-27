@@ -1,6 +1,6 @@
 # Working notes: resources that say which bytes are written
 
-Not for merging. The change is the single commit 67a1711c6a, on master d5098900f2 and
+Not for merging. The change is the single commit 4a6f937b47, on master d5098900f2 and
 lane 12's 78b56884ce. It is the second parent of `claude/soundness-13-folded-initialization`;
 never merge that branch's tip, whose history holds another pull request's commits. Lane 19's fix
 has to land first. The change waits for the user to accept the rule.
@@ -20,7 +20,7 @@ merge of c46056026d with both was made and passed.
 
 ## Merging with master
 
-67a1711c6a contains master d5098900f2. The points below are from earlier merges.
+4a6f937b47 contains master d5098900f2. The points below are from earlier merges.
 
 - `rewrite_resource_instance_selecting_children_unspelled` in `functions.rs` merges
   without a conflict and is wrong. `opened_body_padding(state, ...)` must take `&next`,

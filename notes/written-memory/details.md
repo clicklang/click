@@ -33,7 +33,7 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 | New mdtests | 94 files, 4,944 lines, of which 86 are tests and the rest C++ captures |
 | Language and library reference | +32 / -6 |
 | Contract of `memset` | +2 / -1 |
-| Example proofs | +65 / -26, in 3 files |
+| Example proofs | +66 / -27, in 4 files |
 | Existing mdtests | +55 / -53, in 39 files |
 
 No C program changes, and the cJSON and json-c proofs need no edits.
@@ -212,7 +212,7 @@ cell is named, and the audit reports no such fact in arena at c70a1eee00.
 
 ## Every edit to the example proofs
 
-Counted at e0cd0e8d5b against lanes 12 and 19 without this branch: 3 files, +65 / -26. No C program changes.
+Counted at e0cd0e8d5b against lanes 12 and 19 without this branch: 3 files, +65 / -26. The cJSON edit came later. No C program changes.
 
 `examples/runtime-int32-allocation/allocation.click` (+2 / -2)
 
@@ -241,6 +241,12 @@ Counted at e0cd0e8d5b against lanes 12 and 19 without this branch: 3 files, +65 
 - `arena_pipeline`: nine added `have` steps that carry `defined(...)` from the writes to the
   reads.
 
+`integrations/cjson/cjson-parse-string-empty.click` (+1 / -1)
+
+- `maybe_bytes`, the block an allocator returns: `owns (p as (uint8*))[0..n]` becomes
+  `owns uninitialized((p as (uint8*))[0..n])`. An allocator leaves its block unwritten. The other
+  18 allocator contracts already say so.
+
 Library: `memset` in `library/c/string.interface.click` (+2 / -1), shown in `decision.md`.
 
 ## Every checked-in proof that changes
@@ -250,6 +256,7 @@ Library: `memset` in `library/c/string.interface.click` (+2 / -1), shown in `dec
 | `examples/arena/arena_cells.click` | +42 / -8 |
 | `examples/owned-vector/vector.click` | +21 / -16 |
 | `examples/runtime-int32-allocation/allocation.click` | +2 / -2 |
+| `integrations/cjson/cjson-parse-string-empty.click` | +1 / -1 |
 | `mdtests/a_call_accepts_proved_initialization_of_a_symbolic_byte_range.md` | +1 / -11 |
 | `mdtests/a_call_forgets_a_write_that_spans_an_inner_pointer.md` | +1 / -1 |
 | `mdtests/a_call_is_given_bytes_written_on_both_sides_of_an_equality.md` | +2 / -1 |
