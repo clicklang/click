@@ -7632,18 +7632,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                 })
             }))
             .collect::<Vec<_>>();
-        let contains = body
-            .contains()
-            .iter()
-            .map(|resource| {
-                compile_resource_body_clause(
-                    resource_environment,
-                    resource,
-                    &definition_parameters,
-                    body,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         let recursive = body.contains().iter().any(|resource| {
             matches!(
                 resource,
@@ -7666,10 +7654,18 @@ pub(in crate::surface) fn composite_resource_definitions(
             .collect();
         let condition = lower_composite_resource_condition(definition, spec_definitions)?;
         let LoweredResourceBody {
+            contains,
             facts,
             fact_source_indices,
             children,
-        } = lower_composite_resource_body(definition, spec_definitions)?;
+        } = lower_composite_resource_body(
+            definition,
+            resource_environment,
+            &definition_parameters,
+            spec_definitions,
+            &[],
+            &BTreeMap::new(),
+        )?;
         let witnesses = body
             .witnesses()
             .iter()
@@ -7765,24 +7761,15 @@ pub(in crate::surface) fn composite_resource_definitions(
                         )
                     })
                     .collect::<Vec<_>>();
-                let contains = arm
-                    .composite_body()
-                    .unwrap()
-                    .contains()
-                    .iter()
-                    .map(|resource| {
-                        compile_resource_body_clause(
-                            resource_environment,
-                            resource,
-                            &parameters,
-                            arm.composite_body().unwrap(),
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
                 let LoweredResourceBody {
-                    facts, children, ..
-                } = lower_composite_resource_body_with_bindings(
+                    contains,
+                    facts,
+                    children,
+                    ..
+                } = lower_composite_resource_body(
                     &arm,
+                    resource_environment,
+                    &parameters,
                     spec_definitions,
                     &bindings,
                     &integer_binding_variables,
@@ -8002,13 +7989,14 @@ fn resource_clause_to_resource_spec_with_parameters(
     )
 }
 
-fn compile_resource_body_clause(
+pub(in crate::surface) fn compile_resource_body_clause(
     environment: &ResourceEnvironment,
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
     body: &CompositeResourceBody,
+    lower_argument: &ResourceArgumentLowerer<'_>,
 ) -> Result<ResourceSpec, ClickError> {
-    let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
+    let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, lower_argument)?;
     if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
         // The same layout Surface names this clause's cells with, from the
         // same clause: an object segment carries its own struct layout.
@@ -8034,7 +8022,7 @@ fn compile_resource_body_clause(
 fn resource_clause_to_resource_spec_for_body(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
-    result_type: Option<crate::kernel::ProgramType>,
+    lower_argument: &ResourceArgumentLowerer<'_>,
 ) -> Result<ResourceSpec, ClickError> {
     // Scalar model fields are bound by the instance-body evaluator, just as
     // they are for memory endpoints and child arguments. Keep this spelling
@@ -8079,10 +8067,10 @@ fn resource_clause_to_resource_spec_for_body(
     resource_clause_to_resource_spec_with_metadata(
         resource,
         parameters,
-        result_type,
+        None,
         role,
         ResourceStateSource::Current,
-        None,
+        Some(lower_argument),
     )
 }
 
@@ -8209,7 +8197,9 @@ fn resource_clause_to_resource_spec_with_metadata(
             let access = resource_access_to_kernel(*access);
             let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
                 let (inner, point) = crate::surface::lowering::resource_argument_source(term);
-                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                let value = if matches!(inner, SyntaxTerm::Call { .. })
+                    || lower_argument.is_some() && resource_argument_has_division(inner)
+                {
                     let lower = lower_argument.ok_or_else(|| {
                         ClickError::new("specification calls in resource arguments require a function contract")
                             .with_kind(ClickErrorKind::Unsupported)

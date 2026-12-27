@@ -1070,16 +1070,10 @@ pub(in crate::surface) fn lower_composite_resource_condition(
 }
 
 pub(in crate::surface) struct LoweredResourceBody {
+    pub contains: Vec<ResourceSpec>,
     pub facts: Vec<SpecProposition>,
     pub fact_source_indices: Vec<usize>,
     pub children: Vec<crate::kernel::ResourceChildSpec>,
-}
-
-pub(in crate::surface) fn lower_composite_resource_body(
-    definition: &ResourceDefinition,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<LoweredResourceBody, ClickError> {
-    lower_composite_resource_body_with_bindings(definition, spec_definitions, &[], &BTreeMap::new())
 }
 
 /// A resource fact the specification lowering refuses is a type error in the
@@ -1088,8 +1082,10 @@ fn resource_fact_type_error(message: String) -> ClickError {
     ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
 }
 
-pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
+pub(in crate::surface) fn lower_composite_resource_body(
     definition: &ResourceDefinition,
+    resources: &ResourceEnvironment,
+    parameters: &[crate::languages::interface::ImportedParameter],
     spec_definitions: SpecDefinitions<'_>,
     bindings: &[(String, ClickType)],
     integer_binding_variables: &BTreeMap<String, crate::kernel::Variable>,
@@ -1163,22 +1159,44 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
                     .arguments
                     .iter()
                     .map(|argument| {
-                        // Keep ordinary C argument evaluation on its existing checked path.
-                        match resource_argument_to_program_expression(argument) {
-                            Ok(expression) => Ok(SpecExpression::ProgramExpression(expression)),
-                            Err(_) => lowerer
-                                .lower_written_native_term(argument, &environment)
-                                .map_err(|message| {
-                                    ClickError::new(message)
-                                        .with_kind(crate::surface::ClickErrorKind::Type)
-                                }),
+                        if !resource_argument_has_division(argument)
+                            && let Ok(expression) =
+                                resource_argument_to_program_expression(argument)
+                        {
+                            return Ok(SpecExpression::ProgramExpression(expression));
                         }
+                        lowerer
+                            .lower_written_native_term(argument, &environment)
+                            .map_err(resource_fact_type_error)
                     })
                     .collect::<Result<_, _>>()?,
             })
         })
         .collect::<Result<_, ClickError>>()?;
+    // Named children and ordinary members share the definition's types,
+    // field bindings and match arm. Build no per-member parameter index.
+    let lowerer = std::cell::RefCell::new(lowerer);
+    let lower_argument = |argument: &SyntaxTerm, _| {
+        lowerer
+            .borrow_mut()
+            .lower_written_native_term(argument, &environment)
+            .map_err(resource_fact_type_error)
+    };
+    let contains = body
+        .contains()
+        .iter()
+        .map(|resource| {
+            crate::surface::verification::compile_resource_body_clause(
+                resources,
+                resource,
+                parameters,
+                body,
+                &lower_argument,
+            )
+        })
+        .collect::<Result<_, _>>()?;
     Ok(LoweredResourceBody {
+        contains,
         facts,
         fact_source_indices,
         children,
