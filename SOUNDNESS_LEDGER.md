@@ -3581,3 +3581,4 @@ generated in resource bodies. Speed not measured.
 - 07:04 (real, 12-27): lane 20 PASS 398 b6d450d44f (0 of 32 + 386 + 796 false). Three defect fixes written, to build + gate.
 - 07:05 (real, 12-27): #8091 (in += n repair) MERGED.
 - 07:07 (real, 12-27): #8089, #8090 (row 372) MERGED: 347 fixed. #8095 = follow-up to 399 (7005147d8c) opened, auto-merge.
+- 07:08 (real, 12-27): lane 16: #8093 examples comparison CLEAN (178 files same verdict; 6 fail on both); mdtests 9,182 one failure (#8073). Holding ~10 min for the four files that fail on both, rerun with 3b58bfe3d1.
