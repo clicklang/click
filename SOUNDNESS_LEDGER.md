@@ -3668,3 +3668,4 @@ generated in resource bodies. Speed not measured.
 - 09:46 (real, 12-27): lane 21: empty frames regating; one-footprint (12+/6-, claude/soundness-21-one-footprint) fixes checked_transition_projection, limit unchanged; test draft (claude/soundness-21-scaling-test-limits: 3 setups + 3 limits) needs USER, waiting for confirmation runs.
 - 09:55 (real, 12-27): plain master d5098900f2: cJSON 32/33 (parse-string-tokens:1673) -> needs #8073 repair; lane 1 running 8cb32e374b (~10:10), then 46/95 (~10:24).
 - 09:58 (real, 12-27): lane 7 covering owner FINAL 0408a083f7 (gate 11,341, fmt+history OK) READY for next list, after six rows.
+- 09:58 (real, 12-27): HOLD 0408a083f7: cost commit loses 4 of 72 hand-written correct programs (two aliases) vs d745653983; lane 7 looking. Lane 16's combined tree contains 0408a083f7.
