@@ -5034,6 +5034,8 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
         pub fn count<T>(v: &mut Vec<Option<Box<T>>>, n: &mut usize) { *n = v.len(); }
         pub fn exchange<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
         pub fn put<T>(a: &mut T, b: T) { *a = b; }
+        pub fn around<T, U>(a: &mut T, _u: &mut U, b: &mut T) { std::mem::swap(a, b); }
+        pub fn apart<T, U>(_a: &mut T, _b: &mut U) {}
     ";
     let import = |source: &str| {
         let p = Project::isolated(source);
@@ -5041,7 +5043,8 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
             p.project_file(),
             r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
                 "crate": {"name": "borrow", "edition": "2021", "features": [],
-                    "roots": ["borrow::f", "borrow::step", "borrow::count", "borrow::exchange", "borrow::put"],
+                    "roots": ["borrow::f", "borrow::step", "borrow::count", "borrow::exchange", "borrow::put",
+                    "borrow::around", "borrow::apart"],
                     "files": ["borrow.rs"]}}}}"#,
         )
         .unwrap();
@@ -5078,6 +5081,7 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
             "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
              exchange(&mut p, &mut q); let mut a = p.iter_mut();",
         ),
+        caller(&format!("{both} let mut n = 1; around(&mut a, &mut n, &mut b);")),
         // Only one side's loan is opened here.
         format!(
             "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
@@ -5114,6 +5118,9 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
         caller(both),
         caller("let mut a = v.iter_mut(); let mut n = 0; step(&mut a, &mut n);"),
         caller("let mut n = 1; let mut m = 2; exchange(&mut n, &mut m); let mut a = v.iter_mut();"),
+        // Values of two type parameters cannot be exchanged.
+        caller("let mut a = v.iter_mut(); let mut n = 1; apart(&mut a, &mut n);"),
+        caller(&format!("{both} apart(&mut a, &mut b);")),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
