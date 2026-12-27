@@ -3765,3 +3765,4 @@ generated in resource bodies. Speed not measured.
 - 14:25 (real, 12-27): lane 16 independently: hole on plain master (with(buf(a)) then separate(buf(a), a[1])), refused on the tree WITH six rows; new short tree with 38509a0d0a gating.
 - 14:32 (real, 12-27): stored-block 7d2f4e4a17 APPROVED by lane 17 (9,229 mdtests, 3 expected changes). 46/95 attack: first 74 false all refused.
 - 14:34 (real, 12-27): 403 5df53b70b4 cJSON 33/33, json-c 16/16 -> fully checked. CODE CONFLICT 4a6f937b47 vs 5df53b70b4 in src/kernel/primitives/memory_state.rs (after open_padding; keep both, 46/95 first; lanes 13+3 confirm when second lands). Lane 1 building landing-first tree.
+- 14:39 (real, 12-27): 46/95 4a6f937b47: everyday C 0 of 40 lost, +17; growth: unfold+fold ~11 units per unrelated uninitialized clause (master has the walk on calls), fixed 17-24k beside folded uninitialized. Lane 13 writes the walk fix as a commit on top; two shapes untested.
