@@ -505,6 +505,7 @@ local libc++ copy, which is not included.
 | 399 | 3/20 | a pointer into a freed block learned from a comparison (`if (a == p + 1) { free(p); return a == 0; }`, or a stored test `q == p`) is still usable after the free | the branch records only integer equality of the addresses | open on 38480096d4 | FIXED, PR #8078 merged |
 | 400 | 20 | after a call takes the body of a resource opened by `with`, `separate(link(r, s), cell(s))` proves `*r` and `*s` separate although r == s; also a freed `s` still counts as live there | the opened resource stays listed as held | a full program proves run() == 0 and returns 1 (no extern, no free) | open, lane 17 with 360 |
 | 401 | 3/19 | the stale-pointer comparison of row 383 moved into a callee given both pointers still proves a wrong result (Click 7, gcc -O2 returns 1) | nothing in the callee shows that `q` may be stale | proved by lane 3; program NOT pushed | open, lane 3 proposal |
+| 402 | 23 | holding cells just beside a pointer makes the pointer itself count as live after its block is freed (`requires x == b + 1; consumes allocation(b, 8); consumes b[0..2]; owns (x + 2)[0..2];` then `free(b); return x == 0;`) | `points_into_live_object` (b1f53454b4) accepts neighbouring held cells | verifies on 9b0dd23131 | open, lane 23 |
 
 ## Large findings
 
@@ -3505,3 +3506,4 @@ generated in resource bodies. Speed not measured.
 - 04:04 (real, 12-27): cJSON on c89ad7700c 33/33 (replacement needs its own run). ebd92b35fd ~04:18, merged ~04:32, 377+372 merged ~04:55.
 - 04:06 (real, 12-27): lane 12 found ~30-line fix for the with-then-read-call loss (view from a closed with no longer counts as backing); one more six-row head after merge+gate; else ebd92b35fd stands.
 - 04:10 (real, 12-27): lane 20: #8081 attacked CLEAN (0 of 318 + hand-written false claims accepted, 108+46 true verify). c89ad7700c no false proof; one loss: proof if nested in proof-if arm at exit -> lane 19. Later list: internal error 'return proofs have different publication contexts' (old). Now attacking ebd92b35fd.
+- 04:10 (real, 12-27): lane 23: 20bb55ead7 refuses one kind master accepts: a pointer compared equal to the block's exact END then used after free (8 programs; wrong if a caller passes the end pointer; keep with views c[0..1]). 418 correct kept, 34 false newly refused. NOT under standing approval -> USER once audits/timing done. New row 402 -> lane 23 next.
