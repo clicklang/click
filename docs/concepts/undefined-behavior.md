@@ -218,6 +218,14 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A list or other resource defined by a `match` has no definite block, since it
+may be empty. When a call takes one, the block its cases own at the resource's
+own parameter counts as freed afterwards, unless something the call gives back
+could own it (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`).
+Pointers to later nodes are not covered.
+
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
