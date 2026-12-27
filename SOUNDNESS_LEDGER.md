@@ -3460,3 +3460,4 @@ generated in resource bodies. Speed not measured.
 - 02:07 (real, 12-27): LOOP GROWTH CONFIRMED on six rows 282a6ad18c: loop that opens a resource and restates U claims about it as invariants: close() 46k -> 857k at U=32, quadratic; blocks -> lane 12. #8073 FIX (lane 19): same omission in 4 producers (joins, loop commit, fold with proof, function return after join); all 13 rbtree files OK in separate builds; final build+gate next.
 - 02:15 (real, 12-27): USER 'Ok' to the three. OPENED #8078 (399), #8079 (383) auto-merge on; #8080 (391) auto-merge OFF until lane 1's cJSON verdict.
 - 02:15 (real, 12-27): 391 cJSON 33/33 -> #8080 auto-merge ON.
+- 02:17 (real, 12-27): #8073 fix hash 852f5a1859 (lane 19), cJSON at lane 1 ~02:31. New #8073 regression (lane 16): r[i] with variable index after an if containing an owning call, 94/2,241 correct C programs -> lane 19. 322 head 1192fa929f gate+Clippy OK; merging fb810a79b5, then page.
