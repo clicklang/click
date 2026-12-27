@@ -10,9 +10,10 @@ on, a pointer that a call returned or that is read from changed memory counts
 as possibly new, and comparing it with a pointer Click knows nothing about is
 refused.
 
-**What it costs.** No repo file changes result (9,498 files). An earlier version
-of the fix refused 4 of 2,528 correct test programs. The final version also
-covers resources declared without a body, and its count is not in yet.
+**What it costs.** No repo file changes result (9,498 files). It refuses 4 of
+2,524 correct test programs, all with a local assigned in a loop that allocates.
+None of 675 false test programs is accepted. Both counts were made one commit
+before the final one, which only stops counting proof procedures.
 
 | refused now | way round |
 |---|---|
@@ -24,4 +25,6 @@ covers resources declared without a body, and its count is not in yet.
 
 **Still open.** The same comparison inside a function that is only given the two
 pointers is row 401, a separate choice. A new block stored in an array and read
-back at an unknown index (`a[k] == q`) is row 405.
+back at an unknown index (`a[k] == q`) is row 405. One narrow form stays accepted:
+a contract that says a new block starts exactly at an address the caller passed
+in, such as the end of its own block (`ensures result == t`).
