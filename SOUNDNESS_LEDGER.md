@@ -3805,3 +3805,4 @@ generated in resource bodies. Speed not measured.
 - 16:05 (real, 12-27): 405 READY for next list 91c1fd780b unchanged (0 of 262 false; 11/83 + 28/110 lost in aimed sets; loop loss = loop without owns list, way round: list owns; needs 8098). Lane 3 to merge master and send PR text.
 - 16:06 (real, 12-27): pr405.md saved; casts conflict with 403 in tests only (new hash after 8098).
 - 16:17 (real, 12-27): MERGED 8103, 8097, 8098 (403), 8099 (402).
+- 16:17 (real, 12-27): opened 8104 (red-black edits aef7dfb08a), auto-merge. Lanes told of master 25ad7d086f.
