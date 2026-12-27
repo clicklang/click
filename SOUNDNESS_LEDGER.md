@@ -3707,3 +3707,4 @@ generated in resource bodies. Speed not measured.
 - 11:36 (real, 12-27): #7710 cbea1614a4: 0/750 false x3 loop styles; 578 vs 646 of 750; 109 lost (39 branch, 31 loop, 24 truly replaced, 14 other box). Option 2 not worth it (14 of 109). 403 head b04f1e4728 (format only).
 - 11:37 (real, 12-27): 408 fix 5366558b4a APPROVED by lane 17 (1,279 correct loops kept, 0 of 1,456 false; 9+17 bad refused). 409 stacked as da04d06b6f, attack building.
 - 11:39 (real, 12-27): 403 head now 0617583581 (function-pointer call in a loop judged by name: fixed, found by lane 26); checks restarted.
+- 11:42 (real, 12-27): 408 5366558b4a cJSON 33/33, json-c 16/16, units +0. Lane 1 next: da04d06b6f (408+409), then full user list merge.
