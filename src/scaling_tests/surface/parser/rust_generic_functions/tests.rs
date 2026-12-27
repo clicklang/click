@@ -14,6 +14,7 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             loans.insert(
                 function.clone(),
                 LoanInterface {
+                    second: None,
                     operation: operation.clone(),
                     inputs: vec![LoanInput::Parameter(0), LoanInput::Usize(i as u64)],
                     transparent: true,

@@ -1436,14 +1436,38 @@ pub fn program_function_contract_entry(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, String> {
-    program_function_contract_entry_with_refusal(caller_state, function, arguments)
+    program_function_contract_entry_with_refusal(caller_state, function, arguments, None)
         .map(|(entry, _)| entry)
         .map_err(ContractEntryRefusal::into_message)
 }
 
 /// The caller frame before any contract premises have been admitted.
 /// Certification and the body extend separate forks of this context.
+#[derive(Clone)]
 pub(crate) struct EntryResourceRoot(Box<PureFactContext>);
+
+/// A private, premise-free fork point. A caller that changed the resource
+/// frame during binding must register the resulting revision separately.
+#[derive(Clone)]
+pub struct SurfaceEntryRoot {
+    resources: ResourceContext,
+    root: EntryResourceRoot,
+}
+
+impl SurfaceEntryRoot {
+    pub fn register_surface_entry(resources: &ResourceContext) -> Self {
+        let root = EntryResourceRoot(Box::new(PureFactContext::new()));
+        resources.admit_memory_input(&root.0);
+        Self {
+            resources: resources.clone(),
+            root,
+        }
+    }
+
+    pub fn surface_facts(&self, facts: &[Proposition]) -> crate::kernel::proof::PureFactStore {
+        crate::kernel::proof::PureFactStore::from_entry_root(facts, self.root.0.as_ref().clone())
+    }
+}
 
 impl EntryResourceRoot {
     pub(crate) fn into_context(self) -> PureFactContext {
@@ -1455,6 +1479,7 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
+    surface: Option<&SurfaceEntryRoot>,
 ) -> Result<(ContractEntry, EntryResourceRoot), ContractEntryRefusal> {
     // A proof of consumption alone does not prove that the transferred
     // allocations and their contents survived. An authored promise is
@@ -1480,7 +1505,7 @@ pub(crate) fn program_function_contract_entry_with_refusal(
         }
     }
     let (assumptions, facts, resources, root) =
-        program_function_contract_entry_facts(caller_state, function, arguments)?;
+        program_function_contract_entry_facts(caller_state, function, arguments, surface)?;
     let predicate_bodies = (0..function.contract_requires().len())
         .map(|index| function.requirement_unfolding(index).is_some())
         .collect::<Vec<_>>();
@@ -1603,6 +1628,7 @@ fn program_function_contract_entry_facts(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
+    surface: Option<&SurfaceEntryRoot>,
 ) -> Result<
     (
         PureFactContext,
@@ -1619,8 +1645,15 @@ fn program_function_contract_entry_facts(
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
     // Register addresses once, before the two premise sets diverge.
-    let root = EntryResourceRoot(Box::new(PureFactContext::new()));
-    caller_state.resources().admit_memory_input(&root.0);
+    let root = if let Some(prepared) =
+        surface.filter(|s| s.resources.shares_storage_with(caller_state.resources()))
+    {
+        prepared.root.clone()
+    } else {
+        let root = EntryResourceRoot(Box::new(PureFactContext::new()));
+        caller_state.resources().admit_memory_input(&root.0);
+        root
+    };
     let mut assumptions = root.0.as_ref().clone();
     let mut budget = ExecutionBudget::beside_live_state();
     let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
