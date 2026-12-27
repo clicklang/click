@@ -3972,3 +3972,4 @@ generated in resource bodies. Speed not measured.
 - 23:17 (real, 12-27): lane 17 side find (tooling): call at symbolic offset beside a viewed 24-byte buffer exhausts one step's budget on master -> lane 21.
 - 23:23 (real, 12-27): slow call step: ~25,000 units per viewed cell; useless address arithmetic; lane 21 prototypes on top of arrays draft. Two test corrections written (test-only), not run.
 - 23:25 (real, 12-27): 415 fix c1eb54716e gate + Clippy pass, output identical on all files; pr-undeclared-names.md; waits USER (item F) + lane 20.
+- 23:33 (real, 12-27): 415 fix: lane 20 finds no way past, nothing lost; follow-up of 4 declaration checks at lane 19. 388 a38d7eb003 CLEARED by lane 26: 1 of 855 false (413), 38 of 2,256 lost (1.7%), 91/91 ordinary; lane 23 to put it directly on 377.
