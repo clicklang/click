@@ -3888,3 +3888,4 @@ generated in resource bodies. Speed not measured.
 - 19:14 (real, 12-27): 377 FINAL counts on 762f8f2cfd: 0 of 1,984 false (master 1,278); lost 135/2,729, 80/1,420, 0/1,494. Page updated.
 - 19:15 (real, 12-27): arrays draft e7308da2c9 (claude/soundness-21-partition-index, on A+B): call@128 524,200->116,392 (master refuses), loop 458,825->132,681; checks running; lane 21 asked to rebase A+B on 48d9f78f1d first; lane 7 attacks later.
 - 19:19 (real, 12-27): lock fix 410/411 c420699565 (claude/soundness-14-first-lock-forgets, on 752325403e): gate 11,343+5, Clippy, scaling 2,486; W_branch's claim verifies with a two-case proof (so 0 true claims lost); text pr-first-lock.md; to USER; waits lane 17 + new master.
+- 19:20 (real, 12-27): 377 762f8f2cfd vs C++/Rust loops (lane 12): 0 of 406 false C++ (master 212), 0 of 26 Rust; 416/416 and 26/26 correct kept. 377 fully checked except retest on 48d9f78f1d. page-first-lock.md saved.
