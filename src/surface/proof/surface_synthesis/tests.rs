@@ -12298,7 +12298,9 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 
 #[test]
 fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
-    use crate::kernel::{ExecutionValue, KernelMatch, KernelTerm, KernelType, MachineOperandView};
+    use crate::kernel::{
+        ExecutionValue, KernelMatch, KernelTerm, KernelTermExport, KernelType, MachineOperandView,
+    };
 
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(1_083_995);
@@ -12330,13 +12332,17 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     .into_iter()
     .enumerate()
     {
+        // Boolean literals are process-wide and can already have an argument.
+        let cached_literal = std::ptr::eq(root, &literal) && root.has_cached_native_argument();
+        let exports = KernelTermExport::machine_export_count();
         points
             .record_retained_call_result(index, Some(ExecutionValue::Shared(root.clone()).into()));
         assert_eq!(
             points.call_result_naming_integer(written),
             Some(CodeRegionRef::Region(index))
         );
-        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(root.has_cached_native_argument(), cached_literal);
     }
     assert!(
         points
