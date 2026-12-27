@@ -1524,16 +1524,20 @@ impl Elaborator<'_> {
         match argument {
             // The operand is typed where it is read: a local named in it is
             // one in scope at that point, as lowering reads it there.
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::At {
+            SyntaxTerm::Old(inner) => {
+                let entry = typing.at_entry(&self.point_inputs())?;
+                self.algebraic_argument_click_type(inner, &typing.over(&*entry))
+            }
+            SyntaxTerm::At {
                 selector:
-                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    selector @ ProgramPointSelector::ProgramPoint(ProgramPointRef {
                         region: CodeRegionRef::Function,
                         kind: ProgramPointKind::Entry,
                     }),
                 expression: inner,
             } => {
                 let entry = typing.at_entry(&self.point_inputs())?;
+                let typing = typing.at_call(selector);
                 self.algebraic_argument_click_type(inner, &typing.over(&*entry))
             }
             SyntaxTerm::At {
