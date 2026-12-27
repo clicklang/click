@@ -100,3 +100,99 @@ fn marking_what_an_arm_learned_visits_only_its_own_equalities() {
         "{work:?}"
     );
 }
+
+/// Nor does a join visit the comparisons made before the branch.
+#[test]
+fn marking_what_an_arm_compared_visits_only_its_own_comparisons() {
+    let compared = |left: &Address, right: &Address| {
+        Proposition::condition_is(
+            StoredConditionTerm::numeric_pointer_address_equal(left, right),
+            true,
+        )
+    };
+    let freed = place(AddressBase::Heap(0));
+    let work = [16u64, 64, 256].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        // Half of the earlier comparisons are with the freed pointer itself.
+        let split = (0..size).fold(PureFactContext::new(), |facts, index| {
+            let pointer = 10_000 + 2 * index;
+            facts
+                .assume_proposition(compared(&named(pointer), &named(pointer + 1)))
+                .assume_proposition(compared(&named(20_000 + index), &freed))
+        });
+        let arm = split
+            .clone()
+            .assume_proposition(compared(&named(100), &freed));
+        let mut state = free_first(&state_after_frees(size));
+        state.memory().retain_freed_allocations(&arm);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            state.mark_equalities_learned_since(&split, &arm);
+        });
+        assert!(state.maybe_freed.contains_key(&named(100).base));
+        assert!(state.maybe_freed.len() <= 2);
+        work
+    });
+    assert!(
+        work.windows(2).all(|pair| pair[1] <= pair[0] + 48),
+        "{work:?}"
+    );
+}
+
+/// A cell that one arm of each branch in a row may set is asked about at each
+/// join once, whether it is used after every join or after the last.
+#[test]
+fn asking_what_joined_arms_left_in_a_cell_visits_each_join_once() {
+    let measure = |joins: u64, use_each: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let cell = place("local:cell".into());
+        let memory = free_first(&state_after_frees(1)).memory().clone();
+        let start = ExecutionState::new().with_memory(memory.with_block(cell.base.clone(), 8));
+        let mut current = start;
+        let ask = |state: &ExecutionState| {
+            let read = state
+                .program_point()
+                .symbolic_pointer_version_load(&cell, ProgramType::Void.ptr());
+            let address = read.pointer().unwrap().address().clone();
+            assert!(address.as_loaded_value().is_some());
+            crate::instrumentation::measure_deterministic_work(|| {
+                assert!(joined_stale_mark(state, &address, &facts).is_none());
+            })
+            .1
+        };
+        let mut most = 0;
+        for join in 0..joins {
+            let kept = current.clone();
+            let set = current.clone().with_memory(
+                current
+                    .memory()
+                    .clone()
+                    .store(cell.clone(), ProgramValue::pointer(named(100 + join))),
+            );
+            let mut joined = current.clone();
+            joined.join_program_points(&kept, &set, current.path_link());
+            joined.note_joined_arms([&kept, &set], [&facts, &facts]);
+            assert_eq!(joined.joined_since.len() as u64, join + 1);
+            if use_each {
+                most = most.max(ask(&joined));
+            }
+            current = joined;
+        }
+        let first = ask(&current);
+        (most, first, ask(&current))
+    };
+    let each = [8u64, 32, 128].map(|joins| measure(joins, true));
+    assert!(
+        each.iter().all(|&(most, ..)| most <= each[0].0 + 16),
+        "{each:?}"
+    );
+    let last = [8u64, 32, 128].map(|joins| measure(joins, false));
+    assert!(
+        last.windows(2).all(|pair| pair[1].1 <= 6 * pair[0].1),
+        "{last:?}"
+    );
+    assert!(
+        last.iter().all(|&(_, _, again)| again <= last[0].2 + 16),
+        "{last:?}"
+    );
+}

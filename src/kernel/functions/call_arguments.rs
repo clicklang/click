@@ -1136,6 +1136,8 @@ fn callee_entry_state(
     callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.kept_since = caller_state.kept_since.clone();
     callee_state.maybe_freed = caller_state.maybe_freed.clone();
+    callee_state.maybe_freed_arguments = caller_state.maybe_freed_arguments.clone();
+    callee_state.joined_since = caller_state.joined_since.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);

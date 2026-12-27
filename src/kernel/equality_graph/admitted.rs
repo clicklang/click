@@ -60,6 +60,17 @@ impl WideCitations {
             .map(|citation| (citation.neighbor(), citation.source.as_ref()))
     }
 
+    /// The neighbors that `earlier`, which this grew from, lacks.
+    pub(in crate::kernel) fn neighbors_since<'a>(
+        &'a self,
+        earlier: &'a Self,
+    ) -> impl Iterator<Item = MachineOperandView<'a>> {
+        earlier
+            .0
+            .changed_entries(&self.0)
+            .filter_map(|(_, _, citation)| Some(citation?.neighbor()))
+    }
+
     pub(in crate::kernel) fn iter(
         &self,
     ) -> impl Iterator<Item = (&ScalarOperandKey, &WideCitation)> {

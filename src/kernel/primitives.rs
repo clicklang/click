@@ -12099,6 +12099,15 @@ pub struct ExecutionState {
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
+    /// Offsets in the caller's memory of the pointers an equality placed in a
+    /// block this path freed. These pointers share one block, so
+    /// `maybe_freed` can't tell them apart.
+    pub(super) maybe_freed_arguments: PersistentMap<AddressOffset, ()>,
+    /// For each point where branches joined after some pointer became stale,
+    /// the arms: what a cell holds there is what one of them left in it. Like
+    /// `kept_since`, it selects nothing but a refusal.
+    pub(super) joined_since:
+        PersistentMap<program_point::ProgramPointId, Arc<super::eval::JoinedArms>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12227,6 +12236,8 @@ impl ExecutionState {
             held_since: _,
             kept_since: _,
             maybe_freed: _,
+            maybe_freed_arguments: _,
+            joined_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

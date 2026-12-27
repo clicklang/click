@@ -490,7 +490,9 @@ pub(crate) fn is_bounded_machine_comparison(condition: BooleanOperandView<'_>) -
 }
 
 /// An address word `address(p)` as its comparison atom.
-fn pointer_address_operand(operand: MachineOperandView<'_>) -> Option<&crate::kernel::Address> {
+pub(in crate::kernel) fn pointer_address_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<&crate::kernel::Address> {
     match operand {
         MachineOperandView::Shared(root) => {
             let KernelTermNode::IntegerAddress { address, .. } = root.node() else {

@@ -1232,7 +1232,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(mark.refusal());
     }
-    if state.memory().heap_has_no_stale_pointers() {
+    if state.memory().heap_has_no_stale_pointers() && state.joined_since.is_empty() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
@@ -1241,7 +1241,12 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    if state.is_freed_argument(&address) && !known_null(address.clone(), assumptions) {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
+    freed_allocation_at(state, &address, assumptions)
+        .map(|_| UndefinedBehavior::FreedPointerUse)
+        .or_else(|| Some(super::joined_stale_mark(state, &address, assumptions)?.refusal()))
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -1280,13 +1285,13 @@ pub(in crate::kernel) fn freed_allocation_at(
 }
 
 /// Whether the facts of this path say that `place` is null.
-fn known_null(place: Address, assumptions: &PureFactContext) -> bool {
+pub(super) fn known_null(place: Address, assumptions: &PureFactContext) -> bool {
     let null = super::operators::pointer_is_null_condition(place);
     decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
 }
 
 /// How many frees, calls and stores a pointer read is followed back across.
-const KEPT_STEPS: usize = 4;
+pub(super) const KEPT_STEPS: usize = 4;
 
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.

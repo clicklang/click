@@ -1118,6 +1118,8 @@ fn loop_state_components_match_at_back_edge_inner(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        maybe_freed_arguments: _,
+        joined_since: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3819,6 +3821,8 @@ fn loop_exit_state_difference(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        maybe_freed_arguments: _,
+        joined_since: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,

@@ -4818,9 +4818,10 @@ fn construct_interface_abstraction(
         .with_resource_context(expected_resources);
     constructed_state.keep_maybe_freed_of(&abstract_then.state);
     constructed_state.keep_maybe_freed_of(&abstract_else.state);
-    for (arm, facts) in marked_states.into_iter().zip(arm_facts) {
-        constructed_state.keep_stale_cells_of(arm, split_state, facts.assumptions());
-    }
+    constructed_state.note_joined_arms(
+        marked_states,
+        [0, 1].map(|index| arm_facts[index].assumptions()),
+    );
     let joined_state = &constructed_state;
     // `old(...)` in an interface fact names one fixed earlier state. Any
     // state serves, so long as every lowering of the fact below reads the

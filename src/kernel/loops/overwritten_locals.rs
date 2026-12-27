@@ -9,7 +9,7 @@
 //! which of the two refusals applies.
 
 use super::*;
-use crate::kernel::eval::freed_allocation_at;
+use crate::kernel::eval::{freed_allocation_at, joined_stale_mark};
 use crate::kernel::spec::walk::SpecNode;
 use crate::kernel::termination::collect_spec_program_reads;
 use crate::persistent::PersistentMap;
@@ -638,6 +638,7 @@ pub(in crate::kernel) fn local_freed_mark(
     let mark = state.maybe_freed.get(&pointer.address().base);
     Some(
         mark.cloned()
+            .or_else(|| joined_stale_mark(state, pointer.address(), assumptions))
             .unwrap_or_else(|| FreedMark::of_refusal(&refusal)),
     )
 }
@@ -675,14 +676,10 @@ pub(super) fn with_equal_pointers_freed(
         .then(|| assumptions_with_path_context(kept, facts, &[]));
     let context = context.or(built.as_ref()).expect("the exit's context");
     for pointer in equal {
-        // All the caller's pointers share one block, so none is marked.
-        if pointer.base != AddressBase::ExternalArgument
-            && freed_allocation_at(&state, &pointer, context).is_some()
+        if freed_allocation_at(&state, &pointer, context).is_some()
             && freed_allocation_at(&state, &pointer, kept).is_none()
         {
-            state
-                .maybe_freed
-                .insert(pointer.base.clone(), FreedMark::Freed);
+            state.mark_freed(&pointer);
         }
     }
     state

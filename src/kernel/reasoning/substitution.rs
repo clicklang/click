@@ -1445,6 +1445,15 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
+        joined_since: Default::default(),
+        maybe_freed_arguments: state.maybe_freed_arguments.iter().fold(
+            Default::default(),
+            |mut freed, (offset, _)| {
+                let place = Address::new(AddressBase::ExternalArgument, offset.clone());
+                freed.insert(s.pointer(&place).offset.clone(), ());
+                freed
+            },
+        ),
         maybe_freed: state.maybe_freed.iter().fold(
             Default::default(),
             |mut freed, (block, mark)| {

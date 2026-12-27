@@ -312,7 +312,9 @@ new allocation or does not check the comparison:
 - of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch
-counts as freed.
+counts as freed. So does a pointer that either branch knows equal to a freed one,
+also by a C `==`, and a memory cell in which either branch leaves such a pointer
+(`mdtests/a_freed_cell_kept_by_an_arm_of_an_earlier_branch_is_freed.md`).
 
 The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function

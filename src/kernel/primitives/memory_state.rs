@@ -14153,6 +14153,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.maybe_freed_arguments = from.maybe_freed_arguments.clone();
+        self.joined_since = from.joined_since.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14199,6 +14201,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.maybe_freed_arguments = from.maybe_freed_arguments.clone();
+        self.joined_since = from.joined_since.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14263,7 +14267,7 @@ impl ExecutionState {
         }
     }
 
-    /// Take the blocks that `other`, joined with this state, may hold freed.
+    /// Take what `other`, joined with this state, knows of stale pointers.
     /// Visits only what the two do not share.
     pub fn keep_maybe_freed_of(&mut self, other: &Self) {
         use crate::kernel::loops::FreedMark;
@@ -14272,6 +14276,18 @@ impl ExecutionState {
             if let Some(theirs) = theirs {
                 let mark = FreedMark::either(ours.cloned(), theirs.clone());
                 self.maybe_freed.insert(block.clone(), mark);
+            }
+        }
+        let own = self.maybe_freed_arguments.clone();
+        for (offset, ours, _) in own.changed_entries(&other.maybe_freed_arguments) {
+            if ours.is_none() {
+                self.maybe_freed_arguments.insert(offset.clone(), ());
+            }
+        }
+        let own = self.joined_since.clone();
+        for (point, ours, theirs) in own.changed_entries(&other.joined_since) {
+            if let (None, Some(theirs)) = (ours, theirs) {
+                self.joined_since.insert(*point, theirs.clone());
             }
         }
     }

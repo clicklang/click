@@ -72,19 +72,34 @@ fn mark_pointers_equal_to_freed_since(
 impl ExecutionState {
     /// Mark `pointer` if `context` shows that it points into a freed block.
     fn mark_if_freed(&mut self, pointer: &Address, context: &PureFactContext) -> bool {
-        // All the caller's pointers share one block, so none is marked.
         if pointer.base == AddressBase::ExternalArgument {
-            return freed_allocation_at(self, pointer, context).is_some();
+            let freed = self.maybe_freed_arguments.contains_key(&pointer.offset)
+                || freed_allocation_at(self, pointer, context).is_some();
+            if freed {
+                self.mark_freed(pointer);
+            }
+            return freed;
         }
         if self.maybe_freed.contains_key(&pointer.base) {
             return true;
         }
         let freed = freed_allocation_at(self, pointer, context).is_some();
         if freed {
+            self.mark_freed(pointer);
+        }
+        freed
+    }
+
+    /// Mark `pointer` as one into a freed block. The caller's pointers share a
+    /// block, so one of them is marked by its offset.
+    pub(in crate::kernel) fn mark_freed(&mut self, pointer: &Address) {
+        if pointer.base == AddressBase::ExternalArgument {
+            self.maybe_freed_arguments
+                .insert(pointer.offset.clone(), ());
+        } else {
             self.maybe_freed
                 .insert(pointer.base.clone(), FreedMark::Freed);
         }
-        freed
     }
 
     /// Mark the pointers whose equality with a freed one an arm learned: a
@@ -98,57 +113,160 @@ impl ExecutionState {
         if self.memory().heap_has_no_stale_pointers() {
             return;
         }
-        let learned = split
-            .pointer_aliases()
-            .changed_entries(arm.pointer_aliases())
-            .filter(|(_, _, after)| after.is_some())
-            .map(|(pointer, _, _)| pointer.clone())
-            .collect::<Vec<_>>();
-        for pointer in learned {
+        for pointer in arm.pointers_equated_since(split) {
             crate::instrumentation::record_deterministic_work(1);
             self.mark_if_freed(&pointer, arm);
         }
     }
 
-    /// Mark what this joined state reads from each memory cell that `arm` ended
-    /// with a stale pointer in. Visits the marks and the written cells that
-    /// `split`, the arm's start, lacks.
-    pub(in crate::kernel) fn keep_stale_cells_of(
+    /// Whether an equality placed `pointer`, or the caller's pointer it is an
+    /// offset from, in a block this path freed.
+    pub(super) fn is_freed_argument(&self, pointer: &Address) -> bool {
+        if self.maybe_freed_arguments.is_empty() || pointer.base != AddressBase::ExternalArgument {
+            return false;
+        }
+        let mut offset = &pointer.offset;
+        loop {
+            if self.maybe_freed_arguments.contains_key(offset) {
+                return true;
+            }
+            let OffsetView::Add(from, _) = offset.view() else {
+                return false;
+            };
+            offset = from;
+        }
+    }
+
+    /// Record the arms that this state joins, for later uses of what they
+    /// left in memory.
+    pub(in crate::kernel) fn note_joined_arms(
         &mut self,
-        arm: &Self,
-        split: &Self,
-        facts: &PureFactContext,
+        arms: [&Self; 2],
+        facts: [&PureFactContext; 2],
     ) {
-        let joined = self.program_point();
-        let ended = arm.program_point();
-        let value = |point: &crate::kernel::ProgramPoint, cell: &Address| {
-            let read = point.symbolic_pointer_version_load(cell, ProgramType::Void.ptr());
-            read.pointer().map(|pointer| pointer.address().base.clone())
+        if arms.iter().all(|arm| arm.has_no_stale_pointers()) {
+            return;
+        }
+        if let Some(point) = self.program_point().id() {
+            let arms = [0, 1].map(|index| {
+                let mut arm = arms[index].clone();
+                // This state holds the arms' earlier joins.
+                arm.joined_since = Default::default();
+                (arm, facts[index].clone())
+            });
+            let joined = JoinedArms {
+                arms,
+                usable: Default::default(),
+            };
+            self.joined_since.insert(point, std::sync::Arc::new(joined));
+        }
+    }
+}
+
+/// The arms of a join, each with its facts.
+#[derive(Debug)]
+pub(in crate::kernel) struct JoinedArms {
+    arms: [(ExecutionState, PureFactContext); 2],
+    /// The cells that no arm left a stale pointer in, as far as asked, so that
+    /// each is asked about once however many uses follow.
+    usable: std::sync::Mutex<BTreeSet<Address>>,
+}
+
+/// The mark of `pointer`, read from a cell after a join, if some arm left a
+/// stale pointer in the cell. An arm's own cell may come from an earlier join,
+/// whose arms are asked in turn.
+pub(in crate::kernel) fn joined_stale_mark(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Option<FreedMark> {
+    if state.joined_since.is_empty() || expression::known_null(pointer.clone(), assumptions) {
+        return None;
+    }
+    let mut open = Vec::new();
+    let mut asked = Vec::new();
+    let mut found = stale_or_joined(state, state, pointer, assumptions, &mut open);
+    let mut seen = BTreeSet::new();
+    while let Some((joined, cell)) = open.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if matches!(found, Some(FreedMark::Freed | FreedMark::Ended)) {
+            return found;
+        }
+        if !seen.insert((std::sync::Arc::as_ptr(joined), cell.clone()))
+            || joined.usable.lock().expect("usable cells").contains(&cell)
+        {
+            continue;
+        }
+        for (arm, facts) in &joined.arms {
+            let held = arm.memory().known_value(&cell).unwrap_or_else(|| {
+                arm.program_point()
+                    .symbolic_pointer_version_load(&cell, ProgramType::Void.ptr())
+            });
+            let Some(held) = held.pointer() else {
+                continue;
+            };
+            let address = held.address();
+            if expression::known_null(address.clone(), facts) {
+                continue;
+            }
+            let mark = match arm.maybe_freed.get(&address.base) {
+                Some(mark) => state.mark_by_now(mark),
+                None => expression::freed_shared_pointer_use(arm, held.shared(), facts)
+                    .map(|refusal| FreedMark::of_refusal(&refusal)),
+            };
+            let earlier = stale_or_joined(state, arm, address, facts, &mut open);
+            for mark in mark.into_iter().chain(earlier) {
+                found = Some(FreedMark::either(found, mark));
+            }
+        }
+        asked.push((joined, cell));
+    }
+    if found.is_none() {
+        for (joined, cell) in asked {
+            joined.usable.lock().expect("usable cells").insert(cell);
+        }
+    }
+    found
+}
+
+/// The mark of `pointer` at `at`, a state on the path to `state`, or of what
+/// its cell held before the last few steps kept it. Adds to `open` each join it
+/// may come from.
+fn stale_or_joined<'a>(
+    state: &'a ExecutionState,
+    at: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+    open: &mut Vec<(&'a std::sync::Arc<JoinedArms>, Address)>,
+) -> Option<FreedMark> {
+    let mut place = pointer.clone();
+    let mut member = None;
+    for _ in 0..=expression::KEPT_STEPS {
+        if let Some(mark) = at.maybe_freed.get(&place.base)
+            && let Some(mark) = state.mark_by_now(mark)
+        {
+            return Some(mark);
+        }
+        let read = place.as_loaded_value()?;
+        if let Some(joined) = read.point.id().and_then(|id| state.joined_since.get(&id)) {
+            open.push((joined, read.defining_address.clone()));
+        }
+        place = at.read_before_kept(&place, &mut member, assumptions)?;
+    }
+    None
+}
+
+impl ExecutionState {
+    /// What `mark`, made earlier on this path, says now that the loops it
+    /// waited on may be checked: a head no longer marked was never left stale.
+    fn mark_by_now(&self, mark: &FreedMark) -> Option<FreedMark> {
+        let FreedMark::OnlyIf(heads) = mark else {
+            return Some(mark.clone());
         };
-        let mut marks = Vec::new();
-        for (block, _, mark) in split.maybe_freed.changed_entries(&arm.maybe_freed) {
-            crate::instrumentation::record_deterministic_work(1);
-            if let (AddressBase::Load(load), Some(mark)) = (block, mark)
-                && value(&ended, load.cell()).as_ref() == Some(block)
-                && let Some(read) = value(&joined, load.cell())
-            {
-                marks.push((read, mark.clone()));
-            }
-        }
-        let cells = &arm.memory().cells;
-        for (cell, _) in cells.changed_concrete_cells(Some(&split.memory().cells)) {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(held @ ProgramValue::Pointer(_)) = arm.memory().known_value(cell)
-                && let Some(refusal) = expression::freed_pointer_use(arm, &held, facts)
-                && let Some(read) = value(&joined, cell)
-            {
-                marks.push((read, FreedMark::of_refusal(&refusal)));
-            }
-        }
-        for (read, mark) in marks {
-            let mark = FreedMark::either(self.maybe_freed.get(&read).cloned(), mark);
-            self.maybe_freed.insert(read, mark);
-        }
+        heads
+            .iter()
+            .filter_map(|head| self.maybe_freed.get(head).cloned())
+            .reduce(|left, right| FreedMark::either(Some(left), right))
     }
 }
 

@@ -4684,14 +4684,27 @@ impl PureFactContext {
             .file_padded_starts(&state.memory().heap.padded_objects);
     }
 
-    /// Each pointer that a fact equates with another, with those others.
-    pub(in crate::kernel) fn pointer_aliases(
-        &self,
-    ) -> &crate::persistent::PersistentMap<
-        Address,
-        crate::persistent::PersistentMap<Address, StoredConditionTerm>,
-    > {
-        &self.equality_graph.admitted.address_base_aliases
+    /// The pointers that a fact equates with another, or a comparison with
+    /// another's address, and that `earlier`, which this grew from, doesn't.
+    pub(in crate::kernel) fn pointers_equated_since(&self, earlier: &Self) -> Vec<Address> {
+        let (before, now) = (
+            &earlier.equality_graph.admitted,
+            &self.equality_graph.admitted,
+        );
+        let stated = before
+            .address_base_aliases
+            .changed_entries(&now.address_base_aliases)
+            .filter(|(_, _, after)| after.is_some())
+            .map(|(pointer, _, _)| pointer.clone());
+        let none = Default::default();
+        let compared = before
+            .wide_address_citations
+            .changed_entries(&now.wide_address_citations)
+            .filter_map(|(_, before, after)| Some((before.unwrap_or(&none), after?)))
+            .flat_map(|(before, after)| after.neighbors_since(before))
+            .filter_map(crate::kernel::machine_integer::comparison::pointer_address_operand)
+            .cloned();
+        stated.chain(compared).collect()
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
