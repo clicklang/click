@@ -61,7 +61,7 @@ fn finding_overwritten_locals_is_linear_in_the_body() {
     );
 }
 
-/// One pointer load per unit among as many locals whose addresses are taken,
+/// One pointer load per unit, under an `if` or in an inner loop, among as many locals whose addresses are taken,
 /// half of them assigned before the loads: the first load finds the rest, and
 /// no later one visits any local again.
 #[test]
@@ -79,13 +79,14 @@ fn reads_through_pointers_visit_each_local_once() {
                 items.push(crate::kernel::program_assign(&name, variable("p")));
             }
         }
-        for _ in 0..size {
+        for index in 0..size {
             let load = ProgramExpression::Load(Box::new(variable("q")));
-            items.push(crate::kernel::program_if(
-                variable("c"),
-                crate::kernel::program_assign("u", load),
-                ProgramStatement::Skip,
-            ));
+            let load = crate::kernel::program_assign("u", load);
+            items.push(if index % 2 == 0 {
+                crate::kernel::program_if(variable("c"), load, ProgramStatement::Skip)
+            } else {
+                crate::kernel::program_while(variable("c"), Vec::new(), load)
+            });
         }
         let body = items
             .into_iter()
@@ -96,14 +97,17 @@ fn reads_through_pointers_visit_each_local_once() {
         let mut read = BTreeSet::new();
         let mut reads = Some(ReadsSoFar {
             assigned: Default::default(),
-            reachable,
+            reachable: reachable.clone(),
         });
+        let mut freed = BTreeSet::new();
         let environment = ExecutionEnvironment::new();
         let calls = CallsThatFree::new(&environment);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             reads_before_assignment(&body, &names, &calls, &mut reads, &mut read);
+            frees_last(&body, &calls, &mut Some(reachable), &mut freed);
         });
         assert_eq!(read.len(), size / 2);
+        assert!(freed.is_empty());
         costs.push((size, work));
     }
     assert!(

@@ -110,7 +110,8 @@ fn frees_last(
                 freed.insert(name.clone());
             }
         }
-        ProgramStatement::Assign { name, .. } => {
+        ProgramStatement::Assign { name, .. }
+        | ProgramStatement::HeapAllocate { target: name, .. } => {
             names.remove(name);
         }
         ProgramStatement::Seq(items) => {
@@ -171,6 +172,20 @@ fn frees_last(
                     }
                 }
             }
+        }
+        // The last pass that runs may free a local, and any pass may write one.
+        ProgramStatement::Loop { .. } => {
+            let mut regions = Vec::new();
+            let Ok(()) =
+                try_for_each_statement_child(statement, StatementOrder::Source, |region| {
+                    regions.push(region);
+                    Ok::<_, std::convert::Infallible>(())
+                });
+            let mut pass = Some(names.clone());
+            for region in regions.into_iter().rev() {
+                frees_last(region, calls, &mut pass, freed);
+            }
+            *names = pass.unwrap_or_default();
         }
         // Any other statement may write a local through its address.
         _ => *names = PersistentMap::default(),
@@ -255,7 +270,9 @@ impl ReadsSoFar {
     fn joined(self, right: Self, read: &BTreeSet<BindingName>) -> Self {
         let mut reachable = self.reachable.clone();
         for (name, _, on_right) in self.reachable.changed_entries(&right.reachable) {
-            if on_right.is_some() && !read.contains(name) {
+            if read.contains(name) {
+                reachable.remove(name);
+            } else if on_right.is_some() {
                 reachable.insert(name.clone(), ());
             }
         }
@@ -360,6 +377,15 @@ fn reads_before_assignment(
         | ProgramStatement::Store { .. }
         | ProgramStatement::TypedStore { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. } => {}
+        // The loop may run no pass, so nothing its passes assign is assigned
+        // after it.
+        ProgramStatement::Loop { .. } => for_each_statement_child(statement, |region| {
+            let mut pass = Some(before.clone());
+            reads_before_assignment(region, names, calls, &mut pass, read);
+            if let Some(pass) = pass {
+                *before = before.clone().joined(pass, read);
+            }
+        }),
         // What these assign may not be assigned after them, and they may read
         // any local whose address is taken.
         _ => {
