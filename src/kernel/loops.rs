@@ -8978,11 +8978,15 @@ fn statement_may_make_a_block(
             dispatch: crate::kernel::CallDispatch::Direct,
             ..
         }
-        | ProgramStatement::CallResult { function_name, .. } => {
-            !environment.is_some_and(|environment| returns_no_block(environment, function_name))
-        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment.is_some_and(|environment| returns_no_block(environment, function_name)),
         ProgramStatement::CallConstruct { .. }
         | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
         | ProgramStatement::HeapAllocate { .. } => true,
         _ => any_statement_child(statement, |child| {
             statement_may_make_a_block(child, environment)
