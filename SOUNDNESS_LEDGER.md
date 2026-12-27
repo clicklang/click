@@ -3438,3 +3438,4 @@ generated in resource bodies. Speed not measured.
 - 01:20 (real, 12-27): six rows 282a6ad18c: projects refuse nothing new, 68/68 mdtests; BLOCKER: per-loop cost grows with unrelated separation/containment claims (U=32: 0.73M -> 5.26M for 2 more loops) -> lanes 12+17.
 - 01:23 (real, 12-27): examples/arena + string-get-size fail on 282a6ad18c, probably #8073 on master: lane 19 checks. 46/95 merged locally on six rows a92dab7d25; 0==1 refused, free test message back.
 - 01:24 (real, 12-27): 401 also covers the uintptr_t form (proves 7, gcc -O2 1). Counts: (a) stops 2 files, (b) 22 + 11 messages, (c) 13 (needs fresh answer per evaluation), (d) casts. 383 PR text updated.
+- 01:27 (real, 12-27): 282a6ad1 cJSON 31/33 (ccee8989 33/33): probably #8073 on master; lane 1 builds plain d545e94b (~01:41).
