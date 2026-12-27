@@ -6788,6 +6788,27 @@ impl SymbolicMemory {
             .file_freed(&self.heap.deallocated_allocations);
     }
 
+    /// Records that `block` may have been freed, so that a pointer into it is
+    /// not used. No byte changes, and nothing follows from the record but
+    /// refusals.
+    pub(in crate::kernel) fn with_possibly_freed_allocation(
+        mut self,
+        (block, bytes): (Address, AllocationSize),
+    ) -> Self {
+        if self.heap.deallocated_allocations.contains_key(&block) {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .deallocated_allocations
+            .insert(block, bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
     /// Registers the exact base named by an allocation contract. Unlike a
     /// fresh `malloc`, this does not create a concrete block or imply that its
     /// existing bytes are uninitialized; access remains governed by the
