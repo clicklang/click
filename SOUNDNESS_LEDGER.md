@@ -3631,3 +3631,4 @@ generated in resource bodies. Speed not measured.
 - 08:32 (real, 12-27): 403 1b3339e846 cJSON 33/33, json-c 16/16 (5-line exemption to follow).
 - 08:39 (real, 12-27): lane 12 attacked 403: targeted forms all refused; possible NEW: (a) new block read back as a[k] unknown k; (b) pointer freed in loop used after (likely 377). Loss claim let q/lent resource vs lane 14's hole: contradiction being settled by lanes 3/12/14.
 - 08:39 (real, 12-27): lane 17 on 380 6b72d677cb: false accepted 47->19 of 49, correct lost 4 of 35 (list handed to an abstract resource). Sent back to lane 29: repair header handed back, `if p != 0` lists, first node through another resource; list the rest. 380 leaves batch B until then.
+- 08:47 (real, 12-27): 7cd47866d8 (402+377) gate 11,329+5 + Clippy OK. Lane 23 free.
