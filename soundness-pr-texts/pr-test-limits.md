@@ -2,7 +2,7 @@
 
 Six nightly scaling tests fail after #8046 and #8076. In three, the smallest input got cheaper, and the limit was computed from it. The other three look up memory they never registered. This changes only the tests. **It changes checked-in limits.**
 
-"Old" below is e3e13af0e9, the day before; "new" is this change with #8100, #8101 and #8104.
+"Old" below is e3e13af0e9, the day before; "new" is this commit, on a master that includes #8100, #8101 and #8104.
 
 **1. `overlapping_memory_view_clustering_handles_chains_and_equal_starts`**
 - Old limit: each increase in work is at most 2x the previous increase, plus 128.
@@ -37,7 +37,7 @@ From 64 to 256 pieces, work grows about 4x and map visits 5.1–5.4x. Quadratic 
 
 Since #8076, looking memory up no longer registers it, so these tests now register their inputs first.
 
-Tested: PENDING (the 8 tests by name on the landing commit)
+Tested: the six tests above, plus `checked_transition_projection_ignores_unrelated_caller_frame` and `composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classes`, run by name with the nightly profile; all 8 pass. The full gate and the rest of the nightly suite were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
