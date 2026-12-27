@@ -3382,10 +3382,29 @@ impl OpenedContractEntry {
         source_facts: &(impl super::PropositionSource + ?Sized),
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<Self, RuntimeError> {
+        Self::open_with_surface(
+            caller_state,
+            function,
+            arguments,
+            source_facts,
+            environment,
+            None,
+        )
+    }
+
+    pub fn open_with_surface(
+        caller_state: &ExecutionState,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        source_facts: &(impl super::PropositionSource + ?Sized),
+        environment: &crate::kernel::ExecutionEnvironment,
+        surface: Option<&crate::kernel::SurfaceEntryRoot>,
+    ) -> Result<Self, RuntimeError> {
         let (contract, root) = crate::kernel::program_function_contract_entry_with_refusal(
             caller_state,
             function,
             arguments,
+            surface,
         )
         .map_err(crate::kernel::ContractEntryRefusal::into_runtime_error)?;
         let mut propositions = Vec::new();
