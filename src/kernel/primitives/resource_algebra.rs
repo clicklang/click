@@ -2230,22 +2230,66 @@ impl ResourceContext {
         {
             return false;
         }
-        let direct = |fact: ResourceFact| {
-            let entry = if let Some(key) = spatial_memory_fact_key(&fact) {
-                self.storage.index.spatial_memory.get(&key)
-            } else {
-                self.storage.index.exact.get(&fact)
-            };
-            entry
-                .and_then(|entries| entries.iter().next())
-                .is_some_and(|entry| self.is_direct_entry(entry))
-        };
+        let direct = |fact: ResourceFact| self.holds_direct_entry(&fact);
         let left_owned = direct(ResourceFact::own(left.clone()));
         let right_owned = direct(ResourceFact::own(right.clone()));
         let (left_literal, right_literal) = (left.is_string_literal(), right.is_string_literal());
         (left_owned && right_owned && !(left_literal && right_literal))
             || (left_owned && !left_literal && direct(ResourceFact::View(right.clone())))
             || (right_owned && !right_literal && direct(ResourceFact::View(left.clone())))
+    }
+
+    /// Whether `resource` is held here as a view and never also owned, so that
+    /// the partition separates it from every [`Self::holds_as_member`] owner:
+    /// [`Self::proves_exact_partition_separation`] with one side given.
+    pub(crate) fn holds_only_as_view(&self, resource: &Resource) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.holds_direct_entry(&ResourceFact::View(resource.clone()))
+            && !self.holds_direct_entry(&ResourceFact::own(resource.clone()))
+    }
+
+    /// Whether all memory that `earlier` held only as a view is still held so.
+    /// The answer for a range is read from its bucket and from whether the
+    /// bucket's entry has a support, so only changes to those are visited.
+    pub(crate) fn keeps_sole_views_of(&self, earlier: &Self) -> bool {
+        let (now, before) = (&self.storage, &earlier.storage);
+        let kept = |resource: &Resource| {
+            !earlier.holds_only_as_view(resource) || self.holds_only_as_view(resource)
+        };
+        let entry_kept = |entry: &ResourceEntryId| {
+            now.facts
+                .get(entry)
+                .is_none_or(|fact| fact.memory_range().is_none() || kept(fact.resource()))
+        };
+        now.index
+            .spatial_memory
+            .diff(&before.index.spatial_memory)
+            .all(|(key, _, _)| kept(key.resource()))
+            && now
+                .supported_by
+                .diff(&before.supported_by)
+                .all(|(entry, _, _)| entry_kept(entry))
+            && now
+                .support_occurrence_by_projection
+                .diff(&before.support_occurrence_by_projection)
+                .all(|(entry, _, _)| entry_kept(entry))
+    }
+
+    /// Whether `owner` is a member of this partition in its own right, and
+    /// not the shared storage of a string literal.
+    pub(crate) fn holds_as_member(&self, owner: &Resource) -> bool {
+        !owner.is_string_literal() && self.holds_direct_entry(&ResourceFact::own(owner.clone()))
+    }
+
+    fn holds_direct_entry(&self, fact: &ResourceFact) -> bool {
+        let entry = if let Some(key) = spatial_memory_fact_key(fact) {
+            self.storage.index.spatial_memory.get(&key)
+        } else {
+            self.storage.index.exact.get(fact)
+        };
+        entry
+            .and_then(|entries| entries.iter().next())
+            .is_some_and(|entry| self.is_direct_entry(entry))
     }
 
     /// Whether this state contains the exact named representation.
@@ -10648,6 +10692,14 @@ impl ResourceContext {
         entry: ResourceEntryId,
         support: &ResourceFact,
     ) -> bool {
+        // An abstract owner reads as itself, so its own view repeats it.
+        if let ResourceFact::View(viewed @ Resource::Token { .. }) = self.fact(entry)
+            && support.is_own()
+            && support.resource() == viewed
+            && support.owned_quantity() == Some(1)
+        {
+            return self.borrow_dependency(self.occurrence(entry)).is_none();
+        }
         let ResourceFact::View(Resource::Memory(range)) = self.fact(entry) else {
             return false;
         };

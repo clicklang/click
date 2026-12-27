@@ -3276,6 +3276,140 @@ fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work(
     );
 }
 
+/// `N` cells the caller keeps, each under the clause `held` writes for it,
+/// beside three calls given an abstract owner.
+fn abstract_owner_calls_beside_kept_cells(
+    n: usize,
+    held: impl Fn(usize) -> String,
+) -> (String, String) {
+    let list = |item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let c = format!(
+        "void use(int *p);
+int f(int *p, {}) {{
+    use(p);
+    use(p);
+    use(p);
+    return 0;
+}}",
+        list(&|index| format!("int *a{index}"))
+    );
+    let click = format!(
+        "verifying \"hunt.c\";
+
+abstract resource held(p: int32*);
+resource cell(p: int32*) {{ owns *p; }}
+extern void use(int32* p) {{ owns held(p); }}
+
+int32 f(int32* p, {}) {{
+    owns held(p);
+{}
+    ensures result == 0;
+}} by {{
+    step_until(call(use, 0).entry);
+{}
+    step_until(function.exit);
+    close();
+}}",
+        list(&|index| format!("int32* a{index}")),
+        lines(n, |index| format!("    {}", held(index))),
+        steps(3)
+    );
+    (c, click)
+}
+
+/// A call that may write memory no clause names visits none of what the caller
+/// keeps folded or owned. A view beside it costs what a call writing nothing
+/// already pays to compare live borrows, at most three units.
+#[test]
+fn an_abstract_owner_call_ignores_kept_cells_and_views() {
+    let shapes: [(&str, usize, fn(usize) -> String); 3] = [
+        ("owned", 0, |index| format!("owns *a{index};")),
+        ("folded", 0, |index| format!("owns cell(a{index});")),
+        ("viewed", 3, |index| format!("views *a{index};")),
+    ];
+    for (name, each, held) in shapes {
+        let sizes = [4, 16];
+        let work = sizes.map(|n| {
+            let (c, click) = abstract_owner_calls_beside_kept_cells(n, held);
+            let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&click, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{name} {n}: {}", error.report()));
+            tactics
+                .iter()
+                .rfind(|sample| sample.tactic.tactic_name == "step")
+                .expect("the last call is measured")
+                .work
+        });
+        for (size, work_at) in sizes.iter().zip(work) {
+            assert!(
+                work_at <= work[0] + each * (size - sizes[0]) + 32,
+                "{name}: {work:?}"
+            );
+        }
+    }
+}
+
+/// The closing work for `return p[i]` after `calls` calls that may write
+/// memory no clause names, beside `cells` cells the caller also holds.
+fn read_past_calls_work(calls: usize, cells: usize) -> usize {
+    let c_cells = (0..cells)
+        .map(|index| format!(", int *b{index}"))
+        .collect::<String>();
+    let parameters = c_cells.replace("int *", "int32* ");
+    let c = format!(
+        "void look(int *h);\nint f(int *h, int *p, int i{c_cells}) {{ {}return p[i]; }}",
+        "look(h); ".repeat(calls)
+    );
+    let held = lines(cells, |index| format!("    owns *b{index};"));
+    let click = format!(
+        "verifying \"hunt.c\";
+abstract resource held(h: int32*);
+extern void look(int32* h) {{ owns held(h); }}
+int32 f(int32* h, int32* p, int32 i{parameters}) {{
+    owns held(h);
+    owns p[0..2];
+{held}
+    requires 0 <= i and i < 2;
+    ensures result == old(p[i]);
+}} by {{ step_until(function.exit); close(); }}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("hunt.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{calls} calls, {cells} cells: {}", error.report()));
+    tactics
+        .iter()
+        .filter(|sample| sample.tactic.tactic_name != "step_until")
+        .map(|sample| sample.work)
+        .sum()
+}
+
+/// A read after a run of calls that kept its cell goes back over them one
+/// link at a time. Each link is proved from the separation stated for it,
+/// not by comparing it with every earlier link.
+#[test]
+fn a_read_past_a_run_of_calls_costs_the_same_for_each_call() {
+    let work = [8, 16, 32].map(|calls| read_past_calls_work(calls, 0));
+    let added = [work[1] - work[0], work[2] - work[1]];
+    // Indexes over the links add a logarithmic part, below 1% here.
+    assert!(added[1] <= 2 * added[0] + added[0] / 50, "{work:?}");
+}
+
+/// Resolving a read asks about each cell it may alias, so it is not done at
+/// each link.
+#[test]
+fn a_read_past_a_run_of_calls_ignores_other_cells_at_each_call() {
+    let [few, many] = [4, 16].map(|calls| {
+        let work = [0, 16].map(|cells| read_past_calls_work(calls, cells));
+        work[1].saturating_sub(work[0])
+    });
+    assert!(
+        many <= few + 12 * 16 * 2,
+        "work 16 cells add to 4 and to 16 calls: {few}, {many}"
+    );
+}
+
 /// The tactic work of an exit that returns `clauses` for each of `returned`
 /// resources, beside `unrelated` tokens and `cells` boxes it only holds.
 fn exit_work_beside(

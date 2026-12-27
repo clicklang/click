@@ -5872,6 +5872,47 @@ fn charon_vec_values_read_as_the_library_vec() {
     }
 }
 
+// `bump` takes the box out of the vector, writes 7 and pushes it back. Its
+// contract keeps the vector's length and pointer and says nothing about what
+// the box holds, so `go` returns 7, not the 5 it pushed. `plain` calls only the
+// library, and reads its 5. `beside` and `inner` drop a vector and then read
+// a slice the caller kept, which needs no proof step. `boxed` does the same
+// with a boxed value of a type parameter. `visited` is `go` with the write
+// made through `iter_mut`, and returns 7 too.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
+    let source = include_str!("fixtures/rust-verification/vec-owner-contents/vecs.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/vec-owner-contents");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    for function in [
+        "fn vb::bump",
+        "fn vb::plain",
+        "fn vb::beside",
+        "fn vb::inner",
+        "fn vb::wide",
+        "fn vb::array",
+        "fn vb::maybe",
+        "fn vb::either",
+        "fn vb::arm",
+        "fn vb::popped",
+        "fn vb::boxed",
+        "fn vb::poke",
+        "fn vb::set",
+    ] {
+        verify_rust_proof_after(source, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+    }
+    for function in ["fn vb::go", "fn vb::visited"] {
+        let error = verify_rust_proof_after(source, &prepared, function)
+            .expect_err("the boxed value may have changed");
+        assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+        assert!(format!("{error:?}").contains("5"), "{function}: {error:?}");
+    }
+}
+
 const STR_VIEWS_SIDECAR: &str = include_str!("fixtures/rust-verification/str-views/strs.click");
 
 // A `&str` is a shared slice of its UTF-8 bytes: `s.len()` and
@@ -7253,7 +7294,7 @@ pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; w
 fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
-fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == old(b.n); }
 fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
@@ -7270,7 +7311,11 @@ fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8
             "result.n == 9u32",
             "fn borrow::written<",
         ),
-        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        (
+            "result.n == old(b.n)",
+            "result.n == 9u32",
+            "fn borrow::second<",
+        ),
         ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
     ] {
         assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");
