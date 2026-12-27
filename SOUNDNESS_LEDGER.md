@@ -3744,3 +3744,4 @@ generated in resource bodies. Speed not measured.
 - 13:19 (real, 12-27): 388 85dd101151 REJECTED (refuses for(i) free_node(a[i])); lane 23 fixing via callee contract. Row 407 IS a wrong result: result==7 proved, gcc -O2/-O3 return 1 (freed pointer in s.a compared with new block in callee); master confirmation + sizing coming.
 - 13:21 (real, 12-27): PR #8096 OPENED for rows 408+409 (60c6ae98d4) under standing approval; everything-build with exactly that hash: cJSON 33/33, json-c 16/16, units -0.309%. Auto-merge after checks appear.
 - 13:38 (real, 12-27): #8096 green, in queue. #7710 merge 281546f474 (with 60c6ae98d4): 300 pair attacks 0 false; only lane 7's head missing before full gate.
+- 13:39 (real, 12-27): lane 1: 60c6ae98d4 + aef7dfb08a alone cJSON 33/33, json-c 16/16.
