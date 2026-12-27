@@ -5068,6 +5068,15 @@ pub(super) fn validate_resource_clause(
                         actual,
                         context,
                     )?;
+                } else if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(missing),
+                )) = argument
+                {
+                    // A plain name must resolve in the declaration. Leaving it
+                    // untyped would send an unbound variable to evaluation.
+                    return Err(ClickError::new(format!(
+                        "unbound variable `{missing}` in resource `{name}` argument {index} in {context}"
+                    )));
                 }
             }
             Ok(())

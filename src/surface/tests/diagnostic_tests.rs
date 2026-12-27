@@ -809,6 +809,23 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 }
 
 #[test]
+fn an_unbound_completion_argument_is_a_contract_type_error() {
+    let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";
+    let source = r#"
+        target "x86_64-unknown-linux-gnu";
+        runtime "modeled-pthread";
+        verifying "keep.c";
+        void keep(pthread_t h) { owns completion(missing); }
+    "#;
+    let error = verify_c_sources(source, &[("keep.c", c)]).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Type, "{error:?}");
+    assert!(
+        error.message().contains("unbound variable `missing`"),
+        "{error:?}"
+    );
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn uninitialized_mutex_is_a_named_proof_prerequisite() {
     let c_source = r#"

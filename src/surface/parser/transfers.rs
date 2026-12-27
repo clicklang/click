@@ -882,7 +882,7 @@ mod tests {
                 Join,
                 "completion(thread)",
                 "completion(missing)",
-                "completion needs a handle parameter",
+                wrong_call,
             ),
         ] {
             rejects_transfer(op, old, new, reason);
