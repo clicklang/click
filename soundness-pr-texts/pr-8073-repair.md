@@ -18,9 +18,9 @@ Design check
 - An accepted step applies its equalities once in the receiving graph.
 - A fold or unfold at function exit publishes its change to the facts the next one starts from.
 
-Known loss: a read of `c->w` across `free(m)`, with only `b->w` viewed and `c == b`, verifies on master and is refused here, as it was before #8073.
+Known loss: a read of `c->w` across `free(m)`, with only `b->w` viewed and `c == b`, verifies on master and is refused here, as it was before #8073. It needs two neighbouring viewed fields, another field owned under the equal name, and a `free` in between. Viewing `c->w` directly, or rewriting `c` to `b`, proves it.
 
-Tested: `scripts/check.sh` and Clippy on the head of both PRs; all nightly scaling tests on the same code, none newly failing. The rest of nightly was not run.
+Tested: all 33 cJSON files verify (32 on master) and all 16 json-c files; `scripts/check.sh` and Clippy on the head of both PRs; all nightly scaling tests on the same code, none newly failing. The rest of nightly was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

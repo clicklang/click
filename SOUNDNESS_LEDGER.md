@@ -3736,3 +3736,4 @@ generated in resource bodies. Speed not measured.
 - 12:57 (real, 12-27): 377 loss fixed: 879b318609 (on 7cd47866d8), 380 = 60df966ebc, stored-block 4bcd7e0a38, 381 = c4a30f79fa; gates running. 402 d3da015e36 NOT affected -> ready, back in the question.
 - 13:00 (real, 12-27): 380 refusals intact on combination (lane 21); the cost = record of when a resource was first held compares all held before/after each call (six rows commit). Test draft on aef7dfb08a running.
 - 13:01 (real, 12-27): 388 candidate 85dd101151 (lane 23; 116 false refused, 383/383 generated; loses 6 net of 817 + 7 in sets; loop with frees only in calls leaving the cell refused -> must check ordinary cleanup loops for(i) free_node(a[i])). Rebase on 879b318609/60df966ebc before gate.
+- 13:02 (real, 12-27): #8073 repair fully checked (cJSON 33/33, json-c 16/16 on aef7dfb08a); goes to user now with returned halves. Lane 19 next: in += n (#8077).
