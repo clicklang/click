@@ -3775,3 +3775,4 @@ generated in resource bodies. Speed not measured.
 - 15:02 (real, 12-27): lane 26: casts 655e93ef3d final (1 of 2,122; 29 wrong all refused); 403 loses 4/2,528, 0/1,569 lists, 0/659 broad; 377 352f5f52c7 loses 106 of 1,420 loops, 0 of 896 false; 381 a4b0fe8b54 0 of 33 / 66 kept, two gaps -> lane 29 follow-up. 405 = 91c1fd780b gated, 26 reruns.
 - 15:02 (real, 12-27): casts page final 19e3221fa9 (lane 3 making the landing commit); page403 has the broad counts.
 - 15:04 (real, 12-27): SECOND COST WAS A FALSE ALARM (old base): e7c06e09af (six rows+fix+master 75162a3fee) costs master +6 units flat on consuming calls, same elsewhere. Gates: six rows, lend, covering owner, ~25 min each (~16:20).
+- 15:07 (real, 12-27): FIRST LANDING SET cJSON 33/33, json-c 16/16 (75162a3f+aef7dfb0+d3da015e+38509a0d+d256e831+c8a97887+5df53b70); 403 +319 units. Lane 1 next: + 24e495bdef + 87e379eb7b + e7c06e09af.
