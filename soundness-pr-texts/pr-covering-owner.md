@@ -14,7 +14,7 @@ Design check
 
 Two mdtests cover a cell held beside a grown resource, and the cell that resource took in, which is still refused.
 
-Full gate: 11,341 tests passed. Nightly tests were not run.
+Full gate: 11,340 tests passed. Nightly tests were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
