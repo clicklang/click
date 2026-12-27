@@ -160,7 +160,7 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                     let memory = memory
                         .with_returned_heap_allocation_claim(new.clone(), word())
                         .expect("a new allocation");
-                    resources.synchronize_memory_equalities(&facts);
+                    resources.admit_memory_input(&facts);
                     let state = ExecutionState::new()
                         .with_memory(memory)
                         .with_resource_context(resources);
