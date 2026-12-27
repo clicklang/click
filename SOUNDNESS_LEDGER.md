@@ -3546,3 +3546,4 @@ generated in resource bodies. Speed not measured.
 - 05:32 (real, 12-27): lane 17 ONE-LINE fix for variable-length closed-with loss (8c56d5efd2 patch + 2 mdtests), at lane 12 for gate on master 7d4cbb6d1c. Folded-swap loss has way round (~10 lines; with a field also needs a requires separate). Page/PR text: claude/soundness-17-allocation 4dfe3582dd attacks/lane-17/six-rows/.
 - 05:36 (real, 12-27): lane 14: row 403 (gap in #8079) -> lane 3. #7710 merge reopened 383 for hidden blocks, fixed locally 8050bf3104 (on 7d4cbb6d1c), one more program lost + separate line loss. 398 9760c8005d: units, mdtests, examples pass; Clippy, Rust import, docs running.
 - 05:37 (real, 12-27): 402 fix closes 36/36 false; 0 of 417 correct lost, 4 in new sets being removed (symbolic bounds); then gate.
+- 05:39 (real, 12-27): 322 2815c0bd0f cJSON 33/33, json-c 16/16, work +0.078% (max file +0.91%): condition met. 569055355a at lane 1 ~05:54.
