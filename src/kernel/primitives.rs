@@ -8211,6 +8211,10 @@ pub enum UndefinedBehavior {
     /// A pointer not shown to be to a live object is converted to an integer
     /// after the function freed or made a block.
     PossiblyStaleConversion,
+    /// Two pointers compared where nothing shows that both are to live objects.
+    /// A caller may have passed a new block and one kept from the block it
+    /// replaced.
+    UnshownPointerComparison,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8284,6 +8288,11 @@ impl UndefinedBehavior {
                  shown to point to a live object: it may have been kept from a freed block, and its \
                  value is then indeterminate; own or view its object, show it null, or convert it \
                  before the `free` or `malloc`"
+                .to_string(),
+            Self::UnshownPointerComparison => "comparison of two pointers that are not both shown \
+                 to point to live objects: if they are equal, one may have been kept from a freed \
+                 block, and its value is then indeterminate; own or view both objects, show one \
+                 null, or state that they are one pointer or at different addresses"
                 .to_string(),
             Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
                  is not shown to point to a live object: if they are equal, it may have been kept \

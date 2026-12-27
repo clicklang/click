@@ -24,12 +24,14 @@ resource walk_at() { field model: Walk; }
 
 void finish(int32* p, int32* stop) {
     owns w: walk_at();
+    requires p == stop or address(p) != address(stop);
     requires address(p) != address(stop) or pending(w.model) == 0;
     ensures pending(w.model) == 0;
 } by {
     loop {
         owns w: walk_at();
         decreases 0;
+        invariant p == stop or address(p) != address(stop);
         invariant address(p) != address(stop) or pending(w.model) == 0;
         initialize by close();
         maintain by {

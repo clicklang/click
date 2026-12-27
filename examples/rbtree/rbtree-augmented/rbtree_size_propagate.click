@@ -44,6 +44,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
         invariant old(address(rb)) != address(stop);
         invariant links.word == old(links.word);
         invariant rb == old(rb) or rb == stop;
+        invariant rb == stop or address(rb) != address(stop);
         invariant metadata.value == 1 or rb == old(rb);
         initialize by close();
         otherwise {

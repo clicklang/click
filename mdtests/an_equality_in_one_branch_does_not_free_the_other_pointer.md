@@ -24,6 +24,7 @@ verifying "an_equality_in_one_branch_does_not_free_the_other_pointer.c";
 int32 h(int32* p, int32* b) {
     consumes p[0..1];
     consumes allocation(p, 4);
+    requires p == b or address(p) != address(b);
     ensures 0 <= result;
 }
 ```

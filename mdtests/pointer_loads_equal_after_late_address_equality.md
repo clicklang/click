@@ -30,6 +30,9 @@ int32 equal_reads(struct node* a, struct node* b, struct node* c,
     views a->next;
     views d->next;
     requires a == d or address(a) != address(d);
+    requires a == b or address(a) != address(b);
+    requires c == d or address(c) != address(d);
+    requires b == c or address(b) != address(c);
     ensures result == 1;
 } by {
     step();
