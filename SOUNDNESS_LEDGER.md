@@ -3664,3 +3664,4 @@ generated in resource bodies. Speed not measured.
 - 09:40 (real, 12-27): USER asked with ONE LIST ~09:36: docs, 402, 377, six rows, lend, 401 document, 403 a69c7303b5, loop-in-with fcac6ca99d, three fixes 38509a0d0a. Lane 17: d745653983 0 of 1,868 false, true accepted 376->955 of 2,997, none lost; 380 repo comparison no surprise.
 - 09:41 (real, 12-27): cJSON work: landing combination -0.357%, 403 unchanged. Lane 1 next: plain master, 46/95 clean commit on cJSON/json-c (edits needed?), 380 new head.
 - 09:43 (real, 12-27): #8073 repair 8cb32e374b GATED 11,333+5, Clippy OK (2 commits on d5098900f2); size proofs, cost, cJSON pending.
+- 09:44 (real, 12-27): CASTS final: UV loses 75 of 2,122 with casts, 0 of 2,528 without; still accepts call/loop/memory-hidden origins. Lane 26 now: 46/95 (none false so far), then 405 a0f3b14903. Lane 7 final = 0408a083f7 (gate result pending).
