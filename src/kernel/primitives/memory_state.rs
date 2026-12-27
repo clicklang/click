@@ -6455,14 +6455,11 @@ impl SymbolicMemory {
 
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
-    /// that existed before it can be to the same object. Once a call returned a
-    /// block its resource hides, any hidden pointer may be to that block. Four
-    /// keyed lookups.
+    /// that existed before it can be to the same object. Three keyed lookups.
     pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
-        let returned = &self.heap.returned_allocations;
-        returned.contains(&pointer.object_base())
-            || crate::kernel::functions::hidden_pointer_block(pointer).is_some()
-                && returned.contains(&Address::some_hidden_block())
+        self.heap
+            .returned_allocations
+            .contains(&pointer.object_base())
             || self.is_unfreed_own_allocation(pointer)
     }
 
@@ -13907,6 +13904,26 @@ impl ExecutionState {
     /// See [`super::program_point::PathLink::renew_witness_names`].
     pub fn renew_witness_names(&mut self) {
         self.state_at_mut().point.renew_witness_names();
+    }
+
+    /// [`Self::renew_witness_names`] after a call from `caller`, which
+    /// `hides_new_blocks` if a resource it returns can hide a block it made.
+    pub(in crate::kernel) fn renew_witness_names_after_call(
+        &mut self,
+        caller: &Self,
+        hides_new_blocks: bool,
+    ) {
+        let hides_new_blocks = hides_new_blocks || caller.path_link().hides_new_blocks();
+        let point = &mut self.state_at_mut().point;
+        point.renew_witness_names();
+        point.set_hides_new_blocks(hides_new_blocks);
+    }
+
+    /// Whether `pointer` is one a resource body hides, and so may be to a block
+    /// made after function entry ([`super::program_point::PathLink::hides_new_blocks`]).
+    pub(in crate::kernel) fn may_be_hidden_new_block(&self, pointer: &Address) -> bool {
+        crate::kernel::functions::hidden_pointer_block(pointer).is_some()
+            && self.path_link().hides_new_blocks()
     }
 
     /// See [`super::program_point::PathLink::choose_witness`].

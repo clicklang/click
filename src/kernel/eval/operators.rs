@@ -7603,7 +7603,9 @@ fn compares_with_possibly_stale_pointer(
 ) -> bool {
     // A resource may own the block under another name than the compared value.
     let as_new = |pointer: &Address| {
-        let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
+        let is_new = |pointer: &Address| {
+            state.memory().is_new_heap_object(pointer) || state.may_be_hidden_new_block(pointer)
+        };
         if is_new(pointer) {
             return Some(pointer.clone());
         }

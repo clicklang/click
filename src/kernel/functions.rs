@@ -4661,7 +4661,20 @@ fn execute_verified_function_applications_with_suspension(
         if only_memory && helper_effect.is_none() {
             post_state.keep_witness_names_of(caller_state);
         } else {
-            post_state.renew_witness_names();
+            // It can hide a new block only in a resource its contract owns.
+            let definitions = interface.composite_resource_definitions();
+            let hides_new_blocks = helper_effect.is_some()
+                || interface
+                    .contract_resource_specs()
+                    .filter(|spec| spec.access() == ResourceAccessMode::Own)
+                    .filter_map(|spec| spec.declared_name())
+                    .any(|name| {
+                        crate::kernel::declared_resource_hides_pointer(name, definitions)
+                            && interface
+                                .composite_resource_definition(name)
+                                .is_none_or(CompositeResourceDefinition::may_own_allocation)
+                    });
+            post_state.renew_witness_names_after_call(caller_state, hides_new_blocks);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5554,20 +5567,6 @@ fn execute_verified_function_applications_with_suspension(
                     })
             })
             .map(|pointer| pointer.object_base())
-            .chain(
-                // Later openings name a pointer such a resource hides, so this
-                // records only that one of them may be to a new block.
-                output_resources
-                    .owned_folded_of_families(|name| {
-                        owns_blocks(name)
-                            && crate::kernel::declared_resource_hides_pointer(
-                                name,
-                                interface.composite_resource_definitions(),
-                            )
-                    })
-                    .next()
-                    .map(|_| Address::some_hidden_block()),
-            )
             .collect();
         memory = memory.with_returned_starts(returned);
         // The call's exit: its allocation effects and the initialization of

@@ -4,13 +4,14 @@ Another thread can store a different pointer while the mutex is unlocked.
 
 ```c filename=relock.c
 #include <pthread.h>
+#include <stdint.h>
 struct s { pthread_mutex_t mu; int *d; unsigned v; };
 int f(struct s *p) {
     pthread_mutex_lock(&p->mu);
-    int *x = p->d;
+    uintptr_t x = (uintptr_t)p->d;
     pthread_mutex_unlock(&p->mu);
     pthread_mutex_lock(&p->mu);
-    int c = x == p->d;
+    int c = x == (uintptr_t)p->d;
     pthread_mutex_unlock(&p->mu);
     return c;
 }
