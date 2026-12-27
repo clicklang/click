@@ -4900,7 +4900,7 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
     for overlap in [false, true] {
         let samples = [4_u64, 16, 64].map(|size| {
             let _session = crate::kernel::VerificationSession::enter();
-            let (instance, definition, state) = instance_memory_fixture();
+            let (instance, definition, _) = instance_memory_fixture();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
                 scale_int32_root(int32_var(Variable(100)), 4),
@@ -4920,12 +4920,13 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             let retained = ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(neighbor, start, start + 1),
             );
-            let resources = state
-                .resources()
-                .clone()
-                .unchecked_with_fact(retained.clone());
+            let resources = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_facts([
+                    ResourceFact::own(Resource::Instance(instance.clone())),
+                    retained.clone(),
+                ]);
             resources.admit_memory_input(&assumptions);
-            let state = state.with_resource_context(resources);
+            let state = ExecutionState::new().with_resource_context(resources);
             let introduced = ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
             );
