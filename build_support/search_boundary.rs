@@ -34,6 +34,18 @@ fn allowance(path: &str, function: &str, name: &str) -> usize {
             "admit_memory_input",
             "admit_memory_input",
         )
+        // A composition fact is an explicit resource input of the context
+        // that assumes it. Only its admission registers it.
+        | (
+            "src/kernel/primitives/memory_equality_index.rs",
+            "register_admitted_addresses",
+            "register_admitted_addresses" | "admit_memory_input",
+        )
+        | (
+            "src/kernel/assumptions.rs",
+            "insert_shared_proposition_fact",
+            "register_admitted_addresses",
+        )
         // Guard both entry helpers too. Otherwise a lookup could
         // indirectly admit the frame through either of them.
         | (
@@ -932,6 +944,7 @@ impl Boundary<'_> {
                 | "with_prepared_resource_addresses"
                 | "prepare_entry_resources"
                 | "register_surface_entry"
+                | "register_admitted_addresses"
         ) {
             *self
                 .counts
