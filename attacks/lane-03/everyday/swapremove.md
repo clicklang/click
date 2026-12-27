@@ -1,0 +1,11 @@
+```c filename=t.c
+#include <stdlib.h>
+int *mk(void);
+int f(int **a, int k, int n, int j) { int u; int i; free(a[k]); a[k] = a[n - 1]; return a[j] == 0; }
+```
+
+```click
+verifying "t.c";
+extern int32* mk() { produces result[0..1]; produces allocation(result, 4); ensures result != 0; }
+int32 f(int32** a, int32 k, int32 n, int32 j) { owns a[0..4]; consumes allocation(a[k], 4); consumes (a[k])[0..1]; requires 0 <= k and k < n; requires 2 <= n and n <= 4; requires 0 <= j and j < n - 1; requires j < 4; ensures result == 0 or result == 1; } by { step_until(function.exit); close(); }
+```
