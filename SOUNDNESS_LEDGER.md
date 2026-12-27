@@ -3749,3 +3749,4 @@ generated in resource bodies. Speed not measured.
 - 13:40 (real, 12-27): 46/95 candidate 4a6f937b47 (clean history; 11,380 with lane 19's; lanes 1, 20, 26 rerunning; lane 13 does growth table + everyday shapes + page).
 - 13:51 (real, 12-27): #8096 MERGED (master 75162a3fee). Rows 408, 409 fixed.
 - 13:54 (real, 12-27): 403 READY 5df53b70b4 (page403.md, pr403.md saved; merges clean with 75162a3fee; 0 foreign history); offered to user as item 10 on the 13:03 list. Casts 655e93ef3d: table per definition, runner check running.
+- 13:54 (real, 12-27): GitHub nightly on d5098900f2: integrations now fails (cJSON), 57 slow tests so far (nightly-2026-12-27.txt), mostly new since 12-26 (expansion + rbtree), yesterday's gone. Lane 19 to check which aef7dfb08a cures.
