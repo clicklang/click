@@ -3117,6 +3117,7 @@ The function requires `i <= a.len()` and `j <= b.len()`. If `i < a.len()`
 and `0 < j`, swapping the first elements exchanges `a[i]` and `b[0]`.
 The caller holds both loans until the pair and its borrowed elements
 are finished. Each vector then recovers its own contents and length.
+The two returned halves may not be exchanged, only their elements.
 The shared version uses `split_at` and ties each read to its own backing
 sequence. The [two-vector proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/multi-splits/ranges.click)
 show the contracts and callers for `Vec<Option<Box<T>>>`.
