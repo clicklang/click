@@ -41,3 +41,7 @@ and used after it, or kept in memory across a call; and a pointer past the first
 
 Testing: `scripts/check.sh` and Clippy pass; no existing mdtest or example changes
 result. The nightly suite was not run.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
