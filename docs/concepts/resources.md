@@ -1520,6 +1520,8 @@ collection. A path that skips collection cannot satisfy `consumes`
 
 A completion is one owned unit. Counts and duplicable views are unavailable
 (`mdtests/completion_no_quantity.md`, `mdtests/completion_no_view.md`).
+A view of a wrapper would also view its owned children, so the same
+restriction holds at any depth (`mdtests/completion_no_packaged_view.md`).
 Passing the same handle twice cannot supply two inputs
 (`mdtests/completion_alias_inputs.md`). A folded resource can hold the unit.
 This works both for a fieldless wrapper (`mdtests/completion_plain_package.md`)

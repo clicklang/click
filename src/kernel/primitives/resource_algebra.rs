@@ -15687,7 +15687,7 @@ impl ResourceFact {
         }
     }
 
-    fn has_valid_exclusive_access(&self) -> bool {
+    pub(in crate::kernel) fn has_valid_exclusive_access(&self) -> bool {
         !matches!(
             self.resource(),
             Resource::PopulationAuthority(_)

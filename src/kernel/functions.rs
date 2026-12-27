@@ -19781,10 +19781,21 @@ fn construct_composite_resource_body_with_source(
     let raw_children = if composite.is_own() {
         child_facts.clone()
     } else {
+        // A view projects to the children. Reject an exclusive child here,
+        // before the projection can enter the caller's resource context.
         child_facts
             .iter()
-            .map(|fact| ResourceFact::View(fact.resource().clone()))
-            .collect()
+            .map(|fact| {
+                let view = ResourceFact::View(fact.resource().clone());
+                if !view.has_valid_exclusive_access() {
+                    return Err(ContractEntryRefusal::InvalidResource(format!(
+                        "cannot view `{name}`: {} authority is owned and cannot be viewed or duplicated",
+                        fact.resource().diagnostic_name()
+                    )));
+                }
+                Ok(view)
+            })
+            .collect::<Result<Vec<_>, _>>()?
     };
     let mut transferred = Vec::new();
     if let Some(admission) = return_admission.as_deref_mut() {
