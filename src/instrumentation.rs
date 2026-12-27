@@ -2791,14 +2791,9 @@ pub enum MemoryIndexBuild {
     GraphOrigin,
     ResourceHistory,
     AddressClasses,
-    PointerClasses,
-    ColdEntries,
-    ColdPointerMerges,
 }
 
-/// Per-verifier-thread accounting. Empty roots and cold lookups with no
-/// merges do no population work. Count merge replay separately from visits
-/// to resource entries, since the two have different scaling variables.
+/// Per-verifier-thread accounting of nonempty input registration.
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory_index {
     use super::MemoryIndexBuild;

@@ -19,8 +19,7 @@ pub(in crate::kernel) struct SeparatedAddressIndex(Mutex<Option<Box<Index>>>);
 
 #[derive(Clone, Debug, Default)]
 struct Index {
-    graph: Option<EqualityGraph>,
-    sources: PersistentMap<Proposition, (Address, Address)>,
+    cursor: Option<crate::kernel::equality_graph::ClassCursor>,
     pairs: PersistentMap<Pair, PersistentSet<Proposition>>,
     exact_spans: PersistentMap<Pair, PersistentMap<(SpanWidth, SpanWidth), Proposition>>,
     incident: PersistentMap<u64, PersistentSet<Pair>>,
@@ -148,86 +147,56 @@ impl Index {
         }
     }
 
-    fn synchronize(&mut self, graph: &EqualityGraph) {
-        let Some(previous) = &self.graph else {
-            self.graph = Some(graph.clone());
-            return;
-        };
-        if let Some(merges) = graph.address_merges_since(previous) {
-            for merge in merges {
-                crate::instrumentation::record_deterministic_work(1);
-                let incident = self.incident.get(&merge.moved).cloned().unwrap_or_default();
-                for old in incident.iter() {
-                    let facts = self.pairs.get(old).cloned().unwrap_or_default();
-                    let exact = self.exact_spans.get(old).cloned().unwrap_or_default();
-                    self.detach_pair(*old);
-                    let replace = |id| if id == merge.moved { merge.kept } else { id };
-                    let new = pair(replace(old.0), replace(old.1));
-                    for fact in facts.iter() {
-                        crate::instrumentation::record_deterministic_work(1);
-                        self.attach(new, fact.clone());
-                    }
-                    for (widths, fact) in exact.iter() {
-                        let (key, widths) =
-                            span_key(replace(old.0), replace(old.1), widths.0, widths.1);
-                        self.attach_exact(key, widths, fact.clone());
-                    }
+    fn advance(&mut self, graph: &EqualityGraph) {
+        for merge in graph.take_address_merges(&mut self.cursor) {
+            crate::instrumentation::record_deterministic_work(1);
+            let incident = self.incident.get(&merge.moved).cloned().unwrap_or_default();
+            for old in incident.iter() {
+                let facts = self.pairs.get(old).cloned().unwrap_or_default();
+                let exact = self.exact_spans.get(old).cloned().unwrap_or_default();
+                self.detach_pair(*old);
+                let replace = |id| if id == merge.moved { merge.kept } else { id };
+                let new = pair(replace(old.0), replace(old.1));
+                for fact in facts.iter() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    self.attach(new, fact.clone());
+                }
+                for (widths, fact) in exact.iter() {
+                    let (key, widths) =
+                        span_key(replace(old.0), replace(old.1), widths.0, widths.1);
+                    self.attach_exact(key, widths, fact.clone());
                 }
             }
-        } else {
-            // Restriction reconstructs the checked graph from its selected
-            // exact support. Class IDs from that lineage cannot be reused.
-            self.pairs = Default::default();
-            self.exact_spans = Default::default();
-            self.incident = Default::default();
-            let sources = self.sources.clone();
-            let registered = sources
-                .iter()
-                .filter_map(|(fact, (left, right))| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    Some((
-                        fact.clone(),
-                        graph.address_class(left)?,
-                        graph.address_class(right)?,
-                    ))
-                })
-                .collect::<Vec<_>>();
-            // Registration may join classes through producer definitions.
-            // Attach only after every selected source has been registered.
-            for (fact, left, right) in registered {
-                let (left, right) = (
-                    graph.address_class_root(left),
-                    graph.address_class_root(right),
-                );
-                self.attach(pair(left, right), fact.clone());
-                self.attach_exact_fact(&fact, left, right);
-            }
         }
-        self.graph = Some(graph.clone());
     }
 }
 
-impl SeparatedAddressIndex {
-    pub(in crate::kernel) fn adjust(
+// Keep the pairing private. A context clone forks both roots, and a
+// selected-premise scope starts with an empty separation index.
+impl PureFactContext {
+    pub(super) fn index_separated_addresses(
         &self,
         fact: &Proposition,
         left: Address,
         right: Address,
-        graph: &EqualityGraph,
     ) {
-        let mut cache = self.0.lock().expect("separation index");
+        let graph = &self.equality_graph;
+        let mut cache = self
+            .separated_address_classes
+            .0
+            .lock()
+            .expect("separation index");
         let index = cache.get_or_insert_with(Box::default);
         let (Some(left_class), Some(right_class)) =
             (graph.address_class(&left), graph.address_class(&right))
         else {
             return;
         };
-        index.synchronize(graph);
+        index.advance(graph);
         let key = pair(
             graph.address_class_root(left_class),
             graph.address_class_root(right_class),
         );
-        index.sources = index.sources.with_inserted(fact.clone(), (left, right));
         index.attach(key, fact.clone());
         index.attach_exact_fact(
             fact,
@@ -238,40 +207,42 @@ impl SeparatedAddressIndex {
 
     /// One stated authority for exactly these two physical byte intervals.
     /// Widths select a map entry, never a bucket of related separation facts.
-    pub(in crate::kernel) fn exact_spans(
+    pub(in crate::kernel) fn separated_exact_spans(
         &self,
         left: &MemoryRange,
         right: &MemoryRange,
-        graph: &EqualityGraph,
     ) -> Option<Proposition> {
-        self.exact_spans_with_upkeep(left, right, graph, true)
+        self.exact_spans_with_upkeep(left, right, true)
     }
 
-    pub(in crate::kernel) fn prepared_exact_spans(
+    pub(super) fn prepared_separated_exact_spans(
         &self,
         left: &MemoryRange,
         right: &MemoryRange,
-        graph: &EqualityGraph,
     ) -> Option<Proposition> {
-        self.exact_spans_with_upkeep(left, right, graph, false)
+        self.exact_spans_with_upkeep(left, right, false)
     }
 
     fn exact_spans_with_upkeep(
         &self,
         left: &MemoryRange,
         right: &MemoryRange,
-        graph: &EqualityGraph,
         synchronize: bool,
     ) -> Option<Proposition> {
         let (left_bytes, right_bytes) = (fixed_span_bytes(left)?, fixed_span_bytes(right)?);
-        let mut cache = self.0.lock().expect("separation index");
+        let graph = &self.equality_graph;
+        let mut cache = self
+            .separated_address_classes
+            .0
+            .lock()
+            .expect("separation index");
         let index = cache.as_deref_mut()?;
         let (left, right) = (
             graph.address_class(&left.start_pointer())?,
             graph.address_class(&right.start_pointer())?,
         );
         if synchronize {
-            index.synchronize(graph);
+            index.advance(graph);
         }
         let current_key = |left, right, left_bytes, right_bytes| {
             span_key(
@@ -313,24 +284,25 @@ impl SeparatedAddressIndex {
         Some(fact.clone())
     }
 
-    pub(in crate::kernel) fn candidates(
+    pub(in crate::kernel) fn separated_address_candidates(
         &self,
         left: &Address,
         right: &Address,
-        graph: &EqualityGraph,
     ) -> Vec<Proposition> {
-        let mut cache = self.0.lock().expect("separation index");
+        let graph = &self.equality_graph;
+        let mut cache = self
+            .separated_address_classes
+            .0
+            .lock()
+            .expect("separation index");
         let Some(index) = cache.as_deref_mut() else {
             return Vec::new();
         };
-        if index.sources.is_empty() {
-            return Vec::new();
-        }
         let (Some(left), Some(right)) = (graph.address_class(left), graph.address_class(right))
         else {
             return Vec::new();
         };
-        index.synchronize(graph);
+        index.advance(graph);
         let key = pair(
             graph.address_class_root(left),
             graph.address_class_root(right),

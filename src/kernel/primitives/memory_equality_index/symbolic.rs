@@ -508,6 +508,9 @@ mod tests {
         let n = int32_var(Variable(910_002));
         let k = int32_var(Variable(910_003));
         let empty = PureFactContext::new();
+        let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
+        let resources =
+            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
         let facts = empty
             .clone()
             .assume_condition_field(
@@ -516,9 +519,6 @@ mod tests {
             )
             .assume_condition_field(signed_less_equal(int32_literal(0), k.clone()), true)
             .assume_condition_field(signed_less_than(k.clone(), n.clone()), true);
-        let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
-        let resources =
-            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
         let exact = range(&alias, int32_literal(0), n.clone());
         let indexed = range(&alias, k.clone(), folded_add(k, int32_literal(1)));
         assert_eq!(
@@ -545,6 +545,7 @@ mod tests {
             folded_add(n, int32_literal(8)),
         ));
         let split = resources.clone().unchecked_with_fact(other);
+        split.publish_memory_changes_from(&resources, &facts);
         assert_eq!(
             split.symbolic_range_read_supported(&exact, &facts, None),
             Some(true)
@@ -583,10 +584,12 @@ mod tests {
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         );
-        let bounded = equal
-            .clone()
-            .assume_condition_field(signed_less_equal(int32_literal(0), k.clone()), true)
-            .assume_condition_field(signed_less_equal(k.clone(), n.clone()), true);
+        let bounded = |equal: &PureFactContext| {
+            equal
+                .clone()
+                .assume_condition_field(signed_less_equal(int32_literal(0), k.clone()), true)
+                .assume_condition_field(signed_less_equal(k.clone(), n.clone()), true)
+        };
         for width in [1, 2, 4, 8] {
             let range = int32_width_range(base.clone(), int32_literal(0), n.clone(), width);
             let bytes = byte_count(&n, width);
@@ -596,7 +599,8 @@ mod tests {
                 ResourceFact::own_memory(range.clone()),
             ] {
                 let resources =
-                    ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held);
+                    ResourceContext::new_with_equalities(&equal).unchecked_with_fact(held);
+                let bounded = bounded(&equal);
                 assert!(
                     crate::kernel::resource_context_has_symbolic_range_read(
                         &resources, &alias, &bytes, &equal,
@@ -622,7 +626,7 @@ mod tests {
                     "missing bounds at width {width}"
                 );
             }
-            let zero = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
+            let zero = ResourceContext::new_with_equalities(&equal).unchecked_with_fact(
                 ResourceFact::Own(Resource::Memory(range), Box::new(0u32.into())),
             );
             assert!(
@@ -697,13 +701,6 @@ mod tests {
         let loaded = Address::loaded_value_at(&point, &slot);
         let loaded_alias = Address::loaded_value_at(&point, &alias);
         let empty = PureFactContext::new();
-        let equal_base = empty.clone().assume_condition_field(
-            StoredConditionTerm::address_equal(&slot.clone(), &alias.clone()),
-            true,
-        );
-        let facts = equal_base
-            .clone()
-            .assume_condition_field(int32_equal(n.clone(), m.clone()), true);
         let held = ResourceFact::view_memory(range(&loaded, int32_literal(0), n.clone()));
         let other = ResourceFact::view_memory(range(
             &loaded,
@@ -713,6 +710,13 @@ mod tests {
         let resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(held)
             .unchecked_with_fact(other);
+        let equal_base = empty.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&slot.clone(), &alias.clone()),
+            true,
+        );
+        let facts = equal_base
+            .clone()
+            .assume_condition_field(int32_equal(n.clone(), m.clone()), true);
         let required = range(&loaded_alias, int32_literal(0), m);
         assert_eq!(
             resources.symbolic_range_read_supported(&required, &equal_base, None),

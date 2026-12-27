@@ -3146,6 +3146,29 @@ impl ResourceContext {
         entry: ResourceEntryId,
         prepare_footprint: bool,
     ) {
+        self.record_fact_with_support_at_entry(
+            fact,
+            support,
+            support_occurrence,
+            support_metadata,
+            occurrence_override,
+            entry,
+            prepare_footprint,
+        );
+        self.advance_memory_after_mutation();
+    }
+
+    // A batch can record multiple occurrences before publishing one revision.
+    fn record_fact_with_support_at_entry(
+        &mut self,
+        fact: ResourceFact,
+        support: Option<ResourceFact>,
+        support_occurrence: Option<ResourceOccurrenceId>,
+        support_metadata: Option<ResourceSupportMetadata>,
+        occurrence_override: Option<ResourceOccurrenceId>,
+        entry: ResourceEntryId,
+        prepare_footprint: bool,
+    ) {
         let previous = self.storage.clone();
         let occurrence = occurrence_override.unwrap_or_else(ResourceOccurrenceId::fresh);
         let next_entry_id = entry
@@ -3343,7 +3366,6 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        self.advance_memory_after_mutation();
         self.advance_observable_insertion(&previous, entry, prepare_footprint);
     }
 
@@ -6917,8 +6939,20 @@ impl ResourceContext {
     /// unrelated ambient input. Start a fresh trusted assembly with
     /// `new_with_equalities`.
     pub fn unchecked_with_facts(mut self, facts: impl IntoIterator<Item = ResourceFact>) -> Self {
+        let first = self.storage.next_entry_id;
         for fact in facts {
-            self.insert_fact(fact);
+            self.record_fact_with_support_at_entry(
+                fact,
+                None,
+                None,
+                None,
+                None,
+                self.storage.next_entry_id,
+                true,
+            );
+        }
+        if first != self.storage.next_entry_id {
+            self.advance_memory_after_mutation();
         }
         self
     }
@@ -6930,7 +6964,7 @@ impl ResourceContext {
         let mut inserted = Vec::new();
         for fact in facts {
             let entry = self.storage.next_entry_id;
-            self.insert_fact_with_support_at_entry(
+            self.record_fact_with_support_at_entry(
                 fact.clone(),
                 None,
                 None,
@@ -6940,6 +6974,9 @@ impl ResourceContext {
                 false,
             );
             inserted.push((fact, self.occurrence(entry)));
+        }
+        if !inserted.is_empty() {
+            self.advance_memory_after_mutation();
         }
         self.prepare_boundary_footprints();
         (self, inserted)
@@ -9677,6 +9714,21 @@ impl ResourceContext {
     }
 
     fn without_fact_incrementally_impl(
+        self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        origins: Option<&mut MemorySplitOrigins>,
+    ) -> Option<Self> {
+        // Consumption may return a detached residual. The next clause
+        // reads that exact revision, so publish its delta here while
+        // the producer still knows the input and its premise branch.
+        let before = self.storage.clone();
+        let remaining = self.consume_incrementally(fact, assumptions, origins)?;
+        remaining.publish_memory_delta(&before, assumptions);
+        Some(remaining)
+    }
+
+    fn consume_incrementally(
         self,
         fact: &ResourceFact,
         assumptions: &PureFactContext,

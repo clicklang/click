@@ -19,5 +19,5 @@ int32 f(int32* s) diverges { owns guarded(s); } by { step(); with (guarded(s)) {
 ```
 
 ```expect
-fail: missing resource fact `views s[0]`
+fail: invalid memory access
 ```

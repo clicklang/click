@@ -8080,6 +8080,13 @@ fn prepare_verified_function_call<'a>(
         assumptions_with_propositions(&call_entry_assumptions, &established_requirements)
             .transport_memory_load_condition_facts();
 
+    // The transfer ran on the argument path. The call's checked
+    // requirements fork from the caller independently, so carry the
+    // residual into that branch before return clauses inspect it.
+    transfer
+        .caller_resources_after_requirements
+        .publish_memory_changes_from(caller_state.resources(), &effective_assumptions);
+
     let footprint_state = entry_contract_state.clone();
     let footprint_timing = crate::instrumentation::OperationTiming::new(
         application.name,
@@ -9273,12 +9280,12 @@ pub(crate) fn storage_writes_outside_owned_footprint(
         }
     };
     let mut outside = Vec::new();
-    let joined = JoinedFootprint::new(&owned, entry.memory());
+    let joined = JoinedFootprint::new(&owned, entry.memory(), assumptions);
     for (pointer, write_extent) in storage_writes {
         let within = match write_extent {
             crate::kernel::AccessExtent::Bytes(write_bytes) => {
                 storage_write_within_owned_footprint(pointer, *write_bytes, &owned, assumptions)
-                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent), assumptions)
+                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent))
             }
             // A whole object of abstract size lies in an owned range that
             // covers it.
@@ -9306,7 +9313,7 @@ pub(crate) fn storage_writes_outside_owned_footprint(
                 parent,
                 assumptions,
             )
-        }) && !joined.covers(range, assumptions)
+        }) && !joined.covers(range)
         {
             outside.push(StorageWriteOutsideFootprint::Range(range.clone()));
         }
@@ -9321,6 +9328,9 @@ pub(crate) fn storage_writes_outside_owned_footprint(
 pub(in crate::kernel) struct JoinedFootprint<'a> {
     ranges: &'a [MemoryRange],
     memory: &'a SymbolicMemory,
+    // Both grouping and coverage use this branch. The placed ranges
+    // can refer to one object through different written bases.
+    assumptions: &'a PureFactContext,
     /// The ranges written from one base.
     spelled: std::cell::OnceCell<JoinedRanges>,
     /// The ranges the facts place in one block, as a parameter equal to a
@@ -9332,20 +9342,22 @@ pub(in crate::kernel) struct JoinedFootprint<'a> {
 type JoinedRanges = std::collections::BTreeMap<AddressBase, ResourceContext>;
 
 impl<'a> JoinedFootprint<'a> {
-    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange], memory: &'a SymbolicMemory) -> Self {
+    pub(in crate::kernel) fn new(
+        ranges: &'a [MemoryRange],
+        memory: &'a SymbolicMemory,
+        assumptions: &'a PureFactContext,
+    ) -> Self {
         Self {
             ranges,
             memory,
+            assumptions,
             spelled: std::cell::OnceCell::new(),
             placed: std::cell::OnceCell::new(),
         }
     }
 
-    pub(in crate::kernel) fn covers(
-        &self,
-        range: &MemoryRange,
-        assumptions: &PureFactContext,
-    ) -> bool {
+    pub(in crate::kernel) fn covers(&self, range: &MemoryRange) -> bool {
+        let assumptions = self.assumptions;
         let storage = |range: &MemoryRange| {
             assumptions
                 .equality_graph
@@ -9393,7 +9405,13 @@ impl<'a> JoinedFootprint<'a> {
         }
         blocks
             .into_iter()
-            .map(|(block, facts)| (block, ResourceContext::new().unchecked_with_facts(facts)))
+            .map(|(block, facts)| {
+                (
+                    block,
+                    ResourceContext::new_with_equalities(self.assumptions)
+                        .unchecked_with_facts(facts),
+                )
+            })
             .collect()
     }
 }
@@ -16586,7 +16604,7 @@ fn evaluate_contract_return_resources(
                 // check against the retained frame, before adding their heads.
                 if !prepared.entry_borrow_outputs.facts().is_empty() {
                     let retained = caller_resources_after_requirements
-                        .clone()
+                        .fork_with_equalities(assumptions)
                         .unchecked_with_facts(
                             prepared.transferred_memory_outputs.facts().iter().cloned(),
                         )
@@ -16606,7 +16624,7 @@ fn evaluate_contract_return_resources(
                 // consumed, rather than by expanding their heads here.
                 let destination = prepared
                     .frame
-                    .clone()
+                    .fork_with_equalities(assumptions)
                     .unchecked_with_facts(return_bodies.transferred_memory_frontier().cloned())
                     .unchecked_with_facts(flat_outputs.iter().cloned());
                 produced_composite_frontier_conflict(
@@ -16876,7 +16894,7 @@ fn produced_composite_frontier_conflict<'a>(
     >,
     assumptions: &PureFactContext,
 ) -> Option<RuntimeError> {
-    let mut destination = destination.clone();
+    let mut destination = destination.fork_with_equalities(assumptions);
     for (produced, body) in ensured {
         let name = match produced.resource() {
             Resource::Composite { name, .. } => name.as_str(),
@@ -19953,7 +19971,7 @@ fn checked_expand_all_composite_resource_facts_with_composites(
 ) -> Result<(ResourceContext, Vec<ResourceFact>), crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
     let mut opened = Vec::new();
-    let mut cached = context.clone();
+    let mut cached = context.fork_with_equalities(assumptions);
     let supports = context
         .composite_facts()
         .cloned()
@@ -21236,8 +21254,7 @@ fn evaluate_resource_clauses_in_section(
     let mut supplied: Vec<ResourceFact> = Vec::new();
     // Each successful clause extends a shared persistent prefix. Rebuilding
     // every earlier clause for each new one makes a flat contract quadratic.
-    let mut evaluation_resources = state.resources().clone();
-    evaluation_resources.capture_empty_memory_input(assumptions);
+    let mut evaluation_resources = state.resources().fork_with_equalities(assumptions);
     let mut failures: Vec<Option<RuntimeError>> = vec![None; resources.len()];
     let mut dependencies: Vec<Vec<ResourceFact>> = vec![Vec::new(); resources.len()];
     let mut waiters = ResourceClauseWaiterIndex::default();
@@ -21655,8 +21672,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ResourceContext {
-    let mut base = state.resources().clone();
-    base.capture_empty_memory_input(assumptions);
+    let mut base = state.resources().fork_with_equalities(assumptions);
     for fact in supplied {
         base = with_resource_clause_supply(base, fact, assumptions);
     }
