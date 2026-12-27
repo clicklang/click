@@ -1197,6 +1197,21 @@ impl ObjectEvidenceSources {
         checkpoints.insert(origin, source.clone());
     }
 
+    /// File a newly admitted composition in the graph that receives the fact.
+    /// Its producer prepared it on another fork, whose classes this graph
+    /// cannot use. When the graph holds an earlier revision, only the changes
+    /// since then are filed, so a composition is read in full once.
+    pub(in crate::kernel) fn register_admitted_addresses(&self, assumptions: &PureFactContext) {
+        let resources = &self.address_resources;
+        if !shape_points::payload_is_empty(&resources.storage)
+            && resources
+                .memory_frame(&assumptions.equality_graph)
+                .is_none()
+        {
+            resources.admit_memory_input(assumptions);
+        }
+    }
+
     /// Apply admitted class deltas at their producer, so selecting a logical
     /// address never catches up by walking unrelated equality history.
     pub(in crate::kernel) fn advance_memory_equalities(&self, assumptions: &PureFactContext) {
@@ -2587,12 +2602,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _query = crate::instrumentation::memory_index::query();
         let coordinates = query.register(graph);
-        let mut index = if let Some(frame) = self.memory_frame(graph) {
-            let cursor = frame.cursor;
-            let index = self.apply_memory_updates(graph, Some(frame), Vec::new());
-            if cursor != index.graph.class_cursor() {
-                MemoryFrames::publish(graph, &index);
-            }
+        let mut index = if let Some(index) = self.current_memory_index(graph) {
             index
         } else {
             // A raw frame has only structural coordinates. A positive
@@ -2612,6 +2622,18 @@ impl ResourceContext {
         std::sync::Arc::new(index)
     }
 
+    /// This revision's index with every equality of `graph` applied. The
+    /// graph keeps the result, so each equality is applied once.
+    fn current_memory_index(&self, graph: &EqualityGraph) -> Option<PairedMemoryIndex> {
+        let frame = self.memory_frame(graph)?;
+        let cursor = frame.cursor;
+        let index = self.apply_memory_updates(graph, Some(frame), Vec::new());
+        if cursor != index.graph.class_cursor() {
+            MemoryFrames::publish(graph, &index);
+        }
+        Some(index)
+    }
+
     /// Commit only the resource changes checked in a temporary fork.
     /// Use the receiving branch's registered input, never the temporary
     /// fork's assumptions, class numbers or retained resource snapshot.
@@ -2628,6 +2650,10 @@ impl ResourceContext {
         if std::sync::Arc::ptr_eq(&self.storage, previous)
             || MemoryFrames::get(graph, &self.storage).is_some()
         {
+            // A lookup may have applied the step's equalities only in the
+            // copy that evaluated it. Apply them once in the graph that
+            // receives the step, or every later step applies them again.
+            self.current_memory_index(graph);
             return;
         }
         if let Some(index) = self.updated_memory_index(previous, graph) {

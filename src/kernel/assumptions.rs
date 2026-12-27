@@ -127,7 +127,6 @@ pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 
 mod memory_reasoning;
 pub(in crate::kernel) use memory_reasoning::RangeBound;
-#[cfg(test)]
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub use memory_reasoning::arm_frame_composite_definitions;
 pub use memory_reasoning::entry_loadability_read_range;
@@ -6575,6 +6574,8 @@ impl PureFactContext {
                 self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
                     .advance_memory_equalities(self);
+                self.composition_object_resources
+                    .register_admitted_addresses(self);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
                 self.admit_shared_exact_propagation(shared);
             }

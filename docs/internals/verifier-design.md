@@ -181,6 +181,11 @@ obligations and steps at function exit rely on this. The lookup stops at the
 earliest revision the graph holds, and does not start for an input the graph
 never registered: a query still never admits a whole resource input.
 
+A composition fact is a resource input of the context that assumes it. An
+opened body is prepared on another fork, so its admission files its addresses
+in the receiving graph (`ObjectEvidenceSources::register_admitted_addresses`).
+A composition is read in full once, and later ones file only their changes.
+
 A loop body runs on resources built for the loop, which are another input.
 The exit applies the body's exchange to the enclosing frame's own resources,
 also when the loop declares everything that frame holds. A loop exit that

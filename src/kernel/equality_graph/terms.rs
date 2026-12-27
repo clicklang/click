@@ -561,6 +561,9 @@ pub(super) struct TermClasses {
     // `EqualityGraph::freed_spellings`.
     freed_addresses: PersistentMap<u64, Address>,
     freed_places: freed_places::FreedPlaces,
+    /// Pointers a comparison found to have one numeric address, whose places
+    /// are related when the closure ends.
+    compared_addresses: imbl::Vector<(AddressOffset, AddressOffset)>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -871,6 +874,13 @@ impl TermClasses {
             OffsetView::Constant(bytes) => bytes != 0,
             _ => false,
         };
+        if let Some(prior) = self.numeric_addresses.get(&root)
+            && *prior != pointer
+            && [prior, &pointer].map(|p| &p.base) == [&AddressBase::ExternalArgument; 2]
+        {
+            self.compared_addresses
+                .push_back((prior.offset.clone(), pointer.offset.clone()));
+        }
         if self
             .numeric_addresses
             .get(&root)
@@ -1152,11 +1162,15 @@ impl TermClasses {
     // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
     // the complete displacement are stated on `i + j`, which only the second
     // spelling retains. Prefer it whichever is registered first: translating
-    // an address into its class's base makes the first.
-    fn has_one_wide_index(offset: &AddressOffset) -> bool {
-        matches!(offset.view(), OffsetView::Add(left, _)
-            if !Self::ends_in_wide_index(left)
-                && !matches!(left.view(), OffsetView::Int64Scaled { unsigned: true, .. }))
+    // an address into its class's base makes the first. Both start at one
+    // `p`: in `6 + k`, equal to `k + n`, the index is not the complete one.
+    fn joins_wide_indexes(joined: &AddressOffset, split: &AddressOffset) -> bool {
+        let (OffsetView::Add(start, _), OffsetView::Add(prefix, _)) = (joined.view(), split.view())
+        else {
+            return false;
+        };
+        Self::ends_in_wide_index(prefix)
+            && matches!(prefix.view(), OffsetView::Add(prefix, _) if prefix == start)
     }
 
     // A wide supplier checks the final displacement in its uint64 coordinate.
@@ -1168,7 +1182,7 @@ impl TermClasses {
             Self::ends_in_wide_index(new),
             Self::ends_in_wide_index(prior),
         ) {
-            (true, true) => Self::has_one_wide_index(new) && !Self::has_one_wide_index(prior),
+            (true, true) => Self::joins_wide_indexes(new, prior),
             (new, prior) => new && !prior,
         }
     }
@@ -2171,7 +2185,10 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
-        self.relate_places(left, right);
+        // Two pointers with nothing added become one class.
+        if [left, right].map(freed_places::is_sum) != [false; 2] {
+            self.relate_places(left, right);
+        }
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
@@ -3079,6 +3096,7 @@ impl TermClasses {
         }
         self.closing = was_closing;
         if !was_closing {
+            self.relate_compared_addresses();
             self.fire_queued_constructor_matches();
         }
         changed
