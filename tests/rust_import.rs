@@ -5060,6 +5060,21 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
             "let mut a = v.iter_mut(); let o = Some(&mut a);
              if let Some(r) = o { *r = w.iter_mut(); }",
         ),
+        // The slices exchanged before either cursor exists.
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             std::mem::swap(&mut p, &mut q); let mut a = p.iter_mut();",
+        ),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let q: &mut [Option<Box<T>>] = w;
+             { let r = &mut p; *r = q; } let mut a = p.iter_mut();",
+        ),
+        // Only one side's loan is opened here.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 let mut a = v.iter_mut(); std::mem::swap(&mut a, b);
+             }}"
+        ),
         // A function that exchanges its caller's loans, or returns the wrong one.
         format!(
             "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
