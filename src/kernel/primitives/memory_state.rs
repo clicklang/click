@@ -6751,6 +6751,12 @@ impl SymbolicMemory {
         cells
     }
 
+    /// Row 407 trial: marks a block a call or loop may have left without a name,
+    /// apart from a named one stored in memory.
+    fn trial_407_hidden() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
+    }
+
     /// Row 407 trial: whether a block this function made or received is live.
     pub(in crate::kernel) fn trial_407_new_block(&self) -> bool {
         !self.heap.pending_allocations.is_empty()
@@ -6759,11 +6765,10 @@ impl SymbolicMemory {
                 .live_allocations
                 .iter()
                 .any(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
-            || self
-                .heap
-                .returned_allocations
-                .iter()
-                .any(|start| !self.heap.deallocated_allocations.contains_key(start))
+            || self.heap.returned_allocations.iter().any(|start| {
+                *start != Self::some_unnamed_block()
+                    && !self.heap.deallocated_allocations.contains_key(start)
+            })
     }
 
     /// Whether this function has made or received a block.
@@ -6782,7 +6787,7 @@ impl SymbolicMemory {
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_starts(vec![Self::some_unnamed_block()])
+        self.with_returned_starts(vec![Self::some_unnamed_block(), Self::trial_407_hidden()])
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
