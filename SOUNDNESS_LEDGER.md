@@ -3519,3 +3519,4 @@ generated in resource bodies. Speed not measured.
 - 04:27 (real, 12-27): 322: cost leftover removed (1.3% -> 0.1% on examples), new head on b8b8c7999e gating; then lane 1 cJSON, page -> USER. Lane 16 told c89ad7700c is withdrawn; audits: six rows final, then lane 19's replacement.
 - 04:32 (real, 12-27): six-row FINAL candidate de37e95f6a, gate from 04:32, result ~05:05-05:15; then sets, lane 16 audit (~2h20 after). Master a02ccaa159 (#8083) deliberately not merged.
 - 04:33 (real, 12-27): check-in. Lane 21: #8077 in += n repair 569055355a (claude/soundness-21-stated-index), gate + 132 equality-graph scaling tests passed; HOLD: zlib nightly full_stream/canonical_seed ran 16+ min (normally 4-6), comparing with plain master. 398 9b58aec8e6 checks green, now merging #8083.
+- 04:33 (real, 12-27): 380 call part gate OK on 9b99e3f2de, rebased on a02ccaa159 and gating; 193 src lines, independent of 372/377 -> USER after wider loss count and lane 26.
