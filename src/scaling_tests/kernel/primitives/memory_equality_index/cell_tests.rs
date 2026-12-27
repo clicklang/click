@@ -1716,6 +1716,111 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
     );
 }
 
+/// A branch that registered one revision and then receives a later one, as
+/// after a join. Returns the work of its first and second lookup.
+fn missed_change_work(missed: u64, unrelated: u64, earlier: u64) -> [usize; 2] {
+    let at = |id| Address::symbolic(Variable(988_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let receiver = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+    let mut held = ResourceContext::new().unchecked_with_fact(owner(1));
+    for id in 0..unrelated {
+        held = held.unchecked_with_fact(owner(1_000 + id));
+    }
+    held.admit_memory_input(&receiver);
+    for id in 0..earlier {
+        let next = held.clone().unchecked_with_fact(owner(100_000 + id));
+        next.publish_memory_changes_from(&held, &receiver);
+        held = next;
+    }
+    // The changes are made on resources no graph follows.
+    let mut later = held.clone();
+    for id in 0..missed {
+        later = later.unchecked_with_fact(owner(500_000 + id));
+    }
+    assert!(MemoryFrames::get(&receiver.equality_graph, &later.storage).is_none() || missed == 0);
+    let sibling = receiver.clone();
+    let lookup = || {
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            later.memory_write_range(&at(0), 4, &receiver).is_some()
+        });
+        assert!(found, "the branch lost memory owned under an equal name");
+        work
+    };
+    let work = [lookup(), lookup()];
+    assert!(
+        MemoryFrames::get(&sibling.equality_graph, &later.storage).is_none() || missed == 0,
+        "a lookup registered resources in another branch"
+    );
+    work
+}
+
+#[test]
+fn a_lookup_applies_missed_changes_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let missed = [4, 16, 64, 256].map(|n| missed_change_work(n, 4, 4));
+    let unrelated = [4, 16, 64, 256].map(|n| missed_change_work(4, n, 4));
+    let earlier = [4, 16, 64, 256].map(|n| missed_change_work(4, 4, n));
+    assert!(
+        missed
+            .windows(2)
+            .all(|pair| pair[1][0] <= 4 * pair[0][0] + 64),
+        "work grew faster than the missed changes: {missed:?}"
+    );
+    for samples in [unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[0] <= samples[0][0] + 64),
+            "catching up read unrelated or earlier changes: {samples:?}"
+        );
+    }
+    for samples in [missed, unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[1] <= samples[0][1] + 64),
+            "a second lookup caught up again: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_of_an_unregistered_input_does_not_read_its_history() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let at = |id| Address::symbolic(Variable(989_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let samples = [4u64, 16, 64, 256].map(|size| {
+        let facts = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+        ResourceContext::new()
+            .unchecked_with_fact(owner(2))
+            .admit_memory_input(&facts);
+        let mut other = ResourceContext::new();
+        for id in 0..size {
+            other = other.unchecked_with_fact(owner(1 + id));
+        }
+        crate::instrumentation::measure_deterministic_work(|| {
+            assert!(other.memory_frame(&facts.equality_graph).is_none());
+        })
+        .1
+    });
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}
+
 fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
     let at = |id| Address::symbolic(Variable(987_000 + id));
     let mut base = PureFactContext::new();
