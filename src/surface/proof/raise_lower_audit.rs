@@ -2169,6 +2169,24 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn the_facts_of_an_opened_body_round_trip_beside_unwritten_memory() {
+        // The body's `defined(*p)` spoke of the memory before `unfold` said
+        // which of its bytes are written, which no point names.
+        let records = round_trip_records(
+            "a_body_opened_beside_unwritten_memory_states_its_facts_there.md",
+            include_str!(
+                "../../../mdtests/a_body_opened_beside_unwritten_memory_states_its_facts_there.md"
+            ),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "MemoryReadDefined" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
         for (name, source, member) in [
             (
@@ -6361,6 +6379,76 @@ struct node* list_prepend(int32 value, struct node* tail) {
             compared.iter().all(|(outcome, _)| outcome == "same"),
             "{compared:#?}"
         );
+    }
+
+    #[test]
+    fn what_an_opened_resource_contained_round_trips() {
+        // `unfold` records which bytes the body holds written before it
+        // states what the resource contained. That writes nothing, so the
+        // resource is still the one the point before it held.
+        let records = round_trip_records(
+            "a_loop_may_exchange_the_lengths_of_two_resources.md",
+            include_str!("../../../mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md"),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(opened.iter().all(|row| row[0] == "same"), "{opened:#?}");
+    }
+
+    #[test]
+    fn what_a_returned_unwritten_resource_contains_round_trips() {
+        // The call marks the bytes its resource may hold unwritten. What the
+        // resource contains is described at the point the call reaches.
+        let records = round_trip_records(
+            "a_write_does_not_survive_a_call_that_takes_its_resource.md",
+            include_str!(
+                "../../../mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md"
+            ),
+        );
+        let returned = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "step")
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
+    fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
+        // The ensure was lowered before the caller's memory marked what the
+        // returned resource holds unwritten, so it named a memory that its
+        // raised form, lowered where the caller continues, did not.
+        let lines = round_trip_records(
+            "a_call_returns_unwritten_bytes_reached_through_two_pointers.md",
+            include_str!(
+                "../../../mdtests/a_call_returns_unwritten_bytes_reached_through_two_pointers.md"
+            ),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_defined_fact_about_a_recorded_view_of_the_current_point_round_trips() {
+        // The unfold names a cell of the memory at the store's exit, which is
+        // still the current point. The fact is about the memory recorded
+        // there, without that name, so it is raised at that exit.
+        let lines = round_trip_records(
+            "a_recorded_exit_state_is_named_after_an_unfold.md",
+            include_str!("../../../mdtests/a_recorded_exit_state_is_named_after_an_unfold.md"),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"
+                && line[7].starts_with("at(statement(1).entry, defined(")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
     }
 
     #[test]

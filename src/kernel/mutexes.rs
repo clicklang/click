@@ -2180,13 +2180,19 @@ impl MutexLedger {
                     super::functions::call_kept_ownership(&kept_owners(), definitions, assumptions)
                         .keeping_cells()
                 });
-            state.memory().clone().with_call_memory_havoc(
-                budget
-                    .allocate_kernel_variable()
-                    .map_err(|_| "protected memory forgetting exceeded its budget")?,
+            super::functions::without_given_written_records(
+                state.memory().clone().with_call_memory_havoc(
+                    budget
+                        .allocate_kernel_variable()
+                        .map_err(|_| "protected memory forgetting exceeded its budget")?,
+                    &ranges,
+                    assumptions,
+                    kept.as_ref(),
+                ),
+                invariant,
                 &ranges,
+                definitions,
                 assumptions,
-                kept.as_ref(),
             )
         };
         let fresh = assumed_protocol::mint_protected_instance(

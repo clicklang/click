@@ -14,7 +14,7 @@ int f(void)
 ```
 
 ```click
-resource buf(q: uint8*) { owns q[0..4]; }
+resource buf(q: uint8*) { owns uninitialized(q[0..4]); }
 verifying "t.c";
 extern uint8* id(uint8* q) {
     ensures result == q;

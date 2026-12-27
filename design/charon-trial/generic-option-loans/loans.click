@@ -1,0 +1,23 @@
+verifying "loans.rs";
+
+fn generic_option_loans::shrink<T>(o: &mut Option<T>) {
+    owns *o;
+    ensures *o == Option<T>::None;
+}
+
+fn generic_option_loans::peek<T>(o: &Option<T>) -> bool {
+    views *o;
+    ensures result == result;
+}
+
+fn generic_option_loans::plain<T>(x: T) -> bool {
+    ensures result == result;
+}
+
+fn generic_option_loans::constructed<T>(x: T) -> bool {
+    ensures result == result;
+}
+
+fn generic_option_loans::at_u32(x: u32) -> bool {
+    ensures result == result;
+}

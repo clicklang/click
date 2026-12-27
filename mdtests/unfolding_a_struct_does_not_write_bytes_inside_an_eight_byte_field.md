@@ -24,5 +24,5 @@ int32 f(struct l* p, uint8* x, uint8* z) {
 ```
 
 ```expect
-fail: read of uninitialized storage
+fail: has not initialized every byte of it
 ```

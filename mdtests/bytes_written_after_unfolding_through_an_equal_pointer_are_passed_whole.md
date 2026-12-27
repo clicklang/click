@@ -9,7 +9,7 @@ int f(short *p, unsigned char *x) { x[0] = 5; x[1] = 5; g(p); return 0; }
 ```
 
 ```click
-resource box(q: int16*) { owns q[0..1]; }
+resource box(q: int16*) { owns uninitialized(q[0..1]); }
 verifying "t.c";
 extern void g(int16* q) { views q[0..1]; ensures 0 == 0; }
 int32 f(int16* p, uint8* x) {

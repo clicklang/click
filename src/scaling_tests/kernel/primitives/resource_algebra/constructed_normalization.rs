@@ -129,3 +129,44 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
     });
     assert_eq!(work, [work[0]; 3], "empty-range normalization: {work:?}");
 }
+
+#[test]
+fn ranges_that_meet_as_written_are_not_searched_for_inside_each_other() {
+    use crate::kernel::test_terms as t;
+    // No fact orders the bounds, so the two do not join. The other names of
+    // the base are what a containment search would try.
+    let work = [4_u64, 16, 64].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(8_969_000));
+        let middle = t::int32_variable(8_969_001);
+        let end = t::int32_variable(8_969_002);
+        let part = |start: &KernelTerm, end: &KernelTerm| {
+            ResourceFact::own_memory(t::int32_width_range(base.clone(), start, end, 4))
+        };
+        let parts = [part(&t::int32_literal(0), &middle), part(&middle, &end)];
+        let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
+            facts
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &base,
+                        &Address::symbolic(Variable(8_969_100 + index)),
+                    ),
+                    true,
+                )
+                .assume_condition_field(
+                    t::root_condition::signed_less_equal(
+                        t::int32_variable(8_969_200 + index),
+                        middle.clone(),
+                    ),
+                    true,
+                )
+        });
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            coalesce_written_resource_descriptions(parts.to_vec(), &facts)
+        });
+        assert_eq!(kept, parts);
+        work
+    });
+    assert_eq!(work, [work[0]; 3], "ranges that meet: {work:?}");
+    assert!(work[0] <= 512, "ranges that meet: {work:?}");
+}

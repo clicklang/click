@@ -13,7 +13,7 @@ int f(int *p, unsigned char *x, unsigned char *z) {
 
 ```click
 resource box(q: int32*) {
-    owns *q;
+    owns uninitialized(*q);
 }
 verifying "t.c";
 extern void un(uint8* q) {

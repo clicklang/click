@@ -169,6 +169,7 @@ pub(super) fn refinement_preserves_initialization(
     let entry = function_entry.clone().with_memory(memory);
     if call_initialization::call_input_initialization(
         &entry,
+        &entry,
         None,
         function,
         inputs.iter().filter(|input| {
@@ -234,6 +235,7 @@ pub(super) fn refinement_preserves_initialization(
                                 &returned,
                                 range,
                                 segment.value_runs(),
+                                contract.composite_resource_definitions(),
                                 assumptions,
                             )
                     },
@@ -248,7 +250,7 @@ pub(super) fn refinement_preserves_initialization(
             // An output of unknown length leaves no initialization record.
             covered(&initialized, range)
                 || (!returns_written_input_unwritten && covered(&supplied_written, range))
-                || memory_range_is_initialized(
+                || call_initialization::memory_range_is_initialized(
                     returned.memory(),
                     &returned.memory_point(),
                     range,
