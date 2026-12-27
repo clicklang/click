@@ -637,27 +637,87 @@ pub(super) fn after_steps(
     let effects =
         std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
     // A call that may write memory no clause names changed everything a read
-    // could name at its effect. The blocks its exit then retires are ones the
-    // callee held, so retiring them changes no byte the caller can read.
-    let mut finishing = before.call_effect
-        && before
-            .steps
-            .as_deref()
-            .and_then(|steps| steps.call_tail.as_ref()?.call.as_ref())
-            .is_some_and(|(call, _)| {
-                matches!(&**call, MemoryDerivation::CallHavoc { mutable_ranges, .. }
-                    if mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint))
-            });
+    // could name at its effect. The blocks its exit then ends are ones the
+    // callee held, so ending them changes no byte the caller can read.
+    let written = before
+        .call_effect
+        .then(|| before.steps.as_deref()?.call_tail.as_ref()?.call.as_ref())
+        .flatten()
+        .and_then(|(call, _)| match &**call {
+            MemoryDerivation::CallHavoc { mutable_ranges, .. } => Some(mutable_ranges),
+            _ => None,
+        });
+    let mut finishing =
+        written.is_some_and(|ranges| ranges.iter().any(MemoryRange::is_unnamed_footprint));
+    // So is a block that the call's named ranges cover: its own bytes were
+    // last changed at the effect, and ending it changes no other block's.
+    let mut covered = written.map(|ranges| CoveredBlocks {
+        ranges,
+        by_base: None,
+    });
     for effect in effects.into_iter().rev() {
         match &*effect.step {
-            MemoryDerivation::ContractAllocationRetired { .. } if finishing => {
+            MemoryDerivation::ContractAllocationRetired { .. }
+            | MemoryDerivation::HeapFreed { .. }
+                if finishing =>
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                continue;
+            }
+            MemoryDerivation::ContractAllocationRetired {
+                allocation_base,
+                bytes,
+                ..
+            }
+            | MemoryDerivation::HeapFreed {
+                allocation_base,
+                bytes,
+                ..
+            } if covered
+                .as_mut()
+                .is_some_and(|covered| covered.hold(allocation_base, bytes)) =>
+            {
                 crate::instrumentation::record_deterministic_work(1);
                 continue;
             }
             MemoryDerivation::ContractAllocationClaimsChanged { .. } => {}
-            _ => finishing = false,
+            _ => {
+                finishing = false;
+                covered = None;
+            }
         }
         index.apply(&effect.step, touch);
     }
     index
+}
+
+/// The blocks a call's named write ranges cover, by the ranges' own bases:
+/// each block a call ends is looked up once, however many ranges it wrote.
+struct CoveredBlocks<'a> {
+    ranges: &'a [MemoryRange],
+    by_base: Option<std::collections::HashMap<&'a Address, Vec<&'a MemoryRange>>>,
+}
+
+impl CoveredBlocks<'_> {
+    fn hold(&mut self, base: &Address, bytes: &crate::kernel::AllocationSize) -> bool {
+        let ranges = self.ranges;
+        let by_base = self.by_base.get_or_insert_with(|| {
+            let mut by_base = std::collections::HashMap::<_, Vec<_>>::new();
+            for range in ranges {
+                crate::instrumentation::record_deterministic_work(1);
+                by_base.entry(range.base()).or_default().push(range);
+            }
+            by_base
+        });
+        by_base.get(base).is_some_and(|ranges| {
+            ranges.iter().any(|range| {
+                crate::instrumentation::record_deterministic_work(1);
+                crate::kernel::resource_tracker::cell_source::range_structurally_covers_allocation(
+                    range,
+                    base,
+                    bytes.byte_operand(),
+                )
+            })
+        })
+    }
 }
