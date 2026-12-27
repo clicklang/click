@@ -588,9 +588,16 @@ write footprint includes the payload's memory
 (`mdtests/mutex_call_forgets_the_entry_value_rejected.md`,
 `mdtests/mutex_loop_forgets_the_entry_value_rejected.md`).
 
-Unfolding the acquired instance names the protected memory again. The protected resource may own named children, and its
-footprint may depend on memory, such as a vector reached through a pointer
-cell. Field schemas must not be matched, conditional, recursive or
+The payload may have changed before it is received, and with it the memory it
+covers. A guard, pointer or length its definition reads from memory is
+therefore not decided by what the thread knew: such a payload counts as all
+memory the thread does not own
+(`mdtests/mutex_lock_forgets_every_arm_of_its_payload_rejected.md`,
+`mdtests/mutex_call_forgets_a_swapped_payload_pointer_rejected.md`).
+
+Unfolding the acquired instance names the protected memory again. The protected
+resource may own named children, and its footprint may depend on memory, such
+as a vector reached through a pointer cell. Field schemas must not be matched, conditional, recursive or
 witness-bearing. `mdtests/mutex_protected_named_child.md` acquires a named
 child, and `mdtests/mutex_protected_pointer_footprint_stale_read_rejected.md`
 refuses a value read through a pointer in an earlier critical section.

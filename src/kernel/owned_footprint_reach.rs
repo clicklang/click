@@ -403,3 +403,45 @@ pub fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     }
     components
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        InstanceId, ProgramExpression, ProgramParameter, ProgramType, ResourceChildSpec,
+        SpecExpression, SpecPoint, Variable, propagate_body_reach,
+    };
+    use super::*;
+
+    #[test]
+    fn a_child_whose_argument_loads_makes_the_footprint_read_memory() {
+        let pointer = || SpecExpression::ProgramExpression(ProgramExpression::Variable("p".into()));
+        let load = SpecExpression::MemoryLoad {
+            point: SpecPoint::Current,
+            pointer: Box::new(pointer()),
+            value_type: ProgramType::Int32,
+            exact: false,
+        };
+        for (argument, reads) in [(pointer(), false), (load, true)] {
+            let family = |name: &str| {
+                CompositeResourceDefinition::new(
+                    name,
+                    vec![ProgramParameter::new("p", ProgramType::Int32.ptr())],
+                    None,
+                    false,
+                    vec![],
+                    vec![],
+                )
+            };
+            let parent = family("parent").with_children(vec![ResourceChildSpec {
+                name: "child".into(),
+                resource: "child".into(),
+                binding: InstanceId::from_variable(Variable(1)),
+                arguments: vec![argument],
+                field_bindings: vec![],
+            }]);
+            let mut definitions = [family("child"), parent];
+            propagate_body_reach(&mut definitions);
+            assert_eq!(definitions[1].footprint_reads_memory(), reads);
+        }
+    }
+}

@@ -78,9 +78,20 @@ fn opaque_runtime_transitions_ignore_unrelated_resource_frames() {
 
 #[test]
 fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
+    typed_acquisition_work(true);
+}
+
+/// A payload whose place is read from memory is forgotten as everything the
+/// thread does not own.
+#[test]
+fn typed_acquisition_forgets_unnamed_memory_without_visiting_owned_cells() {
+    typed_acquisition_work(false);
+}
+
+fn typed_acquisition_work(named: bool) {
     use crate::kernel::{
         CompositeResourceDefinition, InstanceId, MemorySegment, ProgramExpression,
-        ProgramParameter, ProgramType, ResourceSpec, int32,
+        ProgramParameter, ProgramValue, ResourceSpec, int32,
     };
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
@@ -88,7 +99,10 @@ fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
         let (mut state, protocol, fieldless) = typed_input();
         let definition = CompositeResourceDefinition::new(
             "counter_state",
-            vec![ProgramParameter::new("p", ProgramType::Int32.ptr())],
+            vec![ProgramParameter::new(
+                "p",
+                ProgramValue::pointer(protocol.mutex().clone()).program_type(),
+            )],
             None,
             false,
             vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -99,6 +113,13 @@ fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
             vec![],
         )
         .with_instance_schema(fieldless.instance_field_schema().cloned());
+        let mut definitions = [definition];
+        if named {
+            crate::kernel::propagate_body_reach(&mut definitions);
+            crate::kernel::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
+        }
+        let [definition] = definitions;
+        assert_eq!(definition.footprint_reads_memory(), !named);
         let mut memory = state.memory().clone();
         for index in 0..size {
             let cell = Address::new(
@@ -134,6 +155,7 @@ fn typed_acquisition_forgets_its_payload_without_visiting_other_owned_cells() {
         let ((first, _), filing) =
             crate::instrumentation::measure_deterministic_work(|| acquire(&state, 810));
         assert_eq!(first.forgotten.len(), 1, "the payload is forgotten");
+        assert_eq!(first.forgotten[0].is_unnamed_footprint(), !named);
         assert_ne!(first.state.memory(), state.memory());
         let again = state.clone().with_memory(first.state.memory().clone());
         let ((second, _), work) =
