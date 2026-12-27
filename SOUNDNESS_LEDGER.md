@@ -3577,3 +3577,4 @@ generated in resource bodies. Speed not measured.
 - 06:54 (real, 12-27): #8091, #8090, #8089 in merge queue. Lane 13: #8073 repair (3b58bfe3d1) also cures the #8076 borrow regression + all if/else, break losses: lane 7 checks if b9a4934fa2 redundant. Open: rbtree_size_erase_repair.click:86 exhausts (lane 19). 46/95 full run on merge 079e9bd8f0.
 - 06:57 (real, 12-27): #8092 queued; #8093 CI green, HELD for lane 16 examples. 380 call part e22fbb7c36 (+ e257589a93 repair) gate 11,312+5, Clippy OK; 1 of 28 lost; lane 26 reruns, then USER.
 - 07:01 (real, 12-27): 403 fix now 49f4e6f254 (452835ca3c wrong: broke 32 files): 0 of 9,463 repo files newly fail, own sets none lost; loses h->next compared with an unviewed q after lending; gate running; lane 26 counts.
+- 07:02 (real, 12-27): #8073 repair 3b58bfe3d1: cJSON 33/33, json-c 16/16, +0.039% work. Six rows + it: cJSON ~07:16, work ~07:25.
