@@ -177,10 +177,15 @@ impl TermClasses {
         }
     }
 
-    /// File a freed block that starts at one of the caller's pointers.
-    pub(in crate::kernel::equality_graph) fn file_freed_place(&mut self, base: &Address) {
+    /// File the freed block at `base`, which starts at `place` among the
+    /// caller's pointers.
+    pub(in crate::kernel::equality_graph) fn file_freed_place(
+        &mut self,
+        place: &AddressOffset,
+        base: &Address,
+    ) {
         if let Some((part, constant)) =
-            AffineOffset::of(&base.offset).and_then(|offset| split_constant(&offset))
+            AffineOffset::of(place).and_then(|offset| split_constant(&offset))
         {
             let class = self.class_of(&part);
             let (root, at) = self.freed_places.place(class);
@@ -193,10 +198,9 @@ impl TermClasses {
             freed.insert(at.saturating_add(constant), base.clone());
             self.freed_places.freed.insert(root, freed);
         }
-        if let Some((pointer, rest)) = split_pointer(&base.offset)
+        if let Some((pointer, rest)) = split_pointer(place)
             && !rest.is_constant()
-            && let (Some(place), Some(back)) =
-                (AffineOffset::of(&base.offset), rest.checked_negate())
+            && let (Some(place), Some(back)) = (AffineOffset::of(place), rest.checked_negate())
         {
             let class = self.class_of(&pointer);
             self.freed_places.keep_distance(class, (place, back));
