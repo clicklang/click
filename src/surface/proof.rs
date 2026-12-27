@@ -2410,7 +2410,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Permission lookup must only advance its checked resource/equality deltas.
     state
         .resources()
-        .synchronize_memory_equalities(requirement_pure_facts.store().assumptions());
+        .admit_memory_input(requirement_pure_facts.store().assumptions());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,

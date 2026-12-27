@@ -3974,6 +3974,10 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         };
+        // Free checks the remaining byte owner after consuming the token.
+        // Keep its aliases in this branch, including a pointer returned
+        // by a call under a different name from the allocation base.
+        resources.publish_memory_changes_from(&state.resources, &effective_assumptions);
         let (complete_range, range_width) =
             heap_block_range(pointer.address().clone(), &bytes, element_width);
         let complete_access = ResourceFact::own_memory(complete_range);

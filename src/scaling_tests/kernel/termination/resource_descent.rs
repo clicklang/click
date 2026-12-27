@@ -94,7 +94,7 @@ fn child_witness_aliases_use_the_published_point_index() {
         for index in 0..size {
             resources = resources.unchecked_with_fact(pointer_fact(u64::from(index) + 100));
         }
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = state.with_resource_context(resources);
         let aliased = assumptions.assume_proposition(Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(

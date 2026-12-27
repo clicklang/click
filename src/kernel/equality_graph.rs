@@ -781,8 +781,8 @@ struct EqualityGraphState {
     /// The registration and class payloads fork under the same lock.
     memory_frames: crate::kernel::primitives::MemoryFrames,
     registered_shared_pointer_operands: crate::persistent::PersistentSet<u64>,
-    separation_sources: crate::persistent::PersistentSet<usize>,
-    /// Exact source handles survive closure reconstruction and branch cloning.
+    has_separation_sources: bool,
+    /// The ordering of admitted source handles forks with the graph.
     pointer_fact_inputs: terms::PointerFactSources,
     condition_pointer_fact_inputs: terms::PointerFactSources,
     /// Pointer definitions alone must not activate scalar constant discovery.
@@ -4497,7 +4497,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_fact_search_uses_admission_order_across_allocations_and_rebuilds() {
+    fn pointer_fact_search_uses_admission_order_across_allocations_and_forks() {
         let domain = crate::kernel::Pointer::new(
             Address::symbolic(Variable(985_000)),
             crate::kernel::ProgramType::Int32.ptr(),
@@ -4527,13 +4527,16 @@ mod tests {
             .map(|source| source.proposition().clone())
             .collect::<Vec<_>>();
         let graph = EqualityGraph::default();
+        graph.admit_pointer_fact(&sources[0]);
+        let fork = graph.clone();
         for source in &sources {
-            graph.adjust_pointer_fact(source, true);
-            graph.adjust_pointer_fact(source, true); // Exact re-admission is idempotent.
+            graph.admit_pointer_fact(source);
+            graph.admit_pointer_fact(source);
+        }
+        for source in &sources[2..] {
+            fork.admit_pointer_fact(source);
         }
         assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        let fork = graph.clone();
-        fork.adjust_pointer_fact(&sources[1], false);
         assert_eq!(
             fork.subobject_coverage_facts(&origin),
             vec![
@@ -4542,10 +4545,11 @@ mod tests {
                 expected[3].clone()
             ]
         );
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        fork.clear_proposition_pointer_facts();
-        assert!(fork.subobject_coverage_facts(&origin).is_empty());
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
+        assert!(
+            EqualityGraph::default()
+                .subobject_coverage_facts(&origin)
+                .is_empty()
+        );
     }
 
     fn symbolic(id: u64) -> AddressBase {

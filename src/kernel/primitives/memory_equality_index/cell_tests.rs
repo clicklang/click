@@ -35,7 +35,7 @@ fn checked_context_construction_attaches_address_candidates() {
                     [owner.clone()],
                     &facts,
                 ),
-            _ => Ok(ResourceContext::new()
+            _ => Ok(ResourceContext::new_with_equalities(&facts)
                 .unchecked_with_fact(owner.clone())
                 .normalized(&facts)),
         }
@@ -86,10 +86,10 @@ fn publication_in_one_branch_keeps_sibling_input_pairing() {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
-        resources.synchronize_memory_equalities(&parent);
+        resources.admit_memory_input(&parent);
         let first = parent.clone().assume_condition_field(equality(0, 1), true);
         let sibling = parent.clone().assume_condition_field(equality(0, 2), true);
-        resources.synchronize_memory_equalities(&first);
+        resources.admit_memory_input(&first);
         for (facts, alias) in [
             (&sibling, at(2)),
             (&first, at(1)),
@@ -166,7 +166,7 @@ fn cell_index_follows_completed_pointer_reads_and_preserves_states() {
     // A resource clone keeps its revision. The premise fork inherits
     // the registered buckets and adds the equality only on that fork.
     let sibling = resources.clone();
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     // Shifted whole cells register only their retained read-atom dependency.
     // Storage-relative names with symbolic coordinates are still outside the
     // concrete interval fragment, but exact address evidence does apply.
@@ -255,7 +255,7 @@ fn typed_cell_candidates_follow_raw_offset_syntax_and_check_ownership() {
         |base| ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 1));
     let resources = ResourceContext::new().unchecked_with_fact(cell(owner.clone()));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let facts = empty.clone().assume_condition_field(
         StoredConditionTerm::address_offset_equal(&raw, &alias.offset.clone()),
         true,
@@ -312,7 +312,7 @@ fn exact_address_classes_survive_unraisable_affine_shifts() {
     let displaced = alias.with_offset(AddressOffset::raw_add(x.clone(), x));
     let resources = ResourceContext::new().unchecked_with_fact(view(&owner, 0, 4));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     // Keep the alias block representative so the indexed owner must move
     // by 2*x, which AffineOffset::to_offset_term does not spell.
     let mut facts = empty;
@@ -356,7 +356,7 @@ fn offset_equalities_update_already_indexed_cells() {
     let (owner, alias) = (at(852_000), at(852_001));
     let empty = PureFactContext::new();
     let resources = ResourceContext::new().unchecked_with_fact(view(&owner, 0, 4));
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let facts = empty.clone().assume_condition_field(
         StoredConditionTerm::address_offset_equal(&owner.offset.clone(), &alias.offset.clone()),
         true,
@@ -390,7 +390,7 @@ fn whole_cell_hits_remain_indexed_beside_other_read_shapes() {
             1,
         )));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let facts = empty.assume_condition_field(
         StoredConditionTerm::address_offset_equal(&owner.offset.clone(), &alias.offset.clone()),
         true,
@@ -430,13 +430,13 @@ fn cell_footprints_follow_merges_removals_and_normalization() {
         .unchecked_with_fact(long.clone())
         .unchecked_with_fact(zero);
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let sibling = resources.clone();
     let facts = empty.clone().assume_condition_field(
         StoredConditionTerm::address_offset_equal(&owner.offset.clone(), &alias.offset.clone()),
         true,
     );
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     for bytes in [4, 8] {
         let candidates = resources
             .concrete_read_entries(&alias, bytes, &facts)
@@ -448,7 +448,7 @@ fn cell_footprints_follow_merges_removals_and_normalization() {
     assert!(!sibling.permits_memory_read(&owner, 8, &empty));
     assert!(!resources.permits_memory_read(&owner, 12, &facts));
     let removed = resources
-        .clone()
+        .fork_with_equalities(&facts)
         .without_exact_representation(&short)
         .unwrap();
     // Removing the whole-cell counterpart prunes its size-4 payload. The
@@ -513,7 +513,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
     let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
         crate::kernel::test_terms::int32_width_range(x, 0, 4, 1),
     ));
-    owner.synchronize_memory_equalities(&before);
+    owner.admit_memory_input(&before);
     let sibling = before.clone();
     let branch = before.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
@@ -667,7 +667,9 @@ fn interval_completeness_is_local_and_follows_late_offset_dependencies() {
             .is_some()
     );
     // Unknown interval completeness does not erase checked exact evidence.
-    let exact = resources.clone().unchecked_with_fact(view(&base, 40, 44));
+    let exact = resources
+        .fork_with_equalities(&connected)
+        .unchecked_with_fact(view(&base, 40, 44));
     assert!(
         exact
             .concrete_read_entries(&base.offset_by_bytes(40), 4, &connected)
@@ -716,7 +718,7 @@ fn unpublished_loaded_intervals_do_not_claim_complete_supplier_coverage() {
         .unchecked_with_fact(view(&y, 0, 4));
     let query = y.offset_by_bytes(8);
     assert!(resources.concrete_read_entries(&query, 4, &facts).is_none());
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     assert!(resources.concrete_read_entries(&query, 4, &facts).is_some());
     assert!(resources.permits_memory_read(&query, 4, &facts));
 }
@@ -733,7 +735,7 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let resources = ResourceContext::new_with_equalities(&empty)
         .unchecked_with_fact(ResourceFact::view_memory(range.clone()))
         .unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let bounds = empty
         .clone()
         .assume_condition_field(
@@ -1077,7 +1079,7 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
         .unchecked_with_fact(ResourceFact::own_memory(prefix))
         .unchecked_with_fact(ResourceFact::view_memory(suffix.clone()))
         .unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     let facts = empty.clone().assume_condition_field(
         root_conditions::uint64_less_than(split.clone(), uint64_literal(32)),
         true,
@@ -1143,7 +1145,7 @@ fn captured_empty_caller_does_not_inherit_opening_equalities() {
     ));
     let resources = ResourceContext::new();
     resources.capture_empty_memory_input(&caller);
-    resources.synchronize_memory_equalities(&opening);
+    resources.admit_memory_input(&opening);
     let resources = resources
         .try_compose_into_valid_context_delaying_normalization(
             [
@@ -1181,7 +1183,7 @@ fn a_different_owned_field_does_not_hide_the_selected_read_view() {
         .unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(base.clone(), 8, 24, 1),
         ));
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     assert!(resources.permits_memory_read(&base, 4, &facts));
     assert!(resources.memory_write_range(&base, 4, &facts).is_none());
     assert!(
@@ -1212,7 +1214,7 @@ fn native_fragment_consumption_preserves_large_bounds_and_residuals() {
     let second = own(middle, end + 1);
     let context = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_facts([first.clone(), second.clone()]);
-    context.synchronize_memory_equalities(&facts);
+    context.admit_memory_input(&facts);
     assert!(context.satisfies_fact(&own(start, end), &facts));
     let remaining = context
         .clone()
@@ -1241,7 +1243,7 @@ fn native_fragment_consumption_refuses_gaps_views_and_nonpositive_ownership() {
     ] {
         let context = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts([own(0, 2), bad.clone()]);
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         assert!(!context.satisfies_fact(&required, &facts));
         assert!(
             context
@@ -1278,7 +1280,7 @@ fn native_fragment_consumption_checks_each_typed_provenance() {
         let first = ResourceFact::own_memory(range(0, 2));
         let context = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts([first.clone(), second.clone()]);
-        context.synchronize_memory_equalities(&facts);
+        context.admit_memory_input(&facts);
         assert_eq!(context.satisfies_fact(&required, &facts), !wrong);
         assert_eq!(
             context
@@ -1364,7 +1366,7 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
             };
             let context = ResourceContext::new_with_equalities(&facts)
                 .unchecked_with_facts([first.clone(), second.clone()]);
-            context.synchronize_memory_equalities(&facts);
+            context.admit_memory_input(&facts);
             let required = ResourceFact::own_memory(range(c(0), end).with_typed_carrier());
             for _ in 0..3 {
                 assert_eq!(
@@ -1404,12 +1406,12 @@ fn prepared_access_selection_does_not_extend_the_graph() {
     let base = Address::symbolic(Variable(896_000));
     let resources =
         ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view(&base, 0, 8));
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let pointer = base.with_offset(AddressOffset::raw_add(
         base.offset.clone(),
         AddressOffset::constant(4),
     ));
-    let index = resources.pair_memory_equalities(&facts, false, Some(&pointer));
+    let index = resources.memory_query(&facts, &pointer);
     let before = index.graph.clone();
     let registrations = ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get());
     assert!(ResourceContext::indexed_access_entries(&index, &pointer, 4, false).is_some());
@@ -1446,7 +1448,7 @@ fn attached_resource_updates_advance_only_their_caller() {
     let fork = resources.clone().unchecked_with_fact(second.clone());
     assert_eq!(facts.equality_graph.term_count(), count);
     let branch = facts.clone();
-    fork.synchronize_memory_equalities(&branch);
+    fork.admit_memory_input(&branch);
     assert!(current(&fork));
     assert!(branch.equality_graph.term_count() > count);
     assert_eq!(facts.equality_graph.term_count(), count);
@@ -1470,10 +1472,10 @@ fn memory_index_census_excludes_query_builds_in_an_earlier_fork() {
         view(&address, 0, 4),
         view(&Address::symbolic(Variable(896_101)), 0, 4),
     ]);
-    resources.synchronize_memory_equalities(&parent);
+    resources.admit_memory_input(&parent);
     let initial = take();
     assert_eq!(initial.len(), 1);
-    let build = &initial[&(false, MemoryIndexBuild::Initial)];
+    let build = &initial[&crate::instrumentation::memory_index::Site::Input];
     assert_eq!((build.calls, build.items), (1, 2));
     assert!(
         resources
@@ -1482,7 +1484,7 @@ fn memory_index_census_excludes_query_builds_in_an_earlier_fork() {
             .exact()
     );
     assert!(take().is_empty());
-    let cold = resources.pair_memory_equalities(&sibling, false, Some(&address));
+    let cold = resources.memory_query(&sibling, &address);
     assert!(!cold.points_initialized);
     assert!(resources.permits_memory_read(&address, 4, &sibling));
     assert!(take().is_empty());
@@ -1572,6 +1574,18 @@ fn clause_supply_and_consumption_publish_only_finished_revisions_in_their_own_fo
         .unchecked_with_facts([view(&address(2), 0, 4), view(&address(4), 0, 4)]);
     assert_eq!(frame_count(&branch), 2);
     assert!(MemoryFrames::get(&branch.equality_graph, &supply.storage).is_some());
+    let delayed = supply
+        .clone()
+        .without_fact_delaying_normalization(&owner, &branch)
+        .expect("a deferred removal can be tried in isolation");
+    assert!(MemoryFrames::get(&branch.equality_graph, &delayed.storage).is_none());
+    delayed.publish_memory_changes_from(&supply, &branch);
+    assert!(MemoryFrames::get(&branch.equality_graph, &delayed.storage).is_some());
+    assert!(
+        delayed
+            .concrete_read_entries(&address(3), 4, &branch)
+            .is_some_and(|entries| entries.exact())
+    );
     let remaining = supply
         .clone()
         .without_fact_incrementally(&owner, &branch)

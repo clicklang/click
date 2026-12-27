@@ -3415,7 +3415,7 @@ impl OpenedContractEntry {
         // so the first statement sees its indexed ownership evidence.
         entry_state
             .resources()
-            .synchronize_memory_equalities(facts.assumptions());
+            .admit_memory_input(facts.assumptions());
         let entry = CheckedFunctionEntry::construct(
             caller_state,
             function,
@@ -3499,7 +3499,7 @@ impl OpenedContractEntry {
             self.entry
                 .caller_state
                 .resources()
-                .synchronize_memory_equalities(self.facts.assumptions());
+                .admit_memory_input(self.facts.assumptions());
         }
         let mut core = self.into_execution_core();
         if let Some(resource) = environment

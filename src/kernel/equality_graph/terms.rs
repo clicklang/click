@@ -66,39 +66,22 @@ impl PointerFactSource for crate::kernel::ExecutionPureFact {
     }
 }
 
-/// Retain exact source identity for removal, and admission order for iteration.
-/// Allocation addresses are lookup keys only; proof search never orders by them.
+/// Pointer allocation identity makes repeat admission idempotent.
+/// Search order is assigned by admission, independent of allocation order.
 #[derive(Clone, Default)]
 pub(super) struct PointerFactSources {
-    identities: PersistentMap<usize, usize>,
-    sources: PersistentMap<usize, Arc<dyn PointerFactSource>>,
-    next: usize,
+    identities: PersistentMap<usize, (usize, Arc<dyn PointerFactSource>)>,
 }
 
 impl PointerFactSources {
-    pub(super) fn insert(&mut self, identity: usize, source: Arc<dyn PointerFactSource>) -> usize {
-        if let Some(order) = self.identities.get(&identity) {
+    pub(super) fn insert(&mut self, source: &Arc<dyn PointerFactSource>) -> usize {
+        let identity = Arc::as_ptr(source) as *const () as usize;
+        if let Some((order, _)) = self.identities.get(&identity) {
             return *order;
         }
-        let order = self.next;
-        self.next = self
-            .next
-            .checked_add(1)
-            .expect("pointer fact source identity exhausted");
-        self.identities.insert(identity, order);
-        self.sources.insert(order, source);
+        let order = self.identities.len();
+        self.identities.insert(identity, (order, source.clone()));
         order
-    }
-
-    pub(super) fn remove(&mut self, identity: &usize) -> Option<usize> {
-        let order = self.identities.get(identity).copied()?;
-        self.identities.remove(identity);
-        self.sources.remove(&order);
-        Some(order)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&usize, &Arc<dyn PointerFactSource>)> {
-        self.sources.iter()
     }
 }
 
@@ -695,13 +678,12 @@ impl TermClasses {
             .unwrap_or_default()
     }
 
-    pub(super) fn adjust_pointer_fact(
+    pub(super) fn admit_pointer_fact(
         &mut self,
         address: u64,
         key: PointerFactKey,
         identity: (bool, usize),
         source: &Arc<dyn PointerFactSource>,
-        insert: bool,
     ) {
         crate::instrumentation::record_deterministic_work(1);
         let root = self.root(address);
@@ -721,31 +703,14 @@ impl TermClasses {
         let bucket = groups.get(&group).cloned().unwrap_or_default();
         // Admission ordinals stay shallow even for facts with large C states.
         // They preserve deterministic search order across allocation layouts.
-        if insert && !bucket.contains_key(&identity) {
+        if !bucket.contains_key(&identity) {
             // Payloads participate in union weighting, so a large class of
             // witnesses cannot be moved repeatedly by fresh singleton terms.
             self.class_links.set_weight(root, self.weight(root) + 1);
         }
-        let bucket = if insert {
-            bucket.with_inserted(identity, source.clone())
-        } else {
-            bucket.without_key(&identity)
-        };
-        if bucket.is_empty() {
-            groups.remove(&group);
-        } else {
-            groups.insert(group, bucket);
-        }
-        if groups.is_empty() {
-            keys.remove(&key);
-        } else {
-            keys.insert(key, groups);
-        }
-        if keys.is_empty() {
-            self.pointer_facts.remove(&root);
-        } else {
-            self.pointer_facts.insert(root, keys);
-        }
+        groups.insert(group, bucket.with_inserted(identity, source.clone()));
+        keys.insert(key, groups);
+        self.pointer_facts.insert(root, keys);
     }
 
     fn merge_pointer_facts(&mut self, moved: u64, kept: u64) {

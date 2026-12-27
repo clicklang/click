@@ -95,9 +95,12 @@ pub(in crate::kernel) struct InputKey {
     origin: usize,
     input: usize,
 }
+
 impl InputKey {
-    pub(in crate::kernel) fn root(self) -> Self {
-        Self { input: 0, ..self }
+    /// Distinguish a new proof of the same program from a fork. This
+    /// is never evidence that two graphs share class coordinates.
+    pub(in crate::kernel) fn shares_origin(self, other: Self) -> bool {
+        self.origin == other.origin
     }
 }
 
