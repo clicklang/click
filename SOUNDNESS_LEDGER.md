@@ -3468,3 +3468,4 @@ generated in resource bodies. Speed not measured.
 - 02:27 (real, 12-27): 398 FINAL CANDIDATE d07113d1b0 (+175/-7), gate + lanes 20, 23 running. #7710 trial merge with 391 good so far.
 - 02:32 (real, 12-27): shared_log one-line repair 067ca97eda (claude/soundness-21-shared-log) gate OK -> USER (pr-sharedlog.md). 8078/8079/8080 all in merge queue.
 - 02:35 (real, 12-27): #8076 MERGED (6887426c). Lane 19's 852f5a1859 cures cJSON 33/33 (not final). SECOND regression on master, not cured: in = b->data + k; in += n; refused 'pointer arithmetic left the pointed-to object' -> lane 19; lane 1 bisects (5825a343).
+- 02:36 (real, 12-27): 401 NO NEW SYNTAX: (b) + existing condition 'requires q == n or address(q) != address(n)' (loop invariant likewise; 3 of 8 loop files verified). Lane 3 prototypes on all 22. (d) casts local 2d62fa904f, one example proof edit (marked_linked_list list_prepend), 2 documented gaps.
