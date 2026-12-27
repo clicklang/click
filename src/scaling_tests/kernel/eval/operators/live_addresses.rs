@@ -315,6 +315,7 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
                 let memory = memory
                     .with_heap_allocation_claim(heap(0), word())
                     .expect("a new allocation");
+                resources.admit_memory_input(&facts);
                 let state = ExecutionState::new()
                     .with_memory(memory)
                     .with_resource_context(resources);
