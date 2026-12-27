@@ -3657,3 +3657,4 @@ generated in resource bodies. Speed not measured.
 - 09:25 (real, 12-27): 46/95 CLEAN commit 67a1711c6a (78b56884ce+7cd47866d8+one commit), needs lane 19 first; complete run going. 9 of 1,008 correct lost; +0.2..1.2% work, owned-vector +26%. Closes 46, 95 only; row 397 could go alone first.
 - 09:26 (real, 12-27): lane 7 covering owner: cost now +0.4-3% (goal as written only), same 33 recovered; second commit gating, hash to come.
 - 09:27 (real, 12-27): 46/95: 67a1711c6a fetchable via branch tip 92a05a0e77 (DON'T merge tip). 9 lost of 896 (not 1,008). owned-vector +26% = one more clause per body, lowered on every fold/unfold/call; LATER idea: reuse lowered body while state unchanged.
+- 09:28 (real, 12-27): LANDING COMBINATION (402+377+six rows+lend+lane 19 on d5098900f2): cJSON 33/33, json-c 16/16, clean merge, same tree as lane 16's audit.
