@@ -3440,3 +3440,4 @@ generated in resource bodies. Speed not measured.
 - 01:24 (real, 12-27): 401 also covers the uintptr_t form (proves 7, gcc -O2 1). Counts: (a) stops 2 files, (b) 22 + 11 messages, (c) 13 (needs fresh answer per evaluation), (d) casts. 383 PR text updated.
 - 01:27 (real, 12-27): 282a6ad1 cJSON 31/33 (ccee8989 33/33): probably #8073 on master; lane 1 builds plain d545e94b (~01:41).
 - 01:27 (real, 12-27): HOLD 372: 64 frees 1.22M -> 1.98M, extra x5 per doubling (lane 23) -> lane 29. 391 a5626c8a36 READY except cJSON (lane 1): gate, Clippy, audits, timing OK; losses: >=5 variable equalities, non-constant bounds.
+- 01:31 (real, 12-27): #8076 head e98f5974fd does NOT cure the #8073 loss; wider: any join whose arms changed a resource, and loops keeping a folded resource. Lane 19 fix in resume_parent_after_sibling_join_from_marker. Six rows 282a6ad18c work final: all groups within 0.4%, nothing refused; only loop growth blocks.
