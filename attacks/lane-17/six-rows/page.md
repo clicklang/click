@@ -20,7 +20,7 @@ Master proves that `f` returns 0 when it is called with a valid pointer. It retu
 
 ## The price: some correct proofs stop verifying
 
-No checked-in proof, example or mdtest had to change, and cJSON (33 of 33) and json-c (16 of 16) still verify. The losses are in new proofs of these shapes. `z` is a cell outside the resource, and the claim is that the resource is separate from it.
+No checked-in proof, example or mdtest had to change, and cJSON (33 of 33) and json-c (16 of 16) verify. Those two ran together with the pending repair for #8073, because master itself fails one cJSON proof without it. The losses are in new proofs of these shapes. `z` is a cell outside the resource, and the claim is that the resource is separate from it.
 
 | Correct proof now refused | Example | Way round, tested |
 |---|---|---|
@@ -46,10 +46,10 @@ It loses 48 correct programs and gains 1. This is not a rate for ordinary code: 
 
 Of the 48, 39 fail slowly, by running out of the proof search budget. In the four that were measured, master never searched: it stopped at the old claim, which is the unsound shortcut. Now the search is reached, and it doesn't find the proof. That search is being looked at separately.
 
-Two other sessions attacked the change with their own programs, on slightly earlier versions:
+Two other sessions attacked the change with their own programs:
 
-- **Loops that refold resources, swap buffers and restate separations:** 0 of 1,543 false programs accepted, where master accepts 78. Across that session's nine sets, 72 correct programs were lost: 42 state `contains` or `separate` inside a `with`, 15 swap buffers, 12 are about stored results and 3 move cells between resources.
-- **Calls after a closed `with`, or on an unopened resource:** 0 of 109 false claims accepted. The one correct shape it found lost has since been fixed.
+- **Calls after a closed `with`, or on an unopened resource:** 0 of 109 false claims accepted, and 0 of 360 other false claims. The results of 888 older programs did not change.
+- **Loops that refold resources, swap buffers and restate separations** (run on an earlier version, `ebd92b35fd`): 0 of 1,543 false programs accepted, where master accepts 78. Across that session's nine sets, 72 correct programs were lost: 42 state `contains` or `separate` inside a `with`, 15 swap buffers, 12 are about stored results and 3 move cells between resources.
 
 ## Checks
 
