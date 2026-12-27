@@ -313,9 +313,11 @@ still live, is refused by itself
 (`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
 
 For these integers and for the pointers, a folded resource shows its argument
-live when its body owns the first bytes there, always or unless the pointer is
-null, or passes it to a resource that does
+live when its body owns some byte of the object it points to, always or unless
+the pointer is null, or passes it to a resource that does. Every arm of a `match`
+must do so or state that it is null
 (`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
 `mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
 
 Known unsound gaps remain, where the verifier does not see that one side is a
