@@ -27,7 +27,7 @@ Correct code that is refused, with its way round:
 
 ## Still open
 
-Listed in `docs/concepts/undefined-behavior.md`: a comparison inside a callee that is given both pointers; a block inside a returned resource that the contract does not show at the call; a pointer known only to have the same address; the same comparison through `uintptr_t`; a new local against a pointer to an ended one. The first of these can still prove a wrong result: with the comparison moved into a function given both pointers, Click proves 7 and GCC at `-O2` returns 1.
+Listed in `docs/concepts/undefined-behavior.md`: a comparison inside a callee that is given both pointers; a block inside a returned resource that the contract does not show at the call; a pointer known only to have the same address; the same comparison through `uintptr_t`; a new local against a pointer to an ended one. Two of these can still prove a wrong result: with the comparison moved into a function given both pointers, or written through `uintptr_t` casts, Click proves 7 and GCC at `-O2` returns 1.
 
 ## Checks
 
