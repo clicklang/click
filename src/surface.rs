@@ -2533,6 +2533,25 @@ pub enum ResourceClause {
     Iterated(Box<IteratedResourceClause>),
 }
 
+impl ResourceClause {
+    /// The clause a proof name is written on, or the clause itself. A name
+    /// changes how proofs refer to a resource, never what the clause promises.
+    pub(in crate::surface) fn without_name(&self) -> &Self {
+        match self {
+            Self::Named { resource, .. } => resource,
+            _ => self,
+        }
+    }
+
+    /// Whether this clause states memory directly.
+    pub(in crate::surface) fn names_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
+        )
+    }
+}
+
 struct AuthorityAnchor<'a> {
     clause: ResourceClause,
     schema: &'a crate::kernel::ResourceFieldSchema,
@@ -6853,11 +6872,24 @@ impl RecordedStates {
         moment
             .point_id()
             .and_then(|id| self.recorded_point_holding(id))
-            .filter(|(_, state)| moment.is_of(state.memory()))
+            .filter(|(_, state)| moment.is_of(state))
             .or_else(|| {
                 self.point_holding_shared_memory(moment.shared_memory())
-                    .filter(|(_, state)| moment.is_of(state.memory()))
+                    .filter(|(_, state)| moment.is_of(state))
             })
+    }
+
+    /// As [`Self::point_describing`], at the point's oldest name: the state
+    /// the point was reached with, before a proof step there opened or folded
+    /// anything.
+    fn first_point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&moment.point_id()?)?.oldest();
+        let state = self.get_exact(selector)?;
+        moment.is_of(state).then_some((selector, state))
     }
 
     /// The recorded point a memory first occurred at, when it has a name.

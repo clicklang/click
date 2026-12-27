@@ -249,3 +249,61 @@ fn repeated_separation_sides_share_a_cyclic_containment_walk() {
         );
     }
 }
+
+/// What a resource folded again is separate from follows from the facts about
+/// what it was. Neither the check nor the choice of premises reads what else
+/// those facts say it is separate from.
+#[test]
+fn a_refolded_resource_reads_only_the_separation_asked_for() {
+    let named = |name: &str| Resource::Composite {
+        name: name.to_string(),
+        arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
+    };
+    let cell = |index| {
+        Resource::Memory(crate::kernel::test_terms::int32_width_range(
+            Address::symbolic(Variable(9_889_000 + index)),
+            0,
+            1,
+            4,
+        ))
+    };
+    let separate = |left: &Resource, right: &Resource| Proposition::ResourceSeparate {
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let contains = |parent: &Resource, child: &Resource| Proposition::ResourceContains {
+        parent: Box::new(parent.clone()),
+        child: Box::new(child.clone()),
+    };
+    let works = [16u64, 64, 256].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (first, second, last) = (named("first"), named("second"), named("last"));
+        let mut context = PureFactContext::new()
+            .assume_proposition(contains(&first, &second))
+            .assume_proposition(contains(&second, &last));
+        for index in 0..size {
+            context = context.assume_proposition(separate(&first, &cell(index)));
+        }
+        let goal = separate(&last, &cell(size / 2));
+        let (proved, checking) = crate::instrumentation::measure_deterministic_work(|| {
+            context.proves_resource_separate(&last, &cell(size / 2))
+        });
+        assert!(proved);
+        let (selected, choosing) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::search::ProofSearch::atomic_derivation_premises(
+                &context, &goal, true, false,
+            )
+        });
+        let (premises, _, _) = selected.expect("the stated separation proves it");
+        assert!(premises.contains_assumed_exact(&separate(&first, &cell(size / 2))));
+        assert!(!premises.contains_assumed_exact(&separate(&first, &cell(0))));
+        assert!(!context.proves_resource_separate(&last, &cell(size)));
+        (checking, choosing)
+    });
+    assert!(
+        works.iter().all(
+            |(checking, choosing)| *checking <= works[0].0 + 16 && *choosing <= works[0].1 + 64
+        ),
+        "{works:?}"
+    );
+}

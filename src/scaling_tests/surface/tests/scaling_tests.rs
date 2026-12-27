@@ -7623,6 +7623,75 @@ fn loop_exit_join_scaling_on_this_thread() {
     );
 }
 
+/// A loop with `exits` `break`s, each after a store to one of eight cells,
+/// and `invariants` invariants about those cells.
+fn loop_with_writing_breaks(exits: usize, invariants: usize) -> (String, String) {
+    let breaks = (0..exits)
+        .map(|exit| {
+            format!(
+                "        if (n == {}) {{\n            p[{}] = {};\n            break;\n        }}\n",
+                exit + 1,
+                exit % 8,
+                exit % 7
+            )
+        })
+        .collect::<String>();
+    let c_source = format!(
+        "void f(int32* p, int32 n) {{\n    while (n > 0) {{\n{breaks}        n = n - 1;\n    }}\n}}\n"
+    );
+    let bounds = |keyword: &str| {
+        (0..invariants)
+            .map(|index| {
+                let cell = index % 8;
+                format!(
+                    "    {keyword} 0 <= p[{cell}] and p[{cell}] <= {};\n",
+                    100 + index
+                )
+            })
+            .collect::<String>()
+    };
+    let click_source = format!(
+        "verifying \"f.c\";\n\nvoid f(int32* p, int32 n) {{\n    owns p[0..8];\n    requires n >= 0;\n{}    ensures 0 <= p[0];\n}} by {{\n    loop {{\n    decreases n;\n    invariant n >= 0;\n{}    }}\n    step_until(function.exit);\n    close();\n}}\n",
+        bounds("requires"),
+        bounds("invariant")
+    );
+    (c_source, click_source)
+}
+
+/// Exits that hold cells differently owe each invariant about them, checked
+/// in the exit's own state. That is one check per exit and invariant, so with
+/// either count fixed the work grows with the other alone.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-loop verification at five sizes"]
+fn invariants_owed_at_writing_exits_scale_linearly_in_exits_and_invariants() {
+    let work = |(exits, invariants)| {
+        let (c_source, click_source) = loop_with_writing_breaks(exits, invariants);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&click_source, &[("f.c", &c_source)])
+        });
+        result.unwrap_or_else(|error| {
+            panic!(
+                "{exits} exits and {invariants} invariants should verify: {}",
+                error.message()
+            )
+        });
+        work
+    };
+    // The first verification in a process also pays one-time setup.
+    work((2, 2));
+    for sizes in [[(4, 8), (8, 8), (16, 8)], [(8, 4), (8, 8), (8, 16)]] {
+        let samples = sizes.map(work);
+        eprintln!("work at (exits, invariants) {sizes:?}: {samples:?}");
+        let [first, second, third] = samples;
+        // Linear growth doubles the increment; quadratic growth quadruples it.
+        assert!(
+            first < second && (third - second) * 3 <= (second - first) * 8,
+            "work at (exits, invariants) {sizes:?} must grow linearly: {samples:?}"
+        );
+    }
+}
+
 /// Each selected arm follows an earlier checked `have`, rather than a
 /// speculative traversal of the complete deferred script before checking it.
 #[test]
@@ -13987,4 +14056,115 @@ fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
         samples[2..].iter().all(|work| *work <= samples[1] + 64),
         "{samples:?}"
     );
+}
+
+const REFOLDED_VECTOR: &str = r#"
+resource vec(p: struct vec*) {
+    field cap: int32;
+    owns *p;
+    owns p->data[0..4];
+    fact p->cap == cap;
+}
+resource cell(p: int32*) { owns *p; }
+"#;
+
+/// The work of every tactic of a program that verifies.
+fn verified_tactic_work(c: &str, click: &str) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
+    verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+    events
+        .iter()
+        .map(|event| match event {
+            VerificationEvent::TacticFinished { work, .. } => *work,
+            _ => 0,
+        })
+        .sum()
+}
+
+fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> String {
+    (0..count).map(item).collect::<Vec<_>>().join(separator)
+}
+
+/// A separation outlives a refold whatever else is held.
+#[test]
+fn a_refolded_separation_holds_beside_unrelated_resources() {
+    let works = [0, 1, 4, 8].map(|count| {
+        let c = format!(
+            "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int *z{}) {{ n->len = 1; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32* z{}) {{
+    owns l: vec(n);
+    {}
+    requires separate(l, memory(*z));
+    ensures separate(l, memory(*z));
+}} by {{
+    unfold(l);
+    step();
+    fold(l);
+    step_until(function.exit);
+    close();
+}}
+"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, " ", |i| format!("owns cell(u{i});")),
+        );
+        verified_tactic_work(&c, &click)
+    });
+    let per_resource = works[2].saturating_sub(works[1]) / 3;
+    assert!(works[3] <= works[2] + 8 * per_resource + 256, "{works:?}");
+}
+
+/// The work of a loop whose body refolds a resource, keeping `count` stated
+/// separations of it.
+fn refolding_loop_work(count: usize) -> usize {
+    let c = format!(
+        "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
+        pointers(count, "", |i| format!(", int *u{i}"))
+    );
+    let each = |kind: &str| {
+        pointers(count, "\n    ", |i| {
+            format!("{kind} separate(l, memory(*u{i}));")
+        })
+    };
+    let click = format!(
+        r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32 k{}) {{
+    owns l: vec(n);
+    requires 0 <= k;
+    {}
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        owns l;
+        invariant 0 <= i;
+        invariant i <= k;
+        {}
+        decreases k - i;
+        maintain by {{ unfold(l); step(); fold(l); step(); close(); }}
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(count, "", |i| format!(", int32* u{i}")),
+        each("requires"),
+        each("invariant"),
+    );
+    verified_tactic_work(&c, &click)
+}
+
+/// Each separation a loop keeps across a refold is proved from the few facts
+/// about its own cells. Eight add half the work of the loop without them;
+/// trying every other separation for each one adds more than three times it.
+#[test]
+fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
+    let [none, eight] = [0, 8].map(refolding_loop_work);
+    assert!(eight <= 2 * none, "{eight} against {none}");
 }

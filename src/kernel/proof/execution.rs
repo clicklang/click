@@ -1532,7 +1532,10 @@ impl CheckedResourceRewrite {
         }
         let expected_resources = if exposing {
             let base = if after_folded {
-                before_state.resources().clone()
+                before_state
+                    .resources()
+                    .clone()
+                    .without_projections_of_opened_member(selected, assumptions)
             } else {
                 before_state
                     .resources()
@@ -1553,7 +1556,12 @@ impl CheckedResourceRewrite {
                     .ok_or("Requires the authority control body")?;
             }
             if before_folded {
-                base
+                base.with_projections_of_closed_member(
+                    selected,
+                    children,
+                    after_state.memory(),
+                    assumptions,
+                )
             } else {
                 base.install_established_partition(std::iter::once(selected.clone()), assumptions)
                     .map(|(context, _)| context)
@@ -2292,7 +2300,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            after_state.resources(),
+                            &after_state.held_partition(after_facts.assumptions()),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -2305,6 +2313,7 @@ impl CheckedResourceRewrite {
                     before_state
                         .resources()
                         .clone()
+                        .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
                         .map(|(context, _)| context)
                         .map_err(|error| {
@@ -2317,7 +2326,21 @@ impl CheckedResourceRewrite {
                             .without_fact_incrementally(child, assumptions)
                             .ok_or("member body close lacks its private ownership")?;
                     }
-                    resources
+                    // A close may publish the member's read views. One that
+                    // publishes none only gives up a permission.
+                    if after_state
+                        .resources()
+                        .same_exchange_from(&resources, before_state.resources())
+                    {
+                        resources
+                    } else {
+                        resources.with_projections_of_closed_member(
+                            selected,
+                            children,
+                            after_state.memory(),
+                            assumptions,
+                        )
+                    }
                 };
                 if !after_state
                     .resources()
@@ -2948,16 +2971,30 @@ impl CheckedResourceObservation {
         };
         let observed_at = after_state.program_point();
         let described = after_state.description();
-        let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
-            && raw_children
-                .iter()
-                .filter(|fact| fact.is_own())
-                .all(|fact| {
-                    before_state
-                        .resources()
-                        .directly_supporting_fact(fact, assumptions)
-                        .is_some()
-                });
+        let mut body = raw_children.iter().filter(|fact| fact.is_own());
+        let mut body_is_held = body.clone().all(|fact| {
+            before_state
+                .resources()
+                .directly_supporting_fact(fact, assumptions)
+                .is_some()
+        });
+        let observes_open_member =
+            !body_is_held && before_state.views_open_member(observed, assumptions);
+        if observes_open_member {
+            // A call can give a range of the body back in pieces.
+            body_is_held = body
+                .try_fold(before_state.resources().clone(), |held, fact| {
+                    held.without_fact_incrementally(fact, assumptions)
+                })
+                .is_some();
+        }
+        let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
+        // Its facts were stated of a body a call may since have taken.
+        if observes_open_member && !body_is_held {
+            return Err(
+                "the observed resource is open and its body is not held here; observe it after its scope closes",
+            );
+        }
         // A borrowing composite is an owned head with a hold on its
         // source. The binding names that source, not a view of the head.
         // Children are projections of the head's own occurrence, removed
@@ -7370,7 +7407,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            state.resources(),
+                            &state.held_partition(executed_under),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)

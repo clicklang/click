@@ -1471,6 +1471,42 @@ impl PureFactStore {
         facts
     }
 
+    /// Carry a known containment in a held resource to each part `goal` names
+    /// as `state` has it.
+    ///
+    /// A part inside a held resource that owns every cell its extent is read
+    /// from covers what it did when the holder's body was last written. One
+    /// indexed lookup per leaf, of the part as that state has it.
+    pub fn with_containments_in_held_owners(
+        &self,
+        goal: &Proposition,
+        state: &crate::kernel::ExecutionState,
+    ) -> Self {
+        let described = state.description();
+        let mut facts = self.clone();
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                Proposition::ResourceContains { parent, child }
+                    if !facts.contains(part)
+                        && described
+                            .part_since_unwritten(parent, child)
+                            .is_some_and(|child| {
+                                facts.contains(&Proposition::ResourceContains {
+                                    parent: parent.clone(),
+                                    child: Box::new(child),
+                                })
+                            }) =>
+                {
+                    facts = facts.with_fact(part.clone());
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
     /// Observes only the separation explicitly requested at this checked C
     /// state. Unfolding independent instances exposes members of the same
     /// live partition, even when their retained body compositions are separate.
