@@ -5979,7 +5979,8 @@ fn validate_modeled_pthread_calls(
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires {} arguments",
                     contract.parameters().len()
-                )));
+                ))
+                .with_kind(ClickErrorKind::Type));
             }
             if let Some(parameter) = runtime.null_parameter(function_name)
                 && !is_null(&arguments[parameter])
@@ -5988,14 +5989,15 @@ fn validate_modeled_pthread_calls(
                     "modeled-pthread `{function_name}` in `{source_path}` requires a null pointer for argument {} (`{} == 0`)",
                     parameter + 1,
                     contract.parameters()[parameter].name()
-                )));
+                )).with_kind(ClickErrorKind::Unsupported));
             }
             if let Some(parameter) = runtime.worker_parameter(function_name)
                 && !matches!(arguments[parameter], E::FunctionAddress(_))
             {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires a direct worker"
-                )));
+                ))
+                .with_kind(ClickErrorKind::Unsupported));
             }
         }
     }

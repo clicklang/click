@@ -23206,7 +23206,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 // standalone proof entry may recognize one opaque input.
                 Ok(Ok(owned))
             } else {
-                Ok(Err(RuntimeError::FunctionContract(format!(
+                Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "Requires owns authority({}(...))",
                     description.family(),
                 ))))

@@ -809,6 +809,30 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_00")]
+fn thread_input_refusals_distinguish_runtime_limits_from_contract_errors() {
+    for (path, expected) in [
+        (
+            "mdtests/completion_for_condition.md",
+            VerificationOutcome::Unsupported,
+        ),
+        (
+            "mdtests/modeled_pthread_worker_consumes_authority_rejected.md",
+            VerificationOutcome::ContractError,
+        ),
+    ] {
+        let (source, sources) = super::expansion_tests::mdtest_sources(path);
+        let sources = crate::source::source_refs(&sources);
+        let error = verify_c_sources(&source, &sources).expect_err(path);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            expected,
+            "{path}: {error:?}"
+        );
+    }
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn an_unbound_completion_argument_is_a_contract_type_error() {
     let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";
@@ -4512,6 +4536,7 @@ test_batches! {
         unclosed_have_script_retains_its_remaining_goal_and_introduced_premise,
         unclosed_theorem_script_retains_its_remaining_goal_and_introduced_premise,
         missing_write_permission_explains_the_available_view_and_failed_check,
+        thread_input_refusals_distinguish_runtime_limits_from_contract_errors,
     ],
     diagnostic_batch_01: [
         first_operation_failure_retains_the_required_access_and_empty_resources,
