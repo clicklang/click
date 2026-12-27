@@ -3810,3 +3810,4 @@ generated in resource bodies. Speed not measured.
 - 16:18 (real, 12-27): on master 25ad7d086f: 405 = f54377460d, casts = 9469964f20 (gates running, not pushed). Lane 16 second tree rebuilt on master. First list generated sets 0 of 802 false.
 - 16:23 (real, 12-27): MERGED 8101. 388 gate passes 11,338+5: 2c260e4687; lane 26 reruns after 377.
 - 16:22 (real, 12-27): lane 7 gates pass: six rows e7c06e09af, lend 020b197210, exit 48527f5611. Making ONE landing head (six rows + exit + master) on claude/soundness-07-landing; lend separate (edits one checked-in test).
+- 16:30 (real, 12-27): MERGED 8102. 8100 dequeued (test conflict with 8101), merged master f36cc9d4bd (112+3 tests pass), requeued. Opened 8105 (item 3, 53d9392381).
