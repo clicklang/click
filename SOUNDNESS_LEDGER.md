@@ -3416,3 +3416,4 @@ generated in resource bodies. Speed not measured.
 - 00:25 (real, 12-27): 377 part 1 da67dcecdb on 372 (+509 src), gate OK, texts row377-page/pr.md; lanes 20, 26 attack, 19 cost, then USER. Lane 29 -> 380 call part.
 - 00:28 (real, 12-27): combined head 6346a0490f on 5825a343fc; every disjointness reader leaves open head out (read by lane 17); free-test keeps master's message -> no mdtest/example edits, only some Rust tests. Lane 17 measures losses/cost for page. Lane 26 queue: six-row head, 377 da67dcecdb, #8075.
 - 00:31 (real, 12-27): 399 cJSON 33/33: FULLY READY.
+- 00:35 (real, 12-27): 360 patch 6a55d59e44 has a hole: observe after a PARTIAL give-back accepted (lane 20; master too). Lane 17 fixes -> lane 12 new head + gate. 391 a5626c8a36 lane 20 PASS.
