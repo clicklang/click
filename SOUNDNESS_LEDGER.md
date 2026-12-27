@@ -3885,3 +3885,4 @@ generated in resource bodies. Speed not measured.
 - 19:06 (real, 12-27): cJSON+json-c pass on d5316f45ba. Units vs 524b18f183: 377 +0.001%, stack +0.008%, item 1 -0.316%, items 1+3+9 -0.315%. #8108 cJSON verdict ~19:18.
 - 19:06 (real, 12-27): ITEM 1 fact-stability: 1 of 999,477 fails, OLD (unfolding_a_struct_does_not_write_bytes_inside_an_eight_byte_field.md, on master since 12-24). Item 1 clear. CORRECTION: the 12 come from a36cf99360 (#8097), not aef7dfb08a (#8104, proof files only).
 - 19:12 (real, 12-27): #8107 MERGED (master 48d9f78f1d, registers resource addresses at producers): no text conflicts with ours, lanes 7 and 16 re-gate. User's OPEN #8110 (zen-allen, 692f70161d) covers items 7 and 8 (WITHDRAWN) and likely item 6 (lane 16 checking).
+- 19:14 (real, 12-27): 377 FINAL counts on 762f8f2cfd: 0 of 1,984 false (master 1,278); lost 135/2,729, 80/1,420, 0/1,494. Page updated.

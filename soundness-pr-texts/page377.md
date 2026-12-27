@@ -38,13 +38,12 @@ A second worker counted the correct programs that Click accepts today and this c
 
 | Programs | Lost | Lost in an earlier version | False accepted: today | With this change |
 |---|---|---|---|---|
-| Random loops, 2,729 correct | 137 (5.0%) | 240 | 695 of 1,088 | 0 |
-| Loops with calls that free, 1,420 correct | 83 (5.8%) | 215 | 583 of 896 | 0 |
+| Random loops, 2,729 correct | 135 (4.9%) | 240 | 695 of 1,088 | 0 |
+| Loops with calls that free, 1,420 correct | 80 (5.6%) | 215 | 583 of 896 | 0 |
 | Loops that free nothing, 1,494 correct | 0 | 26 | none | none |
 
 Programs that only copy a freed pointer are counted apart: 80 of 124 and 58 of 90 are lost. These counts are from
-c6490435b0. The one loss there that freed nothing is fixed since, and so are two loop exits that still accepted
-false programs, `do ... while` and `while (1)` with a `break`.
+762f8f2cfd, the version to merge.
 
 An earlier version of this page listed too little here: it missed loops that free
 the block in a call, such as `make(&d); drop(d);`. Those now verify.
