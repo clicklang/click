@@ -3780,3 +3780,4 @@ generated in resource bodies. Speed not measured.
 - 15:15 (real, 12-27): first landing set -1,297 units on cJSON. CODE CONFLICT 24e495bdef vs e7c06e09af (population_access.rs, surface/proof/resources.rs): lane 12 makes the merge. Second group verdict ~15:34.
 - 15:23 (real, 12-27): NIGHTLY SORTED (lane 19): aef7dfb08a cures 72 of 81 tests + 56 of 62 audit files; refusal tests refuse for the right reason. Left: 8 scaling tests (test edits c37ee2ef86 + items 4,5), 1 doc link (3db064b836, #8038), 6 audit files (#8093, repair prototyped, lane 19+16). aef7dfb08a: 3,191 programs 0 newly refused.
 - 15:25 (real, 12-27): lane 20: all 65 refused on tree with 283a196283+6a4c31ec42+aef7dfb08a+5df53b70b4+4a6f937b47; the 32 map to 403 (14), 46/95 (12), with-separation (6): NO new row. Attacking 87e379eb7b next.
+- 15:27 (real, 12-27): casts landing commit 7c76c732b9 (438 lines, on 75162a3fee), gate running; three differences from trial -> 26 reruns counts.
