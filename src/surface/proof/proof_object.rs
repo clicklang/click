@@ -1336,6 +1336,13 @@ impl PreparedReturnStep {
         let facts = self.delta.iter().fold(arm.facts().clone(), |facts, fact| {
             facts.with_kernel_checked_fact(fact.clone())
         });
+        // The step changed the resources before the arms forked. This arm
+        // has its own equality graph and still needs that change.
+        if let Some(previous) = arm.focused_resources()
+            && let Some(updated) = end.focused_resources()
+        {
+            updated.publish_memory_changes_from(previous, facts.assumptions());
+        }
         let state = end
             .state
             .replace_focused_obligation_and_facts(

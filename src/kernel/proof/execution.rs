@@ -12432,6 +12432,7 @@ impl ExecutionProofCore {
         parent: usize,
         base: &ExecutionEvidence,
         candidate: &crate::kernel::FunctionExecutionCandidate,
+        receivers: &[&PureFactContext],
     ) -> Result<crate::kernel::FunctionExecutionCandidate, &'static str> {
         let Some(checked) = source.return_resource_rewrites.get(&parent) else {
             return Ok(candidate.clone());
@@ -12470,6 +12471,13 @@ impl ExecutionProofCore {
             let data = Arc::make_mut(&mut next.data);
             match Arc::make_mut(&mut data.outcome) {
                 FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => {
+                    // The outcome reopens from the facts it had before the
+                    // shared steps. They still need the resource change.
+                    for facts in receivers {
+                        presented
+                            .resources()
+                            .publish_memory_changes_from(state.resources(), facts);
+                    }
                     **state = presented.as_ref().clone()
                 }
                 _ => return Err("shared return exchange requires a function outcome"),

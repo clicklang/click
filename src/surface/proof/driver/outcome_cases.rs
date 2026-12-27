@@ -55,6 +55,19 @@ fn advance_return_sequence<'a>(
     Ok((end, delta))
 }
 
+/// The facts a return path can reopen from: the frontier's, and the leaf's
+/// when the path kept its own.
+fn shared_return_receivers<'e>(
+    frontier: &'e Proof<'_>,
+    evidence: &'e OutcomeEvidence,
+) -> Vec<&'e PureFactContext> {
+    let leaf = evidence.checked_leaf_facts.as_deref();
+    std::iter::once(frontier.facts())
+        .chain(leaf.map(|(_, facts, _)| facts))
+        .map(|facts| facts.assumptions())
+        .collect()
+}
+
 /// Attach only facts checked between the common entry and this exit.
 /// The candidate and the optional cached fact root must advance together.
 fn publish_return_delta(
@@ -239,9 +252,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .execution()
                     .ok_or_else(|| end.step_error("return sequence lost its execution"))?;
                 let base = execution.core.execution_evidence()[path_index].clone();
+                // The split reads the query beside this state, and each arm
+                // extends the retained facts.
+                let mut receivers = shared_return_receivers(driver_proof, &path_evidence);
+                receivers.push(query.assumptions());
+                receivers.extend(retained.iter().map(|(facts, _)| facts.assumptions()));
                 advanced = execution
                     .core
-                    .advance_shared_return(path_index, &source.core, path_index, &base, path)
+                    .advance_shared_return(
+                        path_index,
+                        &source.core,
+                        path_index,
+                        &base,
+                        path,
+                        &receivers,
+                    )
                     .map_err(|message| end.step_error(message))?;
                 sequence_end = Some(end);
                 &advanced
@@ -686,7 +711,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .ok_or_else(|| before.step_error("private exit lost its execution"))?;
             paths[i] = execution
                 .core
-                .advance_shared_return(i, &source.core, parent, &base, &paths[i])
+                .advance_shared_return(
+                    i,
+                    &source.core,
+                    parent,
+                    &base,
+                    &paths[i],
+                    &shared_return_receivers(driver_proof, &outcome_evidence[i]),
+                )
                 .map_err(|message| before.step_error(message))?;
         }
         let candidates = crate::kernel::program_function_execution_candidates_from_retained_paths(
