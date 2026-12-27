@@ -18,17 +18,18 @@ Master proves that `f` returns 0 when it is called with a valid pointer. It retu
 | 379 | Lost track of a resource opened before the function's first step |
 | 360, 400 | Let the caller read, observe or compare memory of an open resource after a call had taken or freed it |
 
-**What you would notice: some correct proofs stop verifying.** No checked-in proof, example or mdtest had to change. @@CJSON: result on the final head@@
+**What you would notice: some correct proofs stop verifying.** No checked-in proof, example or mdtest had to change. In the outside projects we check, cJSON (33 of 33) and json-c (16 of 16) verify as before. @@CJSON: that was measured before the last fix; confirm on the final head@@
 
 On a test set built to stress this change, master verifies 278 of 283 correct programs and this change verifies 231. It loses 48 and gains 1. Of the 48, 47 swap or resize buffers, which that set does far more often than ordinary code. Of 372 false programs, master accepts 171 and this change accepts none.
 
-On another session's random programs, 266 more correct ones verify than on master and 58 are lost. Of those, 47 claim something about a resource while its own `with` is open. No false program was accepted there either, where master accepted 87 of the newest and 90 of the older ones.
+Another session's random programs give the same picture. On one set, 266 more correct programs verify than on master and 58 are lost; 47 of those claim something about a resource while its own `with` is open. On its newest set, of loops that refold resources and swap their buffers, master accepts 78 of 1,543 false programs and this change accepts none. In that round 72 correct programs were lost: 42 state `contains` or `separate` inside a `with`, 15 swap buffers in the loop set, 12 are about stored results and 3 move cells between resources. Both rounds ran on earlier versions of this change, from before the last two fixes.
 
 | Correct proof that is now refused | Way round, tested |
 |---|---|
 | Two resources swap buffers, or one is pointed at a new buffer or resized, and is then claimed separate from a third cell | Prove the claim again from the parts, right after the block: about ten lines (`swap_way`, `move_way`, `grow_way`) |
 | Two nested `with` blocks around a call that swaps two buffers, with `separate(...)` first needed at the end | One line after the blocks: `have separate(buf(q), memory(b[2])) by { close(); }` |
 | A call that `requires separate(cell(x), memory(*y))`, made while both cells are open | Open `cell(y)` first, or add `have separate(cell(x), cell(y)) by { close(); }` between the two openings |
+| The same swap with explicit `unfold`/`fold` | Ten lines again, with the old buffer named `old(*b)`. If the resource has a field, the contract also needs `requires separate(memory(*n), memory(*z))`. A caller that owns both can prove that; one that was only told `separate(l, memory(*z))` cannot (`swapfield_way`, `swapnofield_way`) |
 | A pointer is changed in one `with` block and changed back in the next | Put both writes in one block. **None known** if the resource must be closed in between |
 | Both arms of an `if` write inside `with` to a resource that has a field | `branch ensuring { owns r: R(n); fact separate(r, ...); }`, with the claim proved in both arms |
 | `separate` claimed inside the block, after a write there | Claim it after the block |
@@ -37,9 +38,9 @@ On another session's random programs, 266 more correct ones verify than on maste
 
 Each row has a pair of programs in `ways-round/`. All were run on master and on this change.
 
-**Cost.** @@COST: cJSON on the final head@@ Proof work stays within about 7% of master in functions whose loop refolds a resource and restates 32 separations of it.
+**Cost.** Proof work on cJSON goes down by 0.36%. @@COST: confirm on the final head@@ It stays within about 7% of master in functions whose loop refolds a resource and restates 32 separations of it.
 
-**Size.** About 1,700 lines of code added and 270 removed in `src`, not counting test files, comments or blank lines (2,014 and 285 with them). It adds 72 mdtests. Nine existing Rust test files were edited; no check in them was relaxed.
+**Size.** About 1,800 lines of code added and 290 removed in `src`, not counting test files, comments or blank lines (2,141 and 310 with comments and blank lines). It adds 78 mdtests. Nine existing Rust test files were edited; no check in them was relaxed.
 
 **Tests.** @@GATE: result on the final head@@ The gate skips five slow examples (`arena`, `string-get-size` and three red-black trees). @@NIGHTLY: result against current master@@
 

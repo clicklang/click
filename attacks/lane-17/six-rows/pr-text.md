@@ -5,7 +5,7 @@ Title: Stop trusting what a resource said before it was opened, changed or taken
 Design check
 - Part: resource facts and checked execution (fast); the search behind `close()` (slow, one new strategy).
 - Why this part: every write must decide whether a held resource's facts still apply, and every separation must know who owns the cells.
-- Fast: lookups by resource occurrence, program point, definition name, open scope, and family name with arguments. Opening a scope withdraws its own head's published views, and each step does one indexed removal per open enclosing scope. A fold or closing scope reads only its own resource's body, with one lookup per clause. No fact or resource collection is scanned. Scaling tests, each at several sizes: `scaling_tests/kernel/primitives/held_since.rs`, `primitives/opened_extent.rs`, `population_access/tests.rs`, `proof/facts/held_separation_tests.rs`, `owned_footprint_reach.rs`.
+- Fast: lookups by resource occurrence, program point, definition name, open scope, and family name with arguments. Opening a scope withdraws its own head's published views, and each step does one indexed removal per open enclosing scope. A fold or closing scope reads only its own resource's body, with one lookup per clause. No fact or resource collection is scanned. Scaling tests, each at several sizes: `scaling_tests/kernel/primitives/held_since.rs`, `primitives/opened_extent.rs`, `population_access/tests.rs`, `proof/facts/held_separation_tests.rs`, `owned_footprint_reach.rs`, and in `scaling_tests/surface/tests/scaling_tests.rs` `a_loop_does_not_plan_the_separations_a_refold_keeps` and `a_call_opens_the_folded_resource_it_borrows_from`.
 - Slow: `close()` on a `contains` goal follows assumed `contains` facts from the goal's resource. It reads at most 64, then gives the usual "could not establish" message. Expansion writes one `apply(click::separation::contains_trans(...))` per link, which is existing syntax and replays without search. Scaling test: `scaling_tests/kernel/search/contains_chain.rs`. This adds an entry to `build_support/proof_search_targets.txt` and `proof_search_edges.tsv`; please review those lines.
 - Fact-stable: the state a description names comes from the program state and the resources held, never from facts. Comparing bodies at a fold adds `contains` facts and changes no term. @@AUDITS@@
 - Failure: the existing "could not establish `separate(...)`" and missing-resource messages. `observe` of an open resource whose body is gone says "the observed resource is open and its body is not held here; observe it after its scope closes".
@@ -45,6 +45,8 @@ With `resource r(p: int32*) { owns p[0..2]; fact *p == 1; }` open, `observe(r(s)
 - Opening a resource withdraws the reads it lent, and closing gives them back. `observe` of an open resource needs its body held as the resource writes it.
 - A call that frees a block no longer finds the block in a resource that is only listed because its scope is open.
 - A call returns resources to the caller described as they were at entry.
+- A call that borrows part of a folded resource opens the one resource that publishes the view, found by lookup. Before, a published view made the call look supplied, and it was refused. This also accepts such a call straight after entry, which master refuses.
+- `close()` and a loop's invariants look up a separation that a refold keeps by its key, before any search.
 
 ## Correct proofs that are now refused
 
@@ -53,6 +55,9 @@ No checked-in proof, example or mdtest changed.
 | Correct proof that is now refused | Way round, tested |
 |---|---|
 | Two resources swap buffers, or one is pointed at a new buffer or resized, and is then claimed separate from a third cell | Prove the claim again from the parts, right after the block: about ten lines |
+| The same swap with explicit `unfold`/`fold` | The same lines, with the old buffer named `old(*b)`. If the resource has a field, the contract also needs `requires separate(memory(*n), memory(*z))` |
+| Two nested `with` blocks around a call that swaps two buffers, with `separate(...)` first needed at the end | One line after the blocks: `have separate(buf(q), memory(b[2])) by { close(); }` |
+| A call that `requires separate(cell(x), memory(*y))`, made while both cells are open | Open `cell(y)` first, or add `have separate(cell(x), cell(y)) by { close(); }` between the two openings |
 | A pointer is changed in one `with` block and changed back in the next | Put both writes in one block. **None known** if the resource must be closed in between |
 | Both arms of an `if` write inside `with` to a resource that has a field | `branch ensuring { owns r: R(n); fact separate(r, ...); }`, with the claim proved in both arms |
 | `separate` claimed inside the block, after a write there | Claim it after the block |
