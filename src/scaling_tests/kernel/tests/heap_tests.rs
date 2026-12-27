@@ -1169,3 +1169,125 @@ fn an_object_held_under_another_name_is_found_beside_any_others() {
         "{samples:?}"
     );
 }
+
+/// Follows a pointer read back across the last of many frees, as the frees
+/// and the other cells held across them grow.
+#[test]
+fn a_read_is_followed_before_a_free_without_reading_the_other_frees_or_cells() {
+    let mut samples = Vec::new();
+    for count in [4, 32, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(965_000));
+        let view = |base: Address| {
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(base, 0, 1, 8))
+        };
+        let kept = (0..count).fold(
+            ResourceContext::new().unchecked_with_fact(view(cell.clone())),
+            |kept, index| {
+                kept.unchecked_with_fact(view(Address::symbolic(Variable(967_000 + index))))
+            },
+        );
+        let block = |index| {
+            Address::new(
+                AddressBase::Heap(966_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let memory = (0..count).fold(SymbolicMemory::new(), |memory, index| {
+            memory
+                .with_heap_allocation_claim(block(index), AllocationSize::int32(4))
+                .unwrap()
+        });
+        let facts = PureFactContext::new();
+        let mut state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(kept.clone());
+        for index in 0..count {
+            let memory = state
+                .memory()
+                .clone()
+                .free_heap_block_with_owned_frame(&block(index), &facts, &kept)
+                .expect("a live block");
+            let mut next = state.clone().with_memory(memory);
+            next.note_kept_since(&state, &kept);
+            state = next;
+        }
+        let read_at = |state: &ExecutionState, cell: &Address| {
+            let version = state.program_point().pointer_read_point(cell);
+            crate::kernel::Load::at(version, cell).address()
+        };
+        // A store beside them is one more step, crossed the same way.
+        let [held, written] = [965_001, 965_002].map(|id| Address::symbolic(Variable(id)));
+        let mut kept = kept;
+        for owned in [&held, &written] {
+            kept = kept.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(owned.clone(), 0, 1, 8),
+            ));
+        }
+        let before = state.clone().with_resource_context(kept);
+        let value = ProgramValue::pointer(Address::symbolic(Variable(965_003)));
+        let mut stored = before
+            .clone()
+            .with_memory(before.memory().clone().store(written.clone(), value));
+        stored.note_kept_by_store(&before, written.clone(), 8);
+        let [read, overwritten] = [&held, &written].map(|cell| read_at(&stored, cell));
+        assert!(
+            stored
+                .read_before_kept(&overwritten, &mut None, &facts)
+                .is_none()
+        );
+        let (crossed, store_work) = crate::instrumentation::measure_deterministic_work(|| {
+            stored.read_before_kept(&read, &mut None, &facts)
+        });
+        assert!(crossed.is_some());
+        let read = read_at(&state, &cell);
+        // The first query builds the context's access index.
+        assert!(state.read_before_kept(&read, &mut None, &facts).is_some());
+        let (before, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state.read_before_kept(&read, &mut None, &facts)
+        });
+        assert!(before.is_some_and(|before| before != read));
+        samples.push(work + store_work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{samples:?}"
+    );
+}
+
+/// A free asks of every cell still held whether some entry holds it. One the
+/// caller owns is answered by its owner: a search for views first made many
+/// frees in a row cost twice as much.
+#[test]
+fn a_free_finds_the_owner_of_a_kept_cell_without_a_view_search() {
+    // Each measurement starts cold, as after a free.
+    let work = |count: u64, found: &dyn Fn(&ResourceContext, &Address) -> bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index| Address::symbolic(Variable(968_000 + index));
+        let held = (0..count).fold(ResourceContext::new(), |held, index| {
+            held.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(cell(index), 0, 1, 8),
+            ))
+        });
+        let (all, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..count).all(|index| found(&held, &cell(index)))
+        });
+        assert!(all && work > 0);
+        work
+    };
+    let facts = PureFactContext::new();
+    let extent = crate::kernel::AccessExtent::Bytes(8);
+    for count in [16, 32, 64, 128] {
+        let owner = work(count, &|held, cell| {
+            held.owned_memory_member_covering_extent(cell, extent, &facts)
+                .is_some()
+        });
+        let whole = work(count, &|held, cell| {
+            held.holds_whole_access(cell, extent, &facts)
+        });
+        assert!(
+            whole <= owner,
+            "{count} kept cells: {whole} against {owner}"
+        );
+    }
+}
