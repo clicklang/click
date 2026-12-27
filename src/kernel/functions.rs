@@ -24173,25 +24173,6 @@ mod resource_argument_point_tests;
 #[cfg(test)]
 mod tactic_point_tests;
 
-/// The value of a computed argument, its reads of written cells taken as the
-/// values stored there. An argument with no quotient is evaluated that way
-/// already, and the two must name one resource.
-fn argument_with_stored_values(path: &super::spec::SpecExpressionPath) -> ExecutionValue {
-    let mut value = path.value.clone();
-    for fact in &path.facts {
-        if fact.is_logical_read_equation()
-            && let Proposition::ConditionIs(equation, true) = fact.proposition()
-            && let Some((_, [read, _])) = equation.producer_view().root().machine_predicate_roots()
-            && let Some((_, word)) = value.machine()
-            && let Some(resolved) =
-                super::proof::equality_rewrite::read_replaced_by_stored_value(word, read)
-        {
-            value = ExecutionValue::Shared(resolved);
-        }
-    }
-    value
-}
-
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -24238,26 +24219,20 @@ fn evaluate_function_declared_resource_spec(
             };
             // Checked specification arithmetic retains its requirements
             // even when the contract states them. Use only the incoming
-            // context, never facts from the value's own evaluation path. A
-            // read's own equation, such as the value last stored there, is no
-            // condition on the argument.
-            if path.facts.has_path_conditions()
+            // context, never facts from the value's own evaluation path.
+            if !path.facts.is_empty()
                 || path.obligations.iter().any(|obligation| {
-                    !super::loops::held_body_defines_read(obligation, assumptions)
-                        && !ProofObligation::evaluation_requirement_is_established(
-                            assumptions,
-                            obligation.proposition(),
-                        )
+                    !ProofObligation::evaluation_requirement_is_established(
+                        assumptions,
+                        obligation.proposition(),
+                    )
                 })
             {
                 return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
             }
-            for fact in &path.facts {
-                fact.retain_pointer_read_definition(assumptions);
-            }
-            computed = ProgramExpression::value(argument_with_stored_values(path));
+            computed = ProgramExpression::value(path.value.clone());
             &computed
         };
         let written = argument;

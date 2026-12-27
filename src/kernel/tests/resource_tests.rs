@@ -833,6 +833,23 @@ fn instance_memory_fixture() -> (
 }
 
 #[test]
+fn an_instance_body_does_not_see_the_locals_of_the_function_opening_it() {
+    let (instance, definition, mut state) = instance_memory_fixture();
+    for name in ["p", "tmp"] {
+        state
+            .locals
+            .bind_logical_typed(name, int32(3), ProgramType::Int32);
+    }
+    let evaluation =
+        crate::kernel::functions::instance_body_evaluation(&state, &instance, &definition).unwrap();
+    assert!(evaluation.locals.get("tmp").is_none());
+    assert_eq!(
+        evaluation.locals.get("p").map(|value| value.program_type()),
+        Some(ProgramType::Int32.ptr())
+    );
+}
+
+#[test]
 fn inactive_instance_quantity_does_not_imply_nonnegativity() {
     let (mut instance, mut definition, _) = instance_memory_fixture();
     instance.fields = vec![int32(u32::MAX).into()].into();

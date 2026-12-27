@@ -806,18 +806,34 @@ pub(super) fn validate_algebraic_type_declarations(
     crate::surface::datatype_declarations::compile(definitions).map_err(ClickError::new)
 }
 
-/// Checks each resource definition's field names, field types, witnesses and
-/// parameter types. Declaration expansion runs this before it resolves field
-/// schemas, so a malformed field reports its own cause.
+/// Checks each resource definition's field names, field types, witnesses,
+/// parameter types and the names its body reads. Declaration expansion runs
+/// this before it resolves field schemas, so a malformed field reports its own
+/// cause.
 pub(super) fn validate_resource_fields(
     file: &ClickFile,
     algebraic_definitions: &[AlgebraicTypeDefinition],
+    program_functions: impl Fn(&str) -> bool,
 ) -> Result<(), ClickError> {
     let definitions = algebraic_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
-    validate_resource_field_declarations(file, &definitions)
+    validate_resource_field_declarations(file, &definitions)?;
+    for definition in file.resource_definitions() {
+        let Some(body) = definition.composite_body() else {
+            continue;
+        };
+        crate::surface::enter_ambient_declaration(definition.name());
+        let parameters = definition
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.name())
+            .collect();
+        validate_resource_body_names(definition.name(), body, &parameters, &program_functions)?;
+    }
+    crate::surface::clear_ambient_proof_source();
+    Ok(())
 }
 
 fn validate_resource_field_declarations(
@@ -875,6 +891,80 @@ fn validate_resource_field_declarations(
         }
     }
 
+    Ok(())
+}
+
+/// Refuses a name in a resource body that the declaration does not bind: a
+/// parameter, a field, a witness, a match arm's constructor binding or a
+/// clause's own binder. A body means the same thing wherever it is folded, so
+/// it cannot read a variable of the function that folds it. A program
+/// function's name is a constant, which `Contract(&f)` may name. The work is
+/// the body as written.
+fn validate_resource_body_names(
+    resource: &str,
+    body: &CompositeResourceBody,
+    outer: &BTreeSet<&str>,
+    program_function: &impl Fn(&str) -> bool,
+) -> Result<(), ClickError> {
+    use crate::surface::diagnostics::describe_click_proposition;
+    use crate::surface::lowering::{
+        collect_click_proposition_referenced_names, contract_segment_referenced_names,
+        describe_iterated_clause, resource_clause_referenced_names,
+    };
+    let refuse =
+        |names: BTreeSet<String>, scope: &BTreeSet<&str>, clause: &dyn Fn() -> String| match names
+            .into_iter()
+            .find(|name| {
+                !scope.contains(name.as_str()) && !name.contains("::") && !program_function(name)
+            }) {
+            Some(name) => Err(ClickError::new(format!(
+                "unknown name `{name}` in `{}` (resource `{resource}` body)",
+                clause()
+            ))
+            .with_kind(crate::surface::ClickErrorKind::Type)),
+            None => Ok(()),
+        };
+    let proposition_names = |proposition: &SyntaxProposition| {
+        let mut names = BTreeSet::new();
+        collect_click_proposition_referenced_names(proposition, &mut names);
+        names
+    };
+    let mut scope = outer.clone();
+    scope.extend(body.fields.iter().map(|field| field.name()));
+    if let Some(matched) = &body.matched {
+        for arm in &matched.arms {
+            let mut scope = scope.clone();
+            scope.extend(arm.bindings.iter().map(String::as_str));
+            validate_resource_body_names(resource, &arm.body, &scope, program_function)?;
+        }
+    }
+    // The guard decides whether the witnesses exist, so it cannot name one.
+    if let Some(condition) = &body.condition {
+        refuse(proposition_names(condition), &scope, &|| {
+            format!("if {}", describe_click_proposition(condition))
+        })?;
+    }
+    scope.extend(body.witnesses.iter().map(|witness| witness.name()));
+    for clause in &body.contains {
+        if let ResourceClause::Iterated(iterated) = clause {
+            let mut names = proposition_names(&iterated.range);
+            if let Some(guard) = &iterated.guard {
+                names.extend(proposition_names(guard));
+            }
+            names.extend(contract_segment_referenced_names(&iterated.element));
+            if let Some(binder) = iterated.binder.written() {
+                names.remove(binder);
+            }
+            refuse(names, &scope, &|| describe_iterated_clause(iterated))?;
+        } else if let Some(names) = resource_clause_referenced_names(clause) {
+            refuse(names, &scope, &|| describe_resource_clause(clause))?;
+        }
+    }
+    for fact in &body.facts {
+        refuse(proposition_names(fact), &scope, &|| {
+            format!("fact {}", describe_click_proposition(fact))
+        })?;
+    }
     Ok(())
 }
 

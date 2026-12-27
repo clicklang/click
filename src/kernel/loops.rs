@@ -8080,22 +8080,6 @@ pub(super) fn evaluate_loop_effect_segment_value_retained(
     .map(|(value, _)| value))
 }
 
-/// Whether an operand's obligation is that a cell it reads was written, and
-/// the operand belongs to a held body. The fold of that body read the cell, so
-/// it was written, and it cannot change while the body is held. This covers
-/// what the operand reads and no other cell of the body, which a fold does not
-/// read. A division's own domain stays owed.
-pub(super) fn held_body_defines_read(
-    obligation: &ProofObligation,
-    assumptions: &PureFactContext,
-) -> bool {
-    assumptions.should_assume_held_resource_domains()
-        && matches!(
-            obligation.proposition(),
-            Proposition::MemoryReadDefined { .. }
-        )
-}
-
 fn evaluate_loop_effect_segment_value_retained_capturing(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -8147,8 +8131,17 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
             "{label} had no evaluation path"
         ))));
     };
-    path.obligations
-        .retain(|obligation| !held_body_defines_read(obligation, assumptions));
+    // The fold of a held body read this cell, so it was written, and it cannot
+    // change while the body is held. This covers what the operand reads and
+    // no other cell of the body, which a fold does not read.
+    if assumptions.should_assume_held_resource_domains() {
+        path.obligations.retain(|obligation| {
+            !matches!(
+                obligation.proposition(),
+                Proposition::MemoryReadDefined { .. }
+            )
+        });
+    }
     if !path.obligations.is_empty() {
         // Named by the sentences their lowering wrote; the kernel has no
         // source spelling of the conditions themselves.

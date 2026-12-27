@@ -1134,7 +1134,17 @@ fn expand_declarations(
         .cloned()
         .collect::<Vec<_>>();
     if family_rules {
-        super::validate_resource_fields(&file, &types)?;
+        let blocks = inherited
+            .clone()
+            .chain(std::iter::once(&file))
+            .flat_map(ClickFile::function_blocks)
+            .map(|block| block.signature().name())
+            .collect::<BTreeSet<_>>();
+        super::validate_resource_fields(&file, &types, |name| {
+            locals.contains_key(name)
+                || blocks.contains(name)
+                || file.program_function_names.contains_key(name)
+        })?;
     }
     resolve_contract_value_parameters(&mut file, &types)?;
     if family_rules {
