@@ -77,3 +77,9 @@ function source<T>(it: Iter<T>) -> Vec<T>;
 function source_mut<T>(it: IterMut<T>) -> Vec<T>;
 function position<T>(it: Iter<T>) -> uint64;
 function position_mut<T>(it: IterMut<T>) -> uint64;
+
+// Split handles use coordinates in the original sequence.
+function offset<T>(s: SliceRef<T>) -> uint64;
+function width<T>(s: SliceRef<T>) -> uint64;
+function offset_mut<T>(s: SliceMut<T>) -> uint64;
+function width_mut<T>(s: SliceMut<T>) -> uint64;

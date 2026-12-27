@@ -12,7 +12,7 @@ fn candidate_work(steps: u64, unrelated: u64) -> usize {
         ));
     }
     let mut facts = PureFactContext::new();
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         let mut previous = base;
         for i in 0..steps {

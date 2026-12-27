@@ -6814,23 +6814,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                 )
             })?;
-            // The comparison printer gives C arithmetic a machine cast.
-            // Here the sum or difference is a pointer, even beside a bare zero.
-            let mut raised = raised.map(|operand| match operand {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => {
-                    SyntaxTerm::Add(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
-                    SyntaxTerm::Subtract(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                operand => operand,
-            });
+            let mut raised = raised.map(pointer_sum_operand);
             // A heterogeneous address comparison can use the character
             // view already supplied by one of its operands.
             if let [Some(left), Some(right)] = raised
@@ -6885,6 +6869,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                     allow_saved_address,
                 )
+                .map(pointer_sum_operand)
             })
         }
     }?;
@@ -6893,6 +6878,24 @@ fn synthesize_pointer_equality_proposition(
         operator,
         right,
     })
+}
+
+/// A pointer sum or difference as an operand of a comparison. The comparison
+/// printer gives C arithmetic a machine cast, which would truncate a pointer.
+pub(super) fn pointer_sum_operand(operand: SyntaxTerm) -> SyntaxTerm {
+    match operand {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => SyntaxTerm::Add(
+            Box::new(SyntaxTerm::ProgramExpression(*base)),
+            Box::new(SyntaxTerm::ProgramExpression(*index)),
+        ),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
+            SyntaxTerm::Subtract(
+                Box::new(SyntaxTerm::ProgramExpression(*base)),
+                Box::new(SyntaxTerm::ProgramExpression(*index)),
+            )
+        }
+        operand => operand,
+    }
 }
 
 fn address_equality_operand_type(
@@ -6987,8 +6990,8 @@ fn raise_pointer_comparison(
                     value.node().array.is_known() && value.node().array.bounds().is_none(),
                 )
             };
-            let left = operand(left)?;
-            let right = operand(right)?;
+            let left = pointer_sum_operand(operand(left)?);
+            let right = pointer_sum_operand(operand(right)?);
             if shared_address && left == right {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {
                     "pointer equality: its operands share an address but have no distinct names"

@@ -781,8 +781,8 @@ struct EqualityGraphState {
     /// The registration and class payloads fork under the same lock.
     memory_frames: crate::kernel::primitives::MemoryFrames,
     registered_shared_pointer_operands: crate::persistent::PersistentSet<u64>,
-    separation_sources: crate::persistent::PersistentSet<usize>,
-    /// Exact source handles survive closure reconstruction and branch cloning.
+    has_separation_sources: bool,
+    /// The ordering of admitted source handles forks with the graph.
     pointer_fact_inputs: terms::PointerFactSources,
     condition_pointer_fact_inputs: terms::PointerFactSources,
     /// Pointer definitions alone must not activate scalar constant discovery.
@@ -807,7 +807,7 @@ struct EqualityGraphState {
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
-    /// share the prefix; a rebuilt (restricted) graph has a new origin.
+    /// share the prefix. A scope with independent premises has its own origin.
     merge_origin: std::sync::Arc<()>,
     merge_history: Option<std::sync::Arc<PointerMergeHistory>>,
     parent: crate::persistent::PersistentMap<AddressBase, (AddressBase, AffineOffset)>,
@@ -1467,7 +1467,9 @@ impl EqualityGraph {
             let numeric = state.terms.numeric_address(base);
             state.terms.retain_freed_address(numeric, base);
             // Every external argument shares one block.
-            if base.base != AddressBase::ExternalArgument {
+            if base.base == AddressBase::ExternalArgument {
+                state.terms.file_freed_place(base);
+            } else {
                 let (root, _) = state.find(&base.base);
                 state.freed_anchors.insert(root, base.clone());
             }
@@ -1478,14 +1480,15 @@ impl EqualityGraph {
     /// holds, that may lie in one of the `freed` allocations. They select what
     /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
     /// is a fixed number of lookups. A class keeps the last freed base it is
-    /// given.
+    /// given. False beside them if the graph was given more equalities for
+    /// `pointer` than it keeps, so the pointer may lie in another block.
     pub(in crate::kernel) fn freed_spellings(
         &self,
         pointer: &Address,
         freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    ) -> Vec<Address> {
+    ) -> (Vec<Address>, bool) {
         let Some(class) = self.address_class(pointer) else {
-            return Vec::new();
+            return (Vec::new(), true);
         };
         let additive = self.additive_address(pointer);
         self.file_freed(freed);
@@ -1507,9 +1510,19 @@ impl EqualityGraph {
             Some(Address::new(AddressBase::ExternalArgument, offset))
         });
         spellings.extend(additive);
+        let mut complete = true;
         for start in std::iter::once(pointer.clone()).chain(translated) {
+            if start.base == AddressBase::ExternalArgument {
+                complete &= state.terms.push_freed_beside(&start.offset, &mut spellings);
+            }
             state.push_freed_places(&start, &mut spellings);
             spellings.push(start);
+        }
+        // A comparison with a displaced pointer, `q == p + 1`, equates two
+        // numbers. The class of a number keeps one displaced spelling.
+        let displaced = state.terms.numeric_address_spelling(pointer);
+        if displaced != *pointer && !displaced.base.proven_distinct(&pointer.base) {
+            state.push_freed_places(&displaced, &mut spellings);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
             let base = state.freed_anchors.get(&coordinate.representative)?;
@@ -1517,7 +1530,7 @@ impl EqualityGraph {
             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
             Some(base.with_offset(offset))
         }));
-        spellings
+        (spellings, complete)
     }
 
     /// Preserve the supplied address unless its class has one concrete storage
@@ -3242,13 +3255,13 @@ impl EqualityGraph {
         // External C pointers share a block. Preserve their raw addresses
         // so a transitive chain can equate two offsets in that original
         // block, independently of the affine representative's coordinates.
-        let address_changed = if left.base != right.base
+        let retains_addresses = left.base != right.base
             && (needs_raw_addresses
                 || matches!(left.base, AddressBase::ExternalArgument)
                 || matches!(right.base, AddressBase::ExternalArgument)
                 || EqualityGraphState::is_storage_block(&left.base)
-                || EqualityGraphState::is_storage_block(&right.base))
-        {
+                || EqualityGraphState::is_storage_block(&right.base));
+        let address_changed = if retains_addresses {
             let left_address = state.register_pointer_address(left);
             let right_address = state.register_pointer_address(right);
             state
@@ -3270,7 +3283,10 @@ impl EqualityGraph {
                 .add_address_equality(left_address, right_address);
         }
         let changed = address_changed || offset_changed || pointer_changed;
-        if changed {
+        // A query can register both addresses before this equality is
+        // stated. Record the input even if their definitions already imply
+        // it. The newly stated spelling can carry bounds on its index.
+        if changed || retains_addresses {
             state.remember_input(inputs::Input::Address(left.clone(), right.clone()));
         }
         changed
@@ -4497,7 +4513,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_fact_search_uses_admission_order_across_allocations_and_rebuilds() {
+    fn pointer_fact_search_uses_admission_order_across_allocations_and_forks() {
         let domain = crate::kernel::Pointer::new(
             Address::symbolic(Variable(985_000)),
             crate::kernel::ProgramType::Int32.ptr(),
@@ -4527,13 +4543,16 @@ mod tests {
             .map(|source| source.proposition().clone())
             .collect::<Vec<_>>();
         let graph = EqualityGraph::default();
+        graph.admit_pointer_fact(&sources[0]);
+        let fork = graph.clone();
         for source in &sources {
-            graph.adjust_pointer_fact(source, true);
-            graph.adjust_pointer_fact(source, true); // Exact re-admission is idempotent.
+            graph.admit_pointer_fact(source);
+            graph.admit_pointer_fact(source);
+        }
+        for source in &sources[2..] {
+            fork.admit_pointer_fact(source);
         }
         assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        let fork = graph.clone();
-        fork.adjust_pointer_fact(&sources[1], false);
         assert_eq!(
             fork.subobject_coverage_facts(&origin),
             vec![
@@ -4542,10 +4561,11 @@ mod tests {
                 expected[3].clone()
             ]
         );
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
-        fork.clear_proposition_pointer_facts();
-        assert!(fork.subobject_coverage_facts(&origin).is_empty());
-        assert_eq!(graph.subobject_coverage_facts(&origin), expected);
+        assert!(
+            EqualityGraph::default()
+                .subobject_coverage_facts(&origin)
+                .is_empty()
+        );
     }
 
     fn symbolic(id: u64) -> AddressBase {

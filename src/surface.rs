@@ -2183,6 +2183,13 @@ pub(in crate::surface) struct FieldPlace {
     pointee_constant: bool,
 }
 
+impl FieldPlace {
+    /// The member's path from the start of the record, `inner.x`.
+    pub(in crate::surface) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 /// The fields of `layout` a typed read can name: its scalar fields, and
 /// those of a struct nested in it, `inner.x`, at their offset from the
 /// start of `layout`, and its arrays of scalars, each one place whose

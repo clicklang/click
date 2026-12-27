@@ -3784,7 +3784,7 @@ fn joint_planner_reserves_owned_fragments_once_and_retains_each_support() {
         .fold(ResourceContext::new(), |resources, piece| {
             resources.unchecked_with_fact(piece.clone())
         });
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let (ledger, caller, callee) = participants();
     let required = checked(memory(0, 4, true));
     let plan = plan_stable_view_transfer(
@@ -4051,7 +4051,7 @@ fn joint_planner_lends_the_pieces_an_owned_part_leaves() {
     });
     let owner = range(zero(), end.clone(), true);
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
-    caller_resources.synchronize_memory_equalities(&assumptions);
+    caller_resources.admit_memory_input(&assumptions);
     let (ledger, caller, callee) = participants();
     let taken = range(first.clone(), second.clone(), true);
     let plan = |views: &[ResourceFact]| {

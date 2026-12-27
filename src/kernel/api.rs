@@ -4610,9 +4610,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
         // Borrow identities are reused across separately checked claims, but
         // their pure contexts have independent graph lineages. This is the
         // selected contract-input producer boundary, not a permission query.
-        rooted
-            .resources()
-            .synchronize_memory_equalities(assumptions);
+        rooted.resources().admit_memory_input(assumptions);
         return Ok(rooted);
     }
     let mut rooted = if has_views {

@@ -19,9 +19,59 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-// Failure diagnostics have narrowly reviewed entry points.
+// Failure diagnostics and explicit memory inputs have narrowly reviewed entry points.
 fn allowance(path: &str, function: &str, name: &str) -> usize {
     match (path, function, name) {
+        // Only scope producers can admit a whole resource input. The
+        // contract entry has separate caller and bound argument states.
+        (
+            "src/kernel/api/contract_certification.rs",
+            "program_function_contract_entry_facts",
+            "admit_memory_input",
+        ) => 2,
+        (
+            "src/kernel/primitives/memory_equality_index.rs",
+            "admit_memory_input",
+            "admit_memory_input",
+        )
+        // Guard both entry helpers too. Otherwise a lookup could
+        // indirectly admit the frame through either of them.
+        | (
+            "src/kernel/assumptions.rs",
+            "with_prepared_resource_addresses",
+            "with_prepared_resource_addresses" | "admit_memory_input",
+        )
+        | (
+            "src/kernel/proof/facts.rs",
+            "prepare_entry_resources",
+            "prepare_entry_resources" | "with_prepared_resource_addresses" | "admit_memory_input",
+        )
+        | ("src/kernel/proof/execution.rs", "open", "prepare_entry_resources")
+        | (
+            "src/kernel/proof/execution.rs",
+            "open" | "into_execution_core_with_environment",
+            "admit_memory_input",
+        )
+        | (
+            "src/kernel/api.rs",
+            "execution_state_with_borrowed_contract_inputs",
+            "admit_memory_input",
+        )
+        | (
+            "src/kernel/api/contract_certification/contract_claims.rs",
+            "prepare_closing_path",
+            "admit_memory_input",
+        )
+        | (
+            "src/surface/proof.rs",
+            "initial_claim_context_with_caller_owner",
+            "admit_memory_input",
+        )
+        | (
+            "src/surface/proof/proof_object/execution_entry.rs",
+            "for_execution_frontier",
+            "admit_memory_input",
+        ) => 1,
         ("src/kernel/assumptions.rs", "diagnostic_fact_sample", "diagnostic_fact_sample") => 1,
         (
             "src/kernel/api/contract_certification/contract_claims.rs",
@@ -870,7 +920,13 @@ impl Boundary<'_> {
             self.errors
                 .push("conversion refusals must not search or scan the ambient context".into());
         }
-        if matches!(name, "diagnostic_fact_sample") {
+        if matches!(
+            name,
+            "diagnostic_fact_sample"
+                | "admit_memory_input"
+                | "with_prepared_resource_addresses"
+                | "prepare_entry_resources"
+        ) {
             *self
                 .counts
                 .entry((self.function.clone(), name.into()))

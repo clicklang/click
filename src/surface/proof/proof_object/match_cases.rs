@@ -116,6 +116,24 @@ impl ExecutionMatchPlan {
     }
 }
 
+/// Reads back [`match_arm_group_condition`]: which of the `count` arms the
+/// condition selects, or `None` for any other proposition.
+pub(in crate::surface::proof) fn match_arm_group(
+    condition: &SyntaxProposition,
+    count: usize,
+) -> Option<Vec<bool>> {
+    let SyntaxProposition::Comparison {
+        left: SyntaxTerm::AlgebraicMatch { arms, .. },
+        operator: ComparisonOperator::Equal,
+        ..
+    } = condition
+    else {
+        return None;
+    };
+    let selected = SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1)));
+    (arms.len() == count).then(|| arms.iter().map(|arm| arm.body == selected).collect())
+}
+
 pub(in crate::surface::proof) fn match_arm_group_condition(
     source: &ProofMatch,
     left: &[usize],

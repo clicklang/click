@@ -201,14 +201,20 @@ fn resolving_a_receiver_visits_only_its_reborrow_chain() {
 #[test]
 fn vector_receivers_require_an_isolated_conversion() {
     use crate::languages::rust::test_support::mir_function;
-    let methods = ["Vec::deref", "Vec::get"]
-        .map(|name| {
-            let mut method = mir_function(name, vec![], vec![], vec![]);
-            method.core_method = Some(name.into());
-            (name.to_string(), method)
-        })
-        .into_iter()
-        .collect();
+    let methods = [
+        "Vec::deref",
+        "Vec::get",
+        "Vec::deref_mut",
+        "Vec::split_at_mut",
+        "Vec::split_at",
+    ]
+    .map(|name| {
+        let mut method = mir_function(name, vec![], vec![], vec![]);
+        method.core_method = Some(name.into());
+        (name.to_string(), method)
+    })
+    .into_iter()
+    .collect();
     let invoke = |function: &str, arguments, dest: &str, target| {
         block(
             vec![],
@@ -230,9 +236,14 @@ fn vector_receivers_require_an_isolated_conversion() {
             let name = format!("s{i}");
             temps.insert(name.as_str().into());
             locals.push(place(&name));
-            blocks.push(invoke("Vec::deref", vec![local("v")], &name, 2 * i + 1));
+            let (conversion, method) = match i % 3 {
+                0 => ("Vec::deref", "Vec::get"),
+                1 => ("Vec::deref", "Vec::split_at"),
+                _ => ("Vec::deref_mut", "Vec::split_at_mut"),
+            };
+            blocks.push(invoke(conversion, vec![local("v")], &name, 2 * i + 1));
             blocks.push(invoke(
-                "Vec::get",
+                method,
                 vec![local(&name), local("i")],
                 "slot",
                 2 * i + 2,

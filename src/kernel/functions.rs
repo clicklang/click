@@ -5520,6 +5520,32 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         facts.extend(allocation_effects);
+        // The expansion above stops at an undecided condition, such as whether
+        // `result` is null in `list(result)`. The pointer such a resource is
+        // about may then be to a block the call made.
+        let owns_blocks = |name: &str| {
+            interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::may_own_allocation)
+        };
+        let returned = output_resources
+            .owned_folded_of_families(owns_blocks)
+            .filter_map(|fact| fact.resource().first_pointer_argument())
+            .filter(|pointer| {
+                matches!(
+                    pointer.base,
+                    AddressBase::Symbolic(_) | AddressBase::Load(_)
+                ) && !argument_values
+                    .native_values()
+                    .into_iter()
+                    .flatten()
+                    .any(|value| {
+                        matches!(value, ProgramValue::Pointer(value) if value.address() == *pointer)
+                    })
+            })
+            .map(|pointer| pointer.object_base())
+            .collect();
+        memory = memory.with_returned_starts(returned);
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
@@ -12531,7 +12557,7 @@ fn apply_verified_heap_allocation_delta(
             continue;
         }
         memory = memory
-            .with_heap_allocation_claim(base.clone(), bytes)
+            .with_returned_heap_allocation_claim(base.clone(), bytes)
             .ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                     "returned allocation conflicts with an existing or deallocated identity"
@@ -13009,12 +13035,43 @@ fn candidate_planning_resources(
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
+    // The folded resources this call takes whole. Built only for a view that a
+    // folded resource supplies.
+    let taken_whole = std::cell::OnceCell::<BTreeSet<&ResourceFact>>::new();
+    let is_taken_whole = |folded: &ResourceFact| {
+        taken_whole
+            .get_or_init(|| {
+                requirements
+                    .iter()
+                    .map(|requirement| &requirement.fact)
+                    .filter(|fact| {
+                        fact.is_own() && matches!(fact.resource(), Resource::Composite { .. })
+                    })
+                    .collect()
+            })
+            .contains(folded)
+    };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
-        resources
-            .directly_supporting_owned_entry(&requirement.fact, assumptions)
-            .is_some()
+        let owner = resources.directly_supporting_owned_entry(&requirement.fact, assumptions);
+        // A folded resource publishes a view of what its body owns. The
+        // planner lends the memory itself, so that view is no backing unless
+        // the resource holds a borrow. One this call also takes stays folded,
+        // and the planner refuses the view.
+        if let Some((owner, folded)) = owner
+            && let Some(viewed) = requirement.fact.memory_view_range()
+            && matches!(folded.resource(), Resource::Composite { .. })
+            && !super::primitives::memory_range_is_proven_empty(viewed, assumptions)
+        {
+            return bindings.holds(owner)
+                || is_taken_whole(folded)
+                || bindings
+                    .select_bound_view(&requirement.fact, resources, assumptions)
+                    .is_some();
+        }
+        owner.is_some()
             || (requirement.fact.is_view()
                 && !resources
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
@@ -14916,6 +14973,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &stable_requirements,
             interface.composite_resource_definitions(),
             &caller_state.program_point(),
+            &caller_state.borrow_bindings(),
             assumptions,
         )
     } else {
@@ -20424,6 +20482,7 @@ fn consume_returned_resource_unit(
         .clone()
         .without_fact_delaying_normalization(required, assumptions)
     {
+        remaining.publish_memory_changes_from(&available, assumptions);
         return Some(remaining);
     }
     // Only memory ranges need adjacent supplier fragments to rejoin.
