@@ -2365,9 +2365,9 @@ fn synthesize_surface_quantified_proposition(
             let name = free
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
-            let _binder = folds::Binding::enter((carrier, **var), name.clone());
-            let _slice_binder =
-                slice_element.map(|element| folds::PointerBinding::enter(**var, element));
+            let program_type =
+                slice_element.or_else(|| sort.machine_integer_type().map(|ty| ty.program_type()));
+            let _binder = folds::Binding::enter((carrier, **var), name.clone(), program_type);
             let body = Box::new(synthesize_surface_proposition_with_bound_variables(
                 body,
                 parameter_binding,
@@ -9583,8 +9583,8 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
 /// A variable that `wide_operand_sign` cannot classify, spelled by the
 /// ordinary routes, with the sign of the declared type that spelling names:
 /// a resource field's declared type, or the local or parameter a name
-/// resolves to, as lowering resolves it. A logical binder or an unnamed
-/// variable is left to `wide_operand_sign`.
+/// resolves to, as lowering resolves it. A logical binder is classified
+/// from its scoped declaration, independent of any same-named local.
 fn named_wide_variable(
     format: MachineIntegerType,
     term: MachineOperandView<'_>,
@@ -9593,8 +9593,15 @@ fn named_wide_variable(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, WideOperandSign)> {
     let variable = term.variable()?;
-    if folds::binder_name(false, *variable).is_some()
-        || bound_variables.contains_key(variable)
+    if let Some(name) = folds::binder_name(false, *variable) {
+        return (folds::program_binder_type(*variable) == Some(ProgramType::UInt64)).then(|| {
+            (
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into())),
+                WideOperandSign::Unsigned,
+            )
+        });
+    }
+    if bound_variables.contains_key(variable)
         || wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
     {
         return None;
@@ -14668,7 +14675,7 @@ fn synthesize_proof_byte_pointer_displacement(
     }
     let origin = pointer.with_offset(AddressOffset::constant(0));
     let (name, width) = if let Some(name) = folds::binder_name(false, *variable) {
-        let ty = folds::pointer_binder_type(*variable)?;
+        let ty = folds::program_binder_type(*variable)?;
         if !ty.is_character_pointer() {
             return None;
         }

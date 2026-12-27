@@ -24157,8 +24157,18 @@ fn evaluate_function_declared_resource_spec(
                     "resource `{name}` argument {index} requires a single value"
                 ))));
             };
-            if !path.obligations.is_empty() || !path.facts.is_empty() {
-                return Ok(Err(RuntimeError::FunctionContract(format!(
+            // Checked specification arithmetic retains its requirements
+            // even when the contract states them. Use only the incoming
+            // context, never facts from the value's own evaluation path.
+            if !path.facts.is_empty()
+                || path.obligations.iter().any(|obligation| {
+                    !ProofObligation::evaluation_requirement_is_established(
+                        assumptions,
+                        obligation.proposition(),
+                    )
+                })
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
             }

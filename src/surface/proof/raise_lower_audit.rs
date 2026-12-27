@@ -6695,6 +6695,41 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// The common 64-bit equality format does not record which sign the
+    /// quantified variable had. Its declaration does, on either side.
+    #[test]
+    fn a_wide_quantifier_keeps_the_unsigned_type_of_a_computed_index() {
+        let lines = raised_round_trips(
+            "computed_index.md",
+            r#"```c filename=bound.c
+void f(unsigned long n) {}
+```
+
+```click
+verifying "bound.c";
+void f(uint64 n) {
+    requires forall (k: uint64) { k != ((n + 1u64) as uint64) implies k <= n or n < k };
+    requires forall (k: uint64) { ((n * 2u64) as uint64) == k implies k >= 0u64 };
+    ensures forall (k: uint64) { k != ((n + 1u64) as uint64) implies k <= n or n < k };
+    ensures forall (k: uint64) { ((n * 2u64) as uint64) == k implies k >= 0u64 };
+} by { step_until(function.exit); }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for comparison in ["k != ((n + 1u64) as uint64)", "((n * 2u64) as uint64) == k"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised.contains(comparison)),
+                "{comparison}: {lines:#?}"
+            );
+        }
+    }
+
     /// A 64-bit equality reads both words at its format, so a `uint64`
     /// call in it raises as the call, not cast to `int64`, which would lower
     /// to a different proposition.

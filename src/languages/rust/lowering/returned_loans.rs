@@ -1,12 +1,14 @@
 //! References and borrowed iterators can forward a loan and its expiry.
 //! Trace copies, reborrows and range conversions, then resolve the call chain
 //! once per definition/instance. A crate item's name never grants a loan.
+mod inputs;
 use super::*;
 use crate::languages::rust::{
     LoanInput, LoanInterface, charon, names,
     schema::{MirStatement as S, MirTerminator as T},
     standard_library,
 };
+use inputs::Inputs;
 
 /// Permissions to close at one split on the path to the returned slice.
 #[derive(Clone)]
@@ -18,10 +20,10 @@ pub(super) enum Retire {
 
 #[derive(Clone)]
 pub(super) struct ReturnedLoan<'a> {
-    /// The main operation runs when this parameter is true, the other
-    /// when false. Only the definition has two distinct opening blocks.
     /// Independent second field of a returned pair. Both expire.
     pub second: Option<Box<ReturnedLoan<'a>>>,
+    /// The main operation runs when this parameter is true, the other
+    /// when false. Only the definition has two distinct opening blocks.
     pub alternative: Option<(usize, Box<ReturnedLoan<'a>>)>,
     /// Block opening the loan, absent on a library or generic instance.
     pub origin: Option<usize>,
@@ -177,13 +179,8 @@ impl<'a> FunctionIndex<'a> {
         let Some((guard, yes, no)) = branch(f, mir) else {
             return Ok(());
         };
-        let parameters = f
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (&p.name, i))
-            .collect::<BTreeMap<_, _>>();
-        let arm = |start: usize| -> Result<ReturnedLoan<'a>, String> {
+        let mut inputs = Inputs::new(f, BTreeMap::new());
+        let mut arm = |start: usize| -> Result<ReturnedLoan<'a>, String> {
             let mut block = start;
             let mut loan = None;
             for _ in 0..mir.blocks.len() {
@@ -210,30 +207,12 @@ impl<'a> FunctionIndex<'a> {
                         {
                             return Err(NO_ORIGIN.into());
                         }
-                        let inputs = arguments
-                            .iter()
-                            .map(|arg| {
-                                if let E::UsizeInteger { value }
-                                | E::UnsignedInteger {
-                                    value,
-                                    value_type: Type::Usize,
-                                } = arg
-                                {
-                                    return Ok(LoanInput::Usize(*value));
-                                }
-                                parameters
-                                    .get(local(arg).ok_or(NO_ORIGIN)?)
-                                    .copied()
-                                    .map(LoanInput::Parameter)
-                                    .ok_or(NO_ORIGIN)
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
                         let call = Forwarding {
                             component: false,
                             projection: None,
                             nested: Vec::new(),
                             block,
-                            inputs,
+                            inputs: inputs.arguments(arguments)?,
                             transparent: true,
                         };
                         if !call.matches(f, callee) {
@@ -414,9 +393,7 @@ impl<'a> FunctionIndex<'a> {
         if let Some(call) = call {
             source.interface.transparent &= call.transparent;
             for input in inputs.iter_mut() {
-                if let LoanInput::Parameter(position) = *input {
-                    *input = call.inputs[position];
-                }
+                *input = input.substitute(&call.inputs)?;
             }
         }
         let snapshot = match (standard_library::expiry_snapshot(library), inputs.first()) {
@@ -454,7 +431,7 @@ impl<'a> FunctionIndex<'a> {
             }
             let method = library.core_method.as_ref().ok_or(NO_ORIGIN)?;
             self.companions.entry(retire.clone()).or_insert_with(|| {
-                let mut receiver = input_type(f, inputs[0]).clone();
+                let mut receiver = input_type(f, &inputs[0]).clone();
                 if let (
                     Type::Reference { mutable, .. },
                     Type::Reference {
@@ -499,7 +476,7 @@ impl<'a> FunctionIndex<'a> {
             self.companions.entry(end.clone()).or_insert_with(|| {
                 let mut params = Vec::new();
                 if mutable {
-                    params.push(("v", input_type(f, inputs[0]).clone()));
+                    params.push(("v", input_type(f, &inputs[0]).clone()));
                 }
                 params.push(("slot", half.clone()));
                 charon::core_declaration(
@@ -552,7 +529,7 @@ impl<'a> FunctionIndex<'a> {
                 if single {
                     instance.core_method.as_mut().unwrap().push_str("::half");
                 }
-                for (parameter, &argument) in instance.parameters.iter_mut().zip(inputs.iter()) {
+                for (parameter, argument) in instance.parameters.iter_mut().zip(inputs.iter()) {
                     let mut ty = input_type(f, argument).clone();
                     // A shared reborrow of a mutable input still uses
                     // the operation's shared companion.
@@ -614,12 +591,12 @@ fn branch(f: &Function, mir: &super::super::schema::MirBody) -> Option<(usize, u
 }
 
 const OPTIONAL_ORIGIN: &str = "unsupported Rust construct: returning a loan inside a value requires a forwarded optional element loan on each path";
-const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with its original arguments";
+const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with arguments recoverable from entry parameters and usize arithmetic";
 
-fn input_type(f: &Function, input: LoanInput) -> &Type {
+fn input_type<'a>(f: &'a Function, input: &LoanInput) -> &'a Type {
     match input {
-        LoanInput::Parameter(index) => &f.parameters[index].value_type,
-        LoanInput::Usize(_) => &Type::Usize,
+        LoanInput::Parameter(index) => &f.parameters[*index].value_type,
+        LoanInput::Usize(_) | LoanInput::Computed(_) => &Type::Usize,
     }
 }
 
@@ -718,7 +695,7 @@ impl Forwarding {
                 .inputs
                 .iter()
                 .zip(&callee.parameters)
-                .all(|(input, p)| accepts(&p.value_type, input_type(f, *input)))
+                .all(|(input, p)| accepts(&p.value_type, input_type(f, input)))
     }
 }
 
@@ -747,17 +724,20 @@ fn trace_result<'a>(
     // requires a fresh proof of the output and can change its contents.
     let mut transparent = true;
     let mut calls = 0;
+    let mut pending = Vec::new();
+    let mut borrowed = Vec::new();
     for (block, node) in mir.blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         for statement in &node.statements {
             crate::instrumentation::record_deterministic_work(1);
+            pending.extend(charon::statement_expressions(statement));
             match statement {
                 S::Assign {
                     target: E::Local { name },
                     value,
                     ..
                 } => {
-                    transparent &= local(value).is_some();
+                    transparent = transparent && local(value).is_some();
                     define(name, Definition::Copy(value));
                 }
                 S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. } => {}
@@ -776,6 +756,22 @@ fn trace_result<'a>(
             }
             T::Return | T::Goto { .. } | T::Unreachable => {}
             _ => transparent = false,
+        }
+        // A write through an alias has no assignment to the local itself.
+        // Record direct mutable borrows of the place. Reborrowing
+        // through a reference (`&mut *v`) leaves the reference unchanged.
+        pending.extend(charon::terminator_expressions(&node.terminator));
+        while let Some(expr) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let E::Borrow {
+                place,
+                value_type: Type::Reference { mutable: true, .. },
+            } = expr
+                && let E::Local { name } = place.as_ref()
+            {
+                borrowed.push(name);
+            }
+            pending.extend(charon::expression_children(expr));
         }
     }
     let mut name = &mir.return_place;
@@ -855,40 +851,12 @@ fn trace_result<'a>(
             }
         }
     };
-    // Preserve only values known at the call boundary. In particular a
-    // local calculation must not be mistaken for the caller's index.
-    let parameters = f
-        .parameters
-        .iter()
-        .enumerate()
-        .map(|(index, p)| (&p.name, index))
-        .collect::<BTreeMap<_, _>>();
-    let mut inputs = Vec::new();
-    for mut arg in arguments {
-        let source = loop {
-            crate::instrumentation::record_deterministic_work(1);
-            if let E::UsizeInteger { value }
-            | E::UnsignedInteger {
-                value,
-                value_type: Type::Usize,
-            } = arg
-            {
-                break LoanInput::Usize(*value);
-            }
-            let name = local(arg).ok_or(NO_ORIGIN)?;
-            if let Some(&index) = parameters.get(name) {
-                if definitions.contains_key(name) {
-                    return Err(NO_ORIGIN.into());
-                }
-                break LoanInput::Parameter(index);
-            }
-            let Some(Definition::Copy(value)) = definitions.remove(name).flatten() else {
-                return Err(NO_ORIGIN.into());
-            };
-            arg = value;
-        };
-        inputs.push(source);
+    // Invalidate only the inputs used for substitution. The loan checker
+    // still needs the opening call to diagnose exchanged result handles.
+    for name in borrowed {
+        definitions.insert(name, None);
     }
+    let inputs = Inputs::new(f, definitions).arguments(arguments)?;
     Ok((
         Forwarding {
             block,
