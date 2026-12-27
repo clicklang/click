@@ -3937,3 +3937,4 @@ generated in resource bodies. Speed not measured.
 - 21:36 (real, 12-27): lane 16: 412's 11 refusal tests all accepted on old master, second and fourth tree (old hole, not introduced by 377 or list); correct ones verify everywhere.
 - 21:36 (real, 12-27): next list units on cJSON +373 of 160.1M (nothing). Lane 1 next: d1bcd620eb on top.
 - 21:39 (real, 12-27): plain d072f3b1b0 nightly scaling: only 4 fail (10 of 11 kernel ones already fixed by the user's merges): 1 setup, 2 stale counts (user's yes needed), 1 unsettled (joining_a_named_invocation..., 135 vs 118 at 256). Lane 21: test-only commit = setup + Clippy line.
+- 21:39 (real, 12-27): 46/95 new head 7224573f02 (commit only; on d072f3b1b0 + 6619ef600e): suite 11,410, Clippy ok (contains the Clippy line). NOT FINAL: lanes 17, 20, 26 attack; twins, loops, audits, page to come.
