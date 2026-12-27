@@ -413,6 +413,7 @@ pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, Sta
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
+mod unwritten_objects;
 pub(crate) use memory_state::BlockMembership;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
@@ -428,6 +429,7 @@ pub(in crate::kernel) use memory_state::{
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
+pub(crate) use unwritten_objects::{UnwrittenLines, UnwrittenObjects};
 mod statement_sequence;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
@@ -10229,7 +10231,7 @@ pub(super) struct HeapMemory {
     pub(super) uninitialized_allocations: HashedOrdSet<Address>,
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
-    pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    pub(super) uninitialized_objects: UnwrittenObjects,
     /// The bytes from the start of an object of `uninitialized_objects` that a
     /// call handed back unwritten. The object may have been recorded first as
     /// an input the function never wrote. Only grows: whether the bytes were

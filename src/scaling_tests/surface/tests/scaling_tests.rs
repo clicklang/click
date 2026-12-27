@@ -4611,6 +4611,67 @@ fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) 
     (c_source, click_source)
 }
 
+/// Work that one more repetition of an operation adds, beside `unrelated`
+/// clauses `uninitialized(...)` over other parameters.
+fn added_work_beside_unwritten_clauses(unfolds: bool, unrelated: usize) -> usize {
+    let work = |repeated: usize| {
+        let list = |item: &str| {
+            (0..unrelated)
+                .map(|index| format!(", {item}z{index}"))
+                .collect::<String>()
+        };
+        let clauses = (0..unrelated)
+            .map(|index| format!("    owns uninitialized(z{index}[0..2]);\n"))
+            .collect::<String>();
+        let (operation, clause, proof) = if unfolds {
+            let steps = "unfold(b(o));\n step();\n fold(b(o));\n".repeat(repeated);
+            let proof = format!(" by {{\n{steps} step_until(function.exit);\n close();\n}}");
+            ("o->v = 1;", "b(o)", proof)
+        } else {
+            ("k(q);", "q[0..2]", String::new())
+        };
+        let c_source = format!(
+            "struct s {{ int v; int w; }};\nvoid k(int *p);\n\
+             int g(struct s *o, int *q{}) {{\n{}    return 0;\n}}\n",
+            list("int *"),
+            format!("    {operation}\n").repeat(repeated)
+        );
+        let click_source = format!(
+            "verifying \"beside.c\";\nresource b(p: struct s*) {{\n    owns *p;\n}}\n\
+             extern void k(int32* p) {{\n    owns p[0..2];\n}}\n\
+             int32 g(struct s* o, int32* q{}) {{\n    owns {clause};\n{clauses}    ensures result == 0;\n}}{proof}\n",
+            list("int32* "),
+        );
+        let (verified, sample) = scaling_sample(unrelated, || {
+            verify_c_sources(&click_source, &[("beside.c", c_source.as_str())])
+        });
+        verified.unwrap_or_else(|error| panic!("{unrelated} clauses: {}", error.message()));
+        sample.work
+    };
+    (work(5) - work(1)) / 4
+}
+
+/// A clause that claims its bytes written settles the call by itself.
+#[test]
+fn a_call_ignores_unwritten_clauses_over_other_parameters() {
+    let samples = [2, 8, 32].map(|size| added_work_beside_unwritten_clauses(false, size));
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+/// An unfolded clause claims nothing, so the fold still asks once for the owner
+/// of each unwritten object, and names the cells without a visit to any.
+#[test]
+fn unfolding_and_folding_asks_once_for_each_unwritten_clause() {
+    let sizes = [2, 8, 32];
+    let samples = sizes.map(|size| added_work_beside_unwritten_clauses(true, size));
+    for (size, work) in sizes.into_iter().zip(samples) {
+        assert!(work <= samples[0] + 4 * size, "{samples:?}");
+    }
+}
+
 /// The gate runs the kernel step alone, in
 /// `opening_children_that_hold_unwritten_bytes_is_linear_in_them`.
 #[test]

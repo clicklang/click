@@ -4048,8 +4048,8 @@ fn collect_memory_bound_variables_entering(
 ) {
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),

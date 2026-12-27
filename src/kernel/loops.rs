@@ -7587,18 +7587,21 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
 fn loop_body_loses_written_claim(
     head: &ExecutionState,
     end: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
     // Where the head's clauses are no evidence, nothing can be lost.
     !head.memory().holds_copied_unwritten()
-        && loses_written_claim_of(head.resources(), end, assumptions)
+        && loses_written_claim_of(head.resources(), end, definitions, assumptions)
 }
 
 /// Whether `end` no longer shows some bytes written that a clause of `held`
-/// claims are. Visits the clauses that differ.
+/// claims are. Visits the clauses that differ. What `end` holds in pieces is
+/// shown written as a `fold` of the whole clause there would show it.
 fn loses_written_claim_of(
     held: &ResourceContext,
     end: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
     held.claims_missing_from(end.resources())
@@ -7606,7 +7609,12 @@ fn loses_written_claim_of(
         .any(|range| {
             let shown = |written: MemoryRange| {
                 super::functions::held_range_is_written(end, &written, assumptions)
-                    || super::functions::range_is_stated_defined(end, &written, assumptions)
+                    || super::functions::clause_can_be_folded_as_written(
+                        end,
+                        &written,
+                        definitions,
+                        assumptions,
+                    )
             };
             !range.written_part(assumptions).is_some_and(shown)
         })
@@ -7677,7 +7685,7 @@ pub(super) fn unabstracted_loop_write(
                 .to_owned(),
         );
     }
-    if loop_body_loses_written_claim(&head.body, state, assumptions) {
+    if loop_body_loses_written_claim(&head.body, state, definitions, assumptions) {
         return Some(
             "the loop body leaves memory uninitialized that a clause held as initialized at the loop head"
                 .to_owned(),

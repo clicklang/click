@@ -21699,6 +21699,12 @@ pub(crate) fn evaluate_loop_resource_context(
     budget: &mut ExecutionBudget,
     inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<ResourceContext, RuntimeError>> {
+    // Binding a parameter whose address is taken may have made the held
+    // resources, and the body starts from them: register that change here,
+    // since the evaluation below registers it only in its own copy.
+    state
+        .resources()
+        .advance_prepared_memory_equalities(assumptions);
     let evaluated = evaluate_resource_clauses_against_whole_section(
         state,
         state,
@@ -27522,10 +27528,11 @@ pub use call_initialization::{
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
-    dropped_memory_is_written_again, family_hides_unwritten_bytes, handed_over_bytes,
-    holds_unwritten_clause, iterated_elements_are_written, new_marks_touch_only_folded_memory,
-    owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_folded_body_initialization,
-    without_drops_written_again, without_given_written_records, without_hidden_written_records,
+    clause_can_be_folded_as_written, dropped_memory_is_written_again, family_hides_unwritten_bytes,
+    handed_over_bytes, holds_unwritten_clause, iterated_elements_are_written,
+    new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
+    with_folded_body_initialization, without_drops_written_again, without_given_written_records,
+    without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

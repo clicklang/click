@@ -4672,6 +4672,12 @@ impl PureFactContext {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
+    /// Whether a stated pointer equality names an address computed from `root`.
+    pub(in crate::kernel) fn states_equality_from_root(&self, root: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.states_equality_from_root(root)
+    }
+
     /// The pointers that stated equalities name in `pointer`'s class, or none
     /// when `classes` already holds the class.
     pub(in crate::kernel) fn stated_pointers_in_new_class(

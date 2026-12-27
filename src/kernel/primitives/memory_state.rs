@@ -5191,9 +5191,9 @@ where
 /// The same for markers of unwritten objects, where an empty one gives way: an
 /// arm wrote the object and another did not.
 fn union_of_unwritten_objects<'a>(
-    first: &HashedOrdMap<Address, u32>,
-    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
-) -> Result<HashedOrdMap<Address, u32>, Address> {
+    first: &UnwrittenObjects,
+    others: impl Iterator<Item = &'a UnwrittenObjects>,
+) -> Result<UnwrittenObjects, Address> {
     let mut union = first.clone();
     for other in others {
         for change in first.diff(other) {
@@ -5387,6 +5387,49 @@ fn heap_allocation_may_contain_pointer(
 #[cfg(test)]
 thread_local! {
     static HEAP_CONTAINMENT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the `size` unwritten bytes at `base` meet `bytes` at `pointer`; see
+/// [`SymbolicMemory::any_unwritten_object_meets`].
+fn unwritten_object_meets(
+    base: &Address,
+    size: u32,
+    pointer: &Address,
+    bytes: u32,
+    elsewhere_meets: &mut impl FnMut(&Address, u32, bool) -> bool,
+) -> bool {
+    if size == 0 {
+        return false;
+    }
+    if base.base == pointer.base
+        && let (Some(start), Some(at)) = (base.offset.as_const(), pointer.offset.as_const())
+        && let (Some(end), Some(read_end)) = (
+            start.checked_add(i64::from(size)),
+            at.checked_add(i64::from(bytes)),
+        )
+    {
+        return at < end && start < read_end;
+    }
+    // Array parameters share the external argument block. As for
+    // a heap allocation there, a read belongs to the object only
+    // when its address is built from the object's own base; any
+    // other parameter's memory is held by a resource of its own,
+    // which a valid context keeps disjoint from this one.
+    if base.base == AddressBase::ExternalArgument && pointer.base == AddressBase::ExternalArgument {
+        let derived = external_argument_offset_derives_from(base, pointer);
+        // At a constant distance the two spans place each other.
+        if derived
+            && let Some(at) = pointer.offset_from_base(base).and_then(|at| at.as_const())
+            && (at >= i64::from(size) || -at >= i64::from(bytes))
+        {
+            return false;
+        }
+        return elsewhere_meets(base, size, derived);
+    }
+    if base.base != pointer.base && base.has_symbolic_block() && pointer.has_symbolic_block() {
+        return elsewhere_meets(base, size, true);
+    }
+    true
 }
 
 /// Whether `pointer`, in the external argument block, is `base` or an address
@@ -5909,6 +5952,37 @@ impl SymbolicMemory {
         memory
     }
 
+    /// This memory with only the unwritten objects that `earlier` does not have
+    /// as unwritten too, or `None` where there are none. Objects of `earlier`
+    /// that together cover one at constant distances have it. Visits the
+    /// objects the two do not share, and once the objects `earlier` has under
+    /// each of their root pointers.
+    pub(in crate::kernel) fn with_only_unwritten_objects_new_since(
+        &self,
+        earlier: &Self,
+    ) -> Option<Self> {
+        let (before, after) = (
+            &earlier.heap.uninitialized_objects,
+            &self.heap.uninitialized_objects,
+        );
+        let mut covered = UnwrittenLines::of(before);
+        let new: UnwrittenObjects = before
+            .diff(after)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let object = change.key();
+                let size = *after.get(object)?;
+                (size != 0 && !covered.cover(object, size)).then(|| (object.clone(), size))
+            })
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        let mut memory = self.clone();
+        std::sync::Arc::make_mut(&mut memory.heap).uninitialized_objects = new;
+        Some(memory)
+    }
+
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
     /// call took them, so a read needs a store, a produced clause or `defined`
     /// evidence after it. Evidence at an offset of the same object that is not
@@ -6115,7 +6189,34 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
-        self.any_unwritten_object_meets(pointer, bytes, |_, _, by_spelling| by_spelling)
+        let mut by_spelling = |_: &Address, _: u32, by_spelling: bool| by_spelling;
+        let objects = &self.heap.uninitialized_objects;
+        if bytes == 0 || objects.is_empty() {
+            return false;
+        }
+        if pointer.base != AddressBase::ExternalArgument || pointer.offset.as_const().is_some() {
+            return self.any_unwritten_object_meets(pointer, bytes, by_spelling);
+        }
+        // Another parameter's object is apart by its spelling, so only one at
+        // a part of this address's own sum can meet it: one lookup for each.
+        let mut parts = vec![&pointer.offset];
+        while let Some(part) = parts.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let object = pointer.with_offset(part.clone());
+            if let Some(size) = objects.get(&object)
+                && unwritten_object_meets(&object, *size, pointer, bytes, &mut by_spelling)
+            {
+                return true;
+            }
+            if let OffsetView::Add(left, right) = part.view() {
+                parts.extend([left, right]);
+            }
+        }
+        AliasCandidates::of_block(&pointer.base)
+            .excluding_external_arguments()
+            .any_entry(objects, |object, size| {
+                unwritten_object_meets(object, *size, pointer, bytes, &mut by_spelling)
+            })
     }
 
     /// The same query, in the same walk, where `elsewhere_meets` decides for
@@ -6133,47 +6234,9 @@ impl SymbolicMemory {
         }
         AliasCandidates::of_block(&pointer.base).any_entry(
             &self.heap.uninitialized_objects,
-            |base, size| {
+            |object, size| {
                 crate::instrumentation::record_deterministic_work(1);
-                if *size == 0 {
-                    return false;
-                }
-                if base.base == pointer.base
-                    && let (Some(start), Some(at)) =
-                        (base.offset.as_const(), pointer.offset.as_const())
-                    && let (Some(end), Some(read_end)) = (
-                        start.checked_add(i64::from(*size)),
-                        at.checked_add(i64::from(bytes)),
-                    )
-                {
-                    return at < end && start < read_end;
-                }
-                // Array parameters share the external argument block. As for
-                // a heap allocation there, a read belongs to the object only
-                // when its address is built from the object's own base; any
-                // other parameter's memory is held by a resource of its own,
-                // which a valid context keeps disjoint from this one.
-                if base.base == AddressBase::ExternalArgument
-                    && pointer.base == AddressBase::ExternalArgument
-                {
-                    let derived = external_argument_offset_derives_from(base, pointer);
-                    // At a constant distance the two spans place each other.
-                    if derived
-                        && let Some(at) =
-                            pointer.offset_from_base(base).and_then(|at| at.as_const())
-                        && (at >= i64::from(*size) || -at >= i64::from(bytes))
-                    {
-                        return false;
-                    }
-                    return elsewhere_meets(base, *size, derived);
-                }
-                if base.base != pointer.base
-                    && base.has_symbolic_block()
-                    && pointer.has_symbolic_block()
-                {
-                    return elsewhere_meets(base, *size, true);
-                }
-                true
+                unwritten_object_meets(object, *size, pointer, bytes, &mut elsewhere_meets)
             },
         )
     }
@@ -6198,6 +6261,30 @@ impl SymbolicMemory {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .filter(|(_, size)| **size != 0)
             .map(|(object, size)| (object, *size))
+    }
+
+    /// Whether an unwritten object, or one written whole since, is recorded in
+    /// `block` itself. One seek.
+    pub(in crate::kernel) fn has_unwritten_objects_in_block(&self, block: &AddressBase) -> bool {
+        let mut from_block = self
+            .heap
+            .uninitialized_objects
+            .range(Address::first_key_of(block)..);
+        from_block
+            .next()
+            .is_some_and(|(object, _)| object.base == *block)
+    }
+
+    /// The unwritten objects whose address is computed from `root`, with their
+    /// sizes in bytes. Visits those alone.
+    pub(in crate::kernel) fn unwritten_objects_rooted_at<'a>(
+        &'a self,
+        root: &'a Address,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        self.heap
+            .uninitialized_objects
+            .rooted_at(root)
+            .filter(|(_, size)| *size != 0)
     }
 
     pub(in crate::kernel) fn with_block_or_read_only(

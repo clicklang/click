@@ -4133,7 +4133,10 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
-                    let range = range.with_carrier_of(source);
+                    let mut range = range.with_carrier_of(source);
+                    // A callee that views the bytes as `uninitialized(...)`
+                    // takes nothing from what the source says of them.
+                    range.promises_no_value &= source.promises_no_value;
                     // A window the source claims does not carry to a slice
                     // named from another pointer. Where it holds the whole
                     // slice, the slice claims all of its bytes instead.

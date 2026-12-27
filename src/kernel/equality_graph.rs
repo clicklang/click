@@ -2590,6 +2590,18 @@ impl EqualityGraph {
         state.terms.has_stated_endpoints()
     }
 
+    /// Whether a stated pointer equality names an address computed from
+    /// `root`, or `root` itself. A keyed lookup: `record_stated_pointer` files
+    /// the root of every address it files.
+    pub(in crate::kernel) fn states_equality_from_root(&self, root: &Address) -> bool {
+        self.has_stated_pointers()
+            && self.address_class(root).is_some_and(|class| {
+                let state = self.state.lock().expect("equality graph");
+                let stated = state.terms.stated_endpoints_of_class(class);
+                stated.pointers.contains(root)
+            })
+    }
+
     /// The endpoints of stated pointer equalities in an address class.
     pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
         let state = self.state.lock().expect("equality graph");
