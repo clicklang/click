@@ -8,29 +8,6 @@ impl EqualityGraph {
         terms::take_pointer_fact_merge_visits()
     }
 
-    pub(in crate::kernel) fn clear_proposition_pointer_facts(&self) {
-        self.clear_pointer_fact_sources(false);
-    }
-
-    pub(in crate::kernel) fn clear_condition_pointer_facts(&self) {
-        self.clear_pointer_fact_sources(true);
-    }
-
-    fn clear_pointer_fact_sources(&self, conditions: bool) {
-        let sources = {
-            let state = self.state.lock().expect("equality graph");
-            if conditions {
-                state.condition_pointer_fact_inputs.clone()
-            } else {
-                state.pointer_fact_inputs.clone()
-            }
-        };
-        for (_, source) in sources.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            self.adjust_pointer_fact_source(source, false);
-        }
-    }
-
     /// Checked values retained directly by an admitted, unconditional atom.
     /// Opaque call arguments may carry annotations from another interning
     /// context; they are not evidence here. Binders and states stay opaque.
@@ -177,24 +154,15 @@ impl EqualityGraph {
 
     /// Retain an exact source proposition in the selected pointer's checked
     /// class. This adds no equality, read permission, or state transport.
-    pub(in crate::kernel) fn adjust_pointer_fact(
+    pub(in crate::kernel) fn admit_pointer_fact(
         &self,
         source: &std::sync::Arc<crate::kernel::ExecutionPureFact>,
-        insert: bool,
     ) {
-        let source = source.clone() as std::sync::Arc<dyn terms::PointerFactSource>;
-        self.adjust_pointer_fact_source(&source, insert);
-    }
-
-    pub(super) fn adjust_pointer_fact_source(
-        &self,
-        source: &std::sync::Arc<dyn terms::PointerFactSource>,
-        insert: bool,
-    ) {
+        let source = &(source.clone() as std::sync::Arc<dyn terms::PointerFactSource>);
         use crate::kernel::{FunctionContract, Proposition, Term};
         let proposition = source.proposition();
-        if self.adjust_address_separation_source(source, insert)
-            || self.adjust_pointer_distance_source(source, insert)
+        if self.admit_address_separation_source(source)
+            || self.admit_pointer_distance_source(source)
         {
             return;
         }
@@ -208,27 +176,16 @@ impl EqualityGraph {
             self.address_class(pointer);
         }
         let mut state = self.state.lock().expect("equality graph");
-        let identity = std::sync::Arc::as_ptr(source) as *const () as usize;
         let condition = matches!(proposition, Proposition::ConditionIs(..));
         let inputs = if condition {
             &mut state.condition_pointer_fact_inputs
         } else {
             &mut state.pointer_fact_inputs
         };
-        let order = if insert {
-            inputs.insert(identity, source.clone())
-        } else {
-            let Some(order) = inputs.remove(&identity) else {
-                return;
-            };
-            order
-        };
-        let order = (condition, order);
+        let order = (condition, inputs.insert(source));
         for (pointer, key) in keys {
             let address = state.register_pointer_address(&pointer);
-            state
-                .terms
-                .adjust_pointer_fact(address, key, order, source, insert);
+            state.terms.admit_pointer_fact(address, key, order, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -238,12 +195,11 @@ impl EqualityGraph {
                 arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if term_source_0.pointer_value().is_some() && values.iter().all(|value| matches!(value, Term::ProgramValue(_))))
         {
             let address = state.register_pointer_address(&predicate.expect("contract pointer").0);
-            state.terms.adjust_pointer_fact(
+            state.terms.admit_pointer_fact(
                 address,
                 terms::PointerFactKey::FunctionContracts,
                 order,
                 source,
-                insert,
             );
         }
     }

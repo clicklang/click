@@ -33202,8 +33202,9 @@ fn an_indexed_read_through_a_variables_address_expands_with_its_subscript() {
 
 /// Expansions around calls to `memcpy`, `memset` and `memmove` parse and
 /// replay: `n - 1` takes the type of the parameter it is passed for, a range
-/// can start at an offset from a call's result, and a struct pointer can be
-/// cast from a displaced byte view.
+/// can start at an offset from a call's result, a struct pointer can be cast
+/// from a displaced byte view, and an array member of an indexed struct is
+/// written as the load of its array type.
 #[test]
 fn expansions_around_byte_copies_replay() {
     for (c, contract, expected) in [
@@ -33232,6 +33233,21 @@ fn expansions_around_byte_copies_replay() {
             "void f(int32* a) { owns a[0..2]; ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
             "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
+        // An array member of an indexed struct has no `->` place to name it.
+        (
+            "struct p { int y; int x[4]; }; \
+             void f(struct p *a) { memmove(a[1].x + 1, a[1].x, 12); }",
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "load<int32[4]>(byte_offset(",
+        ),
+        (
+            "struct in { int u; int v; }; struct p { int y; struct in s[3]; }; \
+             void f(struct p *a) { memmove(a[1].s + 1, a[1].s, 16); }",
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 8u64, after: 0u64 }); }",
+            "load<struct in[3]>(byte_offset(",
         ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");

@@ -645,7 +645,7 @@ impl Elaborator<'_> {
             return ty.to_kernel_type().subscript_type();
         }
         match expression {
-            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
+            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             // Use the body's pointer rules in the binding's scope. A cast
             // supplies the stride of a saved raw read, and a generic call
             // such as slice.as_ptr() needs the receiver's element type.
@@ -1024,7 +1024,7 @@ impl Elaborator<'_> {
                 .program_type()
                 .pointee_type(),
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
-            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
+            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
                 CUnaryOp::PointerOffsetBytes(_) => self.pointee_element_type(operand, typing),
@@ -1524,16 +1524,20 @@ impl Elaborator<'_> {
         match argument {
             // The operand is typed where it is read: a local named in it is
             // one in scope at that point, as lowering reads it there.
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::At {
+            SyntaxTerm::Old(inner) => {
+                let entry = typing.at_entry(&self.point_inputs())?;
+                self.algebraic_argument_click_type(inner, &typing.over(&*entry))
+            }
+            SyntaxTerm::At {
                 selector:
-                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    selector @ ProgramPointSelector::ProgramPoint(ProgramPointRef {
                         region: CodeRegionRef::Function,
                         kind: ProgramPointKind::Entry,
                     }),
                 expression: inner,
             } => {
                 let entry = typing.at_entry(&self.point_inputs())?;
+                let typing = typing.at_call(selector);
                 self.algebraic_argument_click_type(inner, &typing.over(&*entry))
             }
             SyntaxTerm::At {

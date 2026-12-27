@@ -4327,16 +4327,7 @@ impl PureFactContext {
     }
 
     pub fn is_inconsistent(&self) -> bool {
-        self.has_retained_contradiction()
-            || self
-                .contradictions
-                .index(|| {
-                    self.condition_facts
-                        .scan_stored_for_upkeep()
-                        .map(|(condition, value)| (condition, *value))
-                        .collect()
-                })
-                .is_contradictory()
+        self.has_retained_contradiction() || self.contradictions.is_contradictory()
     }
 }
 

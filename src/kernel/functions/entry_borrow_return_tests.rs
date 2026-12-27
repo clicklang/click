@@ -571,7 +571,7 @@ fn unmatched_entry_borrow_descriptions_do_not_authorize_restoration() {
         1,
     ));
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held);
-    frame.synchronize_memory_equalities(&facts);
+    frame.admit_memory_input(&facts);
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(p.clone()))
         .with_local("q", ProgramValue::pointer(q.clone()))

@@ -16,7 +16,9 @@ pub(super) mod symbolic;
 use read_intervals::ReadIntervals;
 
 use super::*;
-use crate::kernel::equality_graph::{AffineOffset, EqualityGraph, PointerClassMerge, RangeClasses};
+use crate::kernel::equality_graph::{
+    AffineOffset, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge, RangeClasses,
+};
 use crate::kernel::{OffsetTree, OffsetView};
 
 /// A selected full-pointer frame can select the same supplier without entering
@@ -522,12 +524,58 @@ impl MemoryAddresses {
     }
 }
 
+/// The keys are immutable resource revisions. A graph can have several
+/// frames in flight (for example a caller and a contract). Neither a
+/// resource clone nor a lookup can transplant another graph's class IDs.
+#[derive(Clone, Default)]
+pub(in crate::kernel) struct MemoryFrames(PersistentMap<usize, std::sync::Arc<RegisteredFrame>>);
+
+struct RegisteredFrame {
+    // Keep the revision's address reserved without retaining its history.
+    _revision: std::sync::Weak<ResourceContextChange>,
+    cursor: ClassCursor,
+    addresses: MemoryAddresses,
+    points: AddressPoints,
+    shapes: shape_points::ShapePoints,
+    symbolic: symbolic::RangeSupports,
+}
+
+impl MemoryFrames {
+    fn get(
+        graph: &EqualityGraph,
+        storage: &ResourceContextStorage,
+    ) -> Option<std::sync::Arc<RegisteredFrame>> {
+        let key = std::sync::Arc::as_ptr(storage.history.as_ref()?) as usize;
+        graph.with_memory_frames(|frames| frames.0.get(&key).cloned())
+    }
+
+    fn publish(graph: &EqualityGraph, index: &PairedMemoryIndex) {
+        let Some(revision) = index.resources.history.as_ref() else {
+            return;
+        };
+        let frame = RegisteredFrame {
+            _revision: std::sync::Arc::downgrade(revision),
+            cursor: index.graph.class_cursor(),
+            addresses: index.addresses.clone(),
+            points: index.points.clone(),
+            shapes: index.shapes.clone(),
+            symbolic: index.symbolic.clone(),
+        };
+        graph.with_memory_frames(|frames| {
+            frames.0.insert(
+                std::sync::Arc::as_ptr(revision) as usize,
+                std::sync::Arc::new(frame),
+            )
+        });
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct PairedMemoryIndex {
     resources: std::sync::Arc<ResourceContextStorage>,
     query: PreparedQuery,
-    // Snapshot of the caller at registration. Only a lookup result can
-    // extend its copy. Never register terms on the saved checkpoint.
+    // Read-only witness for retained call frames and selected candidates.
+    // Class deltas and source IDs come from the live graph's registry.
     graph: EqualityGraph,
     addresses: MemoryAddresses,
     points: AddressPoints,
@@ -536,8 +584,39 @@ pub(super) struct PairedMemoryIndex {
     points_initialized: bool,
 }
 
-/// Only explicit synchronization attaches a producer to a live caller.
-/// The snapshot supplies coordinates, never a graph to register terms in.
+impl PairedMemoryIndex {
+    /// Published intervals use the graph's representative. A raw frame
+    /// keeps written block coordinates. Select one such block directly,
+    /// without enumerating class members or replaying their merges.
+    fn interval_point(&self, pointer: &Address) -> Option<CanonicalPointer> {
+        let point = self.graph.canonical_pointer(pointer)?;
+        if self.points_initialized {
+            return Some(point);
+        }
+        let classes = &self.addresses.classes;
+        let block = if classes.contains_key(&pointer.base) {
+            &pointer.base
+        } else if classes.contains_key(&point.representative) {
+            return Some(point);
+        } else if classes.len() == 1 {
+            classes.iter().next()?.0
+        } else {
+            &self.graph.sole_affine_member(&point.representative)?
+        };
+        if *block == point.representative {
+            return Some(point);
+        }
+        let selected = self.graph.pointer_in_block(pointer, block)?;
+        Some(CanonicalPointer {
+            representative: selected.base.clone(),
+            offset: AffineOffset::of(&selected.offset)?,
+        })
+    }
+}
+
+/// A live producer can add resource deltas to the graph that admitted it.
+/// A retained snapshot may nominate a call-frame spelling. The caller
+/// always checks it before use and never imports the snapshot's class IDs.
 #[derive(Default)]
 pub(super) struct MemoryPairings {
     published: Option<std::sync::Arc<PairedMemoryIndex>>,
@@ -1203,7 +1282,6 @@ impl MemoryFactEntries {
                 return Some(entry);
             }
         }
-        let graph = &index.graph;
         if index.points_initialized {
             if let Some(class) = index.query.footprint
                 && let Some(entries) = index.symbolic.footprint_entries(class, self.owned)
@@ -1241,8 +1319,8 @@ impl MemoryFactEntries {
         let start_pointer = range.start_pointer();
         let end_pointer = range.end_pointer();
         if let (Some(point), Some(limit)) = (
-            graph.canonical_pointer(&start_pointer),
-            graph.canonical_pointer(&end_pointer),
+            index.interval_point(&start_pointer),
+            index.interval_point(&end_pointer),
         ) && point.representative == limit.representative
             && limit
                 .offset
@@ -1365,8 +1443,8 @@ impl MemoryFactEntries {
         let start_pointer = range.start_pointer();
         let end_pointer = range.end_pointer();
         if let (Some(point), Some(limit)) = (
-            graph.canonical_pointer(&start_pointer),
-            graph.canonical_pointer(&end_pointer),
+            index.interval_point(&start_pointer),
+            index.interval_point(&end_pointer),
         ) && point.representative == limit.representative
             && limit
                 .offset
@@ -2141,30 +2219,17 @@ impl ResourceContext {
         if matches!(range.base().base, AddressBase::StringLiteral { .. }) {
             return Unsupported;
         }
-        {
-            let cache = self
-                .memory_equalities
-                .lock()
-                .expect("memory equality index");
-            let Some(published) = &cache.published else {
-                return Unsupported;
-            };
-            if !published.points_initialized
-                || published.graph.input_key().root()
-                    != assumptions.equality_graph.input_key().root()
-            {
-                return Unsupported;
-            }
+        if MemoryFrames::get(&assumptions.equality_graph, &self.storage).is_none() {
+            return Unsupported;
         }
         crate::instrumentation::record_deterministic_work(1);
         // Only the selected base can introduce a read definition: constant
         // endpoints add byte displacements, not a new footprint theorem.
         // A prepared lineage applies its equality/resource delta; this query
         // never registers a cold ambient input.
-        let index = self.pair_memory_equalities_in_graph(
+        let index = self.memory_query_in_graph(
             &assumptions.equality_graph,
-            true,
-            Some(MemoryQuery::Address(range.base())),
+            MemoryQuery::Address(range.base()),
         );
         if !index.points_initialized
             || index.addresses.incomplete
@@ -2285,12 +2350,14 @@ impl ResourceContext {
         // a proof gives that frame another input lineage, whose class IDs cannot
         // be paired with the retained payload. Its prepared index can still
         // select a spelling; the current graph must establish that equality.
-        // Try this bounded selection before pairing another input, so recheck
-        // does not rebuild an index over the frame or ambient equality history.
-        let mut published = (*published).clone();
+        // A fork can go straight to its ordinary graph-local lookup.
         if std::sync::Arc::ptr_eq(&published.resources, &self.storage)
-            && published.graph.input_key().root() != assumptions.equality_graph.input_key().root()
+            && !published
+                .graph
+                .input_key()
+                .shares_origin(assumptions.equality_graph.input_key())
         {
+            let mut published = (*published).clone();
             published.query = MemoryQuery::Address(pointer)
                 .register(&published.graph)
                 .resolve(&published.graph);
@@ -2323,38 +2390,51 @@ impl ResourceContext {
         select(candidates, false)
     }
 
-    /// Pair at proof boundaries, then apply only resource and class deltas.
-    /// Forks share the registered input and apply only their admitted delta.
-    /// Independent lineages start from raw roots; no sibling premise leaks.
-    pub fn synchronize_memory_equalities(&self, assumptions: &PureFactContext) {
-        let index = self.pair_memory_equalities(assumptions, true, None);
+    /// Introduce the explicit resource input of a new reasoning scope.
+    /// The only full input walk is here. A fork already has the frame
+    /// and needs no registration, even after a sibling admitted new terms.
+    pub fn admit_memory_input(&self, assumptions: &PureFactContext) {
+        let graph = &assumptions.equality_graph;
+        let frame = MemoryFrames::get(graph, &self.storage);
+        let updates = if frame.is_some() || shape_points::payload_is_empty(&self.storage) {
+            Vec::new()
+        } else {
+            #[cfg(any(test, feature = "test-support"))]
+            crate::instrumentation::memory_index::record_input(self.storage.facts.len());
+            self.storage
+                .facts
+                .iter()
+                .map(|(entry, fact)| EntryUpdate::new(*entry, true, fact))
+                .collect()
+        };
+        self.retain_memory_index(
+            assumptions,
+            self.apply_memory_updates(graph, frame, updates),
+        );
+    }
+
+    fn retain_memory_index(&self, assumptions: &PureFactContext, index: PairedMemoryIndex) {
+        MemoryFrames::publish(&assumptions.equality_graph, &index);
         let mut pairing = self
             .memory_equalities
             .lock()
             .expect("memory equality index");
-        if pairing
-            .published
-            .as_ref()
-            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &index))
-        {
-            pairing.caller = assumptions.equality_graph.registration_target();
-        }
+        pairing.caller = assumptions.equality_graph.registration_target();
+        pairing.published = Some(std::sync::Arc::new(index));
     }
 
-    /// Apply the just-recorded delta while the producer still has its caller.
-    /// Detached forks retain their journal until explicitly paired again.
+    /// A detached resource fork cannot write to its parent's graph. Record
+    /// the change in its journal until its own producer supplies a caller.
     pub(super) fn advance_memory_after_mutation(&mut self) {
         let pairing = self
             .memory_equalities
             .get_mut()
             .expect("memory equality index");
-        let Some(graph) = pairing.caller.upgrade() else {
+        let (Some(graph), Some(old)) = (pairing.caller.upgrade(), pairing.published.clone()) else {
             return;
         };
-        let Some(old) = pairing.published.clone() else {
-            return;
-        };
-        if let Some(index) = self.advance_caller_index(&old, &graph) {
+        if let Some(index) = self.updated_memory_index(&old.resources, &graph) {
+            MemoryFrames::publish(&graph, &index);
             self.memory_equalities
                 .get_mut()
                 .expect("memory equality index")
@@ -2362,192 +2442,196 @@ impl ResourceContext {
         }
     }
 
+    /// Fork a producer with its premise branch. A plain clone must not
+    /// register mutations in the parent. The child can extend only an
+    /// empty input or one it inherited, never an unrelated frame.
+    pub(in crate::kernel) fn fork_with_equalities(&self, assumptions: &PureFactContext) -> Self {
+        let fork = self.clone();
+        if shape_points::payload_is_empty(&self.storage) {
+            fork.capture_empty_memory_input(assumptions);
+        } else {
+            fork.advance_prepared_memory_equalities(assumptions);
+        }
+        fork
+    }
+
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
         if shape_points::payload_is_empty(&self.storage) {
-            self.synchronize_memory_equalities(assumptions);
+            let index = self.apply_memory_updates(&assumptions.equality_graph, None, Vec::new());
+            self.retain_memory_index(assumptions, index);
         }
     }
 
+    /// Advance an existing producer on its own branch. An unrelated graph
+    /// has no class payload for this revision and gets no new authority.
     pub(in crate::kernel) fn advance_prepared_memory_equalities(
         &self,
         assumptions: &PureFactContext,
     ) {
-        let graph = &assumptions.equality_graph;
         let old = self
             .memory_equalities
             .lock()
             .expect("memory equality index")
             .published
             .clone();
-        let Some(old) = old.filter(|p| p.graph.input_key().root() == graph.input_key().root())
-        else {
-            return;
-        };
-        // A sibling's class IDs cannot be advanced in this caller. Leave
-        // its journal intact until a query actually needs the paired index.
-        if let Some(index) = self.advance_caller_index(&old, graph) {
-            let mut pairing = self
-                .memory_equalities
-                .lock()
-                .expect("memory equality index");
-            pairing.caller = assumptions.equality_graph.registration_target();
-            pairing.published = Some(std::sync::Arc::new(index));
+        if let Some(old) = old
+            && let Some(index) =
+                self.updated_memory_index(&old.resources, &assumptions.equality_graph)
+        {
+            self.retain_memory_index(assumptions, index);
         }
     }
 
-    fn pair_memory_equalities(
+    fn memory_query(
         &self,
         assumptions: &PureFactContext,
-        register_input: bool,
-        query: Option<&Address>,
+        pointer: &Address,
     ) -> std::sync::Arc<PairedMemoryIndex> {
-        if let Some(pointer) = query {
-            let selected = graph_for_memory_query(assumptions, pointer);
-            if selected.input_key() != assumptions.equality_graph.input_key() {
-                return self.pair_memory_equalities_in_graph(
-                    &selected,
-                    false,
-                    Some(MemoryQuery::Address(pointer)),
-                );
-            }
-        }
-        self.pair_memory_equalities_in_graph(
-            &assumptions.equality_graph,
-            register_input,
-            query.map(MemoryQuery::Address),
-        )
-    }
-
-    // Attached producers already applied resource changes. A detached
-    // lineage may still have journal entries to register in this caller.
-    fn pair_memory_equalities_in_graph(
-        &self,
-        graph: &EqualityGraph,
-        register_input: bool,
-        query: Option<MemoryQuery<'_>>,
-    ) -> std::sync::Arc<PairedMemoryIndex> {
-        let saved = self
-            .memory_equalities
-            .lock()
-            .expect("memory equality index")
-            .published
-            .clone();
-        let coordinates = query.map(|q| q.register(graph)).unwrap_or_default();
-        let prepared = saved
-            .as_ref()
-            .filter(|old| old.graph.input_key().root() == graph.input_key().root());
-        if register_input || prepared.is_some() {
-            let mut index = prepared
-                .and_then(|old| self.advance_caller_index(old, graph))
-                .unwrap_or_else(|| self.registered_memory_index(graph));
-            if register_input || query.is_none() {
-                let mut pairing = self
-                    .memory_equalities
-                    .lock()
-                    .expect("memory equality index");
-                if !std::ptr::eq(pairing.caller.as_ptr(), graph) {
-                    pairing.caller = Default::default();
-                }
-                if query.is_none() {
-                    let index = std::sync::Arc::new(index);
-                    pairing.published = Some(index.clone());
-                    return index;
-                }
-                pairing.published = Some(std::sync::Arc::new(index.clone()));
-            }
-            index.query = coordinates.resolve(graph);
-            return std::sync::Arc::new(index);
-        }
-        // A cold lookup can use raw address evidence but cannot publish
-        // additional authority.
-        let addresses = if self.storage.facts.len() < graph.pointer_merge_count() {
-            // A small, cold contract beside a large caller equality history:
-            // index its actual occurrences in the already closed namespace.
-            // Keep this a raw index; it publishes no read or storage authority.
-            let mut addresses = MemoryAddresses::default();
-            for (entry, fact) in self.storage.facts.iter() {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(range) = fact.memory_range() {
-                    addresses.update_in_graph(range, fact.is_own(), *entry, true, graph, fact);
-                }
-            }
-            addresses
+        let selected = graph_for_memory_query(assumptions, pointer);
+        let graph = if selected.input_key() == assumptions.equality_graph.input_key() {
+            &*assumptions.equality_graph
         } else {
-            let mut addresses = self.storage.index.memory_addresses.clone();
-            let merges = match query {
-                Some(MemoryQuery::Address(pointer)) => {
-                    graph.pointer_merges_for_block(&pointer.base)
-                }
-                Some(MemoryQuery::Footprint(range)) => {
-                    graph.pointer_merges_for_block(&range.base().base)
-                }
-                None => graph.pointer_merges(),
-            };
-            for merge in merges {
-                addresses.merge(merge);
-            }
-            addresses
+            &selected
         };
-        std::sync::Arc::new(PairedMemoryIndex {
-            query: coordinates.resolve(graph),
-            resources: self.storage.clone(),
-            graph: graph.clone(),
-            addresses,
-            points: AddressPoints::default(),
-            shapes: shape_points::ShapePoints::default(),
-            symbolic: symbolic::RangeSupports::default(),
-            points_initialized: false,
-        })
+        self.memory_query_in_graph(graph, MemoryQuery::Address(pointer))
     }
 
-    fn advance_caller_index(
+    /// Register only the selected terms. Look up the immutable revision in
+    /// this graph, never in a last-used graph stored by another branch.
+    fn memory_query_in_graph(
         &self,
-        old: &PairedMemoryIndex,
         graph: &EqualityGraph,
-    ) -> Option<PairedMemoryIndex> {
-        if !std::sync::Arc::ptr_eq(&old.resources.origin, &self.storage.origin) {
-            return None;
-        }
-        // No old class buckets need replaying when the frame was empty.
-        if shape_points::payload_is_empty(&old.resources)
-            && shape_points::payload_is_empty(&self.storage)
-        {
-            return Some(PairedMemoryIndex {
+        query: MemoryQuery<'_>,
+    ) -> std::sync::Arc<PairedMemoryIndex> {
+        #[cfg(any(test, feature = "test-support"))]
+        let _query = crate::instrumentation::memory_index::query();
+        let coordinates = query.register(graph);
+        let mut index = if let Some(frame) = MemoryFrames::get(graph, &self.storage) {
+            let cursor = frame.cursor;
+            let index = self.apply_memory_updates(graph, Some(frame), Vec::new());
+            if cursor != index.graph.class_cursor() {
+                MemoryFrames::publish(graph, &index);
+            }
+            index
+        } else {
+            // A raw frame has only structural coordinates. A positive
+            // nomination is checked against the live fact by the consumer.
+            PairedMemoryIndex {
                 query: Default::default(),
                 resources: self.storage.clone(),
                 graph: graph.clone(),
-                addresses: Default::default(),
+                addresses: self.storage.index.memory_addresses.clone(),
                 points: Default::default(),
                 shapes: Default::default(),
                 symbolic: Default::default(),
-                points_initialized: true,
-            });
+                points_initialized: false,
+            }
+        };
+        index.query = coordinates.resolve(&index.graph);
+        std::sync::Arc::new(index)
+    }
+
+    /// Commit only the resource changes checked in a temporary fork.
+    /// Use the receiving branch's registered input, never the temporary
+    /// fork's assumptions, class numbers or retained resource snapshot.
+    pub fn publish_memory_changes_from(&self, previous: &Self, assumptions: &PureFactContext) {
+        self.publish_memory_delta(&previous.storage, assumptions);
+    }
+
+    pub(super) fn publish_memory_delta(
+        &self,
+        previous: &std::sync::Arc<ResourceContextStorage>,
+        assumptions: &PureFactContext,
+    ) {
+        let graph = &assumptions.equality_graph;
+        if std::sync::Arc::ptr_eq(&self.storage, previous)
+            || MemoryFrames::get(graph, &self.storage).is_some()
+        {
+            return;
         }
+        if let Some(index) = self.updated_memory_index(previous, graph) {
+            self.retain_memory_index(assumptions, index);
+        }
+    }
+
+    fn updated_memory_index(
+        &self,
+        old: &ResourceContextStorage,
+        graph: &EqualityGraph,
+    ) -> Option<PairedMemoryIndex> {
+        if let Some(frame) = MemoryFrames::get(graph, &self.storage) {
+            return Some(self.apply_memory_updates(graph, Some(frame), Vec::new()));
+        }
+        if !std::sync::Arc::ptr_eq(&old.origin, &self.storage.origin) {
+            return None;
+        }
+        if shape_points::payload_is_empty(&self.storage) {
+            return Some(self.apply_memory_updates(graph, None, Vec::new()));
+        }
+        let frame = MemoryFrames::get(graph, old);
+        if frame.is_none() && !shape_points::payload_is_empty(old) {
+            return None;
+        }
+        let depth = old.history.as_ref().map_or(0, |change| change.depth);
         let mut cursor = self.storage.history.as_ref();
         let mut changed = Vec::new();
-        while !Self::history_tail_is(cursor, old.resources.history.as_ref()) {
-            let change = cursor?;
+        while !Self::history_tail_is(cursor, old.history.as_ref()) {
+            let change = cursor.filter(|c| c.depth > depth)?;
             crate::instrumentation::record_deterministic_work(1);
             if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
                 changed.push(EntryUpdate::new(entry, inserted, &change.fact));
             }
             cursor = change.parent.as_ref();
         }
-        let mut symbolic = old.symbolic.clone();
-        for update in changed.iter_mut().rev() {
+        changed.reverse();
+        Some(self.apply_memory_updates(graph, frame, changed))
+    }
+
+    /// Both the cursor and the buckets come from this graph. Register the
+    /// additions first, then move existing buckets by the exposed merges
+    /// and file the changed entries once at their final coordinates.
+    fn apply_memory_updates(
+        &self,
+        graph: &EqualityGraph,
+        frame: Option<std::sync::Arc<RegisteredFrame>>,
+        mut changed: Vec<EntryUpdate<'_>>,
+    ) -> PairedMemoryIndex {
+        let mut symbolic = frame
+            .as_ref()
+            .map(|frame| frame.symbolic.clone())
+            .unwrap_or_default();
+        for update in &mut changed {
             update.register(graph, &mut symbolic);
         }
-        let merges = graph.address_merges_since(&old.graph)?;
-        let pointer_merges = graph.pointer_merges_since(&old.graph)?;
-        let mut points = old.points.clone();
-        let mut shapes = old.shapes.clone();
-        let mut addresses = old.addresses.clone();
+        // Seal the same graph version for filing, selection and the next
+        // cursor. Later registrations in the caller are the next delta.
+        let snapshot = graph.clone();
+        let graph = &snapshot;
+        let (merges, pointer_merges) = frame
+            .as_ref()
+            .map(|frame| graph.class_delta(frame.cursor))
+            .unwrap_or_default();
+        let mut points = frame
+            .as_ref()
+            .map(|frame| frame.points.clone())
+            .unwrap_or_default();
+        let mut shapes = frame
+            .as_ref()
+            .map(|frame| frame.shapes.clone())
+            .unwrap_or_default();
+        let mut addresses = frame
+            .as_ref()
+            .map(|frame| frame.addresses.clone())
+            .unwrap_or_default();
+        for merge in pointer_merges {
+            addresses.merge(merge);
+        }
         for merge in merges {
             points.merge(merge.moved, merge.kept);
             shapes.merge(merge.moved, merge.kept);
             symbolic.merge(merge.moved, merge.kept);
         }
-        for update in changed.into_iter().rev() {
+        for update in changed {
             let EntryUpdate {
                 entry,
                 insert,
@@ -2556,46 +2640,13 @@ impl ResourceContext {
             } = update;
             update.apply(graph, &mut points, &mut shapes, &mut symbolic);
             if let Some(range) = fact.memory_range() {
-                addresses.update_in_graph(range, fact.is_own(), entry, insert, &old.graph, fact);
-            }
-        }
-        for merge in pointer_merges {
-            addresses.merge(merge);
-        }
-        Some(PairedMemoryIndex {
-            query: PreparedQuery::default(),
-            resources: self.storage.clone(),
-            graph: graph.clone(),
-            addresses,
-            points,
-            shapes,
-            symbolic,
-            points_initialized: true,
-        })
-    }
-
-    fn registered_memory_index(&self, graph: &EqualityGraph) -> PairedMemoryIndex {
-        let mut symbolic = symbolic::RangeSupports::default();
-        let mut updates = Vec::with_capacity(self.storage.facts.len());
-        for (entry, fact) in self.storage.facts.iter() {
-            let mut update = EntryUpdate::new(*entry, true, fact);
-            update.register(graph, &mut symbolic);
-            updates.push(update);
-        }
-        let mut points = AddressPoints::default();
-        let mut shapes = shape_points::ShapePoints::default();
-        let mut addresses = MemoryAddresses::default();
-        for update in updates {
-            let EntryUpdate { entry, fact, .. } = update;
-            update.apply(graph, &mut points, &mut shapes, &mut symbolic);
-            if let Some(range) = fact.memory_range() {
-                addresses.update_in_graph(range, fact.is_own(), entry, true, graph, fact);
+                addresses.update_in_graph(range, fact.is_own(), entry, insert, graph, fact);
             }
         }
         PairedMemoryIndex {
             query: PreparedQuery::default(),
             resources: self.storage.clone(),
-            graph: graph.clone(),
+            graph: snapshot,
             addresses,
             points,
             shapes,
@@ -2604,19 +2655,6 @@ impl ResourceContext {
         }
     }
 
-    // A replacement invalidates occurrence IDs. Drop the stale snapshot
-    // until the next explicit synchronization.
-    pub(super) fn rebuild_paired_memory_entries(&self) {
-        *self
-            .memory_equalities
-            .lock()
-            .expect("memory equality index") = Default::default();
-    }
-
-    /// Concrete interval coverage supports decisive hits and misses. Exact
-    /// whole-cell payloads supply eligible known-equal occurrences; a missing
-    /// footprint is unknown when containment, arithmetic or state reasoning
-    /// could apply.
     /// Tests of the concrete fragment keep unknown distinct from a miss.
     #[cfg(test)]
     pub(super) fn concrete_read_entries(
@@ -2635,21 +2673,21 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
         let class = index.query.class(pointer)?;
-        if index.points_initialized {
-            if let Some(bucket) = index.points.classes.get(&class) {
-                let capacities = if owned {
-                    &bucket.write_capacities
-                } else {
-                    &bucket.read_capacities
-                };
-                let bytes = u64::from(bytes);
-                if let Some(entries) = capacities.get(&bytes).or_else(|| {
-                    capacities
-                        .get_greater_than(&bytes)
-                        .map(|(_, entries)| entries)
-                }) {
-                    return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
-                }
+        if index.points_initialized
+            && let Some(bucket) = index.points.classes.get(&class)
+        {
+            let capacities = if owned {
+                &bucket.write_capacities
+            } else {
+                &bucket.read_capacities
+            };
+            let bytes = u64::from(bytes);
+            if let Some(entries) = capacities.get(&bytes).or_else(|| {
+                capacities
+                    .get_greater_than(&bytes)
+                    .map(|(_, entries)| entries)
+            }) {
+                return Some(MemoryAccessEntries::Exact(entries.clone().owned_values()));
             }
         }
         None
@@ -2662,7 +2700,7 @@ impl ResourceContext {
         pointer: &Address,
         owned: bool,
     ) -> Option<ResourceEntryId> {
-        let point = index.graph.canonical_pointer(pointer)?;
+        let point = index.interval_point(pointer)?;
         let bucket = index.addresses.classes.get(&point.representative)?;
         let suppliers = if owned || bucket.owners.len() == 1 {
             &bucket.owners
@@ -2777,11 +2815,8 @@ impl ResourceContext {
         // An admitted footprint at this address already supplies coordinates.
         // Resolve a pointer's recorded read only when the ordinary index has
         // no supplier; otherwise its defining history is unrelated to selection.
-        let direct = self.pair_memory_equalities_in_graph(
-            &assumptions.equality_graph,
-            false,
-            Some(MemoryQuery::Address(pointer)),
-        );
+        let direct =
+            self.memory_query_in_graph(&assumptions.equality_graph, MemoryQuery::Address(pointer));
         let direct_entries =
             Self::indexed_access_entries(&direct, pointer, bytes, owned).and_then(|entries| {
                 match entries {
@@ -2802,7 +2837,7 @@ impl ResourceContext {
                 .prefer_owned_supplier(!owned, bytes),
             );
         }
-        let index = self.pair_memory_equalities(assumptions, false, Some(pointer));
+        let index = self.memory_query(assumptions, pointer);
         // A reference result may capture an interior address without an
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
@@ -2891,7 +2926,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         owned: bool,
     ) -> Option<MemoryAccessCandidates> {
-        let index = self.pair_memory_equalities(assumptions, false, Some(pointer));
+        let index = self.memory_query(assumptions, pointer);
         let entries = Self::indexed_access_entries(&index, pointer, bytes, owned)?;
         Some(MemoryAccessCandidates {
             entries,
@@ -2939,9 +2974,10 @@ impl ResourceContext {
             _ => false,
         };
         let graph = &index.graph;
-        let point = graph.canonical_pointer(pointer)?;
+        let point = index.interval_point(pointer)?;
         let bucket = index.addresses.classes.get(&point.representative)?;
-        let complete = !(load_block && !index.points_initialized)
+        let complete = (index.points_initialized
+            || (!load_block && !graph.pointer_is_classed(&pointer.base)))
             && graph.affine_addresses_complete(&point.representative)
             && bucket.read_intervals.len() == bucket.memory_count;
         let start = point.offset.checked_add(&bucket.origin)?;
@@ -2985,7 +3021,7 @@ impl ResourceContext {
             .expect("memory equality index")
             .published
             .as_ref()?;
-        let index = self.pair_memory_equalities(assumptions, false, Some(&object));
+        let index = self.memory_query(assumptions, &object);
         let class = index.query.class(&object)?;
         let entry = index.symbolic.object_supplier(class)?;
         crate::instrumentation::record_deterministic_work(1);
@@ -3010,14 +3046,13 @@ impl ResourceContext {
         ) {
             graph.add_checked_read_equality(range.base(), &endpoint);
         }
-        let index = self.pair_memory_equalities_in_graph(
+        let index = self.memory_query_in_graph(
             if graph.input_key() == assumptions.equality_graph.input_key() {
                 &assumptions.equality_graph
             } else {
                 &graph
             },
-            false,
-            Some(MemoryQuery::Footprint(range)),
+            MemoryQuery::Footprint(range),
         );
         // A wide range is found by its footprint and addresses; it has no
         // 32-bit element coordinate.
@@ -3132,7 +3167,7 @@ mod tests {
             let owned = ResourceFact::own_memory(t::int32_range(base.clone(), start, end.clone()));
             let resources =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owned.clone());
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let query = t::int32_range(
                 base,
                 cursor.clone(),
@@ -3206,6 +3241,15 @@ mod tests {
                 StoredConditionTerm::address_equal(&narrow, &wide.clone()),
                 true,
             );
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
+            crate::kernel::test_terms::wide_range(
+                base.clone(),
+                crate::kernel::test_terms::uint64_literal(0),
+                crate::kernel::test_terms::uint64_literal(5552),
+                1,
+            ),
+        ));
+        resources.admit_memory_input(&aliases);
         let facts = aliases.clone().assume_condition_field(
             roots::conditions::uint64_less_than(index.clone(), roots::uint64_literal(5552)),
             true,
@@ -3221,15 +3265,6 @@ mod tests {
             ),
             true,
         );
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            crate::kernel::test_terms::wide_range(
-                base.clone(),
-                crate::kernel::test_terms::uint64_literal(0),
-                crate::kernel::test_terms::uint64_literal(5552),
-                1,
-            ),
-        ));
-        resources.synchronize_memory_equalities(&facts);
         let candidates = resources
             .read_access(&query, 1, &facts)
             .expect("buffer supplier remains indexed");
@@ -3304,7 +3339,7 @@ mod tests {
             true,
         );
         let held = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(available));
-        held.synchronize_memory_equalities(&facts);
+        held.admit_memory_input(&facts);
         assert!(
             held.satisfies_fact(&required, &facts),
             "a nonempty held suffix authorizes one byte"
@@ -3393,7 +3428,7 @@ mod tests {
             .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 2, 6)))
             .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 20, 24)))
             .unchecked_with_fact(ResourceFact::view_memory(range(model, 6, 8)));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let required = ResourceFact::own_memory(range(cursor.clone(), 4, 6));
         let residual = resources
             .clone()
@@ -3467,7 +3502,7 @@ mod tests {
         let resources = ResourceContext::new()
             .unchecked_with_fact(owner(8))
             .unchecked_with_fact(owner(0));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         assert!(
             facts
                 .equality_graph
@@ -3535,7 +3570,7 @@ mod tests {
         let alias = Address::symbolic(Variable(851_001));
         let empty = PureFactContext::new();
         let resources = ResourceContext::new().unchecked_with_fact(view(&base, 0, 8));
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
@@ -3583,7 +3618,7 @@ mod tests {
             .unchecked_with_fact(owned.clone())
             .unchecked_with_fact(short.clone());
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let sibling = resources.clone();
         let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty
@@ -3683,7 +3718,7 @@ mod tests {
         let resources = ResourceContext::new()
             .unchecked_with_fact(view(&base, 0, 32))
             .unchecked_with_fact(view(&base, 4, 8));
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let middle = Address::symbolic(Variable(851_022));
         let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty

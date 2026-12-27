@@ -1601,7 +1601,7 @@ fn prepare_closing_path(
     // outputs keep their pairing; claim lookup must never attach a cold frame.
     claim_exit_state
         .resources()
-        .synchronize_memory_equalities(&assumptions);
+        .admit_memory_input(&assumptions);
 
     Ok(CertifiedFunctionClaimPath {
         completion_path_origin: None,

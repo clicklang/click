@@ -311,7 +311,9 @@ impl Drop for ParameterPlaceScope {
 /// A pointer expression with the constant byte offsets added to it
 /// stripped: a field of a nested struct is one offset inside another.
 /// A member's subobject narrowing moves no address, so it is stripped too.
-fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpression, u32)> {
+pub(in crate::surface) fn strip_byte_offsets(
+    mut pointer: &ProgramExpression,
+) -> Option<(&ProgramExpression, u32)> {
     let mut offset_bytes = 0u32;
     loop {
         match pointer {
@@ -330,7 +332,7 @@ fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpres
 
 /// The field a typed read at `offset_bytes` into a struct with `fields`
 /// finds.
-fn field_at(
+pub(in crate::surface) fn field_at(
     fields: &[crate::surface::FieldPlace],
     offset_bytes: u32,
     value_type: ProgramType,
@@ -9707,6 +9709,7 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 }
                 SourcePathStep::Read(index) => format!("read({index})"),
                 SourcePathStep::ReadEvent(index) => format!("read_event({index})"),
+                SourcePathStep::Completion => "completion".to_string(),
             })
             .collect::<Vec<_>>()
             .join("."),

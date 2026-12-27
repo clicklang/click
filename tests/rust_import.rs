@@ -4169,7 +4169,7 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
         (
             "choice",
             "same_choice(statement(0).call(0).result)",
-            "algebraic values at unresolved program points are not supported",
+            "has no recorded non-void result at `function.entry`",
         ),
     ] {
         verify_rust_function(sidecar, &prepared, function)
@@ -4627,6 +4627,110 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(rendered.contains("remained open"), "{rendered}");
     assert!(rendered.contains("+ 1u32"), "{rendered}");
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: optional returned loans selected by a boolean argument"]
+fn charon_conditional_loans_write_back_only_the_selected_slot() {
+    let source = include_str!("../design/charon-trial/conditional-loans/pick.click");
+    let p = Project::from_fixture("design/charon-trial/conditional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "take",
+            "result == vec::get(old(*v), old(v.len()) - 1)",
+            "result == vec::get(old(*v), 0u64)",
+        ),
+        (
+            "take_from",
+            "left == true implies *b == old(*b)",
+            "left == true implies *b != old(*b)",
+        ),
+        (
+            "take_from",
+            "left == false implies *a == old(*a)",
+            "left == false implies *a != old(*a)",
+        ),
+    ] {
+        let head = format!("fn pick::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the other endpoint or vector cannot supply this writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned optional element loans and bounds"]
+fn charon_optional_vector_loans_keep_bounds_and_backing() {
+    let source = include_str!("../design/charon-trial/optional-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/optional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "occupied",
+            "v.len() <= i implies result == false",
+            "v.len() <= i implies result == true",
+        ),
+        (
+            "take",
+            "old(v.len()) <= i implies *v == old(*v)",
+            "old(v.len()) <= i implies *v != old(*v)",
+        ),
+        ("lookup", "ensures", "views *v; ensures"),
+        ("lookup_mut", "ensures", "owns *v; ensures"),
+    ] {
+        let head = format!("fn slots::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("an incorrect result or missing backing must not verify");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+
+    // Integer slices use the native wide reference representation.
+    assert_native_boundary_proof(
+        "pub fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> { v.get(i) }",
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> {
+               ensures (match result { Option::None => true, Option::Some(p) => false })
+                   implies v.len() <= i;
+           } by { step_until(function.exit); }"#,
+    );
+
+    let ambiguous = Project::new(
+        "pub fn bad(v: &Vec<Option<Box<u32>>>, flag: bool) -> Option<&Option<Box<u32>>> {
+            if flag { v.first() } else { None }
+        }",
+    );
+    let error = ambiguous.refresh().unwrap_err();
+    assert!(error.contains("forwarded optional element loan"), "{error}");
 }
 
 #[test]
@@ -6774,7 +6878,7 @@ fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ens
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
 fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
-fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
 }

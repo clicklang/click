@@ -142,7 +142,7 @@ fn the_tail_of_a_window_finds_the_rest_of_its_buffer_by_its_start() {
         for rest in split_memory_range(&buffer, &taken, &facts).expect("the window lies inside") {
             owned.insert_fact(ResourceFact::own_memory(rest));
         }
-        owned.synchronize_memory_equalities(&facts);
+        owned.admit_memory_input(&facts);
         let tail = ResourceFact::view_memory(uint64_range(window, split, end, 1));
         let (supplier, work) = crate::instrumentation::measure_deterministic_work(|| {
             owned
