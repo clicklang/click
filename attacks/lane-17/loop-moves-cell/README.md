@@ -28,3 +28,5 @@ on master, and so is `ok_brk`, whose exits hold different things.
   lost by da04d06b6f; cc75516239 verifies them again.
 - `changing-length/`: the range's length changes in the pass. `grow_n*` verify and are correct: a declared
   range keeps the length it had at the loop's entry, and the `gu_*` programs that use more are refused.
+- `match-otherwise/`: the move inside proof `match` arms and before a loop's `break`, `return` or `otherwise`. All
+  refused except the control `ok_m`.
