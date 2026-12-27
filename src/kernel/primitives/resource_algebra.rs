@@ -5052,6 +5052,7 @@ impl ResourceContext {
                 return None;
             }
             let support = self.occurrence(entry);
+            let before = self.storage.clone();
             if !self.consume_fact_from_candidates_with_origins(
                 &piece,
                 assumptions,
@@ -5062,6 +5063,11 @@ impl ResourceContext {
             }
             supports.push(support);
             cursor = cursor.checked_add(bytes)?;
+            // The next byte may be held under a different spelling. Its
+            // lookup needs the residual after this piece has been taken.
+            if cursor < end {
+                self.publish_memory_delta(&before, assumptions);
+            }
         }
         Some((self, supports))
     }

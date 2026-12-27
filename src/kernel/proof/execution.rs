@@ -10683,6 +10683,33 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
+    /// Returning may retire several locals after the last statement.
+    /// The outcome can close under the successor's premises or the retained
+    /// path. Carry only the resulting resource delta into each branch.
+    pub fn publish_outcome_resources(
+        &self,
+        statement: &StatementOutcome,
+        outcome: &FunctionOutcome,
+        successor: &PureFactContext,
+    ) {
+        let Some(before) = statement.state() else {
+            return;
+        };
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            outcome
+        else {
+            return;
+        };
+        state
+            .resources()
+            .publish_memory_changes_from(before.resources(), successor);
+        if let Some(path) = &self.path_context {
+            state
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
+    }
+
     pub fn record_automatic_lifetime_end(
         &mut self,
         state: &ExecutionState,
@@ -10707,6 +10734,11 @@ impl ExecutionProofCore {
             state,
             &after_state,
         ));
+        if let Some(path) = &self.path_context {
+            after_state
+                .resources()
+                .publish_memory_changes_from(state.resources(), &path.facts);
+        }
         let end = CheckedAutomaticLifetimeEnd {
             before_state: state.clone(),
             after_state: after_state.clone(),

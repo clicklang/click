@@ -312,7 +312,7 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        // Read the branch`s difference graph first. It also decides facts
+        // Read the branch's difference graph first. It also decides facts
         // that were already implied when presented for admission.
         // See `docs/internals/verification-efficiency.md`.
         if let Some(value) = self

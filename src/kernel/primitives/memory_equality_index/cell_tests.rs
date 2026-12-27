@@ -1601,3 +1601,45 @@ fn clause_supply_and_consumption_publish_only_finished_revisions_in_their_own_fo
     assert_eq!(frame_count(&parent), 1);
     assert!(take().is_empty());
 }
+
+#[test]
+fn successive_fragment_reservations_keep_the_aliases_of_their_own_branch() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let at = |i: u64| Address::symbolic(Variable(896_340 + i));
+    let bytes = |i, length| ResourceFact::own_memory(int32_width_range(at(i), 0, length, 1));
+    let parent = PureFactContext::new();
+    let input = ResourceContext::new_with_equalities(&parent).unchecked_with_facts([
+        bytes(1, 1),
+        bytes(2, 1),
+        view(&at(3), 0, 4),
+    ]);
+    let first = parent
+        .clone()
+        .assume_condition_field(StoredConditionTerm::address_equal(&at(1), &at(0)), true);
+    let both = first.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&at(2), &at(0).with_offset(AddressOffset::constant(1))),
+        true,
+    );
+    let _ = take();
+    let pair = bytes(0, 2);
+    // After taking the first byte, the next lookup still needs the second
+    // equality. Neither the residual nor that equality belongs to the earlier branch.
+    let remaining = input
+        .clone()
+        .without_fact_incrementally(&pair, &both)
+        .expect("two separately named bytes cover one range");
+    assert!(MemoryFrames::get(&both.equality_graph, &remaining.storage).is_some());
+    assert!(MemoryFrames::get(&first.equality_graph, &remaining.storage).is_none());
+    assert!(remaining.permits_memory_read(&at(3), 4, &both));
+    assert!(!remaining.permits_memory_read(&at(0), 1, &both));
+    assert!(
+        input
+            .clone()
+            .without_fact_incrementally(&pair, &first)
+            .is_none()
+    );
+    assert!(input.permits_memory_read(&at(1), 1, &parent));
+    assert!(input.permits_memory_read(&at(2), 1, &parent));
+    assert!(take().is_empty());
+}
