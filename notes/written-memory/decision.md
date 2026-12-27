@@ -112,13 +112,11 @@ and no example, and leaves a false proof with a length `n`.
 
 ## How far to trust it
 
-"No false proof found" has been wrong **thirteen times** on this branch, seven of them on
+"No false proof found" has been wrong **twelve times** on this branch, seven of them on
 26 December, and more than once after I had announced a head. Five of those seven had one shape:
 after an `if`, a loop or a `with`, a clause still claimed what was true before its bytes were
 left unwritten. In the other two, `create`, and giving an element back to an iterated clause,
-made a resource without asking for written bytes as `fold` does. The thirteenth is on master too:
-a memory clause with a proof name was skipped by the checks at entry and exit (row 397, whose fix
-is ready on its own).
+made a resource without asking for written bytes as `fold` does.
 
 So I wrote down the one rule for when a clause may claim it, every place that makes or keeps
 the claim, and a test on each side of each place: `invariant.md`. No single place enforces
