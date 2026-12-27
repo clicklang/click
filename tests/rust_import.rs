@@ -4169,7 +4169,7 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
         (
             "choice",
             "same_choice(statement(0).call(0).result)",
-            "algebraic values at unresolved program points are not supported",
+            "has no recorded non-void result at `function.entry`",
         ),
     ] {
         verify_rust_function(sidecar, &prepared, function)
@@ -4631,6 +4631,176 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: split halves need one vector and a recoverable midpoint"]
+fn charon_returned_splits_reject_unrelated_origins() {
+    for (root, source) in [
+        (
+            "ranges::shifted",
+            "pub fn shifted<T>(v: &Vec<T>, n: usize) -> &[T] { v.split_at(n + 1).1 }",
+        ),
+        (
+            "ranges::mixed",
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(1).1)
+        }",
+        ),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        fs::write(p.root.join("ranges.rs"), source).unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!([root]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let error = p.refresh().unwrap_err();
+        assert!(
+            error.contains("a returned split must have one vector origin"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested split bounds, siblings and writeback"]
+fn charon_nested_split_loans_follow_the_original_vector() {
+    let source = include_str!("../design/charon-trial/nested-splits/ranges.click");
+    let p = Project::from_fixture("design/charon-trial/nested-splits");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("halves", "result.1) == mid;", "result.1) == 0u64;"),
+        ("exchange", "cut < v.len() - mid", "cut < v.len()"),
+        ("exchange", "mid + cut, old(v[mid])", "cut, old(v[mid])"),
+        ("inspect", "cut < v.len() - mid", "cut <= v.len() - mid"),
+        ("take", "result == old(v[mid])", "result == old(v[0u64])"),
+        (
+            "take",
+            "vec::set(old(*v), mid, Option<Box<T>>::None)",
+            "old(*v)",
+        ),
+    ] {
+        let head = format!("fn ranges::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the split must retain its relative bounds and absolute offset");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay projections of the saved split result"]
+fn charon_split_loan_tuple_projections_replay() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, vec::get(old(*v), old(v.len()) - 1));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: disjoint generic slice bounds and exact writeback"]
+fn charon_split_loans_preserve_both_updates() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("exchange", "i < mid", "i <= mid"),
+        ("exchange", "j < v.len() - mid", "j < v.len()"),
+        ("exchange", "mid + j, old(v[i])", "j, old(v[i])"),
+        (
+            "swap_ends",
+            "vec::set(old(*v), old(v.len()) - 1, old(v[0u64]))",
+            "old(*v)",
+        ),
+        (
+            "swap_ends",
+            "0u64, vec::get(old(*v), old(v.len()) - 1)",
+            "0u64, old(v[0u64])",
+        ),
+        ("inspect", "mid < v.len()", "mid <= v.len()"),
+    ] {
+        let head = format!("fn halves::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("each index needs its own bound and each slot its own writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: optional returned loans selected by a boolean argument"]
+fn charon_conditional_loans_write_back_only_the_selected_slot() {
+    let source = include_str!("../design/charon-trial/conditional-loans/pick.click");
+    let p = Project::from_fixture("design/charon-trial/conditional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "take",
+            "result == vec::get(old(*v), old(v.len()) - 1)",
+            "result == vec::get(old(*v), 0u64)",
+        ),
+        (
+            "take_from",
+            "left == true implies *b == old(*b)",
+            "left == true implies *b != old(*b)",
+        ),
+        (
+            "take_from",
+            "left == false implies *a == old(*a)",
+            "left == false implies *a != old(*a)",
+        ),
+    ] {
+        let head = format!("fn pick::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the other endpoint or vector cannot supply this writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: returned optional element loans and bounds"]
 fn charon_optional_vector_loans_keep_bounds_and_backing() {
     let source = include_str!("../design/charon-trial/optional-loans/slots.click");
@@ -4682,14 +4852,11 @@ fn charon_optional_vector_loans_keep_bounds_and_backing() {
 
     let ambiguous = Project::new(
         "pub fn bad(v: &Vec<Option<Box<u32>>>, flag: bool) -> Option<&Option<Box<u32>>> {
-            if flag { v.first() } else { v.last() }
+            if flag { v.first() } else { None }
         }",
     );
     let error = ambiguous.refresh().unwrap_err();
-    assert!(
-        error.contains("one forwarded optional element loan"),
-        "{error}"
-    );
+    assert!(error.contains("forwarded optional element loan"), "{error}");
 }
 
 #[test]
@@ -6837,7 +7004,7 @@ fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ens
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
 fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
-fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
 }

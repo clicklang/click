@@ -5150,16 +5150,18 @@ fn no_open_goal(closer: &str) -> String {
 /// A shared continuation is appended once, outside the rejoining split.
 fn append_departures(
     steps: &mut [ProofStep],
-    suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+    suffixes: &mut BTreeMap<usize, Vec<SurfaceAlternative<'_>>>,
     scope: Option<&EnclosingOpen<'_>>,
 ) -> Result<(), String> {
     fn visit(
         proof: &mut ProofCertificate,
-        suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+        suffixes: &mut BTreeMap<usize, Vec<SurfaceAlternative<'_>>>,
         scope: Option<&EnclosingOpen<'_>>,
     ) -> Result<(), String> {
         append_departures(proof.steps_mut(), suffixes, scope)?;
-        if let Some(ids) = proof.departures.take() {
+        if let Some(ids) = proof.departures.take()
+            && !ids.is_empty()
+        {
             let paths = ids
                 .iter()
                 .map(|id| {
@@ -5168,9 +5170,12 @@ fn append_departures(
                         .ok_or_else(|| "missing checked departure".to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            if !paths.is_empty() {
-                append_execution_paths_in_scope(proof.steps_mut(), &paths, true, scope)?;
-            }
+            let paths = paths.into_iter().flatten().collect();
+            let paths = group_exits_by_surface_leaf(proof.steps(), paths)?
+                .into_iter()
+                .map(synthesize_surface_alternatives_with_returns)
+                .collect::<Result<Vec<_>, _>>()?;
+            append_execution_paths_in_scope(proof.steps_mut(), &paths, true, scope)?;
         }
         Ok(())
     }
@@ -7925,22 +7930,18 @@ fn finish_ordered_proof<'a>(
             let mut live = Vec::new();
             for path in &post_paths {
                 let mut alternative = path.alternative(claim)?;
+                alternative.boolean_return =
+                    checked_boolean_return(execution.paths()[path.index].outcome());
+                alternative.terminal_choices = path.terminal.as_ref();
                 if let Some(id) = proof_execution.departure_id(path.index) {
                     private.entry(id).or_default().push(alternative);
                 } else {
-                    alternative.boolean_return =
-                        checked_boolean_return(execution.paths()[path.index].outcome());
-                    alternative.terminal_choices = path.terminal.as_ref();
                     live.push(alternative);
                 }
             }
             let render = synthesize_surface_alternatives_with_returns;
-            let mut suffixes = private
-                .into_iter()
-                .map(|(id, paths)| Ok((id, render(paths)?)))
-                .collect::<Result<BTreeMap<_, _>, String>>()?;
-            append_departures(steps, &mut suffixes, None)?;
-            if !suffixes.is_empty() {
+            append_departures(steps, &mut private, None)?;
+            if !private.is_empty() {
                 return Err("finished arm lost its certificate".into());
             }
             // A single return step can produce several outcomes, for

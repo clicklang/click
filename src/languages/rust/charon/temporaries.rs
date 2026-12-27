@@ -4171,10 +4171,10 @@ pub(super) fn vector_receivers(
     for (id, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         match core(&block.terminator) {
-            Some("Vec::get" | "Vec::first" | "Vec::last") => {
+            Some("Vec::split_at" | "Vec::get" | "Vec::first" | "Vec::last") => {
                 calls.insert(id, "Vec::deref");
             }
-            Some("Vec::get_mut") => {
+            Some("Vec::split_at_mut" | "Vec::get_mut" | "Vec::first_mut" | "Vec::last_mut") => {
                 calls.insert(id, "Vec::deref_mut");
             }
             Some("Vec::deref" | "Vec::deref_mut") => {

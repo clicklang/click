@@ -3024,6 +3024,55 @@ an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot.
 Integer slice loops use the separate slice iterator support.
 
+### Borrowing from disjoint halves
+
+For a vector of generic elements, `v.split_at(mid)` and
+`v.split_at_mut(mid)` require `mid <= v.len()`. The left half covers
+`[0, mid)` and the right half covers `[mid, v.len())`. For example,
+
+```rust
+pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
+    let (left, right) = v.split_at_mut(mid);
+    std::mem::swap(&mut left[i], &mut right[j]);
+}
+```
+
+The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
+`i` and `mid + j` without a `Copy` bound. Each half has its own loan,
+so both references may be live during the call.
+
+A function can return both halves of a generic vector or select one
+of them. Its input vector and midpoint must be traceable to its parameters
+or, for the midpoint, a literal. A returned half can be split again.
+
+```rust
+pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
+    v.split_at_mut(mid)
+}
+
+pub fn exchange_nested<T>(v: &mut Vec<Option<Box<T>>>, mid: usize, cut: usize) {
+    let (_, rest) = halves_mut(v, mid);
+    let (left, right) = rest.split_at_mut(cut);
+    std::mem::swap(&mut left[0], &mut right[0]);
+}
+```
+
+The second split needs `cut <= v.len() - mid`. Access to both first
+elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
+are `mid` and `mid + cut`. The child loans restore the parent range before
+the vector becomes available. When only one half escapes, the function
+ends the unused loan locally. For a mutable borrow the caller also holds
+a resource recording that the sibling has expired. A return through
+multiple nested splits in the same function still needs more than one
+captured origin.
+
+The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
+show the result offset, width and backing sequence clauses for shared and
+mutable wrappers.
+
+See the [split contracts](library/index.md#split-vector-loans) and
+[checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
+
 ### Returning an optional vector element
 
 A function can forward a single optional loan from a borrowed vector.
@@ -3041,8 +3090,8 @@ pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
 For a `usize` index, `Some` gives the caller access to the element at
 that index. A miss returns `None` and leaves the vector unchanged.
 When a mutable loan ends, the final value replaces just the borrowed
-slot. The shared methods `first()` and `last()` return `None` exactly
-when the vector is empty.
+slot. The shared methods `first()` and `last()` and their mutable counterparts
+`first_mut()` and `last_mut()` return `None` exactly when the vector is empty.
 
 See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
 and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
@@ -3051,9 +3100,43 @@ The inner `Option<Box<T>>` reports whether that slot holds a box.
 
 The [contracts](library/index.md#optional-vector-elements) apply to
 direct vector access through the compiler's temporary slice conversion.
-Click must be able to trace the result to one call on the inputs.
-Choosing between different loans on separate branches or returning
-an item from a local iterator's `next()` is unsupported.
+Returning an item from a local iterator's `next()` is unsupported.
+
+### Choosing a borrowed element
+
+A boolean parameter can select which optional element loan to return.
+
+```rust
+pub fn pick<T>(v: &mut Vec<T>, front: bool) -> Option<&mut T> {
+    if front { v.first_mut() } else { v.last_mut() }
+}
+
+pub fn choose<'a, T>(a: &'a mut Vec<T>, b: &'a mut Vec<T>, left: bool) -> Option<&'a mut T> {
+    if left { a.first_mut() } else { b.last_mut() }
+}
+```
+
+Click saves the flag and the original arguments at the call. When the
+loan expires it runs only the selected method's expiry contract.
+For `choose`, the lifetime ties the result to both inputs. The flag
+determines which vector receives the update. An empty selected vector
+leaves both vectors unchanged, even when the other vector has elements.
+
+The [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.click)
+use explicit conditional resources for the mutable cases. The selector
+returns `write_item<T>(result)` along with `at_front` and `at_back`.
+Only the resource whose guard holds contains a loan. For two vectors,
+`untouched` also holds the unselected vector's owner. Split on the flag
+to fold these resources at return and unfold them in the caller.
+The [Rust callers](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+use `Option::take` on `Vec<Option<Box<T>>>`. Their proofs specify the
+whole resulting sequence for each vector.
+
+The supported choice is a single boolean input or its negation, with
+one direct library loan per arm returned without intervening work.
+Shared projections such as `first()` versus `last()` require the same
+backing vector. Direct indexed references and iterators still require
+a single origin.
 
 ### Returning a borrowed iterator
 

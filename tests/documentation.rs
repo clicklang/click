@@ -1377,6 +1377,28 @@ fn every_sidecar_library_contract_has_a_cited_use() {
             ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
             ("Vec::get::on_expiry", _) => ".get(".to_string(),
             ("Vec::get_mut::on_expiry", _) => ".get_mut(".to_string(),
+            ("Vec::first_mut::on_expiry", _) => ".first_mut(".to_string(),
+            ("Vec::last_mut::on_expiry", _) => ".last_mut(".to_string(),
+            ("SliceRef::split_at::on_expiry", _) => "rest.split_at(".to_string(),
+            ("SliceMut::split_at_mut::on_expiry", _) => "rest.split_at_mut(".to_string(),
+            (
+                "Vec::split_at::end_half"
+                | "Vec::split_at::half"
+                | "Vec::split_at::half::on_expiry",
+                _,
+            ) => "v.split_at(mid).0".to_string(),
+            (
+                "Vec::split_at_mut::end_half"
+                | "Vec::split_at_mut::half"
+                | "Vec::split_at_mut::half::on_expiry",
+                _,
+            ) => "(_, right) = v.split_at_mut(mid)".to_string(),
+            ("Vec::split_at::on_expiry", _) => ".split_at(".to_string(),
+            ("Vec::split_at_mut::on_expiry", _) => ".split_at_mut(".to_string(),
+            ("SliceRef::index::on_expiry", _) => "&left[".to_string(),
+            ("SliceMut::index_mut" | "SliceMut::index_mut::on_expiry", _) => {
+                "&mut left[".to_string()
+            }
             ("Vec::first::on_expiry", _) => ".first(".to_string(),
             ("Vec::last::on_expiry", _) => ".last(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),

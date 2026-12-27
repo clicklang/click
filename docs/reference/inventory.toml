@@ -3464,6 +3464,110 @@ id = "library.rust.Vec::get_mut::on_expiry"
 path = "reference/library/index.md#optional-vector-elements"
 
 [[item]]
+id = "library.rust.Vec::first_mut"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::first_mut::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last_mut"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last_mut::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.SliceRef::split_at"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceRef::split_at::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceMut::split_at_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceMut::split_at_mut::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at::half"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at::half::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut::half"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut::half::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at::end_half"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut::end_half"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceRef::index"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceRef::index::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceMut::index_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceMut::index_mut::on_expiry"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.function.vec::offset"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.function.vec::offset_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.function.vec::width"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.function.vec::width_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
 id = "library.rust.Vec::first"
 path = "reference/library/index.md#optional-vector-elements"
 

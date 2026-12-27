@@ -30,7 +30,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
             )));
         }
         // Apply the explicit equality delta before measuring steady queries.
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let required = range(&alias, int32_literal(0), n.clone());
         let supplier = resources.occurrences_for_fact(&held)[0];
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
@@ -94,7 +94,7 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
                 int32_var(Variable(961_000 + i)),
             )));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(crate::kernel::resource_context_has_symbolic_range_read(

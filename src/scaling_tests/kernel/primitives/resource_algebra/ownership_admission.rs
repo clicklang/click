@@ -32,7 +32,7 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
                     ));
                 }
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let output = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 pointer(0),
                 1,
@@ -167,7 +167,7 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
                     frame = frame.unchecked_with_fact(owner(32 + 8 * index, 36 + 8 * index));
                 }
             }
-            frame.synchronize_memory_equalities(&assumptions);
+            frame.admit_memory_input(&assumptions);
             let exit = body
                 .clone()
                 .without_exact_representation(&before)
@@ -302,7 +302,7 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                     1,
                 ));
                 frame = frame.unchecked_with_fact(old.clone());
-                frame.synchronize_memory_equalities(&facts);
+                frame.admit_memory_input(&facts);
                 frame = frame.without_exact_representation(&old).unwrap();
                 for view in 0..count {
                     frame =
@@ -318,7 +318,7 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                 }
             }
             frame = frame.unchecked_with_facts(owners.clone());
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             if axis == "explicit frame" {
                 let conjunction = owners.iter().rev().fold(Resource::Emp, |rest, fact| {
                     Resource::star(rest, fact.resource().clone())
@@ -329,7 +329,7 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                 });
                 // Index maintenance belongs to explicit proof admission. The
                 // query below only selects its retained source by exact root.
-                frame.synchronize_memory_equalities(&facts);
+                frame.admit_memory_input(&facts);
             }
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let _fast = crate::kernel::search::FastOperationScope::enter(
@@ -620,7 +620,7 @@ fn legacy_composition_cost_tracks_the_delta_and_written_neighbors() {
                     _ => frame = frame.unchecked_with_fact(range(other, 0)),
                 }
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let addition = if axis == "owners" || axis == "same token" {
                 token
             } else {

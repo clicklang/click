@@ -1402,20 +1402,16 @@ CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-g
 ```
 
 Each `memory index` line gives the verifier thread, site, reason, number
-of calls and number of resource entries visited. A query includes ownership
-checks that publish a snapshot. `Initial` counts the first registration of
-a nonempty input. Normalization updates the changed entries in place.
-`GraphOrigin`, `ResourceHistory`, `AddressClasses` and `PointerClasses`
-identify the first incompatible checkpoint. `AddressClasses` includes
-divergent term registrations even when neither fork assumed a new equality.
-`ColdEntries` counts a query's temporary raw address index. The separate
-`ColdPointerMerges` row counts replayed pointer merges, in place of entries.
-Empty builds, incremental updates and lookups with no replay add no rows.
+of calls and number of resource entries visited. `Initial` counts admission
+of a nonempty explicit resource input to a new reasoning scope. Forks
+inherit the registered frames. Class merges and changed occurrences
+update their own entries and do not count as whole input admissions.
 
-Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail each fixture that visited
-the resource set to build an index during a query. The harness checks after
-verification so that an expected proof refusal cannot mask a build. This
-setting leaves publication and pointer merge replay visible in the report.
+Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail a fixture if a lookup
+ever admits a full input. The harness checks after verification so that
+an expected proof refusal cannot mask the failure. A query of an
+unregistered resource may check a selected raw supplier. It cannot
+publish an index, replay a class, or use a missing bucket as authority.
 
 ### Counting native carrier conversions
 

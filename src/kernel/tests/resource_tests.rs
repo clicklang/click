@@ -500,7 +500,7 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
     let shifted = owner.with_offset(AddressOffset::constant(8));
     let resources = ResourceContext::new().unchecked_with_fact(cell(shifted.clone()));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     // Force the graph to retain the alias representative, while the heavier
     // resource payload retains its own independent address coordinates.
     let mut assumptions = empty.clone();
@@ -512,13 +512,13 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
             ),
             true,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
     }
     assumptions = assumptions.assume_condition_field(
         StoredConditionTerm::address_equal(&alias.clone(), &shifted),
         true,
     );
-    resources.synchronize_memory_equalities(&assumptions);
+    resources.admit_memory_input(&assumptions);
     let required = cell(alias.clone());
     let consumed = resources
         .clone()
@@ -619,7 +619,7 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
         .unchecked_with_fact(field.clone())
         .unchecked_with_fact(bytes(12, 16));
     let empty = PureFactContext::new();
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     assert!(
         resources
             .clone()
@@ -689,7 +689,7 @@ fn owned_fragment_reservation_preserves_native_supplier_bounds() {
     ));
     let facts = PureFactContext::new();
     let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let (remaining, supports) = resources
         .clone()
         .reserve_owned_memory_fragments(&required, &facts)
@@ -740,7 +740,7 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         let whole = memory(0, 2, 4);
         let context = |fields: Vec<ResourceFact>| {
             let resources = ResourceContext::new().unchecked_with_facts(fields);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             resources
         };
         let resources = context(fields.to_vec());
@@ -6792,7 +6792,7 @@ fn a_wide_respelling_refusal_names_the_undecided_product() {
         true,
     );
     let refusal = |facts: &PureFactContext| {
-        ResourceContext::new()
+        ResourceContext::new_with_equalities(facts)
             .unchecked_with_fact(ResourceFact::own_memory(held.clone()))
             .normalized(facts)
             .wide_range_respelling_refusal(&required, facts)

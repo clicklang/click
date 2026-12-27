@@ -13,13 +13,18 @@ struct Loan {
     // DFS postorder puts each dependent loan before its inputs at expiry.
     order: usize,
     parents: BTreeSet<usize>,
-    /// Saved arguments in call order and their uses in companion order.
+    /// Capture the union of the arguments needed by either path once.
     captures: Vec<Option<u32>>,
-    inputs: Vec<ProgramExpression>,
     slot: u32,
     expiry_uses_slot: bool,
+    expiry: Expiry,
+    alternative: Option<(u32, Box<Expiry>)>,
+}
+
+struct Expiry {
+    function: String,
+    inputs: Vec<ProgramExpression>,
     before: Option<(usize, u32)>,
-    expiry: String,
 }
 
 #[derive(Default)]
@@ -40,14 +45,21 @@ fn operand(step: u32) -> ProgramExpression {
 
 impl Loan {
     fn finish(&self) -> ProgramStatement {
-        let arguments = self
-            .inputs
-            .iter()
-            .cloned()
-            .chain(self.expiry_uses_slot.then(|| operand(self.slot)))
-            .chain(self.before.map(|(_, step)| operand(step)))
-            .collect();
-        program_call(&self.expiry, arguments)
+        let finish = |arm: &Expiry| {
+            let arguments = arm
+                .inputs
+                .iter()
+                .cloned()
+                .chain(self.expiry_uses_slot.then(|| operand(self.slot)))
+                .chain(arm.before.map(|(_, step)| operand(step)))
+                .collect();
+            program_call(&arm.function, arguments)
+        };
+        let call = finish(&self.expiry);
+        match &self.alternative {
+            Some((guard, other)) => program_if(operand(*guard), call, finish(other)),
+            None => call,
+        }
     }
 }
 
@@ -58,15 +70,27 @@ impl Loans {
         flow: &flow::Flow,
         local_types: &BTreeMap<&MirLocalId, &Type>,
     ) -> Result<Self, String> {
+        // In the selector itself each arm writes the return place with no
+        // intervening uses. A caller forwarding that selector has just one
+        // opening block, which follows ordinary alias and liveness tracking.
+        let choice = cx
+            .returned_loans
+            .get(cx.function)
+            .and_then(|loan| Some([loan.origin?, loan.alternative.as_ref()?.1.origin?]))
+            .filter(|[a, b]| a != b);
         let mut plan = Self {
             returned: cx
                 .returned_loans
                 .get(cx.function)
-                .and_then(|loan| loan.origin),
+                .and_then(|loan| loan.origin)
+                .filter(|_| choice.is_none()),
             ..Self::default()
         };
         let carries = |local: &MirLocalId| match local_types.get(local) {
             Some(Type::Reference { .. } | Type::Borrowed { .. }) => true,
+            Some(Type::Tuple { components }) => components
+                .iter()
+                .any(|ty| matches!(ty, Type::Borrowed { .. })),
             Some(Type::Enum { name }) => cx.loan_carriers.contains(name.as_str()),
             _ => false,
         };
@@ -88,45 +112,71 @@ impl Loans {
             let local = destination
                 .as_ref()
                 .ok_or("missing Rust loan destination")?;
-            if aliases.insert(local, block).is_some() {
+            let escaping = choice.is_some_and(|arms| arms.contains(&block));
+            if !escaping && aliases.insert(local, block).is_some() {
                 return Err(
                     "unsupported Rust construct: multiple loans assigned to the same local".into(),
                 );
             }
             let slot = cx.result_step();
-            if mir.unnamed_locals.contains(local) {
+            if !escaping && mir.unnamed_locals.contains(local) {
                 let ty = scalar_type(&callee.return_type)?.to_kernel_type();
                 cx.scalar_operands.insert(local.clone(), (slot, None, ty));
             }
             let mut captures = vec![None; callee.parameters.len()];
-            let mut inputs = Vec::with_capacity(loan.interface.inputs.len());
-            for &argument in &loan.interface.inputs {
-                inputs.push(match argument {
-                    LoanInput::Parameter(position) => {
-                        let step = cx.result_step();
-                        if captures[position].replace(step).is_some() {
-                            return Err("unsupported Rust construct: repeated loan argument".into());
+            let guard = loan.alternative.as_ref().map(|(index, _)| {
+                let step = cx.result_step();
+                captures[*index] = Some(step);
+                step
+            });
+            let mut expiry = |source: &returned_loans::ReturnedLoan<'_>,
+                              previous: Option<(usize, u32)>|
+             -> Result<Expiry, String> {
+                let mut inputs = Vec::new();
+                let mut used = BTreeSet::new();
+                for &argument in &source.interface.inputs {
+                    inputs.push(match argument {
+                        LoanInput::Parameter(position) => {
+                            if !used.insert(position) {
+                                return Err(
+                                    "unsupported Rust construct: repeated loan argument".into()
+                                );
+                            }
+                            operand(*captures[position].get_or_insert_with(|| cx.result_step()))
                         }
-                        operand(step)
-                    }
-                    LoanInput::Usize(value) => {
-                        crate::kernel::program_expression::uint64_literal(value)
-                    }
+                        LoanInput::Usize(value) => {
+                            crate::kernel::program_expression::uint64_literal(value)
+                        }
+                    });
+                }
+                let before = source.snapshot.map(|index| {
+                    previous
+                        .filter(|&(p, _)| p == index)
+                        .unwrap_or_else(|| (index, cx.result_step()))
                 });
-            }
+                Ok(Expiry {
+                    function: source.expiry.clone(),
+                    inputs,
+                    before,
+                })
+            };
+            let primary = expiry(loan, None)?;
+            let alternative = match guard.zip(loan.alternative.as_ref()) {
+                Some((step, (_, arm))) => Some((step, Box::new(expiry(arm, primary.before)?))),
+                None => None,
+            };
             plan.opened.insert(
                 block,
                 Loan {
                     order,
                     parents: BTreeSet::new(),
                     captures,
-                    inputs,
-                    before: loan.snapshot.map(|index| (index, cx.result_step())),
-                    expiry: loan.expiry.clone(),
                     slot,
                     expiry_uses_slot: crate::languages::rust::standard_library::expiry_uses_slot(
-                        callee,
+                        loan.library,
                     ),
+                    expiry: primary,
+                    alternative,
                 },
             );
         }
@@ -220,7 +270,9 @@ impl Loans {
                     );
                 }
                 if let Some(expected) =
-                    crate::languages::rust::standard_library::expiry_backing(callee)
+                    crate::languages::rust::standard_library::expiry_backing(callee).or_else(|| {
+                        crate::languages::rust::standard_library::backing_input(callee).cloned()
+                    })
                 {
                     let Some(&origin) = parents.first().filter(|_| parents.len() == 1) else {
                         return Err("unsupported Rust construct: ambiguous backing loan".into());
@@ -233,34 +285,53 @@ impl Loans {
                         unreachable!()
                     };
                     let parent = &plan.opened[&origin];
-                    // A forwarding function can put the receiver anywhere.
-                    // Use the same parameter that supplied the snapshot.
-                    let (receiver, _) =
-                        parent.before.ok_or("missing Rust backing loan snapshot")?;
-                    if cx
-                        .callee(source)?
-                        .parameters
-                        .get(receiver)
-                        .map(|p| &p.value_type)
-                        != Some(&expected)
+                    // A nested split already captured the root pointer.
+                    // Carry it forward once per edge, without walking the
+                    // parent chain or taking a second vector snapshot.
+                    let source = cx.callee(source)?;
+                    let (ty, backing) = if let Some(ty) =
+                        crate::languages::rust::standard_library::backing_input(source)
                     {
+                        (
+                            ty,
+                            parent
+                                .expiry
+                                .inputs
+                                .last()
+                                .cloned()
+                                .ok_or("missing inherited backing")?,
+                        )
+                    } else {
+                        let (receiver, _) = parent
+                            .expiry
+                            .before
+                            .ok_or("missing Rust backing loan snapshot")?;
+                        let saved = parent
+                            .captures
+                            .get(receiver)
+                            .copied()
+                            .flatten()
+                            .ok_or("missing Rust backing loan receiver")?;
+                        (
+                            &source.parameters[receiver].value_type,
+                            observe_operand(operand(saved)),
+                        )
+                    };
+                    if ty != &expected {
                         return Err("unsupported Rust construct: incompatible backing loan".into());
                     }
-                    let saved = parent
-                        .captures
-                        .get(receiver)
-                        .copied()
-                        .flatten()
-                        .ok_or("missing Rust backing loan receiver")?;
                     plan.opened
                         .get_mut(&block)
                         .unwrap()
+                        .expiry
                         .inputs
-                        .push(observe_operand(operand(saved)));
+                        .push(backing);
                 }
                 plan.opened.get_mut(&block).unwrap().parents = parents;
                 // Even a result that is immediately discarded must be returned.
-                last.push((block, end));
+                if !choice.is_some_and(|arms| arms.contains(&block)) {
+                    last.push((block, end));
+                }
                 continue;
             }
             let sources = Self::record_uses(
@@ -457,7 +528,17 @@ impl Loans {
     ) -> Result<ProgramStatement, String> {
         let loan = &self.opened[&block];
         let callee = cx.callee(function)?;
-        let (mut prefix, values) = cx.prepared_arguments(callee, arguments)?;
+        let backed = crate::languages::rust::standard_library::backing_input(callee).is_some();
+        let (mut prefix, values) = if backed {
+            cx.typed_arguments(
+                callee.parameters[..callee.parameters.len() - 1]
+                    .iter()
+                    .map(|p| &p.value_type),
+                arguments,
+            )?
+        } else {
+            cx.prepared_arguments(callee, arguments)?
+        };
         let mut inputs = Vec::new();
         for ((value, parameter), &step) in values
             .into_iter()
@@ -472,7 +553,21 @@ impl Loans {
             prefix = program_seq(prefix, capture);
             inputs.push(observe_operand(saved));
         }
-        if let Some((receiver, step)) = loan.before {
+        if backed {
+            inputs.push(
+                loan.expiry
+                    .inputs
+                    .last()
+                    .ok_or("missing Rust backing input")?
+                    .clone(),
+            );
+        }
+        for (receiver, step) in loan.expiry.before.into_iter().chain(
+            loan.alternative
+                .as_ref()
+                .and_then(|(_, arm)| arm.before)
+                .filter(|saved| Some(*saved) != loan.expiry.before),
+        ) {
             let Type::Reference {
                 mutable: true,
                 pointee: ty,
@@ -498,6 +593,24 @@ impl Loans {
         let (call, result) = cx.call_value(function, inputs);
         let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;
         let open = program_seq(prefix, program_seq(call, capture));
+        // A function exporting one field transfers only that permission.
+        // Close its sibling using the same captured inputs as the split.
+        let open = if self.returned == Some(block)
+            && let Some((retire, unused)) = cx
+                .returned_loans
+                .get(cx.function)
+                .and_then(|loan| loan.retired.as_ref())
+        {
+            let mut args = loan.expiry.inputs.clone();
+            args.push(ProgramExpression::EnumField {
+                value: Box::new(observe_operand(saved.clone())),
+                variant: crate::program_types::tuples::type_name(2),
+                index: *unused,
+            });
+            program_seq(open, program_call(retire, args))
+        } else {
+            open
+        };
         if cx.scalar_operands.contains_key(destination) {
             Ok(open)
         } else {
