@@ -1270,14 +1270,16 @@ impl MemoryFactEntries {
         if !index.points_initialized {
             return None;
         }
-        self.sole_ordered_start_supplier().or_else(|| {
-            index
-                .query
-                .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
-                .or_else(|| {
-                    ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
-                })
-        })
+        self.sole_ordered_start_supplier()
+            .or_else(|| self.owner_by_edge())
+            .or_else(|| {
+                index
+                    .query
+                    .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
+                    .or_else(|| {
+                        ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+                    })
+            })
     }
 
     /// The one supplier that starts where `(x + i)[s..e]` does, spelled as one
@@ -1292,6 +1294,14 @@ impl MemoryFactEntries {
             &bucket.entries
         };
         (entries.len() == 1).then(|| *entries.iter().next().expect("one supplier"))
+    }
+
+    /// The owned piece beside a window taken at a symbolic index.
+    fn owner_by_edge(&self) -> Option<ResourceEntryId> {
+        let index = &self.index;
+        index
+            .symbolic
+            .owner_by_edge(&self.range, &index.graph, &index.resources.facts)
     }
 
     fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
@@ -1554,7 +1564,14 @@ impl MemoryFactEntries {
             None
         };
         let mut seen = BTreeSet::new();
-        Box::new(entries.chain(sole).filter(move |entry| {
+        let beside = std::iter::once_with(|| {
+            index
+                .points_initialized
+                .then(|| self.owner_by_edge())
+                .flatten()
+        })
+        .flatten();
+        Box::new(entries.chain(sole).chain(beside).filter(move |entry| {
             seen.insert(*entry)
                 && (!owned
                     || index.resources.facts.get(entry).is_some_and(|fact| {
@@ -1605,6 +1622,28 @@ impl MemoryFactCandidates {
         let class = self.index.graph.address_class(pointer)?;
         let owners = &self.index.points.classes.get(&class)?.owners;
         (owners.len() == 1).then(|| *owners.iter().next().expect("one owner"))
+    }
+
+    /// The one owned occurrence that starts at `pointer`, else at the same
+    /// place spelled with its constant apart: `(a + i)[1..2]` starts where
+    /// `a[0..i + 1]` ends. At most three lookups. The caller's join checks
+    /// that the two meet.
+    pub(super) fn sole_owned_start_beside(&self, pointer: &Address) -> Option<ResourceEntryId> {
+        self.sole_owned_start(pointer).or_else(|| {
+            if !self.index.points_initialized {
+                return None;
+            }
+            let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
+            let class = self.index.graph.address_class(&root)?;
+            self.index
+                .symbolic
+                .sole_start_edge(class, distance)
+                .or_else(|| {
+                    let distance = AddressOffset::constant(i64::try_from(distance).ok()?);
+                    let apart = AddressOffset::add(root.offset.clone(), distance);
+                    self.sole_owned_start(&root.with_offset(apart))
+                })
+        })
     }
 
     pub(super) fn requirement(

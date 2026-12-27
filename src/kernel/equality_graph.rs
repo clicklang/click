@@ -424,6 +424,87 @@ impl AffineOffset {
         self.checked_add(&other.checked_negate()?)
     }
 
+    /// Where a range edge lies: its address without the constant part, and
+    /// that part in bytes. Sums, constant multiples and the widening of an
+    /// `int32` inside an index are read as exact, so `a[i + 1]`,
+    /// `(char *)(a + i) + 4` and `a[(uint64)i + 1]` meet at one key.
+    ///
+    /// That reading is false where an addition wraps, so the result is a
+    /// lookup key only. It never says two addresses are equal.
+    pub(in crate::kernel) fn edge_key(pointer: &Address) -> Option<(Address, i128)> {
+        use crate::kernel::{MachineBinaryOp, MachineOperandView};
+        let written = Self::of(&pointer.offset)?;
+        let mut key = Self::constant(written.constant);
+        let mut pending = Vec::new();
+        for (atom, coefficient) in written.terms {
+            match atom {
+                OffsetAtom::Variable(_) => key.add_atom(atom, coefficient)?,
+                OffsetAtom::Int32(value) => {
+                    pending.push((value.0, MachineIntegerType::Int32, coefficient));
+                }
+                OffsetAtom::Int64 { value, .. } => {
+                    pending.push((value.0, MachineIntegerType::UInt64, coefficient));
+                }
+            }
+        }
+        // An operation reached twice stays one atom the second time, so the
+        // walk is linear in the index's distinct nodes.
+        let mut opened = std::collections::BTreeSet::new();
+        while let Some((value, ty, coefficient)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let view = value.operand_view();
+            let constant = |view: MachineOperandView<'_>| {
+                view.word32_constant()
+                    .map(|bits| i128::from(bits as i32))
+                    .or_else(|| view.uint64_constant().map(|bits| i128::from(bits as i64)))
+                    .or_else(|| view.int64_constant().map(i128::from))
+            };
+            if let Some(value) = constant(view) {
+                key.constant = key.constant.checked_add(coefficient.checked_mul(value)?)?;
+                continue;
+            }
+            let first = opened.insert(value.id());
+            if first
+                && let Some((_, MachineIntegerType::Int32, _, operand)) = view.cast()
+                && ty == MachineIntegerType::UInt64
+            {
+                let ty = MachineIntegerType::Int32;
+                pending.push((operand.retain(ty), ty, coefficient));
+                continue;
+            }
+            let parts =
+                first
+                    .then(|| view.binary())
+                    .flatten()
+                    .and_then(|(_, operation, [left, right])| match operation {
+                        MachineBinaryOp::Add => Some([Some((left, 1)), Some((right, 1))]),
+                        MachineBinaryOp::Subtract => Some([Some((left, 1)), Some((right, -1))]),
+                        MachineBinaryOp::Multiply => constant(right)
+                            .map(|scale| [Some((left, scale)), None])
+                            .or_else(|| constant(left).map(|scale| [Some((right, scale)), None])),
+                        _ => None,
+                    });
+            let Some(parts) = parts else {
+                let value = MachineAtom::from_numeric_operand(ty, view);
+                let atom = if ty == MachineIntegerType::Int32 {
+                    OffsetAtom::Int32(value)
+                } else {
+                    OffsetAtom::Int64 {
+                        value,
+                        unsigned: true,
+                    }
+                };
+                key.add_atom(atom, coefficient)?;
+                continue;
+            };
+            for (part, scale) in parts.into_iter().flatten() {
+                pending.push((part.retain(ty), ty, coefficient.checked_mul(scale)?));
+            }
+        }
+        let distance = std::mem::take(&mut key.constant);
+        Some((pointer.with_offset(key.to_offset_term()?), distance))
+    }
+
     /// The offset term this form denotes, or `None` when an atom's
     /// coefficient has no offset spelling (a variable scaled by anything but
     /// one) or a value leaves `i64`.

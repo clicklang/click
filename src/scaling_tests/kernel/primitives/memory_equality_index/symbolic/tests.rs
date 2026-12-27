@@ -123,3 +123,67 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
         "symbolic byte consumer scanned persistent inputs: {samples:?}"
     );
 }
+
+/// Selecting the piece beside a window at a symbolic index is two ordered
+/// lookups. Other pieces at the same index, pieces at other indices of the
+/// same block, and other blocks do not add work.
+#[test]
+fn owner_beside_a_symbolic_window_ignores_other_pieces() {
+    let (mut hits, mut misses) = (Vec::new(), Vec::new());
+    for size in [16u64, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(960_000));
+        let index = int32_var(Variable(960_001));
+        let at = |index: &KernelTerm, distance: u64| {
+            folded_add(index.clone(), int32_literal(distance as u32))
+        };
+        let facts = PureFactContext::new()
+            .assume_condition_field(signed_less_equal(int32_literal(0), index.clone()), true)
+            .assume_condition_field(signed_less_than(index.clone(), int32_literal(4)), true);
+        let own = |base: &Address, start, end| {
+            ResourceFact::own_memory(int32_width_range(base.clone(), start, end, 4))
+        };
+        let mut held = ResourceContext::new_with_equalities(&facts);
+        for i in 0..size {
+            let other = int32_var(Variable(961_000 + i));
+            let block = Address::symbolic(Variable(962_000 + i));
+            // Every third cell from `index + 1`, one far piece at another
+            // index, and the same edge in another block.
+            for piece in [
+                own(&base, at(&index, 3 * i + 1), at(&index, 3 * i + 2)),
+                own(&base, at(&other, 1), at(&other, 2)),
+                own(&block, at(&index, 1), at(&index, 2)),
+            ] {
+                held = held.unchecked_with_fact(piece);
+            }
+        }
+        held.synchronize_memory_equalities(&facts);
+        let window =
+            int32_width_range(base.clone(), index.clone(), at(&index, 1), 4).start_pointer();
+        let cell = |start| {
+            ResourceFact::view_memory(int32_width_range(
+                window.clone(),
+                int32_literal(start),
+                int32_literal(start + 1),
+                4,
+            ))
+        };
+        // Admit the queries' own addresses, then measure steady queries.
+        for (start, found, samples) in [(1, true, &mut hits), (2, false, &mut misses)] {
+            let required = cell(start);
+            let query = || {
+                held.directly_supporting_owned_entry(&required, &facts)
+                    .is_some()
+            };
+            assert_eq!(query(), found, "cell {start} of {size}");
+            let (_, work) = crate::instrumentation::measure_deterministic_work(query);
+            samples.push(work);
+        }
+    }
+    for samples in [&hits, &misses] {
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] * 2 + 64),
+            "hits {hits:?}, misses {misses:?}"
+        );
+    }
+}
