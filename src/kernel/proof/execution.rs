@@ -1057,7 +1057,7 @@ fn checks_population_member_exchange(
         || before.preserves_mutex_protocols != after.preserves_mutex_protocols
         || before.mutex_input_reservations != after.mutex_input_reservations
         || before.opaque_mutex_acquisitions != after.opaque_mutex_acquisitions
-        || before.named_mutex_authorities != after.named_mutex_authorities
+        || before.named_authorities != after.named_authorities
         || before.pending_thread_create != after.pending_thread_create
         || before.population_access != after.population_access
         || !before
@@ -1104,6 +1104,20 @@ impl CheckedPopulationMemberRewrite {
             witness,
             before_facts.assumptions(),
         )?;
+        // Whoever opens the member may read its plain clauses, as after a fold.
+        if produce
+            && !definition.contains().is_empty()
+            && crate::kernel::functions::composite_claims_unwritten_bytes(
+                selected.resource(),
+                function.composite_resource_definitions(),
+                before_state,
+                before_facts.assumptions(),
+            )?
+        {
+            return Err(format!(
+                "`create` of `{name}` holds memory as initialized that this function has not initialized; a body that may hold unwritten bytes holds them as `uninitialized(...)`"
+            ));
+        }
         let rewrite = Self {
             before_state: before_state.clone(),
             after_state: after_state.clone(),
@@ -1345,7 +1359,12 @@ impl PreparedResourceOpening {
             let Resource::Composite { name, arguments } = self.selected.resource() else {
                 unreachable!()
             };
-            next = next.open_population_body(name.clone(), arguments.clone())?;
+            next = next.open_population_body(
+                name.clone(),
+                arguments.clone(),
+                &self.before,
+                before_facts.assumptions(),
+            )?;
         }
         CheckedResourceRewrite::check_with_children_recording(
             function,
@@ -1527,7 +1546,10 @@ impl CheckedResourceRewrite {
         }
         let expected_resources = if exposing {
             let base = if after_folded {
-                before_state.resources().clone()
+                before_state
+                    .resources()
+                    .clone()
+                    .without_projections_of_opened_member(selected, assumptions)
             } else {
                 before_state
                     .resources()
@@ -1535,11 +1557,16 @@ impl CheckedResourceRewrite {
                     .without_fact_incrementally(selected, assumptions)
                     .ok_or("authority control cannot consume its folded resource")?
             };
-            base.install_established_partition(children.iter().cloned(), assumptions)
-                .map(|(context, _)| context)
+            let (context, _) = base
+                .install_established_partition(children.iter().cloned(), assumptions)
                 .map_err(|error| {
                     format!("authority control body overlaps existing ownership: {error}")
-                })?
+                })?;
+            if after_folded {
+                context.without_views_an_open_body_supplies(selected, children, assumptions)
+            } else {
+                context
+            }
         } else {
             let mut base = before_state.resources().clone();
             for child in children {
@@ -1548,7 +1575,12 @@ impl CheckedResourceRewrite {
                     .ok_or("Requires the authority control body")?;
             }
             if before_folded {
-                base
+                base.with_projections_of_closed_member(
+                    selected,
+                    children,
+                    after_state.memory(),
+                    assumptions,
+                )
             } else {
                 base.install_established_partition(std::iter::once(selected.clone()), assumptions)
                     .map(|(context, _)| context)
@@ -1730,7 +1762,7 @@ impl CheckedResourceRewrite {
             || before_state.preserves_mutex_protocols != after_state.preserves_mutex_protocols
             || before_state.mutex_input_reservations != after_state.mutex_input_reservations
             || before_state.opaque_mutex_acquisitions != after_state.opaque_mutex_acquisitions
-            || before_state.named_mutex_authorities != after_state.named_mutex_authorities
+            || before_state.named_authorities != after_state.named_authorities
             || before_state.pending_thread_create != after_state.pending_thread_create
             || before_state.population_effects.creation != after_state.population_effects.creation
             || !before_state
@@ -1846,7 +1878,24 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        if !before_state
+        // Opening the wrapper records which of its children's bytes are
+        // written, as every opening does.
+        let opened = if exposing {
+            Some(
+                crate::kernel::functions::open_composite_body_initialization(
+                    selected.resource(),
+                    definitions,
+                    expanded.facts(),
+                    before_state.clone(),
+                    assumptions,
+                )?,
+            )
+        } else {
+            None
+        };
+        if !opened
+            .as_ref()
+            .unwrap_or(before_state)
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access
@@ -2287,7 +2336,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            after_state.resources(),
+                            &after_state.held_partition(after_facts.assumptions()),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -2297,14 +2346,15 @@ impl CheckedResourceRewrite {
                     ));
                 }
                 let expected_resources = if now_open {
-                    before_state
+                    let (context, _) = before_state
                         .resources()
                         .clone()
+                        .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
-                        .map(|(context, _)| context)
                         .map_err(|error| {
                             format!("member body access duplicates private ownership: {error}")
-                        })?
+                        })?;
+                    context.without_views_an_open_body_supplies(selected, children, assumptions)
                 } else {
                     let mut resources = before_state.resources().clone();
                     for child in children {
@@ -2312,7 +2362,21 @@ impl CheckedResourceRewrite {
                             .without_fact_incrementally(child, assumptions)
                             .ok_or("member body close lacks its private ownership")?;
                     }
-                    resources
+                    // A close may publish the member's read views. One that
+                    // publishes none only gives up a permission.
+                    if after_state
+                        .resources()
+                        .same_exchange_from(&resources, before_state.resources())
+                    {
+                        resources
+                    } else {
+                        resources.with_projections_of_closed_member(
+                            selected,
+                            children,
+                            after_state.memory(),
+                            assumptions,
+                        )
+                    }
                 };
                 if !after_state
                     .resources()
@@ -2943,16 +3007,23 @@ impl CheckedResourceObservation {
         };
         let observed_at = after_state.program_point();
         let described = after_state.description();
-        let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
-            && raw_children
-                .iter()
-                .filter(|fact| fact.is_own())
-                .all(|fact| {
-                    before_state
-                        .resources()
-                        .directly_supporting_fact(fact, assumptions)
-                        .is_some()
-                });
+        let body_is_held = raw_children
+            .iter()
+            .filter(|fact| fact.is_own())
+            .all(|fact| {
+                before_state
+                    .resources()
+                    .directly_supporting_fact(fact, assumptions)
+                    .is_some()
+            });
+        let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
+        // Its facts were stated of a body a call may since have taken, and
+        // given back changed: in other pieces, they would be stated again.
+        if !body_is_held && before_state.views_open_member(observed, assumptions) {
+            return Err(
+                "the observed resource is open and its body is not held here; observe it after its scope closes",
+            );
+        }
         // A borrowing composite is an owned head with a hold on its
         // source. The binding names that source, not a view of the head.
         // Children are projections of the head's own occurrence, removed
@@ -3347,7 +3418,7 @@ impl OpenedContractEntry {
         source_facts: &(impl super::PropositionSource + ?Sized),
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<Self, RuntimeError> {
-        let contract = crate::kernel::program_function_contract_entry_with_refusal(
+        let (contract, root) = crate::kernel::program_function_contract_entry_with_refusal(
             caller_state,
             function,
             arguments,
@@ -3408,14 +3479,14 @@ impl OpenedContractEntry {
             contract,
             environment.byte_order_fact(),
         ));
-        let mut facts = PureFactStore::from_ordered(&propositions);
+        let mut facts = PureFactStore::from_entry_root(&propositions, root.into_context());
         facts.prepare_entry_resources(caller_state.resources());
         // Binding the arguments forked the resource index before the proof's
         // assumptions were established. Prepare that fork for the same graph
         // so the first statement sees its indexed ownership evidence.
         entry_state
             .resources()
-            .synchronize_memory_equalities(facts.assumptions());
+            .admit_memory_input(facts.assumptions());
         let entry = CheckedFunctionEntry::construct(
             caller_state,
             function,
@@ -3499,7 +3570,7 @@ impl OpenedContractEntry {
             self.entry
                 .caller_state
                 .resources()
-                .synchronize_memory_equalities(self.facts.assumptions());
+                .admit_memory_input(self.facts.assumptions());
         }
         let mut core = self.into_execution_core();
         if let Some(resource) = environment
@@ -4459,13 +4530,52 @@ fn interface_join_resources(
         }
         arm_residuals.push(remaining);
     }
+    // What both arms own is common however a call in one of them split it.
+    let split = parent.reached_state().resources();
+    let mut changed = std::collections::BTreeSet::new();
+    for residual in &arm_residuals {
+        changed.extend(
+            residual
+                .changed_facts_since(split)
+                .ok_or("the interface arm resources do not descend from the branch root")?,
+        );
+    }
+    changed.retain(ResourceFact::is_own);
+    let differing: Vec<_> = changed
+        .iter()
+        .filter(|fact| arm_residuals[0].exact_count(fact) != arm_residuals[1].exact_count(fact))
+        .collect();
+    for (residual, facts) in arm_residuals.iter_mut().zip(arm_facts) {
+        let pieces = std::mem::take(residual);
+        *residual =
+            pieces.with_pieces_joined_beside(differing.iter().copied(), facts.assumptions());
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let pieces = std::mem::take(&mut arm_residuals[to]);
+        let assumptions = arm_facts[to].assumptions();
+        let named = arm_residuals[from].changed_facts_since(split);
+        let named =
+            named.ok_or("the interface arm resources do not descend from the branch root")?;
+        arm_residuals[to] = pieces.restated_as(
+            &arm_residuals[from],
+            changed.iter().chain(&named),
+            assumptions,
+        );
+    }
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
     .ok_or("the interface arm resources do not descend from the branch root")?
-    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1]);
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
+    .claiming_where(changed.iter(), |range| {
+        // An arm may have written again what a call in it left unwritten.
+        arms.iter().zip(arm_facts).all(|(arm, facts)| {
+            let state = arm.reached_state();
+            crate::kernel::held_range_is_written(state, range, facts.assumptions())
+        })
+    });
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,
@@ -6080,6 +6190,8 @@ pub struct EnclosingControl {
     throws: bool,
 }
 
+const LEAVES_ARM: &str = "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it";
+
 impl EnclosingControl {
     fn with_frames<'a>(
         mut self,
@@ -6127,6 +6239,32 @@ impl ExecutionFrontier {
             && !EnclosingControl::default()
                 .with_frames(self.continuations.iter())
                 .throws
+    }
+
+    /// Whether an entered `try` or unwind cleanup takes a throw made here, so
+    /// that execution goes on there and the exception has not left the function.
+    pub fn throw_is_caught(&self) -> bool {
+        EnclosingControl::default()
+            .with_frames(self.continuations.iter())
+            .throws
+    }
+
+    /// Refuses to publish `outcome` as this function's own exit when a frame
+    /// around the frontier takes it.
+    fn check_leaves_function(&self, outcome: &StatementOutcome) -> Result<(), EvidenceRefusal> {
+        if !matches!(outcome, StatementOutcome::Throw { .. }) {
+            return Ok(());
+        }
+        if self.throw_leaves_arm() {
+            return Err(LEAVES_ARM.into());
+        }
+        if self.throw_is_caught() {
+            return Err(
+                "a caught exception continues at its handler; it does not leave the function"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn in_switch_case(&self) -> bool {
@@ -6338,6 +6476,32 @@ pub struct PendingReturnPath {
     pub obligations: Vec<crate::kernel::ProofObligation>,
     pub pure_facts: PureFactStore,
     pub borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
+}
+
+impl PendingReturnPath {
+    /// The value and state this path left its loop with. A throw is read from
+    /// its last statement's theorem when the function's signature declares none: a
+    /// handler around an enclosing loop may still take it.
+    pub fn loop_exit(&self) -> Option<(crate::kernel::LoopExitValue, &ExecutionState)> {
+        use crate::kernel::LoopExitValue::{Returned, Thrown};
+        match &self.outcome {
+            FunctionOutcome::Return { value, state } => Some((Returned(value.clone()), state)),
+            FunctionOutcome::Throw { value, state } => Some((Thrown(value.clone()), state)),
+            _ => {
+                let last = self.trace.iter().rev().find_map(|event| match event {
+                    CheckedExecutionEvent::Statement(theorem) => Some(theorem),
+                    _ => None,
+                })?;
+                match checked_evidence_conclusion(last) {
+                    Proposition::ProgramStatementVerifies {
+                        outcome: StatementOutcome::Throw { value, state },
+                        ..
+                    } => Some((Thrown(value.clone()), &**state)),
+                    _ => None,
+                }
+            }
+        }
+    }
 }
 
 /// Surface-independent execution state owned by a checked proof branch.
@@ -7018,10 +7182,7 @@ fn retain_return_context(
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
         let published = context.published_state()?;
-        for fact in published
-            .resources()
-            .observable_facts_assuming_valid(executed_under)
-        {
+        for fact in published.observable_facts_assuming_valid(executed_under) {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
         }
         // Relations describe the definition's footprint, not an
@@ -7317,7 +7478,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            state.resources(),
+                            &state.held_partition(executed_under),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)
@@ -8224,6 +8385,14 @@ impl ExecutionProofCore {
         }
         self.append_statement_effects(execution_facts);
         self.advance_path_context(&context);
+        // The path proof has its own premise fork. A completed return can
+        // use that fork instead of the visible frontier, so advance the
+        // checked resource occurrences here while both states are present.
+        if let (Some(((before, _), after)), Some(path)) = (before.zip(after), &self.path_context) {
+            after
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
             trace.push(CheckedExecutionEvent::Context(Box::new(context.clone())));
@@ -8240,9 +8409,7 @@ impl ExecutionProofCore {
             _ => false,
         };
         if leaves_arm {
-            return Err(EvidenceRefusal::from(
-                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
-            ));
+            return Err(EvidenceRefusal::from(LEAVES_ARM));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())
@@ -8545,6 +8712,7 @@ impl ExecutionProofCore {
             if matches!(outcome, StatementOutcome::Normal(_)) {
                 return Err("an outcome fork records only completing outcomes".into());
             }
+            self.frontier.check_leaves_function(&outcome)?;
         }
         let prefix = self.execution_evidence.first().cloned().unwrap_or_default();
         let mut traces = Vec::with_capacity(outcomes.len());
@@ -8615,6 +8783,7 @@ impl ExecutionProofCore {
         let mut probe = parent.clone();
         let (statement_outcome, _) =
             probe.check_statement_evidence(function, arguments, theorem, context)?;
+        parent.frontier.check_leaves_function(&statement_outcome)?;
         if !matches!(
             (&statement_outcome, &outcome),
             (
@@ -9846,6 +10015,13 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
+        // Resolving a pending allocation changes the resources in the
+        // selected condition arm, before its first statement runs.
+        if let Some(path) = &self.path_context {
+            reached
+                .resources()
+                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+        }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
         Ok(())
@@ -10617,6 +10793,33 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
+    /// Returning may retire several locals after the last statement.
+    /// The outcome can close under the successor's premises or the retained
+    /// path. Carry only the resulting resource delta into each branch.
+    pub fn publish_outcome_resources(
+        &self,
+        statement: &StatementOutcome,
+        outcome: &FunctionOutcome,
+        successor: &PureFactContext,
+    ) {
+        let Some(before) = statement.state() else {
+            return;
+        };
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            outcome
+        else {
+            return;
+        };
+        state
+            .resources()
+            .publish_memory_changes_from(before.resources(), successor);
+        if let Some(path) = &self.path_context {
+            state
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
+    }
+
     pub fn record_automatic_lifetime_end(
         &mut self,
         state: &ExecutionState,
@@ -10641,6 +10844,11 @@ impl ExecutionProofCore {
             state,
             &after_state,
         ));
+        if let Some(path) = &self.path_context {
+            after_state
+                .resources()
+                .publish_memory_changes_from(state.resources(), &path.facts);
+        }
         let end = CheckedAutomaticLifetimeEnd {
             before_state: state.clone(),
             after_state: after_state.clone(),
@@ -11514,6 +11722,15 @@ impl ExecutionProofCore {
                 arguments,
             )
             .ok_or("resource rewrite could not bind its successor entry state")?;
+        }
+        // A scoped opening can run a statement before control returns to
+        // the outer tactic. Both the visible goal and its retained path
+        // need the checked resource delta at the opening itself.
+        let before = rewrite.before_state.resources();
+        let after = rewrite.after_state.resources();
+        after.publish_memory_changes_from(before, after_facts.assumptions());
+        if let Some(path) = &self.path_context {
+            after.publish_memory_changes_from(before, &path.facts);
         }
         if self.evidence_state.is_some() {
             self.evidence_state = Some(rewrite.after_state.clone());

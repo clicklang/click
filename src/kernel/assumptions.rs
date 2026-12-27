@@ -791,6 +791,43 @@ fn machine_match_with_literal<'a>(
     None
 }
 
+/// The address comparison whose stored result a condition tests, with the truth
+/// the condition gives it: `int e = q == p; if (e)`. Every reader of address
+/// equalities then sees the one the test established, as for `if (q == p)`.
+fn stored_address_test(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<(StoredConditionTerm, bool)> {
+    let (_, CompareRelation::Equal, [left, right]) = condition.comparison()? else {
+        return None;
+    };
+    let ((_, test), literal) = match (left.boolean_conversion(), right.boolean_conversion()) {
+        (Some(test), None) => (test, right.word32_constant()?),
+        (None, Some(test)) => (test, left.word32_constant()?),
+        _ => return None,
+    };
+    let mut holds = match literal {
+        0 => !value,
+        1 => value,
+        _ => return None,
+    };
+    // `q != p` keeps the equality, negated.
+    let test = match test.producer_view().conditional() {
+        Some([equal, yes, no]) if yes.constant() == Some(false) && no.constant() == Some(true) => {
+            holds = !holds;
+            equal.stored_field()
+        }
+        _ => test,
+    };
+    let (_, CompareRelation::Equal, addresses) = test.producer_view().comparison()? else {
+        return None;
+    };
+    addresses
+        .iter()
+        .all(|side| side.written_integer_address().is_some())
+        .then_some((test, holds))
+}
+
 fn is_opaque_machine_match_comparison(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -1016,6 +1053,9 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
     };
     NumericWordKey::of_view(MachineOperandView::Shared(side))
 }
+
+/// How many `contains` facts one search for a chain of them reads.
+const RESOURCE_CONTAINS_CHAIN_FACTS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::kernel) enum ResourceContainsKey {
@@ -1313,8 +1353,8 @@ fn adjust_stated_index(
 /// node from the nearest built ancestor down and records each node's index
 /// on it, so a sibling sharing the chain later builds only its own suffix:
 /// every fact change is keyed at most once however many contexts derive from
-/// it, and never when no context asks. Contexts rebuilt from scratch
-/// (`retain`/`clear`) are `Built` and maintained eagerly, as before.
+/// it, and never when no context asks. Selected-premise scopes start
+/// `Built` and maintain their index eagerly.
 #[derive(Clone)]
 pub(crate) enum StatedPropositionIndex {
     Built(StatedIndexMap),
@@ -1513,7 +1553,7 @@ fn assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
         // context alive until the next verification boundary. They are
         // excluded from PureFactContext equality and hashing.
         let mut key = assumptions.clone();
-        key.equality_graph = assumptions.equality_graph.identity_only();
+        key.equality_graph = assumptions.equality_graph.identity_only().into();
         key.atomic_connection_facts = crate::persistent::PersistentMap::default();
         key.fact_admission = Default::default();
         key.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
@@ -1944,7 +1984,7 @@ impl Drop for ConditionDecisionGuard {
 }
 
 #[test]
-fn restricted_condition_rebuild_keeps_only_the_checked_pointer_read() {
+fn restricted_condition_scope_keeps_only_the_checked_pointer_read() {
     use crate::kernel::{ExecutionState, KernelMemoryRead, KernelTerm, KernelType};
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -2111,7 +2151,7 @@ fn wide_citations_return_the_admitted_address_annotation_in_each_branch() {
 }
 
 #[test]
-fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
+fn admitting_and_selecting_a_read_order_preserve_its_stored_predicate() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let point = ProgramPoint::at(&memory).for_exact_read();
@@ -2134,7 +2174,7 @@ fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
     );
 
     let fingerprint = context.content_fingerprint;
-    context.rebuild_condition_match_indexes();
+    context = context.restricted_to_stored_facts(&[(fact.clone(), true)], &[]);
     context.recompute_content_fingerprint();
     assert_eq!(context.content_fingerprint, fingerprint);
     assert!(context.has_matching_stored_condition_fact_for_memory_resolution(&fact, true));
@@ -2224,7 +2264,7 @@ fn stored_read_equality_keeps_its_anchored_premise() {
             .and_then(StoredConditionTerm::root),
         fact.root()
     );
-    context.rebuild_condition_match_indexes();
+    context = context.restricted_to_stored_facts(&[(fact.clone(), true)], &[]);
     assert_eq!(
         context
             .checked_scalar_facts
@@ -2235,7 +2275,7 @@ fn stored_read_equality_keeps_its_anchored_premise() {
 }
 
 #[test]
-fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
+fn selecting_order_bounds_indexes_a_cold_narrow_comparison() {
     use crate::kernel::{KernelTerm, MachineCastSpelling, test_terms as t};
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -2248,9 +2288,7 @@ fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
         relation,
         [&left, &right].map(MachineOperandView::Shared),
     );
-    let mut context = PureFactContext::new();
-    context.condition_facts = context.condition_facts.with_inserted(fact.clone(), true);
-    context.rebuild_signed_order_bounds();
+    let context = PureFactContext::new().restricted_to_stored_facts(&[(fact.clone(), true)], &[]);
     let widened = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
         MachineIntegerType::Int32,
         relation,
@@ -4700,14 +4738,6 @@ impl PureFactContext {
         self.equality_graph.pointer_alias_class(pointer)
     }
 
-    pub(super) fn rebuild_null_pointer_offsets(&mut self) {
-        self.null_pointer_offsets = crate::persistent::PersistentMap::default();
-        let facts = self.condition_facts.clone();
-        for (condition, value) in facts.scan_stored_for_upkeep() {
-            self.adjust_null_pointer_offset(condition, *value);
-        }
-    }
-
     pub(super) fn separated_anchor_key(
         left: AddressOffset,
         right: AddressOffset,
@@ -4752,11 +4782,8 @@ impl PureFactContext {
                 .cloned()
                 .unwrap_or_default();
             let facts = facts.with_value(proposition.clone());
-            self.separated_anchor_pointers = if facts.is_empty() {
-                self.separated_anchor_pointers.without_key(&key)
-            } else {
-                self.separated_anchor_pointers.with_inserted(key, facts)
-            };
+            self.separated_anchor_pointers =
+                self.separated_anchor_pointers.with_inserted(key, facts);
             return;
         }
         let key = Self::separated_anchor_key(left_anchor, right_anchor);
@@ -4766,42 +4793,14 @@ impl PureFactContext {
             .cloned()
             .unwrap_or_default();
         let facts = facts.with_value(proposition.clone());
-        self.separated_anchor_offsets = if facts.is_empty() {
-            self.separated_anchor_offsets.without_key(&key)
-        } else {
-            self.separated_anchor_offsets.with_inserted(key, facts)
-        };
+        self.separated_anchor_offsets = self.separated_anchor_offsets.with_inserted(key, facts);
     }
 
-    /// Rebuilds the anchor separation index from the stated memory
-    /// separations it mirrors.
-    #[cfg(test)]
-    pub(super) fn rebuild_separated_anchor_offsets(&mut self) {
-        self.separated_anchor_offsets = crate::persistent::PersistentMap::default();
-        self.separated_anchor_pointers = crate::persistent::PersistentMap::default();
-        let stated = self
-            .prop_facts
-            .iter()
-            .filter_map(|proposition| {
-                Self::proposition_memory_separation(proposition)
-                    .map(|(left, right)| (proposition.clone(), left, right))
-            })
-            .collect::<Vec<_>>();
-        for (proposition, left, right) in stated {
-            self.adjust_separated_anchor_offsets(&proposition, &left, &right);
-        }
-    }
-
-    pub(super) fn rebuild_signed_order_bounds(&mut self) {
-        self.checked_order_bounds = Default::default();
-        self.order_facts_by_lower = OrderFactsByLower::default();
-        self.signed_order_bounds = Default::default();
-        self.int64_signed_order_bounds = Default::default();
-        self.uint32_order_bounds = Default::default();
-        self.uint64_order_bounds = Default::default();
-        self.wide_order_edges = Default::default();
-        let facts = self.condition_facts.clone();
-        for (condition, value) in facts.scan_stored_for_upkeep() {
+    /// File only the premises of a new restricted scope. The parent
+    /// supplies type metadata for a selected read, never a graph to prune.
+    fn index_selected_conditions(&mut self, parent: &Self) {
+        let conditions = self.condition_facts.clone();
+        for (condition, value) in conditions.scan_stored_for_upkeep() {
             if condition.producer_view().is_integer_comparison() {
                 self.index_integer_order_bound(
                     condition,
@@ -4812,95 +4811,13 @@ impl PureFactContext {
                 self.adjust_signed_order_bound(condition, *value);
             }
         }
-    }
-
-    pub(super) fn rebuild_memory_load_condition_facts(&mut self) {
-        self.memory_load_condition_facts = crate::persistent::PersistentMap::default();
-        let conditions = self.condition_facts.clone();
-        for (condition, _) in conditions.scan_stored_for_upkeep() {
+        for (condition, value) in conditions.scan_stored_for_upkeep() {
+            self.adjust_null_pointer_offset(condition, *value);
             self.adjust_memory_load_condition_index(condition);
+            self.adjust_exact_constant_equality(condition, *value);
+            let source = condition_source(condition.clone(), *value);
+            self.adjust_bitvector64_equality(condition, *value, &source);
         }
-        self.equality_graph.admitted.scalar_evidence_inputs = Default::default();
-        self.equality_graph.admitted.scalar_dependencies = Default::default();
-        self.equality_graph.admitted.scalar_evidence_keys = Default::default();
-        self.equality_graph.admitted.bitvector64_equality_facts =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.wide_address_citations =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.wide_load_sources = Default::default();
-        self.equality_graph.admitted.wide_constant_sources = Default::default();
-        self.equality_graph.admitted.numeric_address_connectivity = Default::default();
-        self.equality_graph
-            .admitted
-            .wide_pointer_alias_endpoints_by_object = crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.exact_constant_equalities =
-            crate::persistent::PersistentMap::default();
-        for (stored, value) in conditions.scan_stored_for_upkeep() {
-            let source = condition_source(stored.clone(), *value);
-            self.adjust_scalar_evidence_input(stored, *value, Some(&source));
-            self.adjust_exact_constant_equality(stored, *value);
-            self.adjust_bitvector64_equality(stored, *value, &source);
-        }
-    }
-
-    /// Rebuilds the condition-match indexes from `condition_facts`, for a
-    /// context whose condition facts were replaced wholesale.
-    ///
-    /// The exact pointer-alias indexes are derived from the same facts and
-    /// are rebuilt with them: a restricted context must not answer an alias
-    /// query from an equality it no longer holds.
-    fn rebuild_condition_match_indexes(&mut self) {
-        self.equality_graph.admitted.scalar_evidence_inputs = Default::default();
-        self.equality_graph.admitted.scalar_dependencies = Default::default();
-        self.equality_graph.admitted.scalar_evidence_keys = Default::default();
-        let prior_typed_reads = self
-            .equality_graph
-            .admitted
-            .typed_pointer_read_definitions
-            .clone();
-        self.checked_scalar_facts = Default::default();
-        self.observation_comparisons = Default::default();
-        self.condition_facts_by_sides = Default::default();
-        self.bool_equation_partners = crate::persistent::PersistentMap::default();
-        self.address_offset_equalities_by_shape = crate::persistent::PersistentMap::default();
-        self.shared_condition_variables = Default::default();
-        self.condition_facts_by_variable = crate::persistent::PersistentMap::default();
-        self.state_condition_variable_base = crate::persistent::PersistentMap::default();
-        self.state_condition_variable_changes = crate::persistent::PersistentMap::default();
-        self.state_condition_variables = std::sync::Arc::new(std::sync::OnceLock::new());
-        self.order_condition_facts = Default::default();
-        self.difference_graph.reset();
-        self.contradictions.reset();
-        self.equality_graph.admitted.pointer_alignment_facts =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.address_base_aliases =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.string_literal_aliases =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.local_pointer_aliases = Default::default();
-        self.equality_graph
-            .admitted
-            .pointer_alias_endpoints_by_object = crate::persistent::PersistentMap::default();
-        self.equality_graph
-            .admitted
-            .numeric_address_connectivity
-            .clear_pointer_alias_marks();
-        self.equality_graph.clear_condition_pointer_facts();
-        self.equality_graph.reset_closure();
-        self.equality_graph.admitted.algebraic_graph_equalities = Default::default();
-        self.equality_graph.admitted.typed_pointer_read_definitions =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.pointer_offset_aliases =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.pointer_offset_aliases_by_root =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.pointer_address_sources = Default::default();
-        self.equality_graph.admitted.provenance_graph = Default::default();
-        self.equality_graph.admitted.bounds_graph = Default::default();
-        self.equality_graph.admitted.nonnull_allocations = Default::default();
-        self.equality_graph.admitted.pointer_value_classes = Default::default();
-        self.equality_graph.admitted.pointer_equalities = Default::default();
-        let conditions = self.condition_facts.clone();
         for (stored, value) in conditions.scan_stored_for_upkeep() {
             let view = stored.producer_view();
             if view.is_bool_value_form() || view.constant().is_some() {
@@ -4974,7 +4891,12 @@ impl PureFactContext {
             let Some(kind) = crate::kernel::registered_load_kind_for_variable(&variable) else {
                 continue;
             };
-            if let Some(definitions) = prior_typed_reads.get(&variable) {
+            if let Some(definitions) = parent
+                .equality_graph
+                .admitted
+                .typed_pointer_read_definitions
+                .get(&variable)
+            {
                 let name = crate::kernel::KernelTerm::variable(
                     crate::kernel::KernelType::Program(ProgramType::Int32),
                     variable,
@@ -4998,16 +4920,6 @@ impl PureFactContext {
                     }
                 }
             }
-        }
-        // The scalar and condition model fragments above already describe
-        // the selected context. Add its proposition model edges directly;
-        // do not reconstruct those fragments a second time.
-        let propositions = self.prop_facts.clone();
-        for proposition in propositions.scan_for_upkeep() {
-            self.adjust_algebraic_graph_equality(proposition);
-            self.adjust_pointer_class_fact(proposition);
-            self.adjust_pointer_equality(proposition);
-            self.adjust_same_allocation_fact(proposition);
         }
     }
 
@@ -5039,7 +4951,7 @@ impl PureFactContext {
         let _index_timing =
             crate::instrumentation::OperationTiming::new("", "", "condition variable indexing");
         // assume_condition charges one unit for filing the context entry,
-        // including its first adjacency. A restriction rebuild has no such
+        // including its first adjacency. A selected scope has no such
         // entry charge. Account for additional variables separately so a
         // wide condition remains charged in proportion to its syntax.
         if !entry_charged {
@@ -5450,35 +5362,11 @@ impl PureFactContext {
             }
         };
         let Some(key) = crate::kernel::proof::proposition_identity_key(proposition) else {
-            // A checked key walk may stop at an exhausted tactic budget after
-            // the source fact map has already changed. Drop the whole derived
-            // index in that case: a missing index only loses an optimization,
-            // while retaining an old entry could make a removed fact appear
-            // available. The next insertion/rebuild repopulates it.
-            if crate::instrumentation::deadline_exceeded_with_work(0) {
-                self.stated_proposition_index = StatedPropositionIndex::default();
-            }
+            // A declined shape or an exhausted key walk adds no bucket.
+            // The already indexed premises are still valid on this branch.
             return;
         };
         let index = adjust_stated_index(index, key, proposition);
-        self.stated_proposition_index = StatedPropositionIndex::Built(index);
-    }
-
-    fn rebuild_stated_proposition_index(&mut self) {
-        let mut index = StatedIndexMap::default();
-        let mut add = |proposition: &Proposition| {
-            let Some(key) = crate::kernel::proof::proposition_identity_key(proposition) else {
-                return;
-            };
-            index = adjust_stated_index(&index, key, proposition);
-        };
-        for (condition, value) in self.condition_facts.scan_stored_for_upkeep() {
-            add(&stated_algebraic_equation(condition, *value)
-                .unwrap_or_else(|| condition_source(condition.clone(), *value)));
-        }
-        for proposition in self.prop_facts.scan_for_upkeep() {
-            add(proposition);
-        }
         self.stated_proposition_index = StatedPropositionIndex::Built(index);
     }
 
@@ -5514,54 +5402,6 @@ impl PureFactContext {
         }
     }
 
-    /// Drops every proposition fact and its indexes, for a restriction about
-    /// to replace the condition indexes and refile the selected facts.
-    pub(super) fn clear_proposition_facts(&mut self) {
-        self.prop_facts = Default::default();
-        self.exact_propagation = Default::default();
-        self.comparison_views = Default::default();
-        self.equality_graph.clear_proposition_pointer_facts();
-        self.execution_fact_projection = self
-            .execution_fact_projection
-            .iter()
-            .filter(|(key, _)| matches!(key, ContextFactKey::Condition(_)))
-            .map(|(key, fact)| (key.clone(), fact.clone()))
-            .collect();
-        self.rebuild_atomic_connection_facts();
-        self.rebuild_stated_proposition_index();
-        self.disjunction_facts = crate::kernel::fact_collections::ScanSet::default();
-        self.equality_graph
-            .admitted
-            .algebraic_constructor_field_equalities = crate::persistent::PersistentMap::default();
-        self.algebraic_constructor_conflicts = crate::persistent::PersistentMap::default();
-        self.algebraic_variable_constructors = crate::persistent::PersistentMap::default();
-        self.algebraic_variable_variant_evidence = crate::persistent::PersistentMap::default();
-        self.resource_compositions = Default::default();
-        self.store_owners = None;
-        self.composition_members = Default::default();
-        self.composition_object_resources = Default::default();
-        self.memory_read_defined_facts = crate::persistent::PersistentMap::default();
-        self.memory_loadable_facts = crate::persistent::PersistentMap::default();
-        self.memory_loadable_object_facts = crate::persistent::PersistentMap::default();
-        self.memory_loadable_shape_facts = crate::persistent::PersistentMap::default();
-        self.explicit_memory_boundaries = Default::default();
-        self.memory_separation_facts = crate::persistent::PersistentMap::default();
-        self.resource_contains_facts = crate::persistent::PersistentMap::default();
-        self.nonmemory_separation_facts = std::sync::Arc::new(Vec::new());
-        self.nonmemory_separations_by_side = crate::persistent::PersistentMap::default();
-        self.separated_accesses = Default::default();
-        self.separated_views = Default::default();
-        self.resource_containers = crate::persistent::PersistentMap::default();
-        self.memory_containers = crate::persistent::PersistentMap::default();
-        self.separation_facts = crate::kernel::fact_collections::ScanSet::default();
-        self.separation_facts_by_block = crate::persistent::PersistentMap::default();
-        self.wide_separation_facts_by_block = crate::persistent::PersistentMap::default();
-        self.separated_address_classes = Default::default();
-        self.separated_anchor_offsets = crate::persistent::PersistentMap::default();
-        self.separated_anchor_pointers = crate::persistent::PersistentMap::default();
-        self.recompute_content_fingerprint();
-    }
-
     fn adjust_pointer_class_fact(&mut self, proposition: &Proposition) {
         match proposition {
             Proposition::Equal(..)
@@ -5580,7 +5420,7 @@ impl PureFactContext {
         }
         let key = ContextFactKey::for_proposition(proposition);
         if let Some(source) = self.execution_fact_projection.get(&key) {
-            self.equality_graph.adjust_pointer_fact(source, true);
+            self.equality_graph.admit_pointer_fact(source);
         }
     }
 
@@ -6408,6 +6248,71 @@ impl PureFactContext {
         separations
     }
 
+    /// The stated separation of `left` and `right`, or of `right` and a
+    /// resource stated to contain `left`, or the reverse, with the containment
+    /// facts that lead to it. The nearest container comes first, and each costs
+    /// one lookup of the exact fact: what else it is separate from is not read.
+    pub(in crate::kernel) fn stated_separation_premises(
+        &self,
+        left: &Resource,
+        right: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        self.stated_separation_from(left, right)
+            .or_else(|| self.stated_separation_from(right, left))
+    }
+
+    fn stated_separation_from(
+        &self,
+        resource: &Resource,
+        other: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        if matches!(resource, Resource::Memory(_)) {
+            return None;
+        }
+        // Each container found, with the fact that leads down from it and the
+        // place of the resource it contains.
+        let mut found: Vec<(&Resource, Option<(&Proposition, usize)>)> = vec![(resource, None)];
+        let mut seen = BTreeSet::from([resource]);
+        let mut next = 0;
+        while let Some(&(container, _)) = found.get(next) {
+            crate::instrumentation::record_deterministic_work(1);
+            let separate = |left: &Resource, right: &Resource| {
+                let fact = Proposition::ResourceSeparate {
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                };
+                self.contains_assumed_exact(&fact).then_some(fact)
+            };
+            if let Some(stated) = separate(container, other).or_else(|| separate(other, container))
+                && !self.resource_separation_conflicts_with_equalities(container, other)
+            {
+                let mut premises = vec![stated];
+                let mut at = next;
+                while let Some((contains, below)) = found[at].1 {
+                    premises.push(contains.clone());
+                    at = below;
+                }
+                return Some(premises);
+            }
+            for fact in self
+                .resource_containers
+                .get(container)
+                .into_iter()
+                .flat_map(crate::persistent::PersistentSet::iter)
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Proposition::ResourceContains { parent, .. } = fact
+                    && !matches!(**parent, Resource::Memory(_))
+                    && seen.insert(parent)
+                {
+                    found.push((parent, Some((fact, next))));
+                }
+            }
+            next += 1;
+        }
+        None
+    }
+
     /// The `ResourceContains` facts whose parent `current` may contain by
     /// `resource_contains_builtin`: filed under `current` itself, or for a
     /// memory range under its base block and the blocks of the base's exact
@@ -6427,6 +6332,56 @@ impl PureFactContext {
             .flat_map(crate::persistent::PersistentSet::iter)
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .collect()
+    }
+
+    /// A shortest chain of assumed `contains` facts from `parent` to `child`.
+    /// Reads at most `RESOURCE_CONTAINS_CHAIN_FACTS` facts, each filed under a
+    /// resource the chain has reached.
+    pub(crate) fn resource_contains_chain(
+        &self,
+        _permission: crate::SearchPermission,
+        parent: &Resource,
+        child: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        // Each fact followed, with the place of the one that led to it.
+        let mut followed: Vec<(&Proposition, Option<usize>)> = Vec::new();
+        let mut seen = BTreeSet::from([parent]);
+        let mut facts_left = RESOURCE_CONTAINS_CHAIN_FACTS;
+        let (mut current, mut led_here, mut next) = (parent, None, 0);
+        loop {
+            let key = ResourceContainsKey::of(current);
+            for fact in self
+                .resource_contains_facts
+                .get(&key)
+                .into_iter()
+                .flat_map(crate::persistent::PersistentSet::iter)
+            {
+                facts_left = facts_left.checked_sub(1)?;
+                crate::instrumentation::record_deterministic_work(1);
+                let Proposition::ResourceContains { parent, child: to } = fact else {
+                    continue;
+                };
+                if parent.as_ref() != current || !seen.insert(to) {
+                    continue;
+                }
+                followed.push((fact, led_here));
+                if to.as_ref() == child {
+                    let mut link = Some(followed.len() - 1);
+                    let mut chain = Vec::new();
+                    while let Some(at) = link {
+                        chain.push(followed[at].0.clone());
+                        link = followed[at].1;
+                    }
+                    chain.reverse();
+                    return Some(chain);
+                }
+            }
+            let Proposition::ResourceContains { child, .. } = followed.get(next)?.0 else {
+                return None;
+            };
+            (current, led_here) = (child, Some(next));
+            next += 1;
+        }
     }
 
     fn adjust_memory_separation_fact(&mut self, proposition: &Proposition) {
@@ -6450,11 +6405,10 @@ impl PureFactContext {
             })
         };
         if let (Some(left), Some(right)) = (anchor(&pair.0), anchor(&pair.1)) {
-            self.separated_address_classes.adjust(
+            self.index_separated_addresses(
                 proposition,
                 pair.0.base().with_offset(left),
                 pair.1.base().with_offset(right),
-                &self.equality_graph,
             );
         }
         let key = Self::memory_separation_key(&pair.0.base().base, &pair.1.base().base);
@@ -6711,7 +6665,7 @@ impl PureFactContext {
     /// The publication changes no logical facts or resource permissions.
     pub(crate) fn with_prepared_resource_addresses(mut self, resources: &ResourceContext) -> Self {
         let observable = resources.observable_composition();
-        observable.synchronize_memory_equalities(&self);
+        observable.admit_memory_input(&self);
         self.composition_object_resources
             .admit(&mut observable.admission_changes());
         self
@@ -7204,12 +7158,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn condition_difference_graph(
         &self,
     ) -> &crate::kernel::difference_graph::DifferenceGraph {
-        self.difference_graph.graph(|| {
-            self.condition_facts
-                .scan_stored_for_upkeep()
-                .map(|(condition, value)| (condition, *value))
-                .collect()
-        })
+        self.difference_graph.graph()
     }
 
     /// What difference logic over this context's condition facts decides
@@ -7722,17 +7671,9 @@ impl PureFactContext {
             return false;
         }
         let source = if synchronize {
-            self.separated_address_classes.exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.separated_exact_spans(left_range, right_range)
         } else {
-            self.separated_address_classes.prepared_exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.prepared_separated_exact_spans(left_range, right_range)
         };
         let Some(source) = source else {
             return false;
@@ -8246,6 +8187,9 @@ impl PureFactContext {
             );
         }
         next = next.file_signedness_readings(view, value, sign_bit_equivalents, sign_cast_division);
+        if let Some((test, holds)) = stored_address_test(view, value) {
+            next = next.assume_stored_condition(test, holds, None);
+        }
         if let Some((condition, value, selected)) = decided {
             next = next.assume_decided_algebraic_if(condition, value, selected);
         }
@@ -9127,22 +9071,6 @@ impl PureFactContext {
         self.fact_admission.ordinal(fact)
     }
 
-    fn rebuild_atomic_connection_facts(&mut self) {
-        self.atomic_connection_facts = crate::persistent::PersistentMap::default();
-        self.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
-        self.atomic_quantified_facts = crate::kernel::fact_collections::ScanSet::default();
-        self.universals_by_conclusion = crate::persistent::PersistentMap::default();
-        self.universal_equality_sources = Default::default();
-        let conditions = self.condition_facts.clone();
-        for (condition, value) in conditions.scan_stored_for_upkeep() {
-            self.adjust_atomic_connection_fact(&condition_source(condition.clone(), *value));
-        }
-        let propositions = self.prop_facts.clone();
-        for proposition in propositions.scan_for_upkeep() {
-            self.adjust_atomic_connection_fact(proposition);
-        }
-    }
-
     fn condition_variable_facts(
         &self,
         variable: Variable,
@@ -9415,16 +9343,10 @@ impl PureFactContext {
         false
     }
 
-    /// One checked restriction: a context carrying exactly the named
-    /// condition facts and proposition facts, with every derived index
-    /// rebuilt from them.
-    ///
-    /// This is the only operation by which a planner outside the kernel
-    /// narrows a context to a premise selection, so no caller reaches the
-    /// private fact indexes or their rebuild hooks. The non-fact settings of
-    /// `self` (transport and deferral flags) are preserved, because a
-    /// restricted context must answer under the same regime as the context
-    /// it was cut from.
+    /// Start an independent reasoning scope with exactly the named premises.
+    /// Carry over the parent's evaluation policy, reservations and typing
+    /// metadata. Its equality classes and other assumptions stay private.
+    /// Planners select premises here without accessing the derived indexes.
     pub fn restricted_to_facts(
         &self,
         conditions: &[(StoredConditionTerm, bool)],
@@ -9527,32 +9449,23 @@ impl PureFactContext {
                 );
             }
         }
-        // Condition support is replaced next. Reconstructing the inherited
-        // graph here would reconstruct unselected ambient edges, then discard it.
-        restricted.clear_proposition_facts();
-        // The first fingerprint covers only the selected conditions. Supply
-        // the shared typing index afterwards so rebuilding condition matches
-        // can look up selected load variables without hashing every other read.
-        restricted
-            .equality_graph
-            .admitted
-            .typed_pointer_read_definitions = self
-            .equality_graph
-            .admitted
-            .typed_pointer_read_definitions
-            .clone();
-        // Project each selected condition as stated once the proposition
-        // projection is cleared: an algebraic equation is stated as `Equal`.
+        // As in ordinary admission, index the condition and its stated
+        // spelling once. An algebraic equation is stated as `Equal`.
+        restricted.stated_proposition_index = StatedPropositionIndex::Built(Default::default());
+        for (condition, value) in restricted.condition_facts.clone().scan_stored_for_upkeep() {
+            let source = condition_source(condition.clone(), *value);
+            restricted.adjust_atomic_connection_fact(&source);
+            let stated = stated_algebraic_equation(condition, *value).unwrap_or(source);
+            restricted.adjust_stated_proposition_index(&stated);
+        }
+        restricted.recompute_content_fingerprint();
         for stated in stated {
             restricted.execution_fact_projection.insert(
                 ContextFactKey::for_proposition(&stated),
                 std::sync::Arc::new(ExecutionPureFact::from_shared(stated)),
             );
         }
-        restricted.rebuild_signed_order_bounds();
-        restricted.rebuild_null_pointer_offsets();
-        restricted.rebuild_memory_load_condition_facts();
-        restricted.rebuild_condition_match_indexes();
+        restricted.index_selected_conditions(self);
         for (condition, value, _) in conditions {
             restricted.admit_exact_propagation(condition_source(condition.clone(), *value));
         }
@@ -11275,6 +11188,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11296,6 +11210,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11500,6 +11415,11 @@ impl ProofObligation {
         self
     }
 
+    /// The state the refused call had reached when this obligation arose.
+    pub fn refused_call_state(&self) -> Option<&ExecutionState> {
+        self.refused_call_state.as_deref()
+    }
+
     pub(super) fn shared_introductions(
         &self,
     ) -> Option<&std::sync::Arc<crate::kernel::LoweringIntroductions>> {
@@ -11561,6 +11481,7 @@ impl ProofObligation {
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,
             call_requirement_site: None,
+            refused_call_state: None,
             // The chain describes the head nodes of the proposition it was
             // recorded for. A rewrite adds or removes head nodes, so the
             // record is dropped rather than left describing another shape.
@@ -12041,7 +11962,12 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        self.call_result.as_ref()
+        Some(&self.call_result.as_ref()?.value)
+    }
+
+    /// The result of a suspended invocation collected by this step.
+    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
+        self.call_result.as_ref()?.completion.as_ref()
     }
 
     /// The entry premises this path was checked under.
@@ -13101,7 +13027,7 @@ mod integer_observation_tests {
         let mut index = contradictions::ContextContradictions::default();
         index.adjust(&order, true);
         index.adjust(&equality, true);
-        assert!(index.index(Vec::new).is_contradictory());
+        assert!(index.is_contradictory());
         let source = Proposition::condition_is(equality, true);
         let ordered = PureFactContext::new().assume_condition_field(order, true);
         let facts = ordered.clone().assume_proposition(source);
@@ -15185,10 +15111,8 @@ mod shared_load_atom_comparison_tests {
         }
         assert!(context.null_pointer_offsets.is_empty());
         for (left, right, truth) in [(&null, &pointer, true), (&pointer, &null, false)] {
-            let mut context = context.clone();
             let fact = StoredConditionTerm::written_address_equal(left, right);
-            context.condition_facts = context.condition_facts.with_inserted(fact.clone(), truth);
-            context.rebuild_null_pointer_offsets();
+            let context = context.restricted_to_stored_facts(&[(fact.clone(), truth)], &[]);
             assert!(
                 context
                     .null_pointer_offsets
@@ -15219,7 +15143,7 @@ mod shared_load_atom_comparison_tests {
             } else {
                 positive.clone()
             };
-            let mut context = PureFactContext::new().assume_proposition(input);
+            let context = PureFactContext::new().assume_proposition(input);
             let expected = Proposition::condition_is(comparison.clone(), !negated);
             let filed = context.shared_assumed_proposition(&expected).unwrap();
             let Proposition::ConditionIs(condition, truth) = filed.as_ref() else {
@@ -15234,7 +15158,7 @@ mod shared_load_atom_comparison_tests {
                     .any(|(key, value)| key.root() == comparison.root() && value == truth)
             };
             assert!(has_order_source(&context));
-            context.rebuild_condition_match_indexes();
+            let context = context.restricted_to_stored_facts(&[(comparison.clone(), *truth)], &[]);
             assert!(has_order_source(&context));
         }
     }

@@ -36,6 +36,12 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Type {
+    /// Opaque by-value handle borrowing an element range. The library
+    /// defines its logical observations and permissions.
+    Borrowed {
+        constructor: String,
+        element: Box<Type>,
+    },
     // Named Charon-only shared-byte chunk protocol; not general external ADTs.
     ChunkIterator,
     ChunkOption,
@@ -174,6 +180,32 @@ impl Type {
         }
     }
 
+    /// The element and mutability of an opaque generic slice loan.
+    pub(super) fn slice_handle(&self) -> Option<(&Type, bool)> {
+        match self {
+            Self::Borrowed {
+                constructor,
+                element,
+            } => match constructor.as_str() {
+                "SliceRef" => Some((element, false)),
+                "SliceMut" => Some((element, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A split returns two handles with identical element type and mutability.
+    pub(super) fn split_half(&self) -> Option<&Type> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let [left, right] = components.as_slice() else {
+            return None;
+        };
+        (left == right && left.slice_handle().is_some()).then_some(left)
+    }
+
     /// The element type and mutability of `&[T]` or `&mut [T]`. A string
     /// reference first needs a conversion such as `str::as_bytes`.
     pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {
@@ -188,6 +220,24 @@ impl Type {
 
     pub fn is_str_ref(&self) -> bool {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
+    }
+
+    /// Borrowed Option instances keep the reference spelling in their
+    /// importer identity, even when the lowered pointer looks like a box.
+    pub(crate) fn optional_loan_element(&self) -> Option<String> {
+        let Self::Enum { name } = self else {
+            return None;
+        };
+        let (path, args) = super::names::split_type_arguments(name);
+        let [arg] = args.as_slice() else {
+            return None;
+        };
+        if path != super::names::path_name(&["core", "option", "Option"]) || arg == "&str" {
+            return None;
+        }
+        arg.strip_prefix("&mut ")
+            .or_else(|| arg.strip_prefix('&'))
+            .map(str::to_owned)
     }
 
     pub fn is_wide_reference(&self) -> bool {
@@ -260,6 +310,14 @@ impl Type {
         match self {
             Self::Parameter { name } | Self::Record { name } | Self::Enum { name } => {
                 Some(name.clone())
+            }
+            Self::Borrowed {
+                constructor,
+                element,
+            } => {
+                let mut name = constructor.clone();
+                super::names::push_type_argument(&mut name, &element.resource_type_name()?);
+                Some(name)
             }
             Self::Box { pointee } => {
                 let mut name = String::from("Box");

@@ -1032,6 +1032,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::ElementAddressDefinedness => {
             RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        RuntimeError::FoldStepDefinedness => {
+            RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }
@@ -1434,14 +1437,25 @@ pub fn program_function_contract_entry(
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, String> {
     program_function_contract_entry_with_refusal(caller_state, function, arguments)
+        .map(|(entry, _)| entry)
         .map_err(ContractEntryRefusal::into_message)
+}
+
+/// The caller frame before any contract premises have been admitted.
+/// Certification and the body extend separate forks of this context.
+pub(crate) struct EntryResourceRoot(Box<PureFactContext>);
+
+impl EntryResourceRoot {
+    pub(crate) fn into_context(self) -> PureFactContext {
+        *self.0
+    }
 }
 
 pub(crate) fn program_function_contract_entry_with_refusal(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-) -> Result<ContractEntry, ContractEntryRefusal> {
+) -> Result<(ContractEntry, EntryResourceRoot), ContractEntryRefusal> {
     // A proof of consumption alone does not prove that the transferred
     // allocations and their contents survived. An authored promise is
     // restricted to assumed interfaces. A frontend forwarding an intact
@@ -1465,7 +1479,7 @@ pub(crate) fn program_function_contract_entry_with_refusal(
             ));
         }
     }
-    let (assumptions, facts, resources) =
+    let (assumptions, facts, resources, root) =
         program_function_contract_entry_facts(caller_state, function, arguments)?;
     let predicate_bodies = (0..function.contract_requires().len())
         .map(|index| function.requirement_unfolding(index).is_some())
@@ -1519,17 +1533,20 @@ pub(crate) fn program_function_contract_entry_with_refusal(
         .iter()
         .map(|fact| fact.proposition.clone())
         .collect();
-    Ok(ContractEntry {
-        subject: ContractEntrySubject {
-            state: caller_state.clone(),
-            function: function.clone(),
-            arguments: arguments.to_vec(),
+    Ok((
+        ContractEntry {
+            subject: ContractEntrySubject {
+                state: caller_state.clone(),
+                function: function.clone(),
+                arguments: arguments.to_vec(),
+            },
+            assumptions,
+            facts: entry_facts.0,
+            stated,
+            resources,
         },
-        assumptions,
-        facts: entry_facts.0,
-        stated,
-        resources,
-    })
+        root,
+    ))
 }
 
 /// The span and optional pointer coverage claimed by a slice parameter,
@@ -1591,16 +1608,20 @@ fn program_function_contract_entry_facts(
         PureFactContext,
         Vec<ContractEntryFact>,
         ContractEntryResources,
+        EntryResourceRoot,
     ),
     ContractEntryRefusal,
 > {
-    let mut assumptions = PureFactContext::new();
     let mut entry_facts = ContractEntryFactLog(Vec::new());
     if let Some(message) =
         crate::kernel::functions::guard_contract_refusal(function.contract_interface())
     {
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
+    // Register addresses once, before the two premise sets diverge.
+    let root = EntryResourceRoot(Box::new(PureFactContext::new()));
+    caller_state.resources().admit_memory_input(&root.0);
+    let mut assumptions = root.0.as_ref().clone();
     let mut budget = ExecutionBudget::beside_live_state();
     let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
         caller_state,
@@ -1802,15 +1823,8 @@ fn program_function_contract_entry_facts(
             proposition,
         );
     }
-    // The trusted contract-entry builder creates its admissible premise context.
-    // Attach the selected caller input to that context once, before the
-    // contract clauses are evaluated; clause reads never publish a frame.
-    caller_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
-    entry_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
+    // Argument binding can introduce a distinct revision.
+    entry_state.resources().admit_memory_input(&assumptions);
     let (required_resources, required_entry_clauses) =
         match evaluate_function_resource_context_with_metadata(
             &entry_state,
@@ -2319,6 +2333,7 @@ fn program_function_contract_entry_facts(
             required: required_resources,
             checked: required_entry_clauses.into(),
         },
+        root,
     ))
 }
 
@@ -2745,7 +2760,114 @@ fn resource_contexts_definitionally_equal(
     )
 }
 
+/// Whether the two contexts are the same up to folding, unit for unit.
 pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    resource_contexts_equal_unit_for_unit(
+        composite_resource_definitions,
+        left_point,
+        left,
+        right_point,
+        right,
+        assumptions,
+        false,
+    )
+}
+
+/// Definitional equality in which each owned unit answers for one unit. With
+/// `right_may_hold_more`, the right side may own further units of what the
+/// left holds, where no allocation is in them: a function may drop those
+/// anywhere, so a loop pass that ends with them still returns to its head.
+pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+    right_may_hold_more: bool,
+) -> bool {
+    let definitions = composite_resource_definitions;
+    if left == right {
+        return true;
+    }
+    let same = |left: &ResourceContext, right: &ResourceContext| {
+        resource_contexts_definitionally_equal_ignoring_counts(
+            definitions,
+            left_point,
+            left,
+            right_point,
+            right,
+            assumptions,
+        )
+    };
+    let equal = same(left, right);
+    // That comparison uses nothing up, so one unit answers for every equal
+    // one. The units left once equal ones are taken off both sides have to
+    // supply each other.
+    let (left, right) = left
+        .clone()
+        .without_shared_units(right.clone(), assumptions);
+    let (right, left) = right.without_shared_units(left, assumptions);
+    if !equal && !same(&left, &right) {
+        return false;
+    }
+    let may_drop = |unit: &ResourceFact| {
+        let (Resource::Token { name, .. } | Resource::Composite { name, .. }) = unit.resource()
+        else {
+            return false;
+        };
+        match definitions.binary_search_by(|definition| definition.name().cmp(name)) {
+            Ok(index) => {
+                !definitions[index].may_own_allocation() && !definitions[index].reaches_population()
+            }
+            Err(_) => name != ResourceFact::ALLOCATION_RESOURCE_NAME,
+        }
+    };
+    let supplies = |available: &ResourceContext, required: &ResourceContext, at| {
+        crate::kernel::functions::resource_context_definitionally_contains(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+    };
+    let only_extra = |rest: &ResourceContext| {
+        right_may_hold_more && rest.owned_units().all(|(_, unit)| may_drop(unit))
+            || rest.owned_units().next().is_none()
+    };
+    if left.owned_units().next().is_none() && only_extra(&right) {
+        return true;
+    }
+    if !supplies(&right, &left, left_point) {
+        return false;
+    }
+    // A call may have opened the further units: take the left's units out of
+    // the right's, opened or not, and look at what remains.
+    let remaining = || {
+        left.owned_units()
+            .try_fold(right.clone(), |rest, (_, unit)| {
+                crate::kernel::functions::consume_resource_fact_definitionally(
+                    &rest,
+                    unit,
+                    definitions,
+                    right_point,
+                    assumptions,
+                )
+            })
+    };
+    supplies(&left, &right, right_point)
+        || right_may_hold_more && remaining().is_some_and(|rest| only_extra(&rest))
+}
+
+fn resource_contexts_definitionally_equal_ignoring_counts(
     composite_resource_definitions: &[CompositeResourceDefinition],
     left_point: &crate::kernel::ProgramPoint,
     left: &ResourceContext,

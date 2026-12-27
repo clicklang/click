@@ -2122,7 +2122,7 @@ pub(in crate::surface) fn prove_claims_by_tactics(
                     checked_entry_state: None,
                 }),
             )?;
-            let state = canonical_claim_caller_state(
+            let mut state = canonical_claim_caller_state(
                 state,
                 function_block.structural_clauses().any_loop(),
                 &function,
@@ -2130,6 +2130,19 @@ pub(in crate::surface) fn prove_claims_by_tactics(
                 &pure_facts,
                 proof_label.printed(),
             )?;
+            for (name, range) in &entry_separation_sources.named_ranges {
+                state = state
+                    .bind_contract_memory_input(*name, range)
+                    .map_err(|error| {
+                        contract_entry_runtime_refusal(
+                            ClickError::new(crate::surface::diagnostics::describe_runtime_error(
+                                &error,
+                                ParameterBinding::new(parsed_function.parameters(), &arguments),
+                            )),
+                            &error,
+                        )
+                    })?;
+            }
             let state = install_borrowed_contract_inputs(
                 state,
                 &function,
@@ -3960,6 +3973,50 @@ fn prepare_produced_tokens<'a>(
     Ok(())
 }
 
+/// The units of a claimed `n of r(..)` beyond those the outcome holds, when
+/// it holds some of them and both counts are literal.
+fn units_still_to_fold(
+    claimed: &ResourceClause,
+    current: &Proof<'_>,
+    outcome: &FunctionOutcome,
+) -> Option<ResourceClause> {
+    let ResourceClause::Quantified { resource, .. } = claimed else {
+        return None;
+    };
+    let (ProofContext::Execution(context), FunctionOutcome::Return { state, value }) =
+        (current.context.as_ref(), outcome)
+    else {
+        return None;
+    };
+    let lower = |clause| {
+        lower_resource_clause_at_state_with_result(
+            clause,
+            context.parameter_binding(),
+            state,
+            value,
+        )
+        .ok()
+    };
+    // Calls return units one at a time, so add up what is held.
+    let held = state
+        .resources()
+        .owned_units_of(lower(resource)?.resource())
+        .filter(|held| *held > 0)?;
+    let missing = lower(claimed)?
+        .owned_quantity()?
+        .checked_sub(held)
+        .filter(|missing| *missing > 0)?;
+    if missing == 1 {
+        return Some(resource.as_ref().clone());
+    }
+    Some(ResourceClause::Quantified {
+        quantity: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            missing,
+        )),
+        resource: resource.clone(),
+    })
+}
+
 /// Folds each open resource claim of a returned path whose fold checks on
 /// the path's outcome `Proof`, recording the fold for expansion as a
 /// written `fold` after execution is recorded.
@@ -4010,7 +4067,15 @@ fn fold_produced_resources<'a>(
             continue;
         }
         let before = current.checkpoint();
-        let Ok(folded) = current.driver().apply_step(step) else {
+        // Where the whole count does not fold, the units not yet held may.
+        let rest = units_still_to_fold(resource, current, outcome).map(ProofTactic::FoldResource);
+        let rest = rest
+            .as_ref()
+            .and_then(|rest| SourceContext::PostExecution.leaf_step(rest));
+        let folded = std::iter::once(step)
+            .chain(rest)
+            .find_map(|step| current.driver().apply_step(step).ok());
+        let Some(folded) = folded else {
             check_verification_deadline()?;
             continue;
         };
@@ -4066,6 +4131,8 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,
     resource_transition_applied: &mut bool,
+    // A scope opened before the exit still has to give its resource back.
+    resource_scope_open: bool,
     pending_resource_transition_error: &mut Option<String>,
     path_surface_post_tactics: &mut Vec<ProofTactic>,
     path_grouped_surface_closers: &mut Vec<ProofTactic>,
@@ -4212,7 +4279,10 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     // already; a transition that does not apply yet
     // (an open composite still to fold) leaves the
     // body's own context in place.
-    if !*resource_transition_applied
+    if resource_scope_open {
+        // The exit still holds the scope's body. A closer after the scope
+        // reads the returned resources.
+    } else if !*resource_transition_applied
         && matches!(
             outcome,
             FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. }
@@ -5085,16 +5155,18 @@ fn no_open_goal(closer: &str) -> String {
 /// A shared continuation is appended once, outside the rejoining split.
 fn append_departures(
     steps: &mut [ProofStep],
-    suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+    suffixes: &mut BTreeMap<usize, Vec<SurfaceAlternative<'_>>>,
     scope: Option<&EnclosingOpen<'_>>,
 ) -> Result<(), String> {
     fn visit(
         proof: &mut ProofCertificate,
-        suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+        suffixes: &mut BTreeMap<usize, Vec<SurfaceAlternative<'_>>>,
         scope: Option<&EnclosingOpen<'_>>,
     ) -> Result<(), String> {
         append_departures(proof.steps_mut(), suffixes, scope)?;
-        if let Some(ids) = proof.departures.take() {
+        if let Some(ids) = proof.departures.take()
+            && !ids.is_empty()
+        {
             let paths = ids
                 .iter()
                 .map(|id| {
@@ -5103,9 +5175,12 @@ fn append_departures(
                         .ok_or_else(|| "missing checked departure".to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            if !paths.is_empty() {
-                append_execution_paths_in_scope(proof.steps_mut(), &paths, true, scope)?;
-            }
+            let paths = paths.into_iter().flatten().collect();
+            let paths = group_exits_by_surface_leaf(proof.steps(), paths)?
+                .into_iter()
+                .map(synthesize_surface_alternatives_with_returns)
+                .collect::<Result<Vec<_>, _>>()?;
+            append_execution_paths_in_scope(proof.steps_mut(), &paths, true, scope)?;
         }
         Ok(())
     }
@@ -5488,7 +5563,6 @@ fn finish_ordered_proof<'a>(
         let closing_context = crate::kernel::ContractClosingContext::for_resource_prefix(
             &completed_execution,
             resource_prefix,
-            pre_state,
         );
         let mut contract_owner = outcome_substrate.open_contract_execution(
             completed_execution.clone(),
@@ -5966,6 +6040,25 @@ fn finish_ordered_proof<'a>(
                     // have the same binder as the root. Only the full slot
                     // path identifies the scope that the fold can restore.
                     let mut named_open_templates = BTreeMap::new();
+                    // The last close of a scope that execution left open, and
+                    // the last written `fold`. No closer reads the returned
+                    // resources before that scope has closed. A `have` also
+                    // leaves them to the fold; a `close()` asks for them.
+                    let mut last_scope_close = post_execution_tactics.iter().rfind(|deferred| {
+                        matches!(
+                            deferred.tactic,
+                            PostExecutionTactic::CloseOpen {
+                                restoration: Some(_),
+                                ..
+                            }
+                        )
+                    });
+                    let mut last_fold = post_execution_tactics.iter().rfind(|deferred| {
+                        matches!(
+                            deferred.tactic,
+                            PostExecutionTactic::Leaf(ProofTactic::FoldResource(_))
+                        )
+                    });
                     for deferred in post_execution_tactics.iter() {
                         if let PostExecutionTactic::CloseOpen {
                             resource: OpenTarget::Composite(ResourceClause::Named { binding, .. }),
@@ -6039,6 +6132,9 @@ fn finish_ordered_proof<'a>(
                     } {
                         let post_execution_index = post_execution_count;
                         post_execution_count += 1;
+                        for last in [&mut last_scope_close, &mut last_fold] {
+                            last.take_if(|last| std::ptr::eq(*last, deferred));
+                        }
                         visits_selected_capture |= path_capture.is_some_and(|capture| {
                             deferred.tactic_index == capture.tactic_index
                                 && deferred.source_index == capture.source_index
@@ -6252,6 +6348,7 @@ fn finish_ordered_proof<'a>(
                                     &mut opened_claim,
                                     &mut closures,
                                     &mut resource_transition_applied,
+                                    last_scope_close.is_some(),
                                     &mut pending_resource_transition_error,
                                     &mut path_surface_post_tactics,
                                     &mut path_grouped_surface_closers,
@@ -6703,7 +6800,9 @@ fn finish_ordered_proof<'a>(
                                 // count arguments read the returned population.
                                 // Keep the selected resource's open body until
                                 // the enclosing scope restores it.
-                                if !return_sequence.has_open_scopes()
+                                if last_scope_close.is_none()
+                                    && last_fold.is_none()
+                                    && !return_sequence.has_open_scopes()
                                     && !opened_claim
                                         .as_ref()
                                         .is_some_and(|opened| opened.introduces_scope)
@@ -6920,6 +7019,7 @@ fn finish_ordered_proof<'a>(
                                 // it an expanded `close()` cannot reproduce the
                                 // claim its own certificate reports closed.
                                 if is_known
+                                    && last_scope_close.is_none()
                                     && !resource_transition_applied
                                     && !known_transition_attempted
                                     && matches!(
@@ -7860,22 +7960,18 @@ fn finish_ordered_proof<'a>(
             let mut live = Vec::new();
             for path in &post_paths {
                 let mut alternative = path.alternative(claim)?;
+                alternative.boolean_return =
+                    checked_boolean_return(execution.paths()[path.index].outcome());
+                alternative.terminal_choices = path.terminal.as_ref();
                 if let Some(id) = proof_execution.departure_id(path.index) {
                     private.entry(id).or_default().push(alternative);
                 } else {
-                    alternative.boolean_return =
-                        checked_boolean_return(execution.paths()[path.index].outcome());
-                    alternative.terminal_choices = path.terminal.as_ref();
                     live.push(alternative);
                 }
             }
             let render = synthesize_surface_alternatives_with_returns;
-            let mut suffixes = private
-                .into_iter()
-                .map(|(id, paths)| Ok((id, render(paths)?)))
-                .collect::<Result<BTreeMap<_, _>, String>>()?;
-            append_departures(steps, &mut suffixes, None)?;
-            if !suffixes.is_empty() {
+            append_departures(steps, &mut private, None)?;
+            if !private.is_empty() {
                 return Err("finished arm lost its certificate".into());
             }
             // A single return step can produce several outcomes, for
@@ -7968,6 +8064,26 @@ fn finish_ordered_proof<'a>(
                 }
             }
         }
+        // Nothing may follow a split whose arms all left it, so the implicit
+        // tail there has no place of its own: its steps go into the arms. The
+        // last step of the certificate holds the split with them in place.
+        let split_before_tail = (expansion_capture.is_some()
+            && proof_execution.presentation.continuation.follows_split())
+        .then(|| {
+            let written = match certificate_tactics.split_last()? {
+                (ProofTactic::ImplicitSolve, written) => written,
+                _ => &certificate_tactics[..],
+            };
+            let (split, before) = written.split_last()?;
+            let certificate = verified.first()?.expanded_proof.as_ref()?;
+            let first = source_tactic_count(before);
+            Some(SplitBeforeTail {
+                first,
+                tail: first + source_tactic_count(std::slice::from_ref(split)),
+                step: certificate.steps().last()?.clone(),
+            })
+        })
+        .flatten();
         if tactic_expansion_capture_is_active(expansion_capture.as_deref())
             && expansion_capture
                 .as_ref()
@@ -7984,6 +8100,7 @@ fn finish_ordered_proof<'a>(
                 &deferred_capture_prefixes_by_path,
                 &post_paths,
                 call_edges,
+                split_before_tail.as_ref(),
             );
         }
         if let Some(capture) = expansion_capture.as_deref_mut()
@@ -8030,6 +8147,7 @@ fn finish_ordered_proof<'a>(
                     &prefixes,
                     &post_paths,
                     call_edges,
+                    split_before_tail.as_ref(),
                 );
                 if let Some(target) = capture.target_mut(deferred.source_index) {
                     target.replaces_from =
@@ -8050,6 +8168,15 @@ fn finish_ordered_proof<'a>(
     result.map_err(|error| add_proof_branch_path(error, branch_path))
 }
 
+/// The written split an implicit tail follows, when no arm reaches the tail.
+struct SplitBeforeTail {
+    /// The source index of the split, and of the tail after it.
+    first: usize,
+    tail: usize,
+    /// The split with every arm's own closing steps.
+    step: ProofStep,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_deferred_expansion(
     expansion_capture: Option<&mut ExpansionCapture>,
@@ -8061,6 +8188,7 @@ fn finish_deferred_expansion(
     deferred_capture_prefixes_by_path: &[(usize, usize)],
     post_paths: &[PostExecutionPath],
     call_edges: Option<&Vec<bool>>,
+    split_before_tail: Option<&SplitBeforeTail>,
 ) {
     // A tactic whose claims all closed by exact checks or grouped
     // transitions contributes no surface tactics of its own (see
@@ -8092,6 +8220,17 @@ fn finish_deferred_expansion(
                 .iter()
                 .all(|(branch, _)| branch.is_none())
             && implicit_closure_by_path.iter().all(|closable| *closable));
+    if let Some(split) = split_before_tail
+        && split.tail == deferred.source_index
+        && deferred_capture_tactics_by_path
+            .iter()
+            .any(|tactics| !tactics.is_empty())
+    {
+        capture.steps = vec![split.step.clone()];
+        crate::surface::expansion::note_expansion_replaces_from(split.first);
+        finish_tactic_expansion_capture(expansion_capture, &capture, false);
+        return;
+    }
     if !contributes_no_tactics && path_independent_capture {
         // Every path produced the same checked expansion. It stands
         // at the selected source site, including inside an existing

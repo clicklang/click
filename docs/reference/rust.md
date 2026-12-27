@@ -1031,11 +1031,9 @@ Option<Box<Node<T>>> }`, has drop glue generic over its parameters, verified
 once against `impl<T> Destruct for generic_stack::Node<T> { fn
 drop_glue(&mut self) { ... } by { ... } }`; a drop at an instance,
 `Box<Node<u32>>`'s, calls the glue's instance, `Node<u32>`'s, whose contract
-is the block's written out at `u32`. Generic code is instantiated only at the
-scalar types, whose values have no drop, so the drop of a value of an
-abstract `T` does nothing. A resource over a generic struct is a generic
-resource, `resource nodes<T: Copy>(p: *mut generic_stack::Node<T>) { field
-values: List<T>; ... }`.
+is the block's written out at `u32`. The stack moves its elements. Its
+`impl<T>` supplies no copy guarantee, so its resource declares
+`nodes<T>` with an unbounded element type.
 [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.click)
 verifies a generic stack, imported unchanged: `Stack<T>`'s `new`, `push`, `pop` and `size` are verified
 once for every `T`, `push` and `pop` making the list `Cons(value, old list)`
@@ -1057,8 +1055,12 @@ result == x; }`, with the proof omitted, proves through `write<u32>` and
 `read<u32>`, holding the produced instance under `after` at the exit
 ([language reference](language/index.md)). A `step` names a generic callee
 with its arguments, `let { after: c } = step(generic_resources::write<u32>(cell,
-x), { before: b });`. A generic resource's parameters are abstract types
-bound by `Copy` or `Clone` only, and it takes no callable parameters
+x), { before: b });`. A generic resource takes no callable parameters.
+Its [resource bounds](language/grammar.md#resource-bounds) are checked
+at each use. A Rust `Copy` parameter satisfies both `Copy` and
+`TrivialDrop` within its own scope. A `Clone` annotation alone supplies
+neither. The cleanup bound does not require an implementation of Rust's
+`Drop` trait
 ([`design/charon-trial/generic-resources`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-resources/cells.click)).
 A use's type arguments are scalars or crate types named by path, so
 `owned_box<boxed::Cell>(b)` is written out at `boxed::Cell`'s layout. A
@@ -1276,6 +1278,15 @@ library function is checked at the edge of its type in
 `mdtests/stdlib_every_symbol.md`.
 [`design/charon-trial/core-methods`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.click)
 verifies calls at several widths.
+
+[`std::mem::swap`](library/index.md#memswapt) and `core::mem::swap`
+exchange two initialized values through exclusive references. No `Copy`,
+`Clone` or `TrivialDrop` bound is needed. The caller retains the resources
+of the two values. The postconditions identify the new slot for each
+value. The [generic swap proof](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.click)
+checks an exchange twice, transfers an `Option<Box<T>>` into an empty
+slot, swaps two `Vec<Option<Box<T>>>` values and returns one of two boxes
+while dropping the other.
 
 `xs.swap(a, b)` on a mutable slice of integers calls an instance of
 `slice::swap<T>`, whose contract states the call's effect rather than a
@@ -2837,7 +2848,7 @@ its owner to the caller. By default, a shared reference grants both
 `owns *v;`, `consumes Vec<T>(*v);` and `produces Vec<T>(*v);` for the
 entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
-header. Indexing, pushing and popping also require access to the buffer.
+header. Indexing, pushing, popping and removing also require access to the buffer.
 
 A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
 `Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
@@ -2858,6 +2869,13 @@ built as `Some(v)` holds the option's resource, so a proof folds
   it shortens the vector by one, preserves the prefix and returns
   `Some(x)` with the resource of the removed element. When the element
   type is itself an option, `Some(None)` is a successful pop.
+- `v.remove(i)` requires `i < v.len()` and returns the old `v[i]` with
+  its owner. The new length is one smaller. At each valid new index
+  `k`, the value is `old(v[k])` for `k < i` and `old(v[k + 1])` otherwise.
+  For `Vec<Option<Box<T>>>`, removing an empty slot returns `None`.
+  Popping that same slot at the end would return `Some(None)`.
+  The [removal fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+  checks both operations without a `Copy` bound.
 - `v.len()` borrows the vector. Indexing requires `i < v.len()`.
   A shared loan `let slot = &v[i];` grants read access to `*slot` and
   the resources of its value. Reading a `Copy` element uses this loan.
@@ -2969,8 +2987,195 @@ and returns the other with its owner.
 `push_into` mutates a by-value vector parameter. The entry value
 remains available as `old(v)` in the proof. `twice<C: Copy>` can push
 the same element twice, including a zero-sized `Marker`. An unconstrained
-`T` requires its owner on each push. Borrowing a backing slice, iteration
-and arbitrary element layouts remain outside this interface.
+`T` requires its owner on each push.
+
+### Iterating over borrowed elements
+
+For a generic element `T` or a nested owner such as `Option<Box<T>>`,
+`v.iter()` lends shared references and `v.iter_mut()` lends exclusive
+references. Each `next()` returns `None` when no elements remain.
+Otherwise it returns `Some` and decreases the remaining count by one.
+The [library contracts](library/index.md#borrowed-vector-iteration)
+describe the cursor and the permissions delivered with each result.
+
+In the [Rust example](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.rs),
+`occupied` reads an option through a shared reference. In `exchange`, two
+mutable references remain usable after `drop(it)`. The
+[proof](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click)
+opens the two item resources, swaps the slots and closes both resources.
+The vector regains its owner after the last outstanding loan expires.
+Each cursor records its original sequence and the index of its next
+element. The item at that index initially holds the original value.
+When a mutable item expires, its final value replaces just that entry in
+the current sequence. The saved cursor supplies the index even after
+the iterator has moved. For two or more elements, `exchange` proves the
+exact sequence with entries zero and one exchanged. A shorter vector
+is unchanged.
+
+`shared_one` and `exclusive_one` prove that a one-element vector yields
+`Some` followed by `None`. In a `for` loop over `v.iter()` or `v.iter_mut()`,
+the compiler calls `into_iter` before the first test. The local `iter`
+names the cursor in the loop proof. Use `vec::remaining(iter)` or
+`vec::remaining_mut(iter)` as the decreasing measure. Each item loan
+must end before the next pass. The range loan survives until loop exit.
+
+Loan tracking also follows local moves, construction and extraction of
+an `Option` containing a reference. In `wrapped`, extracting the reference
+and calling `take` updates the original indexed slot.
+Integer slice loops use the separate slice iterator support.
+
+### Borrowing from disjoint halves
+
+For a vector of generic elements, `v.split_at(mid)` and
+`v.split_at_mut(mid)` require `mid <= v.len()`. The left half covers
+`[0, mid)` and the right half covers `[mid, v.len())`. For example,
+
+```rust
+pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
+    let (left, right) = v.split_at_mut(mid);
+    std::mem::swap(&mut left[i], &mut right[j]);
+}
+```
+
+The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
+`i` and `mid + j` without a `Copy` bound. Each half has its own loan,
+so both references may be live during the call.
+
+A function can return both halves of a generic vector or select one
+of them. Its input vector and midpoint must be traceable to its parameters
+or, for the midpoint, a literal. A returned half can be split again.
+
+```rust
+pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
+    v.split_at_mut(mid)
+}
+
+pub fn exchange_nested<T>(v: &mut Vec<Option<Box<T>>>, mid: usize, cut: usize) {
+    let (_, rest) = halves_mut(v, mid);
+    let (left, right) = rest.split_at_mut(cut);
+    std::mem::swap(&mut left[0], &mut right[0]);
+}
+```
+
+The second split needs `cut <= v.len() - mid`. Access to both first
+elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
+are `mid` and `mid + cut`. The child loans restore the parent range before
+the vector becomes available. When only one half escapes, the function
+ends the unused loan locally. For a mutable borrow the caller also holds
+a resource recording that the sibling has expired. A function can also
+return a descendant or the final split pair from one vector.
+
+```rust
+pub fn window_mut<T>(v: &mut Vec<T>, start: usize, width: usize, skip: usize) -> &mut [T] {
+    let (_, tail) = v.split_at_mut(start);
+    let (span, _) = tail.split_at_mut(width);
+    span.split_at_mut(skip).1
+}
+```
+
+Here each split must fit its input range. Prove `start <= v.len()`,
+`width <= v.len() - start` and `skip <= width`. The returned slice starts
+at `start + skip` and has width `width - skip`. It can be empty. Reading
+or taking its first element requires `skip < width`. The shared version
+uses `split_at` at each step. See the [proofs for both versions](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.click).
+
+The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
+show the result offset, width and backing sequence clauses for shared and
+mutable wrappers.
+
+See the [split contracts](library/index.md#split-vector-loans) and
+[checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
+
+### Returning an optional vector element
+
+A function can forward a single optional loan from a borrowed vector.
+
+```rust
+pub fn lookup<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    v.get(i)
+}
+
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    v.get_mut(i)
+}
+```
+
+For a `usize` index, `Some` gives the caller access to the element at
+that index. A miss returns `None` and leaves the vector unchanged.
+When a mutable loan ends, the final value replaces just the borrowed
+slot. The shared methods `first()` and `last()` and their mutable counterparts
+`first_mut()` and `last_mut()` return `None` exactly when the vector is empty.
+
+See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
+and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
+In `take`, the outer `Option` reports whether the index exists.
+The inner `Option<Box<T>>` reports whether that slot holds a box.
+
+The [contracts](library/index.md#optional-vector-elements) apply to
+direct vector access through the compiler's temporary slice conversion.
+Returning an item from a local iterator's `next()` is unsupported.
+
+### Choosing a borrowed element
+
+A boolean parameter can select which optional element loan to return.
+
+```rust
+pub fn pick<T>(v: &mut Vec<T>, front: bool) -> Option<&mut T> {
+    if front { v.first_mut() } else { v.last_mut() }
+}
+
+pub fn choose<'a, T>(a: &'a mut Vec<T>, b: &'a mut Vec<T>, left: bool) -> Option<&'a mut T> {
+    if left { a.first_mut() } else { b.last_mut() }
+}
+```
+
+Click saves the flag and the original arguments at the call. When the
+loan expires it runs only the selected method's expiry contract.
+For `choose`, the lifetime ties the result to both inputs. The flag
+determines which vector receives the update. An empty selected vector
+leaves both vectors unchanged, even when the other vector has elements.
+
+The [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.click)
+use explicit conditional resources for the mutable cases. The selector
+returns `write_item<T>(result)` along with `at_front` and `at_back`.
+Only the resource whose guard holds contains a loan. For two vectors,
+`untouched` also holds the unselected vector's owner. Split on the flag
+to fold these resources at return and unfold them in the caller.
+The [Rust callers](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+use `Option::take` on `Vec<Option<Box<T>>>`. Their proofs specify the
+whole resulting sequence for each vector.
+
+The supported choice is a single boolean input or its negation, with
+one direct library loan per arm returned without intervening work.
+Shared projections such as `first()` versus `last()` require the same
+backing vector. Direct indexed references and iterators still require
+a single origin.
+
+### Returning a borrowed iterator
+
+A function can return a shared or mutable iterator over a borrowed vector.
+
+```rust
+pub fn items<T>(v: &Vec<T>) -> std::slice::Iter<'_, T> {
+    v.iter()
+}
+
+pub fn items_mut<T>(v: &mut Vec<T>) -> std::slice::IterMut<'_, T> {
+    v.iter_mut()
+}
+```
+
+In a Click signature, write `Iter<T>` or `IterMut<T>`. Click follows the
+iterator back to the vector parameter and derives the resource clauses
+from its borrow. The function proves the cursor's source, position and
+remaining count in its own contract. A return that chooses between
+different loans is unsupported.
+
+In the [caller proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click),
+`occupied` reads the first element returned by `items` on a
+`Vec<Option<Box<T>>>`. The caller of `items_mut` can drop the iterator
+before swapping two yielded elements. Each element still writes back to
+its original index. The last outstanding loan restores the vector owner.
 
 ### Returning a borrowed element
 

@@ -1115,6 +1115,7 @@ fn take_returned_footprint(
         assumptions,
         &mut MemorySplitOrigins::default(),
     )?;
+    next.publish_memory_changes_from(frontier, assumptions);
     *frontier = next;
     Some(ConsumedCellReturn { input })
 }
@@ -1131,13 +1132,15 @@ pub(super) struct ReturnFrontierAdmission {
 
 impl ReturnFrontierAdmission {
     fn finish_group(&mut self, assumptions: &PureFactContext) {
+        // The next head checks its boundary against all previous
+        // outputs, including the group that has just been accepted.
         self.outputs = self
             .outputs
-            .clone()
+            .fork_with_equalities(assumptions)
             .unchecked_with_facts(self.group.facts().iter().cloned());
         self.unclassified = self
             .unclassified
-            .clone()
+            .fork_with_equalities(assumptions)
             .unchecked_with_facts(self.group_unclassified.facts().iter().cloned());
         self.group = ResourceContext::new_with_equalities(assumptions);
         self.group_unclassified = ResourceContext::new_with_equalities(assumptions);

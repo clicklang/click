@@ -134,8 +134,12 @@ Live binding, participant, scope, and recovery checks still use the ledger.
 Calls are planned jointly and body-independently. Exclusive (`owns` and
 `consumes`) requirements are reserved first, from a direct owned entry, from
 a held owned composite opened one level, or definitionally when the
-requirement's expansion is empty. Views are then backed: from an owner by
-lending the requested subrange and keeping the remainder usable, from the
+requirement's expansion is empty. A folded owner's published view does not
+back a memory view unless the owner holds a borrow: the owner is opened one
+level, unless the call takes it whole
+(`mdtests/a_call_reads_part_of_a_resource_held_since_entry.md`,
+`mdtests/a_call_does_not_read_part_of_a_resource_it_takes.md`). Views are then
+backed: from an owner by lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
 when the viewed composite's checked expansion is covered piecewise and its
@@ -220,15 +224,23 @@ plain view of it would be, and the composite needs no owner
 value of that width there. A missing fact is refused by name, as an assembly
 from owned pieces is
 (`mdtests/a_local_char_array_lends_its_c_string_view.md`,
-`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). Cross-clause conflicts (an owned clause overlapping a
+`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). A
+contract that owns memory which a resource among its inputs views, at any
+depth, is refused at entry, as one that also states the `views` itself is: the
+held resource keeps that memory unchanged, so no caller can supply both
+(`admit_declared_entry_resources`,
+`mdtests/a_contract_may_not_own_a_cell_its_resource_views.md`). Cross-clause conflicts (an owned clause overlapping a
 viewed one, or an owned piece inside a viewed frontier) are refused at
 planning as proven overlaps. For a composite lend, the planner checks the
 selected body frontier against the original entry partition, which still
 indexes the owners removed by reservation. The check visits the explicit
 frontier and uses indexed boundary queries. An undecided boundary retains
-its ordinary separation obligation. A view adapter that materializes a head
-from the caller's own pieces carries the partition established by consuming
-those pieces into the borrow.
+its ordinary separation obligation. Where owned clauses split a
+symbolic owner, each remaining piece is lent whole for the views it covers, so
+a view that may reach into the owned part has no piece to come from
+(`mdtests/a_call_owns_and_views_parts_of_one_symbolic_buffer.md`). A view
+adapter that materializes a head from the caller's own pieces carries the
+partition established by consuming those pieces into the borrow.
 
 A declared mutable effect is a consequence of the transferred authority.
 Each effect range is compared with the full checked view frontier; an effect
@@ -239,6 +251,8 @@ be separate from the caller's pre-existing live borrows. The proof uses the
 ranges selected at call entry. The standard-library `memcpy` uses its
 checked destination byte range for this obligation. Its source view still
 participates in the call's resource partition.
+A range the caller's facts prove empty writes no byte, so it owes neither this
+separation nor one from the caller's owners.
 The call projection retains exact owned ranges from finite folded bodies,
 including nested ordinary owners and named children with known fields.
 A matched body contributes exact ranges when the projection selects its
@@ -599,5 +613,5 @@ between compiler-checked borrow legality and Click's functional claims.
 | Loops and branches | `loop_havoc_requires_a_checked_set_disjoint_from_active_borrows`, `loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root`, `abstract_join_rejects_a_borrow_ended_on_only_one_arm` |
 | Suspended workers | `src/kernel/tests/thread_transition_tests.rs` (both join orders, linear completion rights, refusal paths, scoped termination, withheld guarantees, backing lifetime, and four-size recovery scaling) |
 | Evidence | `hostile_transition_payload_is_rechecked`, `transitions_are_bound_to_their_exact_predecessor`, `session_rejects_a_stale_identity_before_reverification` |
-| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
+| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, `lending_the_rest_of_a_symbolic_owner_follows_its_views`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
 | Model | the `r27_`, `r28_`, `r29_`, and `r30_` tests in `borrow_model_tests.rs` |

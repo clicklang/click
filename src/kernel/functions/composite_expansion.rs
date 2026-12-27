@@ -1093,6 +1093,19 @@ pub fn composite_body_unwritten_range<'a>(
     ))
 }
 
+/// Whether the body of `composite` claims initialized bytes that `state` has
+/// not written.
+pub(in crate::kernel) fn composite_claims_unwritten_bytes(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<bool, String> {
+    let children = lower_composite_resource_contained(composite, definitions, state, assumptions)?;
+    composite_body_unwritten_range(composite, definitions, &children, state, assumptions)
+        .map(|range| range.is_some())
+}
+
 /// The state after opening a held `composite` into `children`, with the
 /// initialization its body claims, and what each folded child claims.
 pub fn open_composite_body_initialization(
@@ -1167,6 +1180,74 @@ pub fn open_instance_body_initialization(
         definition.beside_unwritten,
         assumptions,
     )
+}
+
+/// What opening `composite` exposes, or folding it packs, at `state`, where
+/// the bytes it covers are read from memory, no witness or match chooses its
+/// body, and its guard is decided. A false guard leaves an empty body. A
+/// member of an authorized family publishes only its own checked facts and
+/// gives none.
+fn composite_extent(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<ResourceFact>> {
+    let ResourceFact::Own(composite @ Resource::Composite { name, .. }, _) = composite else {
+        return None;
+    };
+    let index = definitions
+        .binary_search_by(|definition| definition.name().cmp(name))
+        .ok()?;
+    let definition = &definitions[index];
+    if !definition.footprint_reads_memory
+        || definition.is_authorized()
+        || definition.matched.is_some()
+        || !definition.witnesses.is_empty()
+        || !definition.children.is_empty()
+    {
+        return None;
+    }
+    let (_, bound) = bind_composite_resource_parameters(composite, definitions, state).ok()?;
+    let mut budget = ExecutionBudget::beside_live_state();
+    if !evaluate_composite_resource_body_condition(definition, &bound, assumptions, &mut budget)? {
+        return Some(Vec::new());
+    }
+    lower_composite_resource_contained(composite, definitions, state, assumptions).ok()
+}
+
+/// Remember in `after`, which is `before` with `composite` open, what the
+/// opening exposed.
+pub fn remember_opened_composite(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    before: &ExecutionState,
+    after: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) {
+    if let Some(body) = composite_extent(composite, definitions, after, assumptions) {
+        after.remember_opened_extent(before, composite.resource(), &body, definitions);
+    }
+}
+
+/// What folding `composite` from the body `before` holds says of the bytes it
+/// covered when it was last opened.
+pub fn composite_extents_kept_since_opened(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    before: &ExecutionState,
+    after: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<Proposition> {
+    composite_extent(composite, definitions, before, assumptions).map_or_else(Vec::new, |body| {
+        after.extents_kept_since_opened(
+            before,
+            composite.resource(),
+            &body,
+            definitions,
+            assumptions,
+        )
+    })
 }
 
 /// The memory children of a held instance's body that its premises decide,

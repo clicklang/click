@@ -80,7 +80,10 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         root.insert(target.clone(), state.clone());
         root.insert(mark.clone(), state.clone());
         let mut results = RecordedCallResults::default();
-        results.insert(1, RetainedProgramValue::from(int32_literal_value(42)));
+        results.calls.insert(
+            1,
+            RetainedProgramValue::from(int32_literal_value(42)).into(),
+        );
         root.set_call_result_snapshot(&shared_point.clone().into(), Some(results.clone()));
         root.set_call_result_snapshot(&mark, Some(results));
         for index in 0..count {
@@ -3270,5 +3273,135 @@ fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work(
             .windows(2)
             .all(|pair| pair[1] <= 2 * pair[0] + band(pair[0])),
         "each call should add the same work: {work:?}"
+    );
+}
+
+/// The tactic work of an exit that returns `clauses` for each of `returned`
+/// resources, beside `unrelated` tokens and `cells` boxes it only holds.
+fn exit_work_beside(
+    clauses: impl Fn(usize) -> String,
+    returned: usize,
+    unrelated: usize,
+    cells: usize,
+) -> usize {
+    let clauses = lines(returned, clauses);
+    let held = lines(unrelated, |index| format!("    owns u({});", 1000 + index));
+    let boxes = lines(cells, |index| format!("    owns cell(a{index});"));
+    let c_cells = (0..cells)
+        .map(|index| format!(", int *a{index}"))
+        .collect::<String>();
+    let cells = (0..cells)
+        .map(|index| format!(", int32* a{index}"))
+        .collect::<String>();
+    let c = format!("int g(int n{c_cells}) {{ return n; }}");
+    let click = format!(
+        "verifying \"exit.c\";
+abstract resource t(k: int32);
+abstract resource u(k: int32);
+resource w(k: int32) {{ owns t(k); }}
+resource cell(p: int32*) {{ owns *p; }}
+int32 g(int32 n{cells}) {{
+{held}
+{boxes}
+{clauses}
+    ensures result == n;
+}} by {{
+    step_until(function.exit);
+    close();
+}}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("exit.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| {
+        panic!("{returned} returned, {unrelated} held: {}", error.report())
+    });
+    tactics.iter().map(|sample| sample.work).sum()
+}
+
+fn exit_work(clauses: impl Fn(usize) -> String, returned: usize, unrelated: usize) -> usize {
+    exit_work_beside(clauses, returned, unrelated, 0)
+}
+
+#[test]
+fn an_exit_that_folds_missing_units_scales_with_the_resources_returned() {
+    let one_of_two = |k| format!("    consumes w({k}); consumes t({k}); produces 2 of w({k});");
+    let both = |k| format!("    consumes 2 of t({k}); produces 2 of w({k});");
+    let one = [2, 4, 8, 16].map(|count| exit_work(one_of_two, count, 0));
+    let two = [2, 4, 8, 16].map(|count| exit_work(both, count, 0));
+    assert!(
+        one.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "folding one of two units: {one:?}"
+    );
+    assert!(
+        two.windows(2).all(|pair| 2 * pair[1] <= 5 * pair[0]),
+        "folding both units: {two:?}"
+    );
+}
+
+#[test]
+fn an_exit_folds_a_missing_unit_without_working_over_unrelated_resources() {
+    // Holding more costs every exit something. What the fold adds to an exit
+    // with nothing to fold must not grow faster than what is held.
+    let added = [8, 16, 32, 64].map(|unrelated| {
+        let folds = exit_work(
+            |_| "    consumes w(0); consumes t(0); produces 2 of w(0);".to_string(),
+            1,
+            unrelated,
+        );
+        folds - exit_work(|_| "    owns 2 of w(0);".to_string(), 1, unrelated)
+    });
+    assert!(
+        added.windows(2).all(|pair| pair[1] <= 2 * pair[0]),
+        "the fold's own work beside 8 to 64 tokens: {added:?}"
+    );
+    let beside_memory = [4, 8, 16].map(|cells| {
+        exit_work_beside(
+            |k| format!("    consumes w({k}); consumes t({k}); produces 2 of w({k});"),
+            8,
+            0,
+            cells,
+        )
+    });
+    assert!(
+        beside_memory
+            .windows(2)
+            .all(|pair| 2 * pair[1] <= 5 * pair[0]),
+        "eight folds beside 4 to 16 boxes: {beside_memory:?}"
+    );
+}
+
+/// Every read of `a[i]` after a call asks whether the caller kept that cell
+/// across it. The call's record places a cell once, not once for each read.
+#[test]
+fn reads_of_a_cell_after_a_call_cost_about_what_they_cost_before_it() {
+    let work = |rounds: usize, call_first: bool| {
+        let body = lines(rounds, |_| "    r = a[i] == q;".to_string());
+        let (first, last) = if call_first {
+            ("look(q);", "")
+        } else {
+            ("", "look(q);")
+        };
+        let c = format!(
+            "extern void look(int *q);
+void f(int *q, int **a, int n, int i) {{ int r = 0; {first}
+{body}
+{last} }}"
+        );
+        let click = "verifying \"a.c\";
+extern void look(int32* q) { owns *q; }
+void f(int32* q, int32** a, int32 n, int32 i) {
+    owns *q; views a[0..n]; requires 0 <= i and i < n; requires n <= 1000;
+} by { step_until(function.exit); close(); }";
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(click, &[("a.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{rounds} reads: {}", error.report()));
+        tactics.iter().map(|sample| sample.work).sum::<usize>()
+    };
+    let costs = [8, 16, 32].map(|rounds| (work(rounds, true), work(rounds, false)));
+    assert!(
+        costs.iter().all(|(after, before)| *after <= 2 * before),
+        "work after and before the call: {costs:?}"
     );
 }

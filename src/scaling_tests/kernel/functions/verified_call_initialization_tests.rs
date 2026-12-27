@@ -496,14 +496,103 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
                 let common = state.resources().clone();
                 let common = common.without_claims_only_of(state.resources(), other.resources());
                 let joined = state.clone().with_resource_context(common);
-                assert_eq!(held_range_is_written(&joined, &first, &assumptions), claimed);
-                assert!(held_range_is_written(&joined, &claimed_piece(1), &assumptions));
+                assert_eq!(
+                    held_range_is_written(&joined, &first, &assumptions),
+                    claimed
+                );
+                assert!(held_range_is_written(
+                    &joined,
+                    &claimed_piece(1),
+                    &assumptions
+                ));
             }
         });
         samples.push(work);
     }
     assert!(
         samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+        "{samples:?}"
+    );
+}
+
+/// Two arms own one range, one of them in three pieces, beside `count` other
+/// ranges, over the same base or over their own.
+#[test]
+fn a_join_names_a_split_range_alike_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| ResourceFact::own_memory(range(base, start, end));
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let others = ResourceContext::new().unchecked_with_facts(others);
+            let split = [own(980_000, 0, 1), own(980_000, 1, 2), own(980_000, 2, 3)];
+            let whole = others.clone().unchecked_with_facts([own(980_000, 0, 3)]);
+            let pieces = others.unchecked_with_facts(split.clone());
+            assert_eq!(pieces.exact_count(&own(980_000, 0, 3)), 0);
+            let facts = [own(980_000, 0, 3)].into_iter().chain(split);
+            let facts = facts.collect::<Vec<_>>();
+            let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+                pieces
+                    .with_pieces_joined_beside(facts.iter(), &assumptions)
+                    .restated_as(&whole, facts.iter(), &assumptions)
+            });
+            assert_eq!(joined.exact_count(&own(980_000, 0, 3)), 1);
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
+}
+
+/// Opening one held resource drops its own view, beside `count` others.
+#[test]
+fn opening_a_body_drops_only_the_views_projected_from_it() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let member = ResourceFact::own(Resource::Composite {
+            name: "buffer".to_owned(),
+            arguments: ResourceArguments::default(),
+        });
+        let others = (1..=count).map(|index| ResourceFact::view_memory(claimed_piece(index)));
+        let resources = ResourceContext::new()
+            .unchecked_with_facts(others)
+            .unchecked_with_fact(member.clone());
+        let occurrence = resources.first_exact_occurrence(&member).unwrap();
+        let projected = ResourceFact::view_memory(claimed_piece(0));
+        let resources = resources.unchecked_with_supported_facts_from_occurrence(
+            occurrence,
+            &member,
+            [projected],
+        );
+        let views = |resources: &ResourceContext| {
+            let ranges = resources.iter().filter_map(ResourceFact::memory_range);
+            ranges.count()
+        };
+        assert_eq!(views(&resources), count as usize + 1);
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources.without_views_an_open_body_supplies(&member, [], &PureFactContext::new())
+        });
+        assert_eq!(views(&opened), count as usize);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
         "{samples:?}"
     );
 }
@@ -1129,4 +1218,100 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
         values[3] - values[2] <= (values[1] - values[0]) * 6,
         "{values:?}"
     );
+}
+
+/// Asking whether a copy refills what a call lost looks up its destination and
+/// steps once over each value of its source, whatever else was lost beside it.
+#[test]
+fn a_copy_over_lost_bytes_visits_only_its_own_source() {
+    let work = |lost: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (source, destination) = (parameter_address(990_000), parameter_address(990_001));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..lost {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory.with_dropped_object(object, 4, dropped_bytes(4));
+        }
+        let size = values * 4;
+        memory = memory.with_dropped_object(destination.clone(), size, dropped_bytes(size));
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(source.offset_by_bytes(index * 4), value);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let refills = |bytes: u32| {
+            lost_object_a_copy_refills(
+                state.memory(),
+                &state.memory_point(),
+                &destination,
+                &source,
+                Some(i64::from(bytes)),
+                &assumptions,
+            )
+        };
+        assert_eq!(refills(size - 1), None);
+        let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
+        assert_eq!(lost.as_ref(), Some(&destination));
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
+}
+
+/// A loop exit drops the claims of the clauses beside a range it was lent.
+/// Where many clauses share the base it looks at none it was not told of, and
+/// says so.
+#[test]
+fn a_loop_exit_drops_claims_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| {
+                ResourceFact::own_memory(range(base, start, end).claimed_written(true))
+            };
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let facts = others.chain([own(980_000, 0, 3)]);
+            let mut frame = ResourceContext::new().unchecked_with_facts(facts);
+            let lent = [range(980_000, 0, 3), range(980_000, 1, 2)];
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                lent.each_ref()
+                    .map(|lent| frame.drop_claims_beside(lent, &assumptions))
+            });
+            let few = !same_base || count < 8;
+            assert_eq!(found, [true, few], "same base {same_base}, {count}");
+            let kept = frame.memory_ranges_beside(&lent[0]);
+            assert!(
+                kept.into_iter()
+                    .all(|kept| { *kept != lent[0] || kept.written_part(&assumptions).is_none() })
+            );
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
 }

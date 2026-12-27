@@ -9250,6 +9250,55 @@ owns or views at least one byte at the pointer proves it with
 
 **Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
 
+### `memmove`
+
+```click
+uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
+    let before: uint64;
+    let after: uint64;
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    requires before <= bytes and after <= bytes;
+    requires (before == bytes and after == 0u64) or
+        (after == 0u64 and destination == source + before) or
+        (before == 0u64 and source == destination + after);
+    views uninitialized(source[0..before]);
+    views uninitialized(destination[bytes..bytes + after]);
+    owns uninitialized(destination[0..bytes]);
+    ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+}
+```
+
+**Meaning:** Copies `bytes` bytes as [`memcpy`](#memcpy) does, and the ranges may
+overlap. The call owns the destination and views only the source bytes outside
+it, which the caller counts: `before` at the start of the source and `after`
+past the end of the destination.
+
+| Call | Values |
+| --- | --- |
+| `memmove(p, p + k, n)`, `k <= n` | `step(memmove, { before: 0u64, after: k });` |
+| `memmove(p + k, p, n)`, `k <= n` | `step(memmove, { before: k, after: 0u64 });` |
+| `memmove(p, q, n)`, ranges apart | `step(memmove, { before: n, after: 0u64 });` |
+
+The counts are in bytes: removing the first `int` of an array has `after: 4u64`.
+The call always needs both values; a plain `step()` is refused. Values that do
+not describe the two pointers
+[are refused](https://github.com/clicklang/click/blob/master/mdtests/memmove_with_a_false_overlap_is_refused.md),
+and so is a source byte the caller
+[does not hold](https://github.com/clicklang/click/blob/master/mdtests/memmove_needs_the_source_byte_past_the_destination.md).
+
+Typed cells, initialization and padding move as `memcpy` moves them, each as it
+was before the call
+([values](https://github.com/clicklang/click/blob/master/mdtests/memmove_carries_values_across_an_overlap.md),
+[unwritten bytes](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_an_unwritten_int_over_a_written_one.md)).
+Both pointers must be non-null even when `bytes` is zero.
+
+**Kind:** external C contract. The declaration is an explicit verification assumption.
+
+**Verified use:** [`mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md) moves `n` bytes down, up, apart and onto themselves, and [`mdtests/memmove_deletes_and_inserts_array_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_deletes_and_inserts_array_elements.md) removes and inserts elements, with the arithmetic a symbolic index needs.
+
 ### `memcmp`
 
 ```click
@@ -9616,6 +9665,72 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 **Kind:** theorem. Parameter types, requirements, and guarantees are normative in the declaration above.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
+
+## Pthread contracts
+
+Selecting [the modeled runtime](../language/c.md#conditional-modeled-pthread-binding)
+loads `library/c/pthread.interface.click` with the built-in header. The contract
+names the resources passed to `step`. The trusted transition checks availability,
+lifetime, synchronization and interference. A project cannot replace that
+transition by declaring a function with the same name.
+
+An optional deposit selects the empty assertion when omitted. A protected
+resource's type comes from the supplied permission or lifetime. A guard
+belongs to one acquisition, even across a release and reacquisition at the
+same address. A [completion](../../concepts/resources.md#thread-completions)
+belongs to one successful invocation. The status guard selects the path
+on which it becomes available. The join contract consumes it.
+
+```text
+int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr) {
+    requires attr == 0;
+    consumes storage: *mutex;
+    consumes state: optional(Resource);
+    produces lifetime: mutex_live(mutex);
+    ensures result == 0;
+}
+
+int pthread_mutex_lock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    produces guard: mutex_guard(mutex);
+    produces state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_unlock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    consumes guard: mutex_guard(mutex);
+    consumes state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_destroy(pthread_mutex_t *mutex) {
+    consumes lifetime: mutex_live(mutex);
+    produces storage: *mutex;
+    produces state: optional(type_of(lifetime.payload));
+    ensures result == 0;
+}
+
+// Only the zero-status branch owns the deferred invocation. Joining
+// consumes the right and installs that invocation's checked outputs.
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
+    requires attr == 0;
+    if result == 0 {
+        produces child: completion(*thread, start_routine(arg));
+    }
+}
+
+int pthread_join(pthread_t thread, void **retval) {
+    requires retval == 0;
+    consumes child: completion(thread);
+    ensures result == 0;
+}
+```
+
+**Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
+[mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md),
+[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md)
+and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
 
 ## C++ standard library interfaces
 
@@ -11547,6 +11662,551 @@ and writes each generic `extern fn` block out at each element type a call
 names, `Vec::push<u32>`. A block no call names is dropped. The integer
 core-method contracts are in [Rust integer methods](#rust-integer-methods).
 
+### Borrowed vector iteration
+
+A cursor tracks the original sequence, its next index and how many
+elements remain. A successful `next` lends the cell at the old index.
+The mutable loan passes the original vector reference and a snapshot
+of the cursor to its expiry contract. Returning the cell updates that
+index in the current sequence, preserving changes at other indices.
+The range returns the vector owner after all item loans have ended.
+
+```click
+type SliceRef<T>;
+type SliceMut<T>;
+type Iter<T>;
+type IterMut<T>;
+
+function read_elements<T>(s: SliceRef<T>) -> Vec<T>;
+function write_elements<T>(s: SliceMut<T>) -> Vec<T>;
+function remaining<T>(it: Iter<T>) -> uint64;
+function remaining_mut<T>(it: IterMut<T>) -> uint64;
+
+// The original sequence and the zero-based index of the next element.
+function source<T>(it: Iter<T>) -> Vec<T>;
+function source_mut<T>(it: IterMut<T>) -> Vec<T>;
+function position<T>(it: Iter<T>) -> uint64;
+function position_mut<T>(it: IterMut<T>) -> uint64;
+
+// A slice reborrow keeps the original owner suspended across iterator moves.
+abstract resource range_read<T>();
+abstract resource range_write<T>();
+
+resource range_hold<T>(v: *const Vec<T>) { views range_read<T>(); }
+
+fn Vec::deref<T>(v: &Vec<T>) -> SliceRef<T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects range_hold<T>(v) from backing;
+    ensures click::rust::vec::read_elements(result) == old(*v);
+}
+
+fn Vec::deref::on_expiry<T>(v: &Vec<T>) {
+    views *v;
+    consumes range_hold<T>(v);
+}
+
+fn Vec::deref_mut<T>(v: &mut Vec<T>) -> SliceMut<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces range_write<T>();
+    ensures *v == old(*v);
+    ensures click::rust::vec::write_elements(result) == old(*v);
+}
+
+fn Vec::deref_mut::on_expiry<T>(v: &mut Vec<T>, before: Vec<T>) {
+    owns *v;
+    consumes range_write<T>();
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+fn Iter::into_iter<T>(it: Iter<T>) -> Iter<T> {
+    ensures result == it;
+}
+
+fn IterMut::into_iter<T>(it: IterMut<T>) -> IterMut<T> {
+    ensures result == it;
+}
+
+fn slice::iter<T>(s: SliceRef<T>) -> Iter<T> {
+    views range_read<T>();
+    ensures click::rust::vec::source(result) == click::rust::vec::read_elements(s);
+    ensures click::rust::vec::position(result) == 0u64;
+    ensures click::rust::vec::remaining(result) == click::rust::vec::len(click::rust::vec::read_elements(s));
+}
+
+fn slice::iter_mut<T>(s: SliceMut<T>) -> IterMut<T> {
+    owns range_write<T>();
+    ensures click::rust::vec::source_mut(result) == click::rust::vec::write_elements(s);
+    ensures click::rust::vec::position_mut(result) == 0u64;
+    ensures click::rust::vec::remaining_mut(result) == click::rust::vec::len(click::rust::vec::write_elements(s));
+}
+
+resource read_slot<T>(p: *const T) { owns *p; owns T(*p); }
+
+resource read_contents<T>(value: Option<&T>) {
+    match value {
+        Option::None => {},
+        Option::Some(p) => { owns read_slot<T>(p); },
+    }
+}
+
+// Each result holds a projection of the range until its own expiry.
+// Only Some exposes an element through that projection.
+resource read_item<T>(value: Option<&T>) { views read_contents<T>(value); }
+
+fn Iter::next<T>(it: &mut Iter<T>) -> Option<&T> {
+    views range_read<T>() as backing;
+    owns *it;
+    projects read_item<T>(result) from backing;
+    ensures click::rust::vec::source(*it) == click::rust::vec::source(old(*it));
+    ensures 0u64 < click::rust::vec::remaining(old(*it)) implies
+        click::rust::vec::position(*it) == click::rust::vec::position(old(*it)) + 1;
+    ensures click::rust::vec::remaining(old(*it)) == 0u64 implies
+        click::rust::vec::position(*it) == click::rust::vec::position(old(*it));
+    ensures (match result {
+        Option::None => click::rust::vec::get(click::rust::vec::source(old(*it)), click::rust::vec::position(old(*it))),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(click::rust::vec::source(old(*it)), click::rust::vec::position(old(*it)));
+    ensures click::rust::vec::remaining(old(*it)) == 0u64 implies click::rust::vec::remaining(*it) == 0u64;
+    ensures 0u64 < click::rust::vec::remaining(old(*it)) implies
+        click::rust::vec::remaining(*it) == click::rust::vec::remaining(old(*it)) - 1;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::remaining(old(*it)) == 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::remaining(old(*it));
+}
+
+fn Iter::next::on_expiry<T>(slot: Option<&T>) {
+    consumes read_item<T>(slot);
+}
+
+resource write_slot<T>(p: *mut T) { owns *p; owns T(*p); }
+
+resource write_item<T>(value: Option<&mut T>) {
+    match value {
+        Option::None => {},
+        Option::Some(p) => { owns write_slot<T>(p); },
+    }
+}
+
+// The range stays suspended. Only the cursor changes on next. The
+// yielded owner moves intact, leaving earlier items outside the write set.
+fn IterMut::next<T>(it: &mut IterMut<T>) -> Option<&mut T> {
+    owns *it;
+    moves_out write_item<T>(result);
+    ensures click::rust::vec::source_mut(*it) == click::rust::vec::source_mut(old(*it));
+    ensures 0u64 < click::rust::vec::remaining_mut(old(*it)) implies
+        click::rust::vec::position_mut(*it) == click::rust::vec::position_mut(old(*it)) + 1;
+    ensures click::rust::vec::remaining_mut(old(*it)) == 0u64 implies
+        click::rust::vec::position_mut(*it) == click::rust::vec::position_mut(old(*it));
+    ensures (match result {
+        Option::None => click::rust::vec::get(click::rust::vec::source_mut(old(*it)), click::rust::vec::position_mut(old(*it))),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(click::rust::vec::source_mut(old(*it)), click::rust::vec::position_mut(old(*it)));
+    ensures click::rust::vec::remaining_mut(old(*it)) == 0u64 implies
+        click::rust::vec::remaining_mut(*it) == 0u64;
+    ensures 0u64 < click::rust::vec::remaining_mut(old(*it)) implies
+        click::rust::vec::remaining_mut(*it) == click::rust::vec::remaining_mut(old(*it)) - 1;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::remaining_mut(old(*it)) == 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::remaining_mut(old(*it));
+}
+
+// The original receiver stays live even when the cursor is gone.
+// Apply the saved index to the current sequence to retain other edits.
+fn IterMut::next::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: IterMut<T>) {
+    owns *v;
+    ensures click::rust::vec::len(*v) == old(click::rust::vec::len(*v));
+    moves_in write_item<T>(slot);
+    ensures *v == match slot {
+        Option::None => old(*v),
+        Option::Some(p) => click::rust::vec::set(old(*v), click::rust::vec::position_mut(before), old(*p)),
+    };
+}
+```
+
+**Verified use:** [Iterator loans](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
+### Optional vector elements
+
+Rust resolves these vector methods through a slice. The interface uses
+the original vector receiver. The shared and mutable item resources are
+defined under [borrowed vector iteration](#borrowed-vector-iteration).
+
+```click
+// An optional element loan suspends the vector even when its tag has
+// not yet been inspected. None returns the original sequence intact.
+abstract resource optional_loan<T>(v: *mut Vec<T>, i: usize, before: Vec<T>);
+
+fn Vec::get<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= i;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        i < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), i),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), i);
+}
+
+fn Vec::get::on_expiry<T>(v: &Vec<T>, i: usize, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::get_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces optional_loan<T>(v, i, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= i;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        i < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), i),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), i);
+}
+
+fn Vec::get_mut::on_expiry<T>(v: &mut Vec<T>, i: usize, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes optional_loan<T>(v, i, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, i, old(*p)),
+    };
+}
+
+fn Vec::first<T>(v: &Vec<T>) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), 0u64),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), 0u64);
+}
+
+fn Vec::first::on_expiry<T>(v: &Vec<T>, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::last<T>(v: &Vec<T>) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies (match result {
+        Option::None => click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1);
+}
+
+fn Vec::last::on_expiry<T>(v: &Vec<T>, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::first_mut<T>(v: &mut Vec<T>) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces optional_loan<T>(v, 0u64, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), 0u64),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), 0u64);
+}
+
+fn Vec::first_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes optional_loan<T>(v, 0u64, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, 0u64, old(*p)),
+    };
+}
+
+abstract resource last_loan<T>(v: *mut Vec<T>, before: Vec<T>);
+
+fn Vec::last_mut<T>(v: &mut Vec<T>) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces last_loan<T>(v, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies (match result {
+        Option::None => click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1);
+}
+
+fn Vec::last_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes last_loan<T>(v, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures click::rust::vec::len(before) <= 0u64 implies *v == before;
+    ensures 0u64 < click::rust::vec::len(before) implies *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, click::rust::vec::len(before) - 1, old(*p)),
+    };
+}
+```
+
+**Verified use:** [Optional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs),
+[Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+, [Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
+### Split vector loans
+
+The midpoint may equal either endpoint. Each split takes a midpoint
+relative to the borrowed range. Both children use offsets in the original
+vector. An index must be below the width of its own half.
+
+A mutable half lends one element at a time. Expiry writes the element back
+at its absolute index and restores the half. A nested split returns its
+parent permission once both children return. Only the root restores the
+vector. A function returning one half ends the other loan locally. For
+mutable splits the caller receives a `retired_half` resource. The
+returned half and this resource restore the vector together.
+
+When a function returns a descendant, each split along that path ends
+its unused child. Shared splits also release the intermediate parent view.
+Mutable splits consume the parent as they open. Returning the final pair
+keeps both child permissions until the caller ends the borrow.
+
+```click
+// Split handles use coordinates in the original sequence.
+function offset<T>(s: SliceRef<T>) -> uint64;
+function width<T>(s: SliceRef<T>) -> uint64;
+function offset_mut<T>(s: SliceMut<T>) -> uint64;
+function width_mut<T>(s: SliceMut<T>) -> uint64;
+
+// Each half authorizes only its own relative indices. Shared halves
+// keep a projection of the source until both are finished.
+abstract resource half_read<T>(s: SliceRef<T>);
+resource half_hold<T>(s: SliceRef<T>) { views half_read<T>(s); }
+resource half_slot<T>(p: *const T) { views *p; views T(*p); }
+
+fn Vec::split_at<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires mid <= click::rust::vec::len(*v);
+    projects half_hold<T>(result.0) from backing;
+    projects half_hold<T>(result.1) from backing;
+    ensures click::rust::vec::read_elements<T>(result.0) == old(*v);
+    ensures click::rust::vec::read_elements<T>(result.1) == old(*v);
+    ensures click::rust::vec::offset<T>(result.0) == 0u64;
+    ensures click::rust::vec::width<T>(result.0) == mid;
+    ensures click::rust::vec::offset<T>(result.1) == mid;
+    ensures click::rust::vec::width<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+    views *v;
+    consumes half_hold<T>(slot.0);
+    consumes half_hold<T>(slot.1);
+}
+
+fn SliceRef::index<T>(s: SliceRef<T>, i: usize) -> &T {
+    views half_read<T>(s) as backing;
+    requires i < click::rust::vec::width<T>(s);
+    projects half_slot<T>(result) from backing;
+    ensures *result == click::rust::vec::get(click::rust::vec::read_elements<T>(s), click::rust::vec::offset<T>(s) + i);
+}
+
+fn SliceRef::index::on_expiry<T>(s: SliceRef<T>, i: usize, slot: &T) {
+    consumes half_slot<T>(slot);
+}
+
+// A half can lend one slot at a time. The parent needs both permissions
+// back to restore the buffer. Each write uses the current sequence, so
+// ending either loan preserves all earlier writes through its sibling.
+abstract resource part<T>(v: *mut Vec<T>, s: SliceMut<T>);
+abstract resource part_loan<T>(v: *mut Vec<T>, s: SliceMut<T>, i: usize, slot: *mut T);
+
+fn Vec::split_at_mut<T>(v: &mut Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>) {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires mid <= click::rust::vec::len(*v);
+    produces part<T>(v, result.0);
+    produces part<T>(v, result.1);
+    ensures *v == old(*v);
+    ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
+    ensures click::rust::vec::width_mut<T>(result.0) == mid;
+    ensures click::rust::vec::offset_mut<T>(result.1) == mid;
+    ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {
+    owns *v;
+    consumes part<T>(v, slot.0);
+    consumes part<T>(v, slot.1);
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+fn SliceMut::index_mut<T>(s: SliceMut<T>, i: usize, v: &mut Vec<T>) -> &mut T {
+    owns *v;
+    consumes part<T>(v, s);
+    requires i < click::rust::vec::width_mut<T>(s);
+    produces part_loan<T>(v, s, i, result);
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::vec::get(old(*v), click::rust::vec::offset_mut<T>(s) + i);
+}
+
+fn SliceMut::index_mut::on_expiry<T>(s: SliceMut<T>, i: usize, v: &mut Vec<T>, slot: &mut T) {
+    owns *v;
+    consumes part_loan<T>(v, s, i, slot);
+    consumes *slot;
+    moves_in T(*slot);
+    produces part<T>(v, s);
+    ensures *v == click::rust::vec::set(old(*v), click::rust::vec::offset_mut<T>(s) + i, old(*slot));
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v));
+}
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceRef::split_at<T>(s: SliceRef<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views half_read<T>(s) as backing;
+    requires mid <= click::rust::vec::width<T>(s);
+    projects half_hold<T>(result.0) from backing;
+    projects half_hold<T>(result.1) from backing;
+    ensures click::rust::vec::read_elements<T>(result.0) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::read_elements<T>(result.1) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::offset<T>(result.0) == click::rust::vec::offset<T>(s);
+    ensures click::rust::vec::width<T>(result.0) == mid;
+    ensures click::rust::vec::offset<T>(result.1) == click::rust::vec::offset<T>(s) + mid;
+    ensures click::rust::vec::width<T>(result.1) == click::rust::vec::width<T>(s) - mid;
+}
+
+fn SliceRef::split_at::on_expiry<T>(s: SliceRef<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+    consumes half_hold<T>(slot.0);
+    consumes half_hold<T>(slot.1);
+}
+
+// Only the selected projection crosses the boundary.
+fn Vec::split_at::end_half<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+fn Vec::split_at::half<T>(v: &Vec<T>, mid: usize) -> SliceRef<T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires mid <= click::rust::vec::len(*v);
+    projects half_hold<T>(result) from backing;
+}
+
+fn Vec::split_at::half::on_expiry<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceMut::split_at_mut<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>) -> (SliceMut<T>, SliceMut<T>) {
+    consumes part<T>(v, s);
+    requires mid <= click::rust::vec::width_mut<T>(s);
+    produces part<T>(v, result.0);
+    produces part<T>(v, result.1);
+    ensures click::rust::vec::offset_mut<T>(result.0) == click::rust::vec::offset_mut<T>(s);
+    ensures click::rust::vec::width_mut<T>(result.0) == mid;
+    ensures click::rust::vec::offset_mut<T>(result.1) == click::rust::vec::offset_mut<T>(s) + mid;
+    ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::width_mut<T>(s) - mid;
+}
+
+fn SliceMut::split_at_mut::on_expiry<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>)) {
+    consumes part<T>(v, slot.0);
+    consumes part<T>(v, slot.1);
+    produces part<T>(v, s);
+}
+
+// Account for the discarded permission until the returned half expires.
+abstract resource retired_half<T>(v: *mut Vec<T>, mid: usize);
+
+fn Vec::split_at_mut::end_half<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half<T>(v: &mut Vec<T>, mid: usize) -> SliceMut<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires mid <= click::rust::vec::len(*v);
+    produces part<T>(v, result);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>, before: Vec<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    consumes retired_half<T>(v, mid);
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+// A returning split path leaves one root loan outstanding. End each
+// intermediate shared view and each unused child without restoring a parent.
+fn SliceRef::split_at::end_half<T>(slot: SliceRef<T>) {
+    consumes half_hold<T>(slot);
+}
+
+// The root already accounts for recovery of the vector. Dropping an
+// unused descendant grants no additional right to recover it.
+fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    ensures *v == old(*v);
+}
+```
+
+**Verified use:** [Split loans](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.rs),
+[nested and returned halves](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.rs),
+[returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
 ### `Vec<T>` methods
 
 ```click
@@ -11583,6 +12243,18 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
@@ -11633,7 +12305,10 @@ initialized elements. The [logical sequence](#rust-vectors) determines
 length and element values. Sequence equality alone gives no ownership.
 A push moves in the new element's resource. A pop moves the last
 element's resource through `Some` and leaves the shorter vector with the
-caller. Popping an empty vector returns `None`. Drop consumes the remaining
+caller. Popping an empty vector returns `None`. Removing an element at
+`index` requires `index < v.len()`. It returns the selected element and
+its resource, leaves the earlier elements in place and shifts every later
+element left by one. Drop consumes the remaining
 vector, including any elements still in it. Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
 read access to the element cell and its value's type resource. It also
@@ -11646,7 +12321,7 @@ and its current payload, then restores the buffer owner with exactly
 that element replaced.
 The caller can reuse the vector after the loan.
 The [intact transfers](../language/index.md#read-and-write-resources) on
-push and pop preserve an element's owned cells and their allocations.
+push, pop and remove preserve an element's owned cells and their allocations.
 The vector can reallocate its own storage independently.
 
 **Kind:** Each contract is a trusted Rust core assumption. Capacity and the
@@ -11658,6 +12333,9 @@ check [scalar reads](https://github.com/clicklang/click/blob/master/design/charo
 in `charon_vec_values_read_as_the_library_vec` and
 [generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
 in `charon_vectors_transfer_each_element_once`. The
+[removal proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+check the shifted suffix and recover a removed box after dropping the
+remaining vector. The
 [element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.rs)
 uses both shared and mutable indexing, including reads, writes and moves
 through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
@@ -11737,6 +12415,29 @@ same resource.
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
 **Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `discard_nested` frees both boxes of a `Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, `wrap_nested` frees the box in a `Wrap<Box<u32>>`, and a `discard_box` or `discard_wrap` that also hands back what it dropped is refused.
+
+### `mem::swap<T>`
+
+```click
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
+}
+```
+
+**Meaning:** `std::mem::swap` resolves to `core::mem::swap`. The caller
+supplies two initialized writable places of the same supported type.
+The call exchanges their values without a copy bound or a destructor call.
+The contract needs only the slots. Resources for the values stay with
+the caller, who can use the equalities to recover them at the new places.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs)
+checks the [generic swap callers](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.rs)
+and rejects a read-only slot and a duplicate claim to the transferred option.
 
 ### `slice::swap<T>`
 

@@ -137,6 +137,55 @@ that result while retaining the inserted occurrence IDs. There is no automatic
 ownership-discovery fallback. The fast operation has a required test-build
 discovery guard.
 
+A reasoning scope owns an equality graph. Extend that graph or fork it
+and admit additional premises. A rule allowed to use checked address
+congruence can fork that graph while requiring explicit resource premises.
+For example, `normalize_using_conditions` checks footprint authority this way.
+
+A scope restricted to named facts (`restricted_to_stored_facts`) starts
+at an independent root with its selected inputs. It can consult typing
+metadata for a selected read. It cannot import the parent's equivalence
+classes, prune its closure, or replay an ambient graph. Read checkpoints
+retain input identity and diagnostics only.
+
+An execution fork copies the equality closure and the registered resource
+indexes under the same lock. Class numbers belong to that graph. Two
+siblings can allocate the same number for different terms. A resource
+revision selects its registered buckets in the current graph, and each
+bucket set has cursors into that graph's typed and affine merge histories.
+Advancing a frame applies the new merges and changed occurrences only.
+
+Only an explicit scope producer may call `admit_memory_input` on a whole
+resource input. The build checks those entry points. A new empty frame
+starts with no buckets. Resource changes advance a registered revision by
+its journal. Consuming a resource or normalizing a span changes the live
+occurrences in the successor. It leaves the old revision and all facts
+about earlier states intact.
+
+Use `fork_with_equalities` when a producer will edit an inherited frame
+in a fork. A plain resource clone cannot mutate the parent's graph.
+When a checked operation prepares its result in a temporary branch, use
+`publish_memory_changes_from` with the input revision in the receiving
+branch. Publish before the next consumer, including inside an open
+resource body or between clauses that consume consecutive fragments.
+Never transfer the temporary branch's class numbers or premises. Each
+consumer still checks the selected occurrence, its quantity, provenance and
+coverage. A raw resource lookup may nominate a supplier for checking, but
+cannot establish the absence of a conflicting owner from a missing class.
+
+A graph that holds only an earlier revision of an input catches up at the
+next lookup or publication (`ResourceContext::memory_frame`). It applies the
+journal entries since that revision and registers the result, so the work is
+the missed changes and is done once per graph. Joins, folds with proved
+obligations and steps at function exit rely on this. The lookup stops at the
+earliest revision the graph holds, and does not start for an input the graph
+never registered: a query still never admits a whole resource input.
+
+A loop body runs on resources built for the loop, which are another input.
+The exit applies the body's exchange to the enclosing frame's own resources,
+also when the loop declares everything that frame holds. A loop exit that
+kept the body's input would leave the enclosing branch without an index.
+
 The symbolic boundary checker uses producer-published memory indexes: constant
 intervals plus at most one selected symbolic owner, with direct endpoint bounds
 and equality-class coverage. It never enumerates an owner bucket or alias class.
@@ -485,6 +534,17 @@ width and format to `have j != 0` (written the same way, proved by a nested
 `apply(click::separation::distinct_elements(q, j, 0))`, the explicit law
 expansion writes, after proving that law's span premises where the index format
 does not already.
+The last strategy, `try_conditional_premises`, takes at most 16 connected
+facts that read an `if` through a conversion (a converted arm, or a converted
+`if`) and whose guard is decided, states each with the selected
+arm in its place, and closes the goal from those, unless each still reads an
+undecided converted `if`: from
+`(if c == 1 { y as int64 } else { x }) == 5i64` and `c == 1` it states
+`have (y as int64) == 5i64`, whose body proves `if == arm` and rewrites with
+it. `deduce` does the same for its listed premises, with only the listed facts
+deciding a guard. Expansion writes the `have`s. Regressions:
+`a_conditional_premise_is_stated_beside_unrelated_conditionals` and
+`a_miss_restates_a_bounded_number_of_connected_conditionals`.
 
 Automatic store byte-gap eligibility reads an exact stated endpoint order;
 it does not follow recorded order chains or invoke general condition decision.

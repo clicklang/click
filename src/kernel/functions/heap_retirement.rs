@@ -3,7 +3,7 @@ use super::*;
 
 enum Retirement<'a> {
     Direct {
-        entry: &'a ResourceContext,
+        entry: &'a ExecutionState,
         element_width: u32,
     },
     Call {
@@ -14,7 +14,7 @@ enum Retirement<'a> {
 /// Free and realloc consume the block directly. Use its stored element width
 /// and the facts of the valid composition before consumption.
 pub(in crate::kernel) fn heap_retirement_refusal(
-    entry: &ResourceContext,
+    entry: &ExecutionState,
     kept: &ResourceContext,
     base: &Address,
     bytes: &AllocationSize,
@@ -85,6 +85,7 @@ fn first_stale_resource<'a>(
     let mut candidates = kept.facts_that_may_refer_to_memory_block(&base.base);
     let first = candidates.next()?;
     let projected;
+    let mut retired = None;
     let (assumptions, element_width, lent) = match retirement {
         Retirement::Direct {
             entry,
@@ -96,6 +97,7 @@ fn first_stale_resource<'a>(
                 .fold(assumptions.clone(), |facts, fact| {
                     facts.assume_proposition(fact)
                 });
+            retired = RetiredBlock::new(entry, kept, base, bytes, element_width, &projected);
             (&projected, element_width, None)
         }
         // Contract separation facts use the default int32 range.
@@ -120,6 +122,12 @@ fn first_stale_resource<'a>(
                 continue;
             }
         }
+        if retired
+            .as_ref()
+            .is_some_and(|retired| retired.misses_kept_memory(resource, assumptions))
+        {
+            continue;
+        }
         if !resource.is_proven_separate_from_allocation_with_element_width(
             base,
             bytes,
@@ -130,6 +138,84 @@ fn first_stale_resource<'a>(
         }
     }
     None
+}
+
+/// The block a `free` or `realloc` consumed from the partition that also held
+/// every kept resource. It was one owned range of that partition, so any other
+/// owned member misses it, whatever block its address is spelled in.
+struct RetiredBlock {
+    block: Resource,
+    /// The kept resources without the members a scope holds open. An open
+    /// member stays listed beside its own exposed body, and the block may
+    /// have been a piece of that body.
+    settled: ResourceContext,
+    /// The state the block was held in: a containment fact about a resource
+    /// whose footprint is read from memory names the state it describes.
+    described: StateDescription,
+}
+
+impl RetiredBlock {
+    fn new(
+        entry: &ExecutionState,
+        kept: &ResourceContext,
+        base: &Address,
+        bytes: &AllocationSize,
+        element_width: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let count = bytes.stored_element_count(element_width)?;
+        Some(Self {
+            block: Resource::Memory(bytes.range_with_stored_count(
+                base.clone(),
+                count,
+                element_width,
+            )),
+            settled: entry.owners_kept_outside_open_members(kept, assumptions),
+            described: entry.description(),
+        })
+    }
+
+    /// Whether the partition separates kept memory from this block, asked of
+    /// the one member that accounts for it: an owned range is its own member,
+    /// and a view's member is the owned range it is a view of, or the owner that
+    /// supplies it, once that owner is shown to contain the view. A range that path facts place in the block
+    /// is not decided here. `false` proves nothing: the caller then asks for
+    /// a separation in full.
+    fn misses_kept_memory(&self, resource: &ResourceFact, assumptions: &PureFactContext) -> bool {
+        let Self {
+            block,
+            settled,
+            described,
+        } = self;
+        let Resource::Memory(_) = resource.resource() else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        if resource.resource().is_string_literal()
+            || assumptions.resource_separation_conflicts_with_equalities(block, resource.resource())
+        {
+            return false;
+        }
+        if resource.is_own() {
+            return settled.is_independent_member(resource)
+                && resource.has_proven_positive_quantity(assumptions);
+        }
+        if assumptions.proves_resource_contains(block, resource.resource()) {
+            return false;
+        }
+        // An open member's own views are of memory its exposed body owns.
+        settled.is_independent_member(&ResourceFact::own(resource.resource().clone()))
+            || settled
+                .owner_projecting_view(resource)
+                .is_some_and(|owner| {
+                    owner.has_proven_positive_quantity(assumptions)
+                        && std::iter::once(owner.resource().clone())
+                            .chain(owner.resource().descriptions_in(described))
+                            .any(|owner| {
+                                assumptions.proves_resource_contains(&owner, resource.resource())
+                            })
+                })
+    }
 }
 
 /// Whether one owned memory fact of `lent` covers the allocation's whole

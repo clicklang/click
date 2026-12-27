@@ -595,6 +595,9 @@ pub(in crate::surface) fn certified_statement_transitions(
     // slice then carries only the statement-local delta bookkeeping.
     // Without one, the list's own context is extended by the facts it
     // gained since it was last consulted.
+    if let Some(context) = context {
+        state.memory().retain_freed_allocations(context);
+    }
     let mut assumptions = context.cloned().unwrap_or_else(|| pure_facts.context());
     if matches!(prerequisite_policy, StatementPrerequisitePolicy::Exact) {
         assumptions = assumptions.defer_non_exact_loadability_obligations();
@@ -1034,6 +1037,14 @@ fn certified_transitions_from_execution(
                     "{context_label} saw an unexpected execution theorem"
                 )));
             };
+            // Every checked outcome has its own successor graph. A later
+            // focus change need not go through the driver's current goal.
+            if let Some(after) = outcome.state() {
+                after.resources().publish_memory_changes_from(
+                    state.resources(),
+                    successor_facts.store().assumptions(),
+                );
+            }
             if matches!(outcome, StatementOutcome::Normal(_) | StatementOutcome::Return { .. })
             {
                 // Publish the producer's facts at their original states.

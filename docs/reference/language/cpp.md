@@ -102,6 +102,12 @@ while normal scalar statements continue. One object-free
 `try` with exactly one named by-value `catch (int name)` is also supported.
 The handler binds the thrown payload and resumes from the thrown state, so a
 caller can catch a verified helper's exception without declaring `throws`.
+A throw inside a `while` reaches a `catch` around the loop too. The proof after
+the `loop` follows it into the handler, and an `otherwise { finish(); ... }`
+block in the `loop` proves the path on which the test is false
+(`mdtests/cpp_a_throw_in_a_loop_reaches_the_handler_around_it.md`). A loop that
+can throw to the handler from more than one place is refused, and so is a claim
+about the function's exit written after such a throw inside `maintain`.
 One narrow unwinding case is also supported: a `try` block may first
 construct destructible automatic guards, then call a potentially throwing
 helper. Each guard's public, non-virtual constructor and destructor must be explicitly
@@ -1195,6 +1201,21 @@ stack's `pop` does, is proved once too: a read of a node's `T` field whose
 bytes no store changed since the resource stated its value is that value,
 whether the read is the C body's (`out = node->value`) or a `fold`'s
 (`fact p->value == value` at a later point).
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_optional_pointer.md)
+uses one `buffer<T>` for two class templates. For a non-null `Cell<T>* p`,
+the buffer owns `allocation(p, sizeof(Cell<T>))` and `*p`. For null it
+owns nothing.
+
+- `Owner<T>::insert` consumes the buffer and produces it at the stored
+  pointer. `take` returns the buffer with the pointer and clears the slot.
+  Transferring a cell this way leaves two destructors to run. Only the
+  destination deletes the cell. [Giving both owners the same pointer](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_two_owners.md)
+  leaves one destructor without its required buffer.
+- `Loan<T>::insert` and `take` use `views`. The destructor can clear the
+  slot but [cannot delete the cell](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_borrow_delete.md).
+  In `fresh`, the caller proves the value survives destruction of the
+  borrowing slot and then deletes its own cell.
 
 The exporter keeps the body the same at every type argument. It refuses a
 listed template, or a template its generic bodies use at abstract arguments,

@@ -19,7 +19,7 @@ fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<Pr
 fn effect() -> RepresentationCopyEffect {
     RepresentationCopyEffect {
         destination_input: 1,
-        raw_source_input: Some(0),
+        source: RepresentationCopySource::RawView(0),
         destination_argument: 0,
         source_argument: 1,
         bytes_argument: 2,
@@ -43,6 +43,27 @@ fn representation_copy_transfers_a_fully_covered_cell() {
         result.known_value(&destination),
         Some(uint32_value(int32_literal(7)))
     );
+}
+
+/// Both cells are read at entry, so a shift by one cell in either direction
+/// moves each value once.
+#[test]
+fn a_copy_between_overlapping_ranges_moves_the_entry_cells() {
+    let slot = |index: u32| heap_pointer("overlapping-copy").offset_by_bytes(4 * index);
+    let value = |value| uint32_value(int32_literal(value));
+    for (source, destination) in [(0, 1), (1, 0)] {
+        let entry = SymbolicMemory::new()
+            .store(slot(source), value(7))
+            .store(slot(source + 1), value(8));
+        let result = transfer_representation_copy_cells(
+            &entry,
+            &copy_arguments(&slot(destination), &slot(source), 8),
+            SymbolicMemory::new(),
+            effect(),
+        );
+        assert_eq!(result.known_value(&slot(destination)), Some(value(7)));
+        assert_eq!(result.known_value(&slot(destination + 1)), Some(value(8)));
+    }
 }
 
 #[test]

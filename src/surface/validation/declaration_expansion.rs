@@ -813,7 +813,7 @@ fn build_library_selection(
     // Two selections differing only in imports can number the same
     // witnesses differently. Clients depend on the bindings themselves.
     let exported_bounds = file.bounds.clone();
-    let mut file = expand_declared_resource_clauses(file)?;
+    let mut file = expand_library_resource_clauses(file)?;
     // The library's contracts are bodiless: each range is elaborated from
     // its block's declared signature.
     crate::surface::lowering::elaborate_contract_range_types(&mut file, &BTreeMap::new());
@@ -1029,10 +1029,12 @@ pub(in crate::surface) fn standard_library_function_block(
         .cloned())
 }
 
-/// The standard library's expansion. The field schemas and family rules need
-/// the library itself, so it applies neither; every verification unit's
-/// expansion below applies both.
-fn expand_declared_resource_clauses(file: ClickFile) -> Result<ClickFile, ClickError> {
+/// Expand an assembled library from its own declarations. It has no
+/// parent library. Client files below select their library and apply
+/// the field schema and resource family checks that depend on it.
+pub(in crate::surface) fn expand_library_resource_clauses(
+    file: ClickFile,
+) -> Result<ClickFile, ClickError> {
     expand_declarations(file, None, None, &BTreeMap::new())
 }
 
@@ -1236,7 +1238,7 @@ fn expand_declarations(
             resource_definitions.begin_declaration();
             resource_definitions.constructors.enter_declaration(
                 declaration_parameter_types(definition.parameters()),
-                &NO_TYPE_BOUNDS,
+                file.bounds.resource_scope(definition.name()),
             );
             expand_declared_resource_definition(definition, &resource_definitions)
         })
@@ -2514,6 +2516,16 @@ fn expand_declared_resource_clause(
             mut binding,
             resource,
         } => {
+            if matches!(*resource, ResourceClause::OwnMemory(_))
+                && binding.identity.authority().is_some()
+            {
+                if binding.fold_fields.is_some() || binding.child_bindings.is_some() {
+                    return Err(ClickError::new(
+                        "a memory segment has no resource body or fields",
+                    ));
+                }
+                return Ok(ResourceClause::Named { binding, resource });
+            }
             let ResourceClause::Declared {
                 access: ResourceAccessMode::Own,
                 name,

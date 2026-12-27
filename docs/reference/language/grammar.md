@@ -96,8 +96,13 @@ read can have:
 - a data pointer, such as `void*`, `int32*`, or `uint8**`
 - a function pointer, written `R (*)(A, ...)`
 
+`load<T[N]>(p)`, such as `load<int32[4]>(p)`, names the array at `p`, as an
+array member `q->f` does: it reads no element and decays to the address of the
+first one, a `T*`. `load<T[M][N]>` is an array of `M` rows. Expansion writes it
+for an array member of an indexed struct, `a[1].f`.
+
 `volatile T` makes the access volatile. `const T*` reads a pointer whose
-pointee is `const`. A struct is not read whole: read its fields.
+pointee is `const`; on an array both qualify the elements. A struct is not read whole: read its fields.
 
 A C read such as `*p`, `p->f`, or `p[i]` already names its place. A
 specification writes `load<T>` for a read whose address has no such place,
@@ -130,7 +135,8 @@ documentation inventory keep the following accepted words synchronized.
 | `spec`, `enum`, `match` | Specification-only algebraic datatype declarations and exhaustive elimination. |
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
-| `type_of` | Quotes the static type of an unevaluated expression. |
+| `type_of` | Quotes the static type of an unevaluated expression. In a named resource clause, `type_of(input)` or `type_of(input.slot)` [projects a resource type](../../concepts/resources.md#projecting-a-resource-type) from an earlier input. A slot can be a fixed named child or the associated `payload` of a mutex permission. |
+| `completion` | A [deferred invocation](../../concepts/resources.md#thread-completions) under the selected thread runtime. A caller can name a zero-status output and select it as an input to a preserving or collecting call. At a collecting call `R`, [`R.completion.result`](../program-points.md#values-a-region-names) names the invocation's return value. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
 | `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
@@ -167,7 +173,7 @@ documentation inventory keep the following accepted words synchronized.
 | `sizeof`, `byte_offset`, `address` | Supported scalar, pointer, and struct-layout sizes, byte-granularity pointer-offset expressions, and the LP64 integer representation of an object pointer. |
 | `with_address` | Pointer expression `with_address(p, word)`: the pointer with `p`'s provenance, bounds, and type at the `uint64` address `word`, the value a C conversion `(T *)word` of a word computed from `p` takes. It claims nothing about bounds or alignment. |
 | `is_a` | Type-evidence proposition `is_a<T>(p)`: the object `p` points to is a `T`, a struct type `struct S` or a pointer to one `struct S*`. It holds where the proof has that evidence, such as an opened resource body's typed call. See [Type evidence](#type-evidence). |
-| `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, or function pointer `R (*)(A, ...)`; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
+| `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, function pointer `R (*)(A, ...)`, or array `T[N]`, which decays to its first element's address; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
 | `by` | Introduces a proof. |
 | `deduce` | Closes the goal from its listed proposition arguments. |
 | `using` | Retired premise-list keyword. |
@@ -546,9 +552,10 @@ generic theorem requiring that same instance.
 See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
 and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
 
-## Generic resources in standalone Click
+## Generic resources in standalone Click and C sidecars
 
-A resource can bind distinct, unbounded type parameters. Supply the full
+In standalone proofs and [C sidecars](c.md#generic-resources), a resource
+can bind distinct type parameters. Supply the full
 type list at each use, including in `fold` and `unfold`. A type argument
 selects a resource even when no value argument mentions the type.
 `payload<Integer>()` and `payload<Option<Integer>>()` grant different
@@ -565,12 +572,94 @@ theorem about the outer tag holds for every element type. The callback
 proof uses a particular instance and needs no program source.
 
 Click checks the generic declaration with abstract parameters and checks
-each instance at its requested types. A generic resource body may pass
-its parameters directly to another resource. Write nested applications
-such as `Option<Integer>` at the use outside the generic body. This keeps
-recursive resource declarations from generating successively larger types.
+each instance at its requested types. A body can pass constructed types to a
+child resource. In the [packet proof](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition.md),
+`packet<T>` owns `envelope<Option<T>>` and `envelope<U>` owns
+`ticket<Option<U>>`. Opening both layers at `T = int32` exposes
+`ticket<Option<Option<int32>>>`. Bounds apply to the whole child argument.
+
+A parameter cannot flow back to its own slot inside a larger type, even
+through other resources. For example, `r<T>` owning `r<Option<T>>` would
+generate an infinite sequence of instances. Permutations and fixed
+arguments still allow finite expansion. Ordinary recursive ownership
+checks also apply. A composed argument must fit the type nesting limit
+and its canonical spelling must fit in 64 KiB.
 Use algebraic types in model fields. The ordinary restrictions on resource
 value parameters still apply.
+
+### Resource bounds
+
+Use `T: Copy` when a resource requires a copyable value and
+`T: TrivialDrop` when it requires a value with no automatic cleanup.
+An unbounded parameter has neither guarantee. In the supported profiles
+`Copy` implies `TrivialDrop`. A resource can forward a requirement from
+its own parameter. Click checks this when reading the generic body, even
+if all callers supply the same concrete type.
+
+The [entry example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds.md)
+forwards both its copyable key and its payload model to a resource
+requiring only `TrivialDrop`. The [reverse direction](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds_missing.md)
+fails. These requirements restrict which instances can be used. They
+never copy a permission or run a destructor.
+
+| Source | Evidence accepted by a resource |
+| --- | --- |
+| Standalone Click and C | Machine arithmetic types, object pointers and `Integer` satisfy both bounds. Pure algebraic models satisfy `TrivialDrop`. |
+| C++ | Supported scalar template arguments satisfy both. An unconstrained class template parameter supplies neither. |
+| Rust | Scalars and compiler-confirmed `Copy` parameters satisfy both. An arbitrary struct or container needs an unbounded resource. |
+
+For a pointer, the bound concerns the pointer value. Copying its address
+leaves the allocation permission with its owner. Use an unbounded
+resource for a payload that needs destruction and account for its
+ownership in the destructor contract. These built-in resource checks
+are separate from [pure bounds](#generic-calls) and their instances.
+
+### User-defined bounds on resources
+
+A resource can also require a [pure bound](#bound-laws) and use its methods
+in facts about model fields. For example, `resource item<K: Stocked>()`
+can state `fact amount == Price::cost<K>(key);` when `Stocked<K>` extends
+`Price<K>`. A nested `ticket<K>` requiring `Price` receives the same
+evidence. Use `+` to combine independent requirements, as in
+`cells<T: Copy + Label>`.
+
+In the [price example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits.md),
+the implementations for `int32` and `uint32` charge different amounts.
+Each proves the positive price law. Opening the two resources in one
+proof exposes the corresponding prices. Click checks that each concrete
+type has a unique instance with the required method signatures and law
+proofs. It rejects [missing evidence in a generic body](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_forward.md)
+and [a proof of a weaker law](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_law.md).
+
+Selection uses the logical type. The [C](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_c.md)
+and [C++](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)
+examples use `int` and `int32` for the same instance. A Rust scalar
+such as `u32` selects the instance for `uint32`. Imported C++ and Rust
+uses support scalar arguments and forwarding between resource binders.
+A source-language trait or method with the same name supplies no Click
+instance. Program calls still need their own contracts. For a method
+that depends on a memory read, the examples apply it to the entry value
+in the postcondition. The usual restrictions on opening a resource
+with opaque calls over current memory still apply.
+
+### Generic callback contracts
+
+In standalone Click and C sidecars, write a named contract such as
+`contract T Swap<T: Copy + Replace>(T* p, T x)`. The return type occupies
+one identifier, for example `void` or `T`. Supply concrete C arithmetic
+types explicitly at each use. `Swap<int>(method)` and
+`Swap<int32>(method)` select the same contract. Each distinct application
+in the file generates one checked signature and contract body. The
+declaration needs at least one concrete application.
+
+The [exchange example](https://github.com/clicklang/click/tree/master/examples/trait-dispatch)
+requires `owns *p;`, returns `old(*p)` and promises
+`*p == Replace::stored<T>(x)`. The logical instance selects the new
+value. The caller separately supplies the callback contract and the
+writable cell. A [missing instance](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_missing_instance.md)
+or an implementation that [returns the right result but omits the write](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_wrong_effect.md)
+fails verification. In a [callback execution theorem](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_effects.md),
+`step(Write<int32>)` selects the transition explicitly.
 
 ## Generic calls
 

@@ -2169,6 +2169,24 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn the_facts_of_an_opened_body_round_trip_beside_unwritten_memory() {
+        // The body's `defined(*p)` spoke of the memory before `unfold` said
+        // which of its bytes are written, which no point names.
+        let records = round_trip_records(
+            "a_body_opened_beside_unwritten_memory_states_its_facts_there.md",
+            include_str!(
+                "../../../mdtests/a_body_opened_beside_unwritten_memory_states_its_facts_there.md"
+            ),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "MemoryReadDefined" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
         for (name, source, member) in [
             (
@@ -2325,6 +2343,28 @@ void check(struct link* node, struct sized* other) {
                 .collect()
         })
         .collect()
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.76s in the merge queue auditing the complete empty-input worker proof"]
+    fn a_collected_worker_pointer_round_trips_through_the_join() {
+        let records = round_trip_records(
+            "worker_empty_input.md",
+            include_str!("../../../mdtests/worker_empty_input.md"),
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().any(|fields| {
+                fields[1] == "fact"
+                    && fields[2] == "condition:PointerEqual"
+                    && fields[7].contains("call(pthread_join, 0).completion.result")
+            }),
+            "{records:#?}"
+        );
     }
 
     #[test]
@@ -2550,21 +2590,93 @@ void check(struct link* node, struct sized* other) {
                 "model_pointer_fold_rejects_wrong_back_link.md",
                 include_str!("../../../mdtests/model_pointer_fold_rejects_wrong_back_link.md"),
             ),
-            (
-                "a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
-                include_str!(
-                    "../../../mdtests/a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md"
-                ),
-            ),
+            ("cell.md", CELL_REWRITTEN_THROUGH_A_BOUND_POINTER),
         ] {
             let records = round_trip_records(name, text);
+            let rewritten = |goal: &str| {
+                records
+                    .iter()
+                    .any(|row| row[4] == "rewrite" && row[6].starts_with(goal))
+            };
             assert!(
-                records.iter().any(|row| row[2] == "condition:PointerEqual"),
-                "{records:#?}"
+                rewritten("*((char *)"),
+                "no goal reads the cell through the pointer's bound name: {records:#?}"
             );
+            if name == "cell.md" {
+                assert!(
+                    rewritten("*((char *)nn + 8) == old(")
+                        && rewritten("*((char *)nn + 8) == at(loop(0).head, "),
+                    "no goal reads an earlier version of the cell: {records:#?}"
+                );
+            }
             assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
         }
     }
+
+    /// The false claim makes `close()` rewrite the cell's address through `nn`,
+    /// at the function's entry and at the loop's head. One owned cell keeps that
+    /// search short; the mdtest for a store after a call spends its whole budget.
+    const CELL_REWRITTEN_THROUGH_A_BOUND_POINTER: &str = r#"# A cell rewritten through a bound pointer
+
+```c filename=cell.c
+struct node { unsigned long word; struct node *right; };
+void f(struct node *n) {
+    while (1) {
+        n->right = 0;
+        n = 0;
+        break;
+    }
+}
+```
+
+```click
+verifying "cell.c";
+
+spec enum Anchor {
+    At(struct node*, struct node*)
+}
+
+resource frame(n: struct node*) {
+    field anchor: Anchor;
+    match anchor {
+        Anchor::At(nn, saved) => {
+            fact n == nn;
+            fact n->right == saved;
+            owns n->right;
+        },
+    }
+}
+
+void f(struct node* n) {
+    consumes state: frame(n);
+    ensures true;
+} by {
+    match state.anchor {
+        Anchor::At(nn, saved) => {
+            loop {
+                owns state: frame(n);
+                invariant state.anchor == Anchor::At(nn, saved);
+                invariant n == old(n);
+                decreases 0;
+                initialize by { close(); }
+                maintain by {
+                    unfold(state);
+                    step();
+                    have n->right == saved by close();
+                    step(); step();
+                }
+            }
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+```
+
+```expect
+fail: `have` failed for `n->right == saved`
+```
+"#;
 
     #[test]
     fn an_opened_witness_can_name_the_address_of_an_entry_read() {
@@ -5503,7 +5615,7 @@ int32 keep(int32* p) {
     }
 
     /// A pure theorem's array names an index added to a pointer that
-    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
     #[test]
     fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
@@ -5528,7 +5640,7 @@ int32 keep(int32* p) {
              ```\n\
              ```expect\npass\n```\n",
         );
-        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+        for spelling in ["(bytes + prefix + suffix)", "(xs + first(xs)"] {
             assert!(
                 lines
                     .iter()
@@ -6270,6 +6382,41 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn what_an_opened_resource_contained_round_trips() {
+        // `unfold` records which bytes the body holds written before it
+        // states what the resource contained. That writes nothing, so the
+        // resource is still the one the point before it held.
+        let records = round_trip_records(
+            "a_loop_may_exchange_the_lengths_of_two_resources.md",
+            include_str!("../../../mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md"),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(opened.iter().all(|row| row[0] == "same"), "{opened:#?}");
+    }
+
+    #[test]
+    fn what_a_returned_unwritten_resource_contains_round_trips() {
+        // The call marks the bytes its resource may hold unwritten. What the
+        // resource contains is described at the point the call reaches.
+        let records = round_trip_records(
+            "a_write_does_not_survive_a_call_that_takes_its_resource.md",
+            include_str!(
+                "../../../mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md"
+            ),
+        );
+        let returned = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "step")
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
     fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
         // The ensure was lowered before the caller's memory marked what the
         // returned resource holds unwritten, so it named a memory that its
@@ -6695,6 +6842,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         for raised in [
             "(if flag == true { x } else { 3u64 }) == x",
             "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if flag == true { x } else { (y & 1u64) }) == x",
+            "(if flag == true { x } else { ((y as int32) as uint64) }) == x",
+            "(if flag == true { x } else { ~y }) == x",
             "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
         ] {
             assert!(

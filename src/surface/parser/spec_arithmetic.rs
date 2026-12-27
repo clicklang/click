@@ -89,8 +89,13 @@ pub(super) struct LetOperand {
 pub(super) type LetOperands = BinderMap<LetOperand>;
 pub(super) type ShadowedLet = (SurfaceBinder, Option<LetOperand>);
 
+/// An array operand is the pointer to its first element.
 fn c_only_type(ty: InterfaceType) -> bool {
-    ty.is_pointer() || matches!(ty, InterfaceType::Float32 | InterfaceType::Float64)
+    ty.is_pointer()
+        || matches!(
+            ty,
+            InterfaceType::Array(..) | InterfaceType::Float32 | InterfaceType::Float64
+        )
 }
 
 impl Parser {
@@ -658,9 +663,11 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(_)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(_),
-            )) => self
-                .machine_operand_type(expression)
-                .is_some_and(c_only_type),
+            )) => {
+                self.machine_operand_type(expression)
+                    .is_some_and(c_only_type)
+                    || self.names_an_array_object(expression)
+            }
             SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
             | SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::CUnary {
@@ -672,7 +679,10 @@ impl Parser {
                 ..
             } => {
                 value_type.is_thin_pointer()
-                    || matches!(*value_type, ProgramType::Float32 | ProgramType::Float64)
+                    || matches!(
+                        *value_type,
+                        ProgramType::Array(..) | ProgramType::Float32 | ProgramType::Float64
+                    )
             }
             SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
                 self.address_casts.contains(cast)
@@ -686,6 +696,25 @@ impl Parser {
             },
             _ => false,
         }
+    }
+
+    /// Whether `operand` names a declared array object, such as a global, that
+    /// no parameter, binding or local of that name hides.
+    fn names_an_array_object(&self, operand: &SyntaxTerm) -> bool {
+        let (SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramBinding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        ))) = operand
+        else {
+            return false;
+        };
+        self.named_operand_type(name).is_none()
+            && self
+                .names
+                .object_declarations
+                .get(name)
+                .is_some_and(|object| object.array_element_type().is_some())
     }
 
     /// Whether an arithmetic operand of `expression` is a field whose type the

@@ -241,7 +241,28 @@ fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
         0u32,
         1u32,
     )];
-    let samples = [4, 16, 64].map(|count| {
+    // A write of `count` bytes owes nothing once `count` is known to be zero.
+    let count = crate::kernel::test_terms::uint64_var(Variable(92_999));
+    let zero = crate::kernel::test_terms::uint64_literal(0);
+    let counted = [crate::kernel::test_terms::uint64_range(
+        pointer(),
+        zero.clone(),
+        count.clone(),
+        1,
+    )];
+    let unknown = PureFactContext::new();
+    let empty = unknown.clone().assume_condition_field(
+        crate::kernel::test_terms::root_condition::uint64_less_equal(count, zero),
+        true,
+    );
+    let cases = [
+        (&effects, &unknown, CallBorrowEffect::CallRetirement, 1),
+        (&counted, &unknown, CallBorrowEffect::CallWrite, 1),
+        (&counted, &empty, CallBorrowEffect::CallWrite, 0),
+    ];
+    // The first run also fills the shared term caches.
+    let [_, samples @ ..] = [4, 4, 16, 64].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
         let mut ledger = BorrowLedger::new();
         let lender = ledger.fresh_participant().unwrap();
         let reader = ledger.fresh_participant().unwrap();
@@ -258,17 +279,20 @@ fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
             );
         }
         let memory = SymbolicMemory::new();
-        let (requirements, work) = crate::instrumentation::measure_deterministic_work(|| {
-            verified_call_borrow_requirements(
-                Some(&ledger),
-                &effects,
-                || CallRequirementSite::for_requirement("write", "write", 0, &[], &memory),
-                0,
-                CallBorrowEffect::CallRetirement,
-            )
-        });
-        assert_eq!(requirements.len(), 1);
-        work
+        cases.map(|(effects, facts, effect, expected)| {
+            let (requirements, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verified_call_borrow_requirements(
+                    Some(&ledger),
+                    effects,
+                    facts,
+                    || CallRequirementSite::for_requirement("write", "write", 0, &[], &memory),
+                    0,
+                    effect,
+                )
+            });
+            assert_eq!(requirements.len(), expected);
+            work
+        })
     });
     assert_eq!(samples, [samples[0]; 3]);
 }
@@ -317,7 +341,7 @@ fn local_storage_classification_stops_at_a_fixed_ownership_gap() {
                     own(start, start + 1)
                 });
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_memory(with_initialized_cells(
@@ -425,7 +449,7 @@ fn returning_one_borrowed_owner_does_not_rebuild_its_memory_block() {
         for index in 0..count {
             resources = resources.unchecked_with_fact(own(2048 + 2 * index, 2049 + 2 * index));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(with_initialized_cells(
@@ -577,7 +601,7 @@ fn call_borrow_restoration_ignores_ambient_aliases_and_frame() {
                 .clone()
                 .without_fact_incrementally(&returned, &facts)
                 .unwrap();
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let outputs =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_fact(returned.clone());
             let mut runs = Vec::new();
@@ -660,7 +684,7 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
                 ));
             }
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(selected.base.clone(), 8))

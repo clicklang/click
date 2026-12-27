@@ -304,6 +304,10 @@ impl<'a> Proof<'a> {
             // here creates an equal resource context with different mutation
             // ancestry, so a later checked resource exchange rejects it.
             let resolved_state = arm_execution.core.reached_state().clone();
+            resolved_state.resources().publish_memory_changes_from(
+                current_state.resources(),
+                transition.pure_facts.assumptions(),
+            );
             arm_execution
                 .presentation
                 .recorded_states
@@ -2675,7 +2679,11 @@ impl<'a> Proof<'a> {
             [arms[0].execution, arms[1].execution],
             true,
         )?;
-        execution.core.state = (**then_state).clone().into();
+        // The state the kernel's join holds, with the claims both arms make.
+        let joined_state = (**then_state)
+            .clone()
+            .with_claims_every_arm_makes(&[&**then_state, &**else_state]);
+        execution.core.state = joined_state.clone().into();
         execution.core.borrow_evidence = joined_borrow_evidence;
         execution.core.frontier.execution_start_state = Some(execution_start_state);
         // The parent frontier continues around the joined state: its own
@@ -2727,7 +2735,7 @@ impl<'a> Proof<'a> {
             context.function_block,
             statement_index,
             ProgramPointKind::Exit,
-            (**then_state).clone(),
+            joined_state,
         );
         record_current_statement_entry(
             &execution.core.frontier,
@@ -4629,6 +4637,11 @@ mod scaling_tests {
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
+        );
+    }
+    mod joined_resources {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/joined_resource_tests.rs"
         );
     }
     mod terminal_route {

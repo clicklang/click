@@ -6705,6 +6705,57 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
 }
 
 #[test]
+fn completion_result_survives_only_on_agreeing_branches() {
+    let index = 3;
+    let exit = ProgramPointRef {
+        region: CodeRegionRef::Region(index),
+        kind: ProgramPointKind::Exit,
+    };
+    let point = ProgramPointSelector::from(exit.clone());
+    let state = ExecutionState::new();
+    let ancestor = RecordedStates::new();
+    let status = crate::kernel::RetainedProgramValue::from(int32(0));
+    let pointer = |id| {
+        crate::kernel::RetainedProgramValue::from(ProgramValue::typed_pointer(
+            Address::symbolic(Variable(id)),
+            ProgramType::Void.ptr(),
+        ))
+    };
+    let arm = |completion| {
+        let mut records = ancestor.clone();
+        records.insert(exit.clone(), state.clone());
+        records.record_call_transition_result(index, status.clone(), completion);
+        records.set_call_result_snapshot(&point, Some(records.call_results.clone()));
+        records
+    };
+    let first = pointer(762021);
+    let left = arm(Some(first.clone()));
+    for returned in [Some(first.clone()), Some(pointer(762022)), None] {
+        let right = arm(returned.clone());
+        let common = left.common_descendant(&right, &ancestor).unwrap();
+        let expected = (returned.as_ref() == Some(&first)).then_some(&first);
+        for results in [
+            &common.call_results,
+            common.call_results_at(&point).unwrap(),
+        ] {
+            assert_eq!(results.get(&index), Some(&status));
+            assert_eq!(results.completion(index), expected);
+        }
+        let address = first.value().pointer().unwrap().address();
+        assert_eq!(
+            common.call_result_naming_pointer(address).is_some(),
+            expected.is_some()
+        );
+    }
+    let only_one = left.common_descendant(&ancestor, &ancestor).unwrap();
+    assert!(
+        only_one
+            .region_result_value(&left.completion_region(index))
+            .is_err()
+    );
+}
+
+#[test]
 fn volatile_read_event_results_follow_state_branches() {
     let point = ProgramPointRef {
         region: CodeRegionRef::Region(3),
@@ -10881,6 +10932,34 @@ impl<'a> ConditionalRoundTrip<'a> {
                 produced,
                 "{spelling}, guard={guard}, reverse={reverse}, truth={truth}, equality={equality:?}: {text}"
             );
+        }
+    }
+}
+
+/// Rewriting by `x == 9` puts a literal in a `uint32` arm. Whatever the other
+/// arm holds, the result must have a spelling that lowers back to it: `9u32`
+/// beside a `uint32` arm, `9` beside a literal of an `int32` conditional.
+#[test]
+fn rewritten_uint32_literal_arms_round_trip_beside_every_arm() {
+    let fixture = ConditionalRoundTrip::new(MachineIntegerType::UInt32, "uint32");
+    let equality = fixture.lower("x == 9");
+    for value in [
+        "if flag { x } else { 3u32 }",
+        "if flag { 3u32 } else { x }",
+        "if flag { x } else { y }",
+        "if flag { x } else { x }",
+        "if flag { x } else { y + 1u32 }",
+        "(if flag { x as int32 } else { 3 }) as uint32",
+        "if flag { x } else { if y == 8u32 { 3u32 } else { y } }",
+        "if flag { 3u32 } else { if y == 8u32 { x } else { y } }",
+        "if flag { 3u32 } else { (if y == 8u32 { x as int32 } else { 5 }) as uint32 }",
+    ] {
+        // The sum is an Integer goal, which another walker rewrites.
+        for goal in [
+            format!("to_integer({value}) <= 100"),
+            format!("to_integer({value}) + to_integer(z) <= 100"),
+        ] {
+            fixture.check(&fixture.lower(&goal), &equality, &goal, false);
         }
     }
 }

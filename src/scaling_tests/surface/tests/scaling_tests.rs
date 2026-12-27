@@ -7708,6 +7708,75 @@ fn loop_exit_join_scaling_on_this_thread() {
     );
 }
 
+/// A loop with `exits` `break`s, each after a store to one of eight cells,
+/// and `invariants` invariants about those cells.
+fn loop_with_writing_breaks(exits: usize, invariants: usize) -> (String, String) {
+    let breaks = (0..exits)
+        .map(|exit| {
+            format!(
+                "        if (n == {}) {{\n            p[{}] = {};\n            break;\n        }}\n",
+                exit + 1,
+                exit % 8,
+                exit % 7
+            )
+        })
+        .collect::<String>();
+    let c_source = format!(
+        "void f(int32* p, int32 n) {{\n    while (n > 0) {{\n{breaks}        n = n - 1;\n    }}\n}}\n"
+    );
+    let bounds = |keyword: &str| {
+        (0..invariants)
+            .map(|index| {
+                let cell = index % 8;
+                format!(
+                    "    {keyword} 0 <= p[{cell}] and p[{cell}] <= {};\n",
+                    100 + index
+                )
+            })
+            .collect::<String>()
+    };
+    let click_source = format!(
+        "verifying \"f.c\";\n\nvoid f(int32* p, int32 n) {{\n    owns p[0..8];\n    requires n >= 0;\n{}    ensures 0 <= p[0];\n}} by {{\n    loop {{\n    decreases n;\n    invariant n >= 0;\n{}    }}\n    step_until(function.exit);\n    close();\n}}\n",
+        bounds("requires"),
+        bounds("invariant")
+    );
+    (c_source, click_source)
+}
+
+/// Exits that hold cells differently owe each invariant about them, checked
+/// in the exit's own state. That is one check per exit and invariant, so with
+/// either count fixed the work grows with the other alone.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-loop verification at five sizes"]
+fn invariants_owed_at_writing_exits_scale_linearly_in_exits_and_invariants() {
+    let work = |(exits, invariants)| {
+        let (c_source, click_source) = loop_with_writing_breaks(exits, invariants);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&click_source, &[("f.c", &c_source)])
+        });
+        result.unwrap_or_else(|error| {
+            panic!(
+                "{exits} exits and {invariants} invariants should verify: {}",
+                error.message()
+            )
+        });
+        work
+    };
+    // The first verification in a process also pays one-time setup.
+    work((2, 2));
+    for sizes in [[(4, 8), (8, 8), (16, 8)], [(8, 4), (8, 8), (8, 16)]] {
+        let samples = sizes.map(work);
+        eprintln!("work at (exits, invariants) {sizes:?}: {samples:?}");
+        let [first, second, third] = samples;
+        // Linear growth doubles the increment; quadratic growth quadruples it.
+        assert!(
+            first < second && (third - second) * 3 <= (second - first) * 8,
+            "work at (exits, invariants) {sizes:?} must grow linearly: {samples:?}"
+        );
+    }
+}
+
 /// Each selected arm follows an earlier checked `have`, rather than a
 /// speculative traversal of the complete deferred script before checking it.
 #[test]
@@ -11434,6 +11503,74 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 }
 
 #[test]
+fn recorded_completion_results_survive_replacement_and_branching() {
+    use crate::kernel::{Address, ProgramType, Variable};
+    let pointer = |index: usize| {
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(730_000 + index as u64)),
+            ProgramType::Void.ptr(),
+        )
+    };
+    let status = || RetainedProgramValue::from(t::int32_literal_value(0));
+    let address = Address::symbolic(Variable(730_000));
+    for size in [1usize, 16, 256, 1024] {
+        let mut points = RecordedStates::new();
+        for i in 0..size {
+            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+        }
+        let expected =
+            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let branch = points.clone();
+        let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let named = points.call_result_naming_pointer(&address).unwrap();
+                assert_eq!(named, expected);
+                assert_eq!(
+                    points.region_result_value(&named).unwrap(),
+                    pointer(0).into()
+                );
+                assert_eq!(
+                    points
+                        .region_result_value(&CodeRegionRef::Region(0))
+                        .unwrap(),
+                    status()
+                );
+                // A second worker returned the same address. Only this
+                // occurrence still names it after a new pass replaces #0.
+                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_result(0, Some(t::int32_literal_value(0)));
+                assert!(points.region_result_value(&named).is_err());
+                assert_eq!(
+                    points.call_result_naming_pointer(&address),
+                    Some(CodeRegionRef::Path(vec![
+                        SourcePathStep::Region(size),
+                        SourcePathStep::Completion
+                    ]))
+                );
+                points.record_call_result(size, None);
+                assert!(points.call_result_naming_pointer(&address).is_none());
+            })
+        });
+        assert_eq!(branch.call_result_naming_pointer(&address), Some(expected));
+        let height = (usize::BITS - size.leading_zeros()) as usize;
+        assert!(work <= 16, "{size}: {work} non-index work");
+        assert!(indexed <= 48 * height + 64, "{size}: {indexed} index work");
+
+        // The two arms share every other recorded call. Intersecting the
+        // snapshots visits the changed paths and retains their common status.
+        let (common, merge) = crate::persistent::measure_persistent_work(|| {
+            branch.call_results.intersection(&points.call_results)
+        });
+        assert_eq!(common.get(&0), Some(&status()));
+        assert!(common.completion(0).is_none());
+        if size > 1 {
+            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+        }
+        assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
+    }
+}
+
+#[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
@@ -14004,4 +14141,158 @@ fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
         samples[2..].iter().all(|work| *work <= samples[1] + 64),
         "{samples:?}"
     );
+}
+
+const REFOLDED_VECTOR: &str = r#"
+resource vec(p: struct vec*) {
+    field cap: int32;
+    owns *p;
+    owns p->data[0..4];
+    fact p->cap == cap;
+}
+resource cell(p: int32*) { owns *p; }
+"#;
+
+/// The work of every tactic of a program that verifies.
+fn verified_tactic_work(c: &str, click: &str) -> usize {
+    verified_work_of(c, click, |_| true)
+}
+
+/// The work of the tactics named so in a program that verifies.
+fn verified_work_of(c: &str, click: &str, named: impl Fn(&str) -> bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
+    verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+    events
+        .iter()
+        .map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if named(&tactic.tactic_name) =>
+            {
+                *work
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> String {
+    (0..count).map(item).collect::<Vec<_>>().join(separator)
+}
+
+/// A separation outlives a refold whatever else is held.
+#[test]
+fn a_refolded_separation_holds_beside_unrelated_resources() {
+    let works = [0, 1, 4, 8].map(|count| {
+        let c = format!(
+            "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int *z{}) {{ n->len = 1; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32* z{}) {{
+    owns l: vec(n);
+    {}
+    requires separate(l, memory(*z));
+    ensures separate(l, memory(*z));
+}} by {{
+    unfold(l);
+    step();
+    fold(l);
+    step_until(function.exit);
+    close();
+}}
+"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, " ", |i| format!("owns cell(u{i});")),
+        );
+        verified_tactic_work(&c, &click)
+    });
+    let per_resource = works[2].saturating_sub(works[1]) / 3;
+    assert!(works[3] <= works[2] + 8 * per_resource + 256, "{works:?}");
+}
+
+/// The work of a loop whose body refolds a resource, keeping `count` stated
+/// separations of it, in the tactics named so.
+fn refolding_loop_work(count: usize, named: impl Fn(&str) -> bool) -> usize {
+    let c = format!(
+        "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
+        pointers(count, "", |i| format!(", int *u{i}"))
+    );
+    let each = |kind: &str| {
+        pointers(count, "\n    ", |i| {
+            format!("{kind} separate(l, memory(*u{i}));")
+        })
+    };
+    let click = format!(
+        r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32 k{}) {{
+    owns l: vec(n);
+    requires 0 <= k;
+    {}
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        owns l;
+        invariant 0 <= i;
+        invariant i <= k;
+        {}
+        decreases k - i;
+        maintain by {{ unfold(l); step(); fold(l); step(); close(); }}
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(count, "", |i| format!(", int32* u{i}")),
+        each("requires"),
+        each("invariant"),
+    );
+    verified_work_of(&c, &click, named)
+}
+
+/// Each separation a loop keeps across a refold is proved from the few facts
+/// about its own cells. Eight add half the work of the loop without them;
+/// trying every other separation for each one adds more than three times it.
+#[test]
+fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
+    let [none, eight] = [0, 8].map(|count| refolding_loop_work(count, |_| true));
+    assert!(eight <= 2 * none, "{eight} against {none}");
+}
+
+/// The closer finds a separation kept across a refold by its own key, before
+/// it plans the invariant beside every earlier one.
+#[test]
+fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
+    let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
+    assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
+}
+
+/// A call that borrows from a folded resource opens the one that publishes
+/// the view, not each held resource in turn.
+#[test]
+fn a_call_opens_the_folded_resource_it_borrows_from() {
+    let works = [4, 8, 16].map(|count| {
+        let c = format!(
+            "int rd(const int *p);\nint probe({}, int *p) {{ return rd(p); }}\n",
+            pointers(count, ", ", |i| format!("int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(p: int32*) {{ owns p[0..2]; }}
+extern int32 rd(const int32* p) {{ views p[0..1]; ensures result == p[0]; }}
+int32 probe({}, int32* p) {{
+    {}
+    owns buf(p);
+    ensures result == old(p[0]);
+}} by {{ step(); step_until(function.exit); close(); }}"#,
+            pointers(count, ", ", |i| format!("int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns buf(u{i});")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    });
+    assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
 }

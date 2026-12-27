@@ -2410,13 +2410,13 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Permission lookup must only advance its checked resource/equality deltas.
     state
         .resources()
-        .synchronize_memory_equalities(&requirement_pure_facts.context());
+        .admit_memory_input(requirement_pure_facts.store().assumptions());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,
         &state,
         &arguments,
-        &requirement_pure_facts.context(),
+        requirement_pure_facts.store().assumptions(),
     )?;
     Ok(InitialClaimContext {
         opened_entry: SharedOpenedClaimEntry::default(),
@@ -2456,8 +2456,11 @@ fn refuse_overlapping_returned_places(
         if clause.condition().is_some() {
             continue;
         }
-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
-        else {
+        let Ensure::Resource(resource) = clause.ensure() else {
+            continue;
+        };
+        let resource = resource.without_name();
+        let ResourceClause::OwnMemory(segment) = resource else {
             continue;
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]
@@ -2852,9 +2855,13 @@ fn evaluate_entry_resource_context(
     // same facts from the same clause list, so the two entry contexts agree.
     separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
     for clause in &entry_clauses {
-        if let Some((index, range)) = clause.memory_section()
-            && let Some(source) = range_sources.remove(&index)
-        {
+        let Some((index, range)) = clause.memory_section() else {
+            continue;
+        };
+        if let Some((name, _)) = resource_specs[index].authority_binding() {
+            separation_sources.named_ranges.push((name, range.clone()));
+        }
+        if let Some(source) = range_sources.remove(&index) {
             separation_sources.ranges.insert(range.clone(), source);
         }
     }

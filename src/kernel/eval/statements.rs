@@ -1255,7 +1255,11 @@ fn write_program_lvalue_paths_for_initialization(
             let before_memory = state.memory().clone();
             let mut state = state.clone();
             if !iterated_plan.is_empty() {
-                match iterated_plan.before_store(state.resources().clone()) {
+                match iterated_plan.before_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1312,7 +1316,7 @@ fn write_program_lvalue_paths_for_initialization(
             let cache_owner = authorized_range.as_ref().filter(|_| {
                 written_pointer == pointer && written_value.byte_width() == value.byte_width()
             });
-            let next_memory = state.memory().clone().store_retained_classed_with_context(
+            let mut next_memory = state.memory().clone().store_retained_classed_with_context(
                 written_pointer.clone(),
                 retained_written,
                 &effective_assumptions,
@@ -1322,9 +1326,25 @@ fn write_program_lvalue_paths_for_initialization(
                     .and_then(|class| class.effective_type_of_store()),
                 cache_owner,
             );
+            // A value of unknown size that is all a clause left unwritten
+            // leaves none of it so.
+            let extent = crate::kernel::AccessExtent::of_type(written_value.program_type());
+            if matches!(extent, crate::kernel::AccessExtent::Object(_))
+                && next_memory.has_unwritten_objects()
+                && state.resources().is_unwritten_clause(
+                    &written_pointer,
+                    &MemoryRange::of_access(&written_pointer, extent),
+                )
+            {
+                next_memory = next_memory.without_uninitialized_object(&written_pointer);
+            }
             state.set_memory_with_checked_stores(next_memory, true);
             if !iterated_plan.is_empty() {
-                match iterated_plan.after_store(state.resources().clone()) {
+                match iterated_plan.after_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1605,14 +1625,13 @@ fn execute_program_aggregate_step_paths(
         result_layout.declared_class.clone(),
         layout.size_bytes(),
     ));
-    allocated.resources =
-        allocated
-            .resources
-            .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
-                pointer.clone(),
-                crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
-            )));
+    allocated.resources = allocated
+        .resources
+        .fork_with_equalities(assumptions)
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            pointer.clone(),
+            crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
+        )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
         state,
@@ -1840,7 +1859,9 @@ fn aggregate_copy_overlap_duty(
     let apart = layout.size().bytes().is_some_and(|size| {
         whole_objects_by_position(to, from, size, assumptions)
             || assumptions.proves_stated_byte_separation(to, size, from, size)
-    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    }) || state.separates_held_members(assumptions, |resources| {
+        assumptions.proves_held_resources_separate(resources, &left, &right)
+    });
     (!apart).then(|| {
         Proposition::Or(
             Box::new(Proposition::condition_is(
@@ -2155,12 +2176,11 @@ fn execute_program_aggregate_copy_paths(
 
 /// The composition of what the writer owns at `state`, if it has one to
 /// state: the ownership a write at `state` is separated by.
-fn current_store_owner(
+pub(in crate::kernel) fn current_store_owner(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     state
-        .resources()
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
         .find_map(|fact| match fact {
@@ -3625,7 +3645,7 @@ fn execute_program_realloc_result_paths(
                 }
             };
             if let Some(error) = heap_retirement_refusal(
-                state.resources(),
+                state,
                 &resources,
                 &old_pointer,
                 &old_bytes,
@@ -3962,6 +3982,10 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         };
+        // Free checks the remaining byte owner after consuming the token.
+        // Keep its aliases in this branch, including a pointer returned
+        // by a call under a different name from the allocation base.
+        resources.publish_memory_changes_from(&state.resources, &effective_assumptions);
         let (complete_range, range_width) =
             heap_block_range(pointer.address().clone(), &bytes, element_width);
         let complete_access = ResourceFact::own_memory(complete_range);
@@ -4011,7 +4035,7 @@ fn execute_program_heap_free_paths(
             }
         }
         if let Some(error) = heap_retirement_refusal(
-            state.resources(),
+            state,
             &resources,
             pointer.address(),
             &bytes,
@@ -4547,9 +4571,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
     declared: &[BindingName],
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
-    let mut state = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
-    state.complete_staged_memory();
-    Ok(state)
+    let mut ended = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
+    ended.complete_staged_memory();
+    // Only storage the scope owns raw is given up.
+    ended.continue_held_since(state);
+    Ok(ended)
 }
 
 /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
@@ -4824,6 +4850,7 @@ fn continue_held_since(
             | ProgramStatement::HeapFree { .. }
             | ProgramStatement::Call { .. }
             | ProgramStatement::CallResult { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. }
             | ProgramStatement::Return(_)
     );
     let Some(exit) = path.outcome.state_mut() else {
@@ -5737,9 +5764,10 @@ fn execute_execution_statement_leaf_paths(
                 )?
             };
             for path in &mut paths {
-                let Some(retained_value) = path.call_result.as_ref() else {
+                let Some(returned) = path.call_result.as_ref() else {
                     continue;
                 };
+                let retained_value = &returned.value;
                 // The result has the callee's declared type, as it would
                 // assigned to a local of that type.
                 let value = match result_type {
@@ -7236,6 +7264,9 @@ pub(in crate::kernel) fn retire_automatic_storage_owner(
             local: local.to_string(),
         });
     };
+    // Retirements can run consecutively in the same scope. The next
+    // local may need address equality to find its remaining owner.
+    resources.publish_memory_changes_from(&state.resources, assumptions);
     state.resources = resources;
     Ok(())
 }

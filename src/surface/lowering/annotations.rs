@@ -577,20 +577,18 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
                     binding.name
                 )));
             }
+            // An owned occurrence has no model fields. This holds for
+            // named memory even in a file that declares fielded resources.
+            if binding.identity.authority().is_some() {
+                bindings.insert(binding.identity, binding.clone());
+                continue;
+            }
             let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                 return Err(ClickError::new(
                     "named ownership requires a declared resource",
                 ));
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                 bindings.insert(binding.identity, binding.clone());
                 continue;
             }
@@ -612,21 +610,11 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             {
                 if let Some(entry) = bindings.get(&binding.identity) {
                     *binding = entry.clone();
-                } else {
+                } else if binding.identity.instance().is_some() {
                     let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                         unreachable!()
                     };
-                    if matches!(
-                        name.as_str(),
-                        "mutex_live"
-                            | "mutex_guard"
-                            | "mutex_use"
-                            | "authority"
-                            | "publisher"
-                            | "subscriber"
-                    ) {
-                        // Primitive authority binders have no model-field
-                        // schema, whether they are inputs or new outputs.
+                    if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                         continue;
                     }
                     binding.schema = Some(
@@ -2108,6 +2096,13 @@ fn annotate_function(
             contract_claims,
             opaque_contract_supported,
         )
+        .with_dependent_transfers(
+            &function_block.dependent_transfers,
+            crate::surface::parser::transfers::transfer_runtime(
+                &function_block.dependent_transfers,
+            )?,
+        )
+        .map_err(ClickError::new)?
         .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor
@@ -4299,6 +4294,7 @@ impl<'a> AnnotationLowerer<'a> {
             retained_states: None,
             reads_retired_instances: false,
             unfolding_predicates: None,
+            denied: false,
             loop_records: None,
         }
     }
@@ -4369,6 +4365,9 @@ pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// being unfolded, so a recursive one is refused. A composite resource
     /// lowers its condition and facts this way, as its primitive definition.
     unfolding_predicates: Option<UnfoldingPredicates>,
+    /// Whether the clause being lowered denies the part being lowered: an odd
+    /// number of `not`s and `implies` premises enclose it, or a condition does.
+    denied: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -7060,9 +7059,25 @@ impl AnnotationLowerer<'_> {
             Some(instance) => instance,
             None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
         };
-        Ok(Some(SpecResource::Value(Resource::Instance(
-            instance.clone(),
-        ))))
+        let described = self.described_instance(instance, state);
+        Ok(Some(SpecResource::Value(described)))
+    }
+
+    /// The definitions a description of a resource consults.
+    fn description_definitions(&self) -> &[crate::kernel::CompositeResourceDefinition] {
+        self.spec_definitions
+            .resources
+            .and_then(|resources| resources.compiled_definitions.get())
+            .map_or(&[], |definitions| definitions)
+    }
+
+    fn described_instance(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+        state: &crate::kernel::ExecutionState,
+    ) -> Resource {
+        Resource::Instance(instance.clone())
+            .described_in(self.description_definitions(), &state.description())
     }
 
     /// The held resource instance `identity`: `at(point, name)` reads the
@@ -7091,10 +7106,18 @@ impl AnnotationLowerer<'_> {
                 Some(instance) => instance,
                 None => self.unheld_point_instance(state, point, identity.into(), name)?,
             };
-            Ok(SpecResource::Value(Resource::Instance(instance.clone())))
+            Ok(SpecResource::Value(
+                self.described_instance(instance, state),
+            ))
         } else {
             Ok(SpecResource::Instance {
                 identity,
+                definitions: crate::kernel::DescriptionDefinitions(
+                    self.spec_definitions
+                        .resources
+                        .map(|resources| resources.compiled_definitions.clone())
+                        .unwrap_or_default(),
+                ),
                 at_entry: environment.at_function_entry,
             })
         }
@@ -8844,11 +8867,19 @@ mod quantifier_capture_scaling_tests {
 #[cfg(test)]
 mod old_aggregate_tests;
 
+#[derive(Clone)]
+enum OpaqueContractRefusal {
+    /// The clause has no meaning at the contract's types.
+    DoesNotLower(ClickError),
+    /// The clause means something, in a form a call cannot take.
+    UnusableAtACall(ClickError),
+}
+
 thread_local! {
     /// Why a function's contract could not be lowered for opaque use: the
     /// first clause's lowering error, by function name. A diagnostic only;
     /// the verdict is the contract's own.
-    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, ClickError>> =
+    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, OpaqueContractRefusal>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -8859,29 +8890,45 @@ fn clear_opaque_contract_refusal(function: &str) {
 }
 
 fn note_opaque_contract_refusal(function: &str, error: ClickError) {
+    note_first_refusal(function, OpaqueContractRefusal::DoesNotLower(error));
+}
+
+fn note_first_refusal(function: &str, refusal: OpaqueContractRefusal) {
     OPAQUE_CONTRACT_REFUSALS.with(|refusals| {
         refusals
             .borrow_mut()
             .entry(function.to_string())
-            .or_insert(error);
+            .or_insert(refusal);
     });
+}
+
+/// The error of `function`'s first refused clause, when that clause has no
+/// meaning at the contract's types.
+pub(in crate::surface) fn clause_lowering_refusal(function: &str) -> Option<ClickError> {
+    OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function)? {
+        OpaqueContractRefusal::DoesNotLower(error) => Some(error.clone()),
+        OpaqueContractRefusal::UnusableAtACall(_) => None,
+    })
 }
 
 /// Notes a clause no call can use, such as one
 /// `proposition_supported_in_opaque_contract` refuses.
 fn note_clause_unusable_at_a_call(function: &str) {
-    note_opaque_contract_refusal(
+    note_first_refusal(
         function,
-        ClickError::new(
+        OpaqueContractRefusal::UnusableAtACall(ClickError::new(
             "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
-        ),
+        )),
     );
 }
 
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
     let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
-        Some(reason) => reason.clone().with_context(message),
+        Some(
+            OpaqueContractRefusal::DoesNotLower(reason)
+            | OpaqueContractRefusal::UnusableAtACall(reason),
+        ) => reason.clone().with_context(message),
         None => ClickError::new(message),
     });
     // A clause's own classified error keeps its kind.

@@ -862,7 +862,7 @@ fn materialize_symbolic_access_resource_cells(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        match resource {
+        match resource.without_name() {
             // A resource held only under a condition seeds nothing: its
             // memory is not known to be held at entry.
             ResourceClause::Conditional { .. } | ResourceClause::Named { .. } => {}
@@ -911,7 +911,7 @@ fn mark_uninitialized_resource_memory(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        let segments = match resource {
+        let segments = match resource.without_name() {
             ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
                 std::slice::from_ref(segment)
             }
@@ -2106,12 +2106,27 @@ impl ClauseLowering<'_> {
             ResourceAccessMode::Own => "write",
             ResourceAccessMode::View => "read",
         };
+        // A projected segment names the address and bounds evaluated at
+        // entry. The obligation still asks for ownership at this exit.
+        let captured;
+        let (state, parameters, result) = match segment.state {
+            ContractSegmentState::Current => (self.state, self.parameters, self.result),
+            ContractSegmentState::Old => {
+                captured = ClauseParameters::new(
+                    self.parameters.parameters,
+                    self.parameters.values,
+                    self.entry_state,
+                )
+                .with_index(self.parameters.index);
+                (self.entry_state, &captured, None)
+            }
+        };
         let range = lower_resource_segment_with_values(
             name,
             segment,
-            ContractEnvironment::new(self.parameters.values, self.parameters.array_refs()),
-            self.state,
-            self.result,
+            ContractEnvironment::new(parameters.values, parameters.array_refs()),
+            state,
+            result,
             segment_cell_width(segment)?,
             self.base_assumptions,
         )?;
@@ -2160,8 +2175,8 @@ impl ClauseLowering<'_> {
                     crate::kernel::ResourceBinder::Instance(identity) => state
                         .owned_resource_instance(identity)
                         .map(|instance| ResourceFact::own(Resource::Instance(instance.clone()))),
-                    crate::kernel::ResourceBinder::MutexAuthority(identity) => {
-                        state.resolve_named_mutex_authority(identity).cloned()
+                    crate::kernel::ResourceBinder::Authority(identity) => {
+                        state.resolve_named_authority(identity).cloned()
                     }
                 };
                 held.ok_or_else(|| {
@@ -2181,7 +2196,10 @@ impl ClauseLowering<'_> {
                 let lowered = self.single(resource)?;
                 if matches!(
                     lowered.resource(),
-                    Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
+                    Resource::Memory(_)
+                        | Resource::MutexGuard(_)
+                        | Resource::MutexLive(_)
+                        | Resource::MutexUse(_)
                 ) {
                     // This lowering constructs the independent precondition. The
                     // kernel subsequently binds its name to the rooted occurrence.
@@ -2741,6 +2759,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
         )),
+        // A tuple projection is a total field read of the one constructor.
+        // Use the same checked field expression as a program tuple read.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+        {
+            Ok(ProgramExpression::EnumField {
+                value: Box::new(resource_argument_to_program_expression(scrutinee)?),
+                variant: arms[0].variant.clone(),
+                index,
+            })
+        }
         SyntaxTerm::Package {..} | SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }
         | SyntaxTerm::AlgebraicMatch { .. } => Err(ClickError::new(
@@ -2889,11 +2918,6 @@ fn lower_resource_segment_with_values(
     element_width: u32,
     base_assumptions: &PureFactContext,
 ) -> Result<MemoryRange, ClickError> {
-    if segment.state != ContractSegmentState::Current {
-        return Err(ClickError::new(format!(
-            "could not lower `{resource_name}` resource: resource segments cannot use `old(...)`"
-        )));
-    }
     // Resource ranges embed field loads symbolically (the canonical
     // `load(arg-memory@...)` forms), so segment evaluation must not
     // demand concrete loadability.
@@ -3319,7 +3343,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<Vec<(String, ConcreteMemoryRangeSeed)>, ClickError> {
-    let segments = match resource {
+    let segments = match resource.without_name() {
         ResourceClause::Conditional { .. } => return Ok(vec![]),
         ResourceClause::Named { .. } => return Ok(vec![]),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {

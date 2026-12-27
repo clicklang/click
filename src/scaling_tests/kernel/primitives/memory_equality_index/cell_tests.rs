@@ -132,7 +132,7 @@ fn checked_composition_attaches_only_new_resource_occurrences() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn forks_before_publication_keep_indexed_candidates_without_input_rescans() {
+fn forks_inherit_indexed_candidates_without_input_rescans() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let at = |id| {
@@ -142,29 +142,28 @@ fn forks_before_publication_keep_indexed_candidates_without_input_rescans() {
             )
         };
         let empty = PureFactContext::new();
-        // Both forks precede resource publication. Their term registrations
-        // cannot be assumed to extend the published graph's local node IDs.
-        let branch = empty.clone().assume_condition_field(
-            StoredConditionTerm::address_offset_equal(
-                &at(0).offset.clone(),
-                &at(size).offset.clone(),
-            ),
-            true,
+        let alias = StoredConditionTerm::address_offset_equal(
+            &at(0).offset.clone(),
+            &at(size).offset.clone(),
         );
-        let sibling = empty.clone();
+        let earlier = empty.clone().assume_condition_field(alias.clone(), true);
         let mut resources = ResourceContext::new();
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
             ));
         }
-        // This cold view must be superseded by the completed publication.
+        // This branch never acquired an index. Publishing into its parent
+        // cannot install class IDs into the earlier branch.
         assert!(
             resources
-                .concrete_read_entries(&at(size), 4, &branch)
+                .concrete_read_entries(&at(size), 4, &earlier)
                 .is_none()
         );
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
+        let branch = empty.clone().assume_condition_field(alias, true);
+        let sibling = empty.clone();
+        let _ = crate::instrumentation::memory_index::take();
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
@@ -195,6 +194,12 @@ fn forks_before_publication_keep_indexed_candidates_without_input_rescans() {
             })
         });
         assert!(!resources.permits_memory_read(&at(size), 4, &sibling));
+        assert!(
+            resources
+                .concrete_read_entries(&at(size), 4, &earlier)
+                .is_none()
+        );
+        assert!(crate::instrumentation::memory_index::take().is_empty());
         samples.push((size, work, map_work));
     }
     assert!(
@@ -220,22 +225,8 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
             )
         };
         let parent = PureFactContext::new();
-        let first = parent.clone().assume_condition_field(
-            StoredConditionTerm::address_offset_equal(
-                &at(0).offset.clone(),
-                &at(size).offset.clone(),
-            ),
-            true,
-        );
-        let sibling = parent.clone().assume_condition_field(
-            StoredConditionTerm::address_offset_equal(
-                &at(0).offset.clone(),
-                &at(size + 1).offset.clone(),
-            ),
-            true,
-        );
-        // Removing a zero owner forces a real normalization replacement and
-        // renumbers the remaining entries; a no-op normalize is insufficient.
+        // Removing a zero owner forces a real normalization delta.
+        // The remaining entries keep their original positions.
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
             Resource::Memory(crate::kernel::test_terms::int32_width_range(
                 at(size + 2),
@@ -252,14 +243,27 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
                 crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
             ));
         }
-        resources.synchronize_memory_equalities(&first);
-        assert!(
-            resources
-                .concrete_read_entries(&at(size + 1), 4, &sibling)
-                .is_some_and(|entries| entries.exact())
-        );
+        resources.admit_memory_input(&parent);
+        let _ = crate::instrumentation::memory_index::take();
         let resources = resources.normalized(&parent);
         assert_eq!(resources.storage.facts.len(), size as usize);
+        let first = parent.clone().assume_condition_field(
+            StoredConditionTerm::address_offset_equal(
+                &at(0).offset.clone(),
+                &at(size).offset.clone(),
+            ),
+            true,
+        );
+        let sibling = parent.clone().assume_condition_field(
+            StoredConditionTerm::address_offset_equal(
+                &at(0).offset.clone(),
+                &at(size + 1).offset.clone(),
+            ),
+            true,
+        );
+        // Publishing one child must leave the other child and parent
+        // usable with their own class coordinates.
+        resources.admit_memory_input(&first);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
@@ -291,6 +295,7 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
             })
         });
         assert!(!resources.permits_memory_read(&at(size), 4, &sibling));
+        assert!(crate::instrumentation::memory_index::take().is_empty());
         samples.push((size, work, map_work));
     }
     assert!(
@@ -334,7 +339,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
             true,
         );
         let resources = ResourceContext::new();
-        resources.synchronize_memory_equalities(&parent);
+        resources.admit_memory_input(&parent);
         let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
@@ -392,7 +397,7 @@ fn check_whole_cell_writes(bytes: u32) {
                 ));
         }
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let ((facts, merge_work), merge_map_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -403,7 +408,7 @@ fn check_whole_cell_writes(bytes: u32) {
                         ),
                         true,
                     );
-                    resources.synchronize_memory_equalities(&facts);
+                    resources.admit_memory_input(&facts);
                     facts
                 })
             });
@@ -449,7 +454,7 @@ fn late_offset_cell_hits_scale_with_affected_entries() {
             resources = resources.unchecked_with_fact(view(&at(i), 0, 4));
         }
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let ((facts, update_work), update_map_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -460,7 +465,7 @@ fn late_offset_cell_hits_scale_with_affected_entries() {
                         ),
                         true,
                     );
-                    resources.synchronize_memory_equalities(&facts);
+                    resources.admit_memory_input(&facts);
                     facts
                 })
             });
@@ -508,12 +513,12 @@ fn cell_publication_and_forks_do_not_repeat_input_registration() {
         };
         let mut resources = ResourceContext::new();
         let mut facts = PureFactContext::new();
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for i in 0..size {
                     resources = resources.unchecked_with_fact(view(&at(i), 0, 4));
-                    resources.synchronize_memory_equalities(&facts);
+                    resources.admit_memory_input(&facts);
                     facts = facts.assume_condition_field(
                         StoredConditionTerm::address_offset_equal(
                             &at(i).offset.clone(),
@@ -521,7 +526,7 @@ fn cell_publication_and_forks_do_not_repeat_input_registration() {
                         ),
                         true,
                     );
-                    resources.synchronize_memory_equalities(&facts);
+                    resources.admit_memory_input(&facts);
                     assert!(resources.permits_memory_read(&at(size + i), 4, &facts));
                 }
                 for i in 0..size {
@@ -533,7 +538,7 @@ fn cell_publication_and_forks_do_not_repeat_input_registration() {
                         ),
                         true,
                     );
-                    branch_resources.synchronize_memory_equalities(&branch_facts);
+                    branch_resources.admit_memory_input(&branch_facts);
                     assert!(
                         branch_resources
                             .concrete_read_entries(&at(3 * size + i), 4, &branch_facts)
@@ -574,7 +579,7 @@ fn scratch_queries_do_not_force_input_registration_at_the_next_boundary() {
         for i in 0..size {
             resources = resources.unchecked_with_fact(view(&at(i), 0, 4));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let scratch = facts.clone();
         assert!(
             resources
@@ -583,7 +588,7 @@ fn scratch_queries_do_not_force_input_registration_at_the_next_boundary() {
         );
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                resources.synchronize_memory_equalities(&facts)
+                resources.admit_memory_input(&facts)
             })
         });
         samples.push((size, work, map_work));
@@ -614,7 +619,7 @@ fn cell_footprint_merges_and_queries_do_not_scan_other_sizes() {
             resources = resources.unchecked_with_fact(view(&alias, 0, 8 + i * 4));
         }
         let empty = PureFactContext::new();
-        resources.synchronize_memory_equalities(&empty);
+        resources.admit_memory_input(&empty);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let facts = empty.assume_condition_field(
@@ -624,7 +629,7 @@ fn cell_footprint_merges_and_queries_do_not_scan_other_sizes() {
                     ),
                     true,
                 );
-                resources.synchronize_memory_equalities(&facts);
+                resources.admit_memory_input(&facts);
                 let candidates = resources.concrete_read_entries(&alias, 4, &facts).unwrap();
                 assert!(candidates.exact());
                 assert_eq!(candidates.count(), 1);
@@ -705,7 +710,7 @@ fn write_permission_does_not_enumerate_covering_views() {
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(base.clone(), 0, 4, 1),
         ));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -794,7 +799,7 @@ fn symbolic_write_permission_does_not_search_views() {
             ));
         }
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(owned.clone()));
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
@@ -828,20 +833,10 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
     let i = t::int32_variable(899_001);
     let split = t::int32_variable(899_002);
     let end = t::int32_variable(899_003);
-    let empty = PureFactContext::new();
-    let facts = empty
-        .clone()
-        .assume_condition_field(
-            t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
-            true,
-        )
-        .assume_condition_field(
-            t::root_condition::signed_less_than(i.clone(), split.clone()),
-            true,
-        );
     let query = base.offset_by_elements(t::view(&i), 1);
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
+        let empty = PureFactContext::new();
         let mut resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(ResourceFact::view_memory(t::int32_width_range(
                 base.clone(),
@@ -860,6 +855,16 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
                 t::int32_width_range(base.clone(), k, &end, 1),
             ));
         }
+        let facts = empty
+            .clone()
+            .assume_condition_field(
+                t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
+                true,
+            )
+            .assume_condition_field(
+                t::root_condition::signed_less_than(i.clone(), split.clone()),
+                true,
+            );
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(resources.permits_memory_read(&query, 1, &facts));
@@ -908,7 +913,7 @@ fn indexed_memory_support_and_fragment_consumption_ignore_unrelated_spans() {
         for i in 0..size {
             resources = resources.unchecked_with_fact(own(&p, 32 + i * 4, 34 + i * 4));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let whole = own(&q, 6u32, 14u32);
         let piece = view(&q, 6, 8);
         let occurrence = resources.occurrences_for_fact(&left)[0];
@@ -1440,7 +1445,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let range = t::int32_width_range(base.clone(), 0, &n, 4);
     let owner = ResourceFact::own_memory(range.clone());
     let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&empty);
+    resources.admit_memory_input(&empty);
     assert_eq!(
         resources.memory_write_range(&captured, 4, &facts),
         Some(&range)
@@ -1479,7 +1484,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     );
     let views = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_fact(ResourceFact::view_memory(range));
-    views.synchronize_memory_equalities(&facts);
+    views.admit_memory_input(&facts);
     assert!(views.memory_write_range(&captured, 4, &facts).is_none());
     let mut samples = Vec::new();
     for size in [0u64, 32, 128, 512] {
@@ -1493,7 +1498,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
             frame = frame
                 .unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(p, 0, 1)));
         }
-        frame.synchronize_memory_equalities(&context);
+        frame.admit_memory_input(&context);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
                 assert!(frame.memory_write_range(&captured, 4, &context).is_some());
@@ -1552,7 +1557,7 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
                 field, 0, 1, 8,
             )));
         }
-        frame.synchronize_memory_equalities(&facts);
+        frame.admit_memory_input(&facts);
         let sibling = frame.clone();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
@@ -1582,11 +1587,7 @@ fn a_cold_small_memory_index_skips_unrelated_pointer_merge_history() {
         let kept = Address::new("local:cold-contract".into(), AddressOffset::constant(0));
         let resources = ResourceContext::new().unchecked_with_fact(view(&kept, 0, 4));
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
-            resources.pair_memory_equalities_in_graph(
-                graph,
-                false,
-                Some(MemoryQuery::Address(&kept)),
-            )
+            resources.memory_query_in_graph(&graph, MemoryQuery::Address(&kept))
         });
         assert!(
             !index.points_initialized,
@@ -1597,6 +1598,44 @@ fn a_cold_small_memory_index_skips_unrelated_pointer_merge_history() {
     }
     assert!(
         samples.iter().all(|work| *work <= samples[0] + 16),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn unregistered_interval_lookup_checks_one_supplier_in_a_growing_alias_class() {
+    let mut samples = Vec::new();
+    for size in [4u64, 32, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |i: u64| Address::symbolic(Variable(871_000 + i));
+        let mut graph = EqualityGraph::default();
+        graph.add_equality(&at(0).offset_by_bytes(4), &at(1));
+        for id in 2..=size {
+            graph.add_equality(&at(0), &at(id));
+        }
+        let raw = ResourceContext::new().unchecked_with_fact(view(&at(1), 0, 4));
+        let lookup = |pointer: Address, owned| {
+            let index = raw.memory_query_in_graph(&graph, MemoryQuery::Address(&pointer));
+            assert!(!index.points_initialized);
+            ResourceContext::indexed_access_entries(&index, &pointer, 4, owned)
+        };
+        let _ = crate::instrumentation::memory_index::take();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let hit = at(size).offset_by_bytes(4);
+            let mut candidates = lookup(hit.clone(), false).expect("translated interval");
+            assert!(candidates.next().is_some());
+            assert!(candidates.next().is_none());
+            // The raw bucket supplies a positive witness only. A view cannot
+            // supply a write or prove the absence of another interval.
+            assert!(lookup(hit, true).is_none());
+            assert!(lookup(at(size).offset_by_bytes(8), false).is_none());
+        });
+        assert!(MemoryFrames::get(&graph, &raw.storage).is_none());
+        assert!(crate::instrumentation::memory_index::take().is_empty());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
         "{samples:?}"
     );
 }
@@ -1619,8 +1658,8 @@ fn cold_read_queries_ignore_unrelated_classes_and_resource_ranges() {
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(resources.permits_memory_read(&pointer(990_000), 4, &context));
-            // The first query's disposable class view cannot hide another
-            // class's alias when the next query shares its graph input key.
+            // A raw lookup does not publish a partial frame that could hide
+            // an alias in a different class on the next query.
             assert!(resources.permits_memory_read(&pointer(990_002), 4, &context));
         });
         samples.push(work);
@@ -1664,7 +1703,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 8, 1),
         ));
-        resources.synchronize_memory_equalities(&context);
+        resources.admit_memory_input(&context);
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.read_access(&pointer, 4, &context).is_some()
         });
@@ -1674,6 +1713,111 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
     assert!(
         samples.iter().all(|work| *work <= samples[0] + 16),
         "an existing supplier walked pointer history: {samples:?}"
+    );
+}
+
+/// A branch that registered one revision and then receives a later one, as
+/// after a join. Returns the work of its first and second lookup.
+fn missed_change_work(missed: u64, unrelated: u64, earlier: u64) -> [usize; 2] {
+    let at = |id| Address::symbolic(Variable(988_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let receiver = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+    let mut held = ResourceContext::new().unchecked_with_fact(owner(1));
+    for id in 0..unrelated {
+        held = held.unchecked_with_fact(owner(1_000 + id));
+    }
+    held.admit_memory_input(&receiver);
+    for id in 0..earlier {
+        let next = held.clone().unchecked_with_fact(owner(100_000 + id));
+        next.publish_memory_changes_from(&held, &receiver);
+        held = next;
+    }
+    // The changes are made on resources no graph follows.
+    let mut later = held.clone();
+    for id in 0..missed {
+        later = later.unchecked_with_fact(owner(500_000 + id));
+    }
+    assert!(MemoryFrames::get(&receiver.equality_graph, &later.storage).is_none() || missed == 0);
+    let sibling = receiver.clone();
+    let lookup = || {
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            later.memory_write_range(&at(0), 4, &receiver).is_some()
+        });
+        assert!(found, "the branch lost memory owned under an equal name");
+        work
+    };
+    let work = [lookup(), lookup()];
+    assert!(
+        MemoryFrames::get(&sibling.equality_graph, &later.storage).is_none() || missed == 0,
+        "a lookup registered resources in another branch"
+    );
+    work
+}
+
+#[test]
+fn a_lookup_applies_missed_changes_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let missed = [4, 16, 64, 256].map(|n| missed_change_work(n, 4, 4));
+    let unrelated = [4, 16, 64, 256].map(|n| missed_change_work(4, n, 4));
+    let earlier = [4, 16, 64, 256].map(|n| missed_change_work(4, 4, n));
+    assert!(
+        missed
+            .windows(2)
+            .all(|pair| pair[1][0] <= 4 * pair[0][0] + 64),
+        "work grew faster than the missed changes: {missed:?}"
+    );
+    for samples in [unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[0] <= samples[0][0] + 64),
+            "catching up read unrelated or earlier changes: {samples:?}"
+        );
+    }
+    for samples in [missed, unrelated, earlier] {
+        assert!(
+            samples.iter().all(|work| work[1] <= samples[0][1] + 64),
+            "a second lookup caught up again: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_of_an_unregistered_input_does_not_read_its_history() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let at = |id| Address::symbolic(Variable(989_000 + id));
+    let owner = |id| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            at(id),
+            0,
+            4,
+            1,
+        ))
+    };
+    let samples = [4u64, 16, 64, 256].map(|size| {
+        let facts = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
+        ResourceContext::new()
+            .unchecked_with_fact(owner(2))
+            .admit_memory_input(&facts);
+        let mut other = ResourceContext::new();
+        for id in 0..size {
+            other = other.unchecked_with_fact(owner(1 + id));
+        }
+        crate::instrumentation::measure_deterministic_work(|| {
+            assert!(other.memory_frame(&facts.equality_graph).is_none());
+        })
+        .1
+    });
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
     );
 }
 
@@ -1699,7 +1843,7 @@ fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
             resources.capture_empty_memory_input(&caller);
             // Body evaluation uses a temporary stronger context before it
             // publishes the constructed read equation back to the caller.
-            resources.synchronize_memory_equalities(&opening);
+            resources.admit_memory_input(&opening);
             let resources = resources
                 .try_compose_into_valid_context_delaying_normalization(
                     [
@@ -1806,10 +1950,12 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
                 8,
             ));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for (cell, named, read, left, right, extra) in pairs {
-                let paired = resources.pair_memory_equalities(&facts, false, None);
+                resources.advance_prepared_memory_equalities(&facts);
+                let paired = resources
+                    .memory_query_in_graph(&facts.equality_graph, MemoryQuery::Address(&named));
                 assert_eq!(named, name(&later_point, &cell));
                 if register_query {
                     assert!(paired.graph.are_equal(&named, &read));
@@ -1841,4 +1987,46 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
             "{ambient:?}"
         );
     }
+}
+
+#[test]
+fn normalization_registers_only_changes_and_preserves_unrelated_positions() {
+    use crate::instrumentation::memory_index;
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
+    let samples = [4_u32, 16, 64].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let base = Address::symbolic(Variable(859_195));
+        let owner = |n: u32| ResourceFact::own_memory(int32_width_range(base.clone(), n, n + 4, 1));
+        let input = ResourceContext::new_with_equalities(&facts)
+            .unchecked_with_facts([owner(0), owner(4), owner(8)])
+            .unchecked_with_facts((0..size).map(|i| owner(16 + i * 8)));
+        let unchanged = input.occurrence(u64::from(size) + 2);
+        let consumed = input.occurrence(0);
+        let _ = memory_index::take();
+        let before = ADDRESS_CLASS_REGISTRATIONS.get();
+        let normalized = input.clone().normalized_without_discovery(&facts);
+        let work = ADDRESS_CLASS_REGISTRATIONS.get() - before;
+        assert!(memory_index::take().is_empty());
+        assert_eq!(normalized.fact_count(), size as usize + 1);
+        assert_eq!(normalized.occurrence(u64::from(size) + 2), unchanged);
+        assert_ne!(normalized.occurrence(0), consumed);
+        assert_eq!(input.occurrence(0), consumed);
+        assert!(input.owned_fact_for_occurrence(consumed).is_some());
+        assert!(normalized.owned_fact_for_occurrence(consumed).is_none());
+        assert!(
+            normalized
+                .concrete_write_entries(&base, 12, &facts)
+                .unwrap()
+                .exact()
+        );
+        assert!(
+            !input
+                .concrete_write_entries(&base, 12, &facts)
+                .is_some_and(|entries| entries.exact())
+        );
+        assert_eq!(normalized.changed_facts_since(&input).unwrap().len(), 4);
+        work
+    });
+    crate::instrumentation::assert_constant_work(&samples);
 }

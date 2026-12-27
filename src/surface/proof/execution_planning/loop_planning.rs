@@ -615,6 +615,7 @@ pub(super) fn scoped_loop_exit_facts(
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
     check_interface: bool,
+    cells_differ: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit;
 
@@ -640,7 +641,20 @@ pub(super) fn scoped_loop_exit_facts(
             .function_block
             .structural_clauses()
             .for_loop(loop_index)
-            .map_or_else(Vec::new, loop_exit_claims)
+            .map_or_else(Vec::new, |clause| {
+                // An exit can disagree with the loop head about an invariant
+                // that was not restated only through a cell it wrote.
+                let invariants = clause
+                    .items()
+                    .iter()
+                    .filter(|_| cells_differ)
+                    .map(|item| (item.proposition(), true));
+                loop_exit_claims(clause)
+                    .into_iter()
+                    .map(|claim| (claim, false))
+                    .chain(invariants)
+                    .collect()
+            })
     } else {
         Vec::new()
     };
@@ -711,17 +725,24 @@ pub(super) fn scoped_loop_exit_facts(
                 scope.lower_surface_proposition(claim, "written loop exit fact")
             })
         };
-        for claim in claims {
+        for (claim, invariant) in claims {
             let Ok(joined) = lower(&outer, claim) else {
                 continue;
             };
-            if addresses_in_scope(&joined)
-                && (0..exits.len()).all(|index| {
-                    let exit = exit_scope(index);
-                    lower(exit, claim)
-                        .is_ok_and(|lowered| exit.facts().has_stated_conjunct(&lowered))
+            // What the join already kept needs no exit's own scope.
+            if invariant && outer.facts().has_stated_conjunct(&joined) {
+                continue;
+            }
+            let holds_at = |index: usize| {
+                let exit = exit_scope(index);
+                lower(exit, claim).is_ok_and(|lowered| {
+                    exit.facts().has_stated_conjunct(&lowered)
+                        || invariant
+                            && (exit.facts().pure_known_available(&lowered)
+                                || exit.facts().assumptions().proves_exact(&lowered))
                 })
-            {
+            };
+            if addresses_in_scope(&joined) && (0..exits.len()).all(holds_at) {
                 written_exports.insert(joined);
             }
         }
@@ -1719,17 +1740,11 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             if !seen_nested_returns.insert(Arc::as_ptr(nested) as usize) {
                 continue;
             }
-            let (value, state) = match &pending.outcome {
-                FunctionOutcome::Return { value, state } => {
-                    (crate::kernel::LoopExitValue::Returned(value.clone()), state)
-                }
-                FunctionOutcome::Throw { value, state } => {
-                    (crate::kernel::LoopExitValue::Thrown(value.clone()), state)
-                }
-                _ => return Err(ClickError::new("nested loop exit has no outcome value")),
-            };
+            let (value, state) = pending
+                .loop_exit()
+                .ok_or_else(|| ClickError::new("nested loop exit has no outcome value"))?;
             return_exits.push(
-                LoopReturnExit::from_store(value, (**state).clone(), &pending.pure_facts)
+                LoopReturnExit::from_store(value, state.clone(), &pending.pure_facts)
                     .with_borrow_evidence(pending.borrow_evidence.clone()),
             );
             let mut nested = (**nested).clone();

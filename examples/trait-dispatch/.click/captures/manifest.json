@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "units": {
+    "slots": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
+          },
+          "schema": 9,
+          "source": "02de13df573bba9d350e1f8e8fadeae60068814b148ddb4c4325fed4c2869996"
+        },
+        "sources": {
+          "cell.rs": {
+            "artifact": {
+              "bytes": 56227,
+              "path": ".click/captures/slots/cell.rs.ullbc",
+              "sha256": "d92340194bda4b0a8772e7c06e533c0e1beb6accc7a42b305e63325b4bbd3c57"
+            },
+            "identity": "2e6ed59d5c46b73b51f410b92f049e0032ddc3e04241dc146c581949a1449b20",
+            "inputs": {
+              "cell.rs": "60f323bb9a18b15bf3d0666839a876a4a0c68f7be1c8e2ab1d5fb743edc4c386"
+            }
+          }
+        },
+        "unit": "513d33b4979cc55ae8852d48835ebafc091ab293613d312188b5b9487e8a41bd"
+      }
+    },
+    "virtual": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "slot.cpp": {
+              "compilation_database_sha256": "7c09e8647e3b82de06964c655aa9b05e1762e54d16fda1a0616189410ee1dc92",
+              "dependencies": {},
+              "logical_source_sha256": "b362b25a1f1b32550b54c9df5b603cac9c407f26ed4c4507cda1001843e6ce23",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "slot.cpp",
+                  "-o",
+                  "slot.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "slot.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "b362b25a1f1b32550b54c9df5b603cac9c407f26ed4c4507cda1001843e6ce23"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "slot.cpp": {
+            "artifact": {
+              "bytes": 21134,
+              "path": ".click/captures/virtual/slot.cpp.click-cpp.json",
+              "sha256": "c13cdde39b28e6b672e6de147add171936a92ad6a6f63ab65d145554adbd5fc8"
+            },
+            "identity": "cc322d26dabe98b265a483d65db37dfd7be3cf206f2b397a0d9962c7fb7c34b0",
+            "inputs": {
+              "$unit/slot.cpp": "b362b25a1f1b32550b54c9df5b603cac9c407f26ed4c4507cda1001843e6ce23"
+            }
+          }
+        },
+        "unit": "e2090f1bdce8cdfd701b3da9ed746c92472417c92128c325b258d6da85ccb330"
+      }
+    }
+  }
+}

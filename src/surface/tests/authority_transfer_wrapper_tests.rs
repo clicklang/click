@@ -104,7 +104,7 @@ fn authority_transfer_wrapper_cannot_bypass_member_birth_checks() {
 )]
 fn authority_transfer_wrapper_preserves_a_tracked_member() {
     let source = r#"
-        authorized resource member(p: int32*) { owns p[0..1]; }
+        authorized resource member(p: int32*) { owns uninitialized(p[0..1]); }
         resource held(p: int32*) { owns member(p); }
         verifying "wrapper.c";
         int32 run() {
@@ -136,7 +136,7 @@ fn authority_transfer_wrapper_preserves_a_tracked_member() {
 )]
 fn authority_member_wrapper_requires_population_cleanup_before_free() {
     let source = r#"
-        authorized resource member(p: int32*) { owns p[0..1]; }
+        authorized resource member(p: int32*) { owns uninitialized(p[0..1]); }
         authorized resource held(p: int32*) { owns member(p); }
         verifying "wrapper.c";
         int32 run() {
@@ -173,7 +173,7 @@ fn authority_member_wrapper_requires_population_cleanup_before_free() {
 )]
 fn authority_transfer_wrapper_requires_authority_on_the_returned_path() {
     let source = r#"
-        authorized resource member(p: int32*) { owns p[0..1]; }
+        authorized resource member(p: int32*) { owns uninitialized(p[0..1]); }
         authorized resource held(p: int32*) { owns member(p); }
         verifying "wrapper.c";
         int32* run() {

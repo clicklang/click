@@ -1328,6 +1328,14 @@ C and Rust division keep their undefined-behavior and panic checks: a C
 function whose contract says `result == a / b` is still refused where `b`
 may be zero
 (`mdtests/a_total_specification_quotient_does_not_define_the_c_division.md`).
+A range fold with an `int32` accumulator owes its step's conditions. A constant
+range owes them one iteration at a time. Any other range owes them for every
+item of the range, so an empty one owes nothing of its step, and, where a
+condition mentions the accumulator, for every accumulator; `defined(..)` refuses such a condition, since it would claim more
+than an evaluation of the fold needs
+(`mdtests/a_machine_fold_step_is_owed_for_every_item.md`,
+`mdtests/a_machine_fold_step_is_owed_where_its_range_runs.md`,
+`mdtests/defined_of_one_fold_does_not_prove_another_defined.md`).
 `truncating_quotient` and `truncating_remainder` still require a nonzero
 divisor.
 
@@ -1400,6 +1408,14 @@ For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
 A static `type_of` checks the type. Evaluating `pack` also requires the
 calculation to be defined.
 
+Branches of two C integer types convert to one type by C's usual arithmetic
+conversions, before the guard selects a branch:
+`if b == 1 { x } else { y }` is `uint32` for `x: int32` and `y: uint32`, so a
+negative `x` is read modulo 2^32 even where the guard is known. Branches of one
+type keep it. A 128-bit branch beside another type needs a written conversion
+(`mdtests/an_if_has_one_type_whatever_its_guard.md`,
+`mdtests/an_if_of_types_without_a_common_type_is_refused.md`).
+
 With no independent type, an unsuffixed numeral or a calculation of
 unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
 This includes the result positions of `if`, `match`, `let`, `old` and `at`.
@@ -1451,7 +1467,9 @@ branch's sum is exact, even at `INT32_MAX` or `UINT32_MAX`
 (`mdtests/an_int32_branch_in_an_integer_comparison_is_exact.md`,
 `mdtests/an_unsigned_branch_in_an_integer_comparison_does_not_wrap.md`).
 `to_integer(if ...)` written out observes the C conditional instead, with
-its branches' C obligations. An
+its branches' C obligations and its one C type: an `int32` branch beside a
+`uint32` one is read as `uint32`, so a negative value there is not the value
+it has in an Integer position. An
 untyped `let` of a plain machine value, such as `t`, or of arithmetic on
 Integers and literals alone, such as `k`, needs no annotation; one of
 literals alone is an Integer
@@ -2566,7 +2584,9 @@ to it before returning. So must one that holds it as `owns uninitialized`, since
 its own caller may have written there
 (`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
 no call took away may stay unwritten
-(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A copy
+of written bytes over them counts as storing them
+(`mdtests/a_copy_writes_borrowed_bytes_a_call_lost.md`). A loop
 pass that loses such bytes stores to them before it ends
 (`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
 function `produces` them written
@@ -2608,8 +2628,8 @@ if it had a value before the call
 borrows a raw output still has to preserve prior initialization.
 
 A resource body follows the same rule. `owns p[a..b]` in a body holds written
-bytes: `fold` refuses it until every byte is written, and whoever unfolds the
-resource may read them. A body whose range may hold unwritten bytes, such as
+bytes: `fold` refuses it until every byte is written, as does `create` of an
+authorized member, and whoever unfolds the resource may read them. A body whose range may hold unwritten bytes, such as
 the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
 unfolding it gives no right to read them. That holds however late a guard of
 the body is settled
@@ -2682,6 +2702,24 @@ holder of the instance cannot write it, and cannot own it separately, so
 fields that describe it stay true
 (`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
 clause, `views`, `fact`, another resource, or a guard, is refused.
+
+An abstract resource without such a clause names no memory and holds no other
+resource, so it is separate from every range. `contains(box(c), memory(p[0..1]))`
+is refused wherever it is written
+(`mdtests/an_abstract_resource_does_not_contain_memory.md`), and so is one whose
+container is a declared resource that owns only abstract ones
+(`mdtests/a_resource_of_abstract_resources_does_not_contain_memory.md`). A
+clause may not rely on such a separation failing either. `separate` of abstract
+resources means held side by side, so two of the same one, `box(c)` and
+`box(c)`, are separate when both are held. A `separate` with a side that names no
+memory is refused under `not`, in an `implies` premise and in a condition
+(`mdtests/a_contract_cannot_deny_an_abstract_resource_s_separation.md`,
+`mdtests/two_of_an_abstract_resource_are_separate.md`). A
+library handle that keeps a caller's memory owns it by the clause above
+(`mdtests/an_abstract_resource_keeps_the_memory_it_owns.md`). A declared
+resource holds what its body says and nothing else: a trusted contract that puts
+other memory in one is false, and Click does not refuse it when the body names
+some memory.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared
@@ -4016,15 +4054,27 @@ library's `strlen` declares `let n: uint64;` and views `cstr_at(bytes, n)`,
 so a sidecar writes `step(strlen, { n: 2u64 })`
 (`mdtests/cstr_readable_witness_stated_before_call.md`).
 
-The selected `modeled-pthread` runtime declares named mutex binders too.
-Initialization takes `state` and produces `lifetime`; destruction takes
-`lifetime`. For example, initialization can be written
-`let { lifetime: life } = step(pthread_mutex_init, { state: initial });`
-and destruction as
-`step(pthread_mutex_destroy, { lifetime: life });`.
-The input/output names belong to the runtime declaration; `life` and `initial`
-are caller names. The former initialization key `invariant` is no longer
-accepted. See the [checked lifecycle example](https://github.com/clicklang/click/blob/master/mdtests/mutex_lifetime_named_runtime.md).
+The [pthread contracts](../library/index.md#pthread-contracts) choose the keys
+in their call maps. The caller names the instances. In
+[`mdtests/type_of_lifecycle.md`](https://github.com/clicklang/click/blob/master/mdtests/type_of_lifecycle.md),
+`bytes` names the storage and `before` names the folded state to protect.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes, state: before });
+    let { guard: g, state: prior } = step(pthread_mutex_lock, { access: live });
+```
+
+The proof unfolds `prior`, writes the cell and folds `replacement`.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    step(pthread_mutex_unlock, { access: live, guard: g, state: replacement });
+    let { storage: raw, state: after } = step(pthread_mutex_destroy, { lifetime: live });
+```
+
+An empty mutex has no `state` instance. Automatic storage needs no
+`storage` binder. The old initialization key `invariant` is unavailable.
 
 A preserving helper may declare `owns lifetime: mutex_live(mu)` or
 `owns guard: mutex_guard(mu)` and receive the named authority through an
@@ -4039,10 +4089,16 @@ authority and name when the helper returns. Nested helper calls follow the same
 rule. Unary `mutex_use` permits balanced locking without granting protected
 payload ownership. See the [checked nested example](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_named_nested_call.md).
 
-Named primitive children and theorem parameters, and general
-consuming/producing primitive helper clauses remain unsupported. The complete
-[mutex contract design](../../internals/mutex-resource-contracts.md) distinguishes
-these supported forms from the planned protected-state and storage outputs.
+A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+can carry a concrete payload or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+with `type_of(access.payload)`. Named primitive children and theorem
+parameters remain unsupported.
+
+With the same call syntax, `let { child: writing } = step(pthread_create);`
+names a [completion](../../concepts/resources.md#thread-completions). On
+success, `step(pthread_join, { child: writing });` collects that invocation's
+outputs. The failure branch owns no such right. A verified forwarding
+helper chooses its own input or output name.
 
 Every call step has one output bundle. The `result` key names the C value;
 other keys name the contract's produced resources. The pattern selects names
@@ -4117,11 +4173,12 @@ and heap allocation.
 resource has exclusive unit ownership, no view, and no memory authority.
 Use `owns mutex_guard(mu)` inside a declared-resource body. Folding consumes
 the existing guard and unfolding returns it; proving `held(mu)` cannot create
-it. Contracts may preserve a direct `owns mutex_guard(mu)` input or a folded
-guard-bearing instance. Independently checked helpers can unfold and refold
-wrappers, but cannot change mutex protocols. Direct clauses return the entry
-acquisition. Named primitive binders and consumed/produced guards remain
-unsupported.
+it. A preserving helper returns the same acquisition it received, either
+through a direct `owns g: mutex_guard(mu)` clause or a folded wrapper.
+A helper with a named preserved `mutex_use` may instead declare
+`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. Its proof
+must acquire or release the selected mutex and transfer any exposed state
+in the same direction as the guard. A worker cannot receive a guard.
 
 As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
 the current state. `at(point, mutex_guard(mu))` describes the acquisition at
@@ -4137,8 +4194,9 @@ reacquired. Describing an acquisition confers no ownership.
 **Declaration:** `abstract resource mutex_live(mutex: void*);`
 
 **Meaning:** Owns the lifecycle authority for one initialization of a modeled
-mutex. Initialization creates this exclusive unit resource. Locking currently
-requires it to be available; destruction consumes it. A previous initialization's
+mutex. Initialization creates this exclusive unit resource. The lifecycle
+owner can lock the mutex or lend use permission. Destruction consumes the
+owner once all uses and acquisitions have ended. A previous initialization's
 owner cannot authorize operations after reinitialization at the same address.
 It supplies neither an acquisition nor memory access, and cannot be viewed or
 counted.
@@ -4153,9 +4211,9 @@ the current state. Use `at(point, mutex_live(mu))` to describe a saved
 initialization, including one that has since been destroyed.
 
 Initialization requires owned, aligned storage and reserves it against ordinary
-writes until destruction. Synchronous helpers can borrow lifetime permission
-through `mutex_use`. Worker transfer, named primitive binders, and lifecycle
-`consumes`/`produces` contracts remain unsupported.
+writes until destruction. A preserving contract can name its input with
+`owns life: mutex_live(mu)`. Helpers and workers can borrow permission
+through `mutex_use`. Only the runtime can create or retire a lifetime.
 
 Automatic objects containing initialized mutexes cannot leave scope until
 those mutexes are destroyed, even when their authority is folded away. This
@@ -4177,13 +4235,13 @@ helper contract. Calls borrow an available `mutex_live(mu)` owner or reborrow
 an existing use permission; returning restores that exact source. A helper's
 input grants neither lifecycle ownership nor protected-memory access.
 
-The current implementation supports synchronous preserving helpers and nested
-calls, including contracts with ordinary owned memory and stable views. It
-retains the protocol freeze: initialization, destruction, acquisition, and
-release inside these helpers remain unsupported. `views`, quantities, named
-primitive binders, consumed/produced use permissions, and worker transfer are
-also unsupported. Missing call-site authority is reported as
-`Requires owns mutex_use(mu)`.
+A helper may name this permission, lend it to a nested call, or lock and
+unlock the mutex. A typed permission `mutex_use(mu, P(args))` lets the
+helper access a fresh instance of `P(args)` while holding the guard.
+A worker borrows its permission until join, leaving the parent a retained
+share. Neither borrower can initialize or destroy that mutex. Use permissions
+do not admit `views`, quantities or direct `consumes`/`produces` clauses.
+Missing call-site authority is reported as `Requires owns mutex_use(mu)`.
 
 **Verified use:** [`mdtests/mutex_use_contract.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_contract.md)
 and [`mdtests/mutex_use_mixed.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_mixed.md).
@@ -4733,7 +4791,8 @@ including a typed struct pointer, field, or resource parameter. A pointer to
 a struct's initial member converted this way points to the struct (C11
 6.7.2.1p15), so its bounds are the struct's. `pointer as (uint8 *) as (struct T
 *)` converts from the byte view of the pointer's allocation, as C code that
-steps back from a member with `container_of` does. This explicit
+steps back from a member with `container_of` does. The converted pointer may be
+displaced first, as in `((pointer as (uint8 *)) + 8) as (struct T *)`. This explicit
 form retains the target layout on the expression and does not assign a layout
 to the source parameter. Integer and function-pointer operands are rejected.
 Source const qualifications survive the conversion; field reads and writes
@@ -4741,6 +4800,7 @@ still require their ordinary memory permissions. Put `old(...)` or `at(...)`
 around the complete cast or field expression to read at another point.
 
 <!-- verified-example: mdtests/contract_object_pointer_casts.md -->
+<!-- verified-example: mdtests/a_contract_casts_a_displaced_byte_view_to_a_struct.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_missing_view.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_const_write.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_integer.md -->

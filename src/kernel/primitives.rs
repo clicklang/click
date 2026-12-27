@@ -406,9 +406,10 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
-mod held_since;
+pub(in crate::kernel) mod held_since;
+mod opened_extent;
 pub(in crate::kernel) use held_since::HeldSince;
-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
+pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -419,6 +420,7 @@ pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(in crate::kernel) use memory_state::indexed_byte_bounds;
+pub(in crate::kernel) use memory_state::local_byte_can_be_written;
 pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, dropped_ranges_entering, join_dropped_objects,
@@ -446,6 +448,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
+pub(in crate::kernel) use memory_equality_index::MemoryFrames;
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -5495,6 +5498,8 @@ pub enum SpecResource {
     Instance {
         identity: InstanceId,
         at_entry: bool,
+        /// The definitions a description of it consults.
+        definitions: DescriptionDefinitions,
     },
     Value(Resource),
     Memory {
@@ -6790,6 +6795,9 @@ pub struct FunctionContractInterface {
     /// them beside the call's arguments. They are not part of the function
     /// type the contract applies to.
     pub(crate) value_parameters: Vec<ProgramParameter>,
+    /// Transfers whose resource description comes from a call input. These
+    /// have binder identities at declaration time but no concrete field schema.
+    pub(super) dependent_transfers: Arc<[DependentTransfer]>,
     pub(crate) resource_requires: Vec<ResourceSpec>,
     pub(crate) resource_ensures: Vec<ResourceSpec>,
     pub(super) resource_transfer_rule: Arc<super::functions::SummaryResourceTransferRule>,
@@ -6829,7 +6837,7 @@ pub struct FunctionContractInterface {
     /// Sorted names of the abstract families that are not `authorized`.
     /// Abstract families have no definition here, so only a name on this list
     /// is known to take no part in population accounting.
-    pub(crate) ordinary_abstract_families: Vec<String>,
+    pub(crate) ordinary_abstract_families: Arc<[String]>,
     /// Contract-local definitions for opaque Click predicate requirements.
     /// Both sides are instantiated at the exact function entry state.
     pub(crate) predicate_unfoldings: Vec<PredicateUnfolding>,
@@ -6880,6 +6888,9 @@ pub struct ProgramFunction {
     /// Click contract. Calls to them execute that body at the call site
     /// instead of requiring an opaque verified-function rule.
     pub(super) inline_body: bool,
+    /// Checked forwarding identity belongs to this body. The public
+    /// contract describes the invocation without naming a body step.
+    pub(super) forwarded_invocation: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     pub(super) body: ProgramStatement,
     pub(super) source_body: ProgramStatement,
     pub(super) control_targets: std::sync::Arc<BTreeMap<ControlTargetId, ControlTarget>>,
@@ -7625,6 +7636,7 @@ impl Eq for ExecutionEnvironment {}
 /// `let { after: name } = step(f, { before: name })` would.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct FunctionInstanceBinders {
+    pub(super) forward: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     /// The `consumes` binders: required at entry and not returned.
     pub(crate) consumed: BTreeSet<InstanceId>,
     /// The `produces` binders, returned and not required, each with the
@@ -7794,18 +7806,30 @@ impl Ord for FunctionContract {
 }
 
 /// An unconditional equality between a final and an entry byte range.
-/// Constructed only after matching both parameter ranges to borrowed inputs.
+/// Constructed only after matching the final range to a borrowed raw output,
+/// and the entry range to the parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
     pub(super) destination_input: usize,
-    /// Plain views are checked by the ordinary initialization obligation.
-    pub(super) raw_source_input: Option<usize>,
+    pub(super) source: RepresentationCopySource,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// What the clauses of a representation copy say of its source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum RepresentationCopySource {
+    /// A plain view, checked by the ordinary initialization obligation.
+    Initialized,
+    /// The raw view at this input, whose bytes may be unwritten.
+    RawView(usize),
+    /// Raw views of parts of it alone. The destination may cover the rest, as
+    /// where the ranges of a `memmove` overlap.
+    RawInParts,
 }
 
 /// Initialization changes to borrowed storage in a call. Ordinary typed
@@ -7817,6 +7841,9 @@ pub(super) enum CallInitialization {
         destination: Address,
         bytes: u32,
     },
+    /// A copy whose source bytes are all written fills what an earlier call lost
+    /// at this address of borrowed memory.
+    Rewritten(Address),
     Forget(Vec<(Address, u32)>),
     /// A copy initializes this span but for the bytes of its source's padding
     /// nothing wrote, given as offsets and lengths.
@@ -8214,6 +8241,10 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An allocation this function made or was handed by a call, compared with
+    /// a pointer to no object shown live. Were they equal, the pointer would be
+    /// one kept from a block since freed.
+    PossiblyStaleComparison,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8282,6 +8313,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
+                 is not shown to point to a live object: if they are equal, it may have been kept \
+                 from a freed block, and its value is then indeterminate; own or view its object, show \
+                 it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"
@@ -8456,6 +8492,9 @@ pub enum RuntimeError {
     /// `defined(&p[i])`. The address is defined where it stays in its object,
     /// and a state need not know the object's extent.
     ElementAddressDefinedness,
+    /// `defined(..)` of a machine-valued range fold whose step owes a
+    /// condition on its accumulator, over a range that is not constant.
+    FoldStepDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8914,6 +8953,10 @@ impl RuntimeError {
     /// Why `defined(&p[i])` was refused
     /// ([`Self::ElementAddressDefinedness`]).
     pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
+    /// Why `defined(..)` of a range fold was refused
+    /// ([`Self::FoldStepDefinedness`]).
+    pub const FOLD_STEP_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim a range fold whose step owes a condition on its accumulator, such as `acc + 1` not overflowing, unless the range's bounds are constants: use an `Integer` accumulator, or state the bound the step needs";
 
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
@@ -10193,6 +10236,10 @@ pub(super) struct HeapMemory {
     /// it waits for. An index of that map, so comparisons and hashes of heap
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The starts of blocks a call returned ownership of, or may have in a
+    /// resource it returned about them. An allocation this function makes itself has a heap
+    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
+    pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10212,6 +10259,10 @@ impl std::hash::Hash for HeapMemory {
         self.zeroed_prefix_allocations.hash(state);
         self.zeroed_pending_allocations.hash(state);
         self.pending_reallocations.hash(state);
+        if !self.returned_allocations.is_empty() {
+            "returned_allocations".hash(state);
+            self.returned_allocations.hash(state);
+        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -10260,6 +10311,7 @@ impl HeapMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks: _,
+            returned_allocations: _,
             effective_types: _,
             holds_copied_unwritten: _,
         } = self;
@@ -10321,6 +10373,9 @@ impl HeapMemory {
             && self
                 .pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
+            && self
+                .returned_allocations
+                .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
@@ -12064,9 +12119,9 @@ pub struct ExecutionState {
     pub(super) mutex_input_reservations: Option<super::mutexes::MutexInputReservations>,
     /// Exact local receipts for opaque acquisitions; no payload authority.
     pub(super) opaque_mutex_acquisitions: Option<super::mutexes::OpaqueMutexAcquisitions>,
-    /// Proof names for exact owned mutex authority occurrences. Names never
+    /// Proof names for exact owned authority occurrences. Names never
     /// contribute ownership and are checked against resources on resolution.
-    pub(super) named_mutex_authorities: Option<Arc<super::named_authority::NamedMutexAuthorities>>,
+    pub(super) named_authorities: Option<Arc<super::named_authority::NamedAuthorities>>,
     /// One unresolved modeled pthread creation. The visible state carries
     /// only authority safe in either outcome; this record selects the exact
     /// checked delta when a C condition establishes the returned status.
@@ -12181,7 +12236,7 @@ impl ExecutionState {
             preserves_mutex_protocols,
             mutex_input_reservations,
             opaque_mutex_acquisitions,
-            named_mutex_authorities,
+            named_authorities,
             pending_thread_create,
             population_access,
             observed_population_families,
@@ -12215,7 +12270,7 @@ impl ExecutionState {
                 preserves_mutex_protocols,
                 mutex_input_reservations,
                 opaque_mutex_acquisitions,
-                named_mutex_authorities,
+                named_authorities,
                 pending_thread_create,
                 population_access,
                 observed_population_families,
@@ -13392,7 +13447,6 @@ pub(super) enum ResourceChangeKind {
         entry: ResourceEntryId,
         inserted: bool,
     },
-    Normalization,
     CachedExpansion,
 }
 
@@ -14221,21 +14275,20 @@ impl InstanceRef {
     }
 }
 
-/// The proof name of one exact mutex authority occurrence (a live, use or
-/// guard authority bound by a named resource clause). It is an alias in a
-/// state's named-authority table, never a resource instance or a value.
+/// An alias for one exact owned memory or mutex occurrence. Naming it
+/// creates no resource and grants no authority.
 #[derive(Clone, Copy, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct MutexAuthorityId(Variable);
+pub struct AuthorityId(Variable);
 
 /// Prints as the number it is carried as, like [`InstanceId`].
-impl std::fmt::Debug for MutexAuthorityId {
+impl std::fmt::Debug for AuthorityId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(formatter)
     }
 }
 
-impl MutexAuthorityId {
-    /// A mutex authority name from the binder number it is carried as.
+impl AuthorityId {
+    /// An authority name from the binder number it is carried as.
     pub const fn from_variable(variable: Variable) -> Self {
         Self(variable)
     }
@@ -14247,12 +14300,12 @@ impl MutexAuthorityId {
 }
 
 /// A callee's resource binder: an exclusive instance binder or a named
-/// mutex authority binder. Which one a binder is comes from the clause that
+/// authority binder. Which one a binder is comes from the clause that
 /// declares it ([`ResourceSpec::binding_identity`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ResourceBinder {
     Instance(InstanceId),
-    MutexAuthority(MutexAuthorityId),
+    Authority(AuthorityId),
 }
 
 /// Number a declaration unit's resource binders in source order. Runtime
@@ -14285,8 +14338,8 @@ impl ResourceBinderIds {
         InstanceId::from_variable(self.allocate())
     }
 
-    pub fn authority(&mut self) -> MutexAuthorityId {
-        MutexAuthorityId::from_variable(self.allocate())
+    pub fn authority(&mut self) -> AuthorityId {
+        AuthorityId::from_variable(self.allocate())
     }
 }
 
@@ -14295,15 +14348,15 @@ impl ResourceBinder {
     pub const fn instance(self) -> Option<InstanceId> {
         match self {
             ResourceBinder::Instance(identity) => Some(identity),
-            ResourceBinder::MutexAuthority(_) => None,
+            ResourceBinder::Authority(_) => None,
         }
     }
 
-    /// The mutex authority this binder names, if it is an authority binder.
-    pub const fn mutex_authority(self) -> Option<MutexAuthorityId> {
+    /// The authority this binder names, if it is an authority binder.
+    pub const fn authority(self) -> Option<AuthorityId> {
         match self {
             ResourceBinder::Instance(_) => None,
-            ResourceBinder::MutexAuthority(identity) => Some(identity),
+            ResourceBinder::Authority(identity) => Some(identity),
         }
     }
 
@@ -14312,9 +14365,51 @@ impl ResourceBinder {
     pub const fn variable(self) -> Variable {
         match self {
             ResourceBinder::Instance(identity) => identity.variable(),
-            ResourceBinder::MutexAuthority(identity) => identity.variable(),
+            ResourceBinder::Authority(identity) => identity.variable(),
         }
     }
+}
+
+/// Where a contract obtains the type of a transferred resource. A supplied
+/// instance determines its own type. A projection reads the type carried
+/// by the indicated input. Neither operation grants ownership.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum TransferSource {
+    Supplied,
+    Payload(ResourceBinder),
+    /// On a zero return, offer a right to the checked invocation.
+    Suspend {
+        slot: usize,
+        worker: DeferredWorker,
+        argument: usize,
+    },
+    /// An existing right identified by the handle argument. Its role
+    /// says whether the contract preserves it or collects its outputs.
+    Completion {
+        handle: usize,
+    },
+}
+
+impl TransferSource {
+    pub fn is_invocation(&self) -> bool {
+        matches!(self, Self::Suspend { .. } | Self::Completion { .. })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum DeferredWorker {
+    Parameter(usize),
+    Direct(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct DependentTransfer {
+    pub identity: ResourceBinder,
+    pub name: String,
+    pub source: TransferSource,
+    pub role: ResourceTransferRole,
+    /// Omitting an optional supply transfers the empty assertion.
+    pub optional: bool,
 }
 
 /// The checked binding of a callee's resource binders to the caller's
@@ -14323,7 +14418,7 @@ impl ResourceBinder {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResourceBindings {
     instances: BTreeMap<InstanceId, InstanceId>,
-    mutex_authorities: BTreeMap<MutexAuthorityId, MutexAuthorityId>,
+    authorities: BTreeMap<AuthorityId, AuthorityId>,
     /// The instance [`InstanceRef::Body`] names while its body is opened.
     body: Option<InstanceId>,
 }
@@ -14348,18 +14443,18 @@ impl ResourceBindings {
         self.body
     }
 
-    /// The caller authority a mutex authority binder names.
-    pub fn mutex_authority(&self, binder: MutexAuthorityId) -> Option<MutexAuthorityId> {
-        self.mutex_authorities.get(&binder).copied()
+    /// The caller authority that an authority binder names.
+    pub fn authority(&self, binder: AuthorityId) -> Option<AuthorityId> {
+        self.authorities.get(&binder).copied()
     }
 
     /// The caller resource a binder names, of the binder's sort.
     pub fn get(&self, binder: ResourceBinder) -> Option<ResourceBinder> {
         match binder {
             ResourceBinder::Instance(binder) => self.instance(binder).map(ResourceBinder::Instance),
-            ResourceBinder::MutexAuthority(binder) => self
-                .mutex_authority(binder)
-                .map(ResourceBinder::MutexAuthority),
+            ResourceBinder::Authority(binder) => {
+                self.authority(binder).map(ResourceBinder::Authority)
+            }
         }
     }
 
@@ -14376,13 +14471,13 @@ impl ResourceBindings {
         self.instances.insert(binder, actual)
     }
 
-    /// Binds a mutex authority binder; returns the authority it already named.
-    pub fn insert_mutex_authority(
+    /// Binds an authority binder and returns the authority it already named.
+    pub fn insert_authority(
         &mut self,
-        binder: MutexAuthorityId,
-        actual: MutexAuthorityId,
-    ) -> Option<MutexAuthorityId> {
-        self.mutex_authorities.insert(binder, actual)
+        binder: AuthorityId,
+        actual: AuthorityId,
+    ) -> Option<AuthorityId> {
+        self.authorities.insert(binder, actual)
     }
 
     /// Binds `binder` to `actual`, a caller resource of the same sort.
@@ -14397,8 +14492,8 @@ impl ResourceBindings {
             (ResourceBinder::Instance(binder), ResourceBinder::Instance(actual)) => {
                 Ok(self.insert_instance(binder, actual).is_some())
             }
-            (ResourceBinder::MutexAuthority(binder), ResourceBinder::MutexAuthority(actual)) => {
-                Ok(self.insert_mutex_authority(binder, actual).is_some())
+            (ResourceBinder::Authority(binder), ResourceBinder::Authority(actual)) => {
+                Ok(self.insert_authority(binder, actual).is_some())
             }
             _ => Err(()),
         }
@@ -14414,10 +14509,10 @@ impl ResourceBindings {
                     ResourceBinder::Instance(*actual),
                 )
             })
-            .chain(self.mutex_authorities.iter().map(|(binder, actual)| {
+            .chain(self.authorities.iter().map(|(binder, actual)| {
                 (
-                    ResourceBinder::MutexAuthority(*binder),
-                    ResourceBinder::MutexAuthority(*actual),
+                    ResourceBinder::Authority(*binder),
+                    ResourceBinder::Authority(*actual),
                 )
             }))
     }
@@ -14426,7 +14521,7 @@ impl ResourceBindings {
     /// same binder.
     pub fn extend(&mut self, other: &Self) {
         self.instances.extend(&other.instances);
-        self.mutex_authorities.extend(&other.mutex_authorities);
+        self.authorities.extend(&other.authorities);
     }
 
     /// The caller instances bound, in binder order.
@@ -14437,11 +14532,11 @@ impl ResourceBindings {
     }
 
     pub fn len(&self) -> usize {
-        self.instances.len() + self.mutex_authorities.len() + usize::from(self.body.is_some())
+        self.instances.len() + self.authorities.len() + usize::from(self.body.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.instances.is_empty() && self.mutex_authorities.is_empty() && self.body.is_none()
+        self.instances.is_empty() && self.authorities.is_empty() && self.body.is_none()
     }
 }
 
@@ -15135,9 +15230,9 @@ pub struct ResourceSpec {
     /// Naming a binder here grants no ownership of its occurrence.
     resource_arguments: Arc<[InstanceId]>,
     term: ResourceTerm,
-    /// A proof binder for one raw mutex authority. This does not change the
+    /// A proof binder for one raw memory or mutex authority. This does not change the
     /// resource family or turn the authority into a composite instance.
-    mutex_authority_binding: Option<Arc<(MutexAuthorityId, String)>>,
+    authority_binding: Option<Arc<(AuthorityId, String)>>,
     access: ResourceAccessMode,
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
@@ -15293,7 +15388,7 @@ impl ResourceSpec {
         let spec = Self {
             term,
             cell_layout: None,
-            mutex_authority_binding: None,
+            authority_binding: None,
             resource_arguments: Arc::from([]),
             access,
             quantity,
@@ -15553,51 +15648,62 @@ impl ResourceSpec {
         captured
     }
 
-    pub fn with_mutex_authority_binding(
+    pub(super) fn associate_payload(&mut self, ty: &ResourceTypeSpec) -> Result<(), &'static str> {
+        match &mut self.term {
+            ResourceTerm::MutexUse { protected, .. } if protected.is_none() => {
+                *protected = Some(Box::new(ty.clone()));
+                Ok(())
+            }
+            _ => Err("a payload projection needs an abstract permission"),
+        }
+    }
+
+    pub fn with_authority_binding(
         mut self,
-        identity: MutexAuthorityId,
+        identity: AuthorityId,
         binder: String,
     ) -> Result<Self, ResourceSpecError> {
         if !matches!(
             self.term,
-            ResourceTerm::MutexGuard { .. }
+            ResourceTerm::Memory(_)
+                | ResourceTerm::MutexGuard { .. }
                 | ResourceTerm::MutexLive { .. }
                 | ResourceTerm::MutexUse { .. }
         ) || self.access != ResourceAccessMode::Own
             || self.quantity != ResourceQuantity::One
-            || self.mutex_authority_binding.is_some()
+            || self.authority_binding.is_some()
         {
             return Err(ResourceSpecError::InvalidNestedTerm(
-                "named mutex authority requires one owned, unbound mutex resource".into(),
+                "a name requires one owned, unbound memory or mutex resource".into(),
             ));
         }
-        self.mutex_authority_binding = Some(Arc::new((identity, binder)));
+        self.authority_binding = Some(Arc::new((identity, binder)));
         Ok(self)
     }
 
-    pub fn mutex_authority_binding(&self) -> Option<(MutexAuthorityId, &str)> {
-        self.mutex_authority_binding
+    pub fn authority_binding(&self) -> Option<(AuthorityId, &str)> {
+        self.authority_binding
             .as_ref()
             .map(|entry| (entry.0, entry.1.as_str()))
     }
 
-    pub fn without_mutex_authority_binding(&self) -> Self {
+    pub fn without_authority_binding(&self) -> Self {
         let mut unnamed = self.clone();
-        unnamed.mutex_authority_binding = None;
+        unnamed.authority_binding = None;
         unnamed
     }
 
     pub fn binding_name(&self) -> Option<&str> {
         self.instance_binder()
-            .or_else(|| self.mutex_authority_binding().map(|(_, name)| name))
+            .or_else(|| self.authority_binding().map(|(_, name)| name))
     }
 
     pub fn binding_identity(&self) -> Option<ResourceBinder> {
         self.instance_identity()
             .map(ResourceBinder::Instance)
             .or_else(|| {
-                self.mutex_authority_binding()
-                    .map(|(identity, _)| ResourceBinder::MutexAuthority(identity))
+                self.authority_binding()
+                    .map(|(identity, _)| ResourceBinder::Authority(identity))
             })
     }
 
@@ -15964,7 +16070,7 @@ impl PartialEq for ResourceSpec {
         self.term == other.term
             && self.cell_layout == other.cell_layout
             && self.resource_arguments == other.resource_arguments
-            && self.mutex_authority_binding == other.mutex_authority_binding
+            && self.authority_binding == other.authority_binding
             && self.access == other.access
             && self.quantity == other.quantity
             && self.quantity_state_source == other.quantity_state_source
@@ -15984,7 +16090,7 @@ impl Hash for ResourceSpec {
         self.term.hash(state);
         self.cell_layout.hash(state);
         self.resource_arguments.hash(state);
-        self.mutex_authority_binding.hash(state);
+        self.authority_binding.hash(state);
         self.access.hash(state);
         self.quantity.hash(state);
         self.quantity_state_source.hash(state);
@@ -16003,7 +16109,7 @@ impl Ord for ResourceSpec {
             &self.term,
             &self.cell_layout,
             &self.resource_arguments,
-            &self.mutex_authority_binding,
+            &self.authority_binding,
             self.access,
             &self.quantity,
             self.quantity_state_source,
@@ -16017,7 +16123,7 @@ impl Ord for ResourceSpec {
                 &other.term,
                 &other.cell_layout,
                 &other.resource_arguments,
-                &other.mutex_authority_binding,
+                &other.authority_binding,
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
@@ -16037,7 +16143,7 @@ impl PartialOrd for ResourceSpec {
 }
 
 #[cfg(test)]
-mod named_mutex_authority_spec_tests {
+mod named_authority_spec_tests {
     use super::*;
 
     fn authority(term: ResourceTerm) -> ResourceSpec {
@@ -16052,7 +16158,7 @@ mod named_mutex_authority_spec_tests {
     }
 
     #[test]
-    fn raw_mutex_authority_bindings_are_typed_and_retained() {
+    fn raw_authority_bindings_are_typed_and_retained() {
         let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(700)),
         )));
@@ -16074,23 +16180,20 @@ mod named_mutex_authority_spec_tests {
             let unnamed = authority(term);
             let named = unnamed
                 .clone()
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(9)),
-                    "guard".into(),
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(9)), "guard".into())
                 .unwrap();
             assert_eq!(named.term(), unnamed.term());
             assert_eq!(named.family(), unnamed.family());
             assert_eq!(
                 named.binding_identity(),
-                Some(ResourceBinder::MutexAuthority(
-                    MutexAuthorityId::from_variable(Variable(9))
-                ))
+                Some(ResourceBinder::Authority(AuthorityId::from_variable(
+                    Variable(9)
+                )))
             );
             assert_eq!(named.instance_identity(), None);
             assert_eq!(
-                named.mutex_authority_binding(),
-                Some((MutexAuthorityId::from_variable(Variable(9)), "guard"))
+                named.authority_binding(),
+                Some((AuthorityId::from_variable(Variable(9)), "guard"))
             );
             assert_ne!(named, unnamed);
             assert_ne!(named.cmp(&unnamed), std::cmp::Ordering::Equal);
@@ -16099,13 +16202,13 @@ mod named_mutex_authority_spec_tests {
                     .clone()
                     .with_role(ResourceTransferRole::Consume)
                     .with_state_source(ResourceStateSource::Entry)
-                    .mutex_authority_binding(),
-                Some((MutexAuthorityId::from_variable(Variable(9)), "guard"))
+                    .authority_binding(),
+                Some((AuthorityId::from_variable(Variable(9)), "guard"))
             );
             assert!(
                 named
-                    .with_mutex_authority_binding(
-                        MutexAuthorityId::from_variable(Variable(10)),
+                    .with_authority_binding(
+                        AuthorityId::from_variable(Variable(10)),
                         "another".into()
                     )
                     .is_err()
@@ -16114,24 +16217,18 @@ mod named_mutex_authority_spec_tests {
     }
 
     #[test]
-    fn non_mutex_and_non_exclusive_specs_cannot_be_named_authority() {
+    fn tokens_and_non_exclusive_specs_cannot_be_named_authority() {
         let token = ResourceSpec::token(ResourceAccessMode::Own, "token".into(), vec![], vec![]);
         assert!(
             token
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(1)),
-                    "token".into()
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(1)), "token".into())
                 .is_err()
         );
         let composite =
             ResourceSpec::composite(ResourceAccessMode::Own, "state".into(), vec![], vec![]);
         assert!(
             composite
-                .with_mutex_authority_binding(
-                    MutexAuthorityId::from_variable(Variable(1)),
-                    "state".into()
-                )
+                .with_authority_binding(AuthorityId::from_variable(Variable(1)), "state".into())
                 .is_err()
         );
         let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
@@ -18047,9 +18144,9 @@ pub struct PureFactContext {
         crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
-    /// terms. Appended on insertion; restriction rebuilds from exact equality
-    /// indexes.
-    pub(super) equality_graph: super::equality_graph::EqualityGraph,
+    /// terms. Forks inherit the closure. A scope with selected premises
+    /// starts at its own root and admits only the selected inputs.
+    pub(super) equality_graph: super::equality_graph::CallerGraph,
     /// Addresses of the first elements of two separated memory ranges of
     /// one block, keyed by the unordered pair and carrying the separation
     /// facts that state it. Mirrors `memory_separation_facts` under a key a
@@ -18319,6 +18416,10 @@ pub struct ProofObligation {
     /// This is planning metadata only and is excluded from obligation
     /// equality, hashing, and ordering just like lowering introductions.
     pub(super) call_requirement_site: Option<std::sync::Arc<CallRequirementSource>>,
+    /// The state a refused call had reached when this obligation arose, whose
+    /// point names the obligation's reads after the call's effect. Diagnostic
+    /// metadata only, excluded from equality, hashing, and ordering.
+    pub(super) refused_call_state: Option<Arc<ExecutionState>>,
     /// The head chain the lowering that built `proposition` recorded for it,
     /// outermost first, when the kernel built this obligation from a lowered
     /// specification proposition.
@@ -18824,7 +18925,7 @@ pub struct SymbolicExecutionPath {
     /// have no separate proof-completion origin.
     pub(super) descent_step: Option<crate::kernel::DescentStep>,
     pub(super) completion_origin: Option<FunctionOutcome>,
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) assumptions: PureFactContext,
     /// The checked body context, retained by the Proof completion producer.
     /// It is available only after certification has checked the entry under
@@ -18972,13 +19073,36 @@ impl PartialEq for LoopInvariantCorrespondence {
 
 impl Eq for LoopInvariantCorrespondence {}
 
+/// The written call returns `value`. A call collecting a suspended
+/// invocation also publishes its result, independently of the C value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CallReturn {
+    pub(super) value: StoredExecutionValue,
+    pub(super) completion: Option<super::RetainedProgramValue>,
+}
+
+impl From<StoredExecutionValue> for CallReturn {
+    fn from(value: StoredExecutionValue) -> Self {
+        Self {
+            value,
+            completion: None,
+        }
+    }
+}
+
+impl From<ProgramValue> for CallReturn {
+    fn from(value: ProgramValue) -> Self {
+        StoredExecutionValue::from(value).into()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StatementExecutionPath {
     /// Declaration-indexed source correspondence for this loop's checked exit.
     /// This is presentation metadata, never an additional assumption.
     pub(super) loop_invariant_correspondence: LoopInvariantCorrespondence,
     /// Exact non-void result retained by the call producer, even when discarded.
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) outcome: StatementOutcome,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
@@ -18986,14 +19110,11 @@ pub(super) struct StatementExecutionPath {
 }
 
 impl StatementExecutionPath {
-    pub(super) fn with_call_result(
-        mut self,
-        result: Option<impl Into<StoredExecutionValue>>,
-    ) -> Self {
+    pub(super) fn with_call_result(mut self, result: Option<impl Into<CallReturn>>) -> Self {
         if matches!(self.outcome, StatementOutcome::Normal(_)) {
             self.call_result = result
                 .map(Into::into)
-                .filter(|value| value.program_type() != ProgramType::Void);
+                .filter(|result| result.value.program_type() != ProgramType::Void);
         }
         self
     }

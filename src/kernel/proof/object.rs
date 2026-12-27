@@ -2785,16 +2785,16 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         added_facts: Vec<Proposition>,
         checked_facts: Vec<Proposition>,
     ) -> Result<Self, ExecutionUpdateError> {
-        let branch = self
-            .state
-            .open_branches
-            .get(self.focused_branch)
-            .ok_or(ExecutionUpdateError::NotFrontier)?;
-        if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
-            return Err(ExecutionUpdateError::NotFrontier);
-        }
-        if branch.state.execution.is_none() {
-            return Err(ExecutionUpdateError::MissingExecution);
+        let (_, previous) = self.focused_frontier_execution()?;
+        // A loop can close a local scope in its private successor, then
+        // export just the checked exit facts. Keep the resource revision
+        // on the branch that will check the following statement.
+        if !execution.core.frontier.is_at_function_exit() {
+            execution
+                .core
+                .state
+                .resources()
+                .publish_memory_changes_from(previous.core.state.resources(), facts.assumptions());
         }
         let open_branches =
             self.state

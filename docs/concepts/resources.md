@@ -1032,6 +1032,21 @@ population recombines with its own remainder. Without that rule, `produces
 `ensures count(tok(o)) < 0` was provable of a function that had just produced
 four billion units.
 
+`n of r(k)` holds `n` of each thing the body of `r(k)` owns. `fold(n of r(k))`
+takes that many
+([one body is not two](https://github.com/clicklang/click/blob/master/mdtests/fold_takes_the_body_of_each_unit.md)),
+and so does a call that builds the units it needs from their bodies. A body
+count is multiplied where both counts are known, by literal or by a fact
+([example](https://github.com/clicklang/click/blob/master/mdtests/fold_multiplies_by_a_count_a_fact_gives.md)).
+A body that owns memory has no second copy, so only one unit can be built.
+Units that each hide a pointer are opened one at a time, with `unfold`.
+At an exit, a held unit is returned only if a returned unit takes it: a unit left
+over that owns an allocation is a leak.
+`unfold(r(k))` opens one of the units held and leaves the others
+([example](https://github.com/clicklang/click/blob/master/mdtests/unfold_opens_one_of_the_units_held.md)),
+and `fold(r(k))` beside equal units adds one
+([example](https://github.com/clicklang/click/blob/master/mdtests/fold_beside_an_equal_unit_adds_one.md)).
+
 A function spec may exist only to consume a resource:
 
 <!-- verified-example: mdtests/callback_resource_complete_once.md -->
@@ -1307,14 +1322,85 @@ reassigns its pointer parameter. The guard establishes `held(mu)`; the separate
 must unfold it before passing the direct guard, and may refold it after return.
 Missing guard inputs are reported as `Requires owns mutex_guard(...)`.
 
-Named primitive binders such as `owns g: mutex_guard(mu)`, consuming or producing
-guards, and lock-changing helper contracts remain unsupported. Calls without a
-preserving mutex-authority input remain refused while a mutex protocol is live. An opaque
-entry protocol without exposed guard authority does not establish `not held(mu)`.
-Loop restrictions remain.
+### Projecting a resource type
+
+An ordinary named child can declare an associated type. In
+`mdtests/type_of_child.md`, `package(id, ptr)` has an unconditional
+`owns element: cell(ptr)` clause. Projecting `wrapped.element` selects
+the family `cell` and the second input argument, here `s`.
+
+<!-- verified-example: mdtests/type_of_child.md -->
+```click
+    consumes wrapped: package(tag, s);
+    produces item: type_of(wrapped.element);
+```
+
+The helper still has to unfold the package or otherwise supply the cell.
+Only direct parameters of the parent declaration can supply child arguments.
+The order can change and unused parameters can drop out. Fields, witnesses,
+resource references and children specific to a match arm cannot determine
+the projected type. See `mdtests/type_of_observed_child.md`. A fixed child
+of a generic resource keeps its instantiated arguments, including nested
+constructors (`mdtests/type_of_nested_child.md`).
+
+A helper can name an input permission and project its payload type.
+`type_of(permission.payload)` takes the family and arguments of the protected
+resource. It gives the new instance its own fields and identity. A release can
+consume a refolded replacement with that type. A unary permission alone has
+no visible payload type.
+
+<!-- verified-example: mdtests/type_of_mutex_payload.md -->
+```click
+    owns permission: mutex_use(&p->mu, protected_value(p));
+    produces hold: mutex_guard(&p->mu);
+    produces contents: type_of(permission.payload);
+```
+
+The same notation without a projection names the type of a previous input,
+including in a contract with no mutex (`mdtests/type_of_input_transfer.md`).
+Arguments are captured at entry. In `mdtests/type_of_entry_argument.md`
+the function changes its pointer parameter and returns a replacement for
+the original cell. In `mdtests/type_of_entry_load.md` the selected pointer
+lives in memory. A later store changes the pointer and the output still
+owns its original target. An output cannot supply a projection.
+
+<!-- verified-example: mdtests/type_of_input_transfer.md -->
+```click
+    consumes before: cell(p);
+    produces after: type_of(before);
+```
+
+An acquiring helper can also forward a payload it cannot inspect. Its body
+proves acquisition with an opaque permission. At a call the selected input
+determines which folded state the caller receives with the guard.
+
+<!-- verified-example: mdtests/type_of_abstract_forwarder.md -->
+```click
+    owns u: mutex_use(m);
+    produces held: mutex_guard(m);
+    produces data: type_of(u.payload);
+```
+
+The same call maps can name one owned memory segment. `owns bytes: *p`
+preserves the segment. `consumes` and `produces` can transfer it under a
+fresh name, as in `mdtests/named_memory.md`. In `mdtests/named_memory_entry.md`
+a helper advances a cursor. Its projected output lets the caller write
+through the saved pointer because the segment's address and bounds were
+captured at entry. Its contents can change.
+
+A named storage input to mutex initialization must cover the entire mutex
+representation. Destruction returns that storage for reuse. Automatic local
+storage uses its existing scope authority and takes no storage name.
+
+<!-- verified-example: mdtests/named_storage.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes });
+    let { storage: released } = step(pthread_mutex_destroy, { lifetime: live });
+```
 
 The separate `mutex_live(mu)` resource owns one initialization. Initialization
-creates it, destruction consumes it, and lock currently requires it. It can be
+creates it, destruction consumes it, and lock needs either that owner or a
+checked `mutex_use` borrow of it. The owner can be
 packaged just like a guard:
 
 <!-- verified-example: mdtests/mutex_live_wrapper.md -->
@@ -1328,10 +1414,9 @@ resource lifetime(holder: struct holder*) {
 Folded lifecycle ownership must be unfolded before lock or destroy. A direct
 `owns mutex_live(mu)` contract preserves the entry initialization. The resource
 implies neither `held(mu)` nor payload access and cannot be viewed or counted.
-Borrowed `mutex_use` permissions, lifecycle-changing contracts, initialization
-storage validity, and protection against ordinary writes are not implemented
-yet. Automatic objects containing initialized mutexes must have them destroyed
-before scope exit, including abrupt exits; folded authority does not bypass
+Initialization requires writable aligned storage. While initialized, the
+mutex reserves those bytes against ordinary writes. Destroy the mutex before
+its storage goes out of scope, including on abrupt exits. Folding cannot bypass
 this check. See the
 [`mutex_live` primitive](../reference/language/index.md#mutex_live) for this boundary.
 
@@ -1355,6 +1440,72 @@ alias. Named folds retain the facts already checked at that point when
 evaluating those arguments; a model pointer without read authority is refused
 (`mdtests/fold_argument_reads_through_model_pointer.md` and
 `mdtests/fold_argument_model_pointer_needs_read_authority.md`).
+
+### Thread completions
+
+Under [the modeled pthread runtime](../reference/language/c.md#conditional-modeled-pthread-binding)
+a successful creation gives the parent one right to collect the worker's
+outputs. Name that right with the same call pattern as any other output.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    let { child: one } = step(pthread_create);
+```
+
+The name refers to this invocation only where its creation succeeded.
+On failure the caller keeps the worker's inputs. A second attempt cannot
+invalidate a live right. After two successes the parent can join in either
+order. Each step releases only the selected child's loans and postconditions.
+
+<!-- verified-example: mdtests/completion_reverse.md -->
+```click
+    step(pthread_join, { child: two });
+    step(pthread_join, { child: one });
+```
+
+Passing a pointer transfers only the permissions the worker contract
+declares. A worker that merely returns its argument may take no resources.
+The parent keeps the cell and may write it before joining
+(`mdtests/worker_empty_input.md`). Loading or overwriting the cell in the
+worker still requires a view or ownership, respectively
+(`mdtests/worker_empty_input_read.md`, `mdtests/worker_empty_input_write.md`).
+
+A copied handle identifies the same invocation. It grants no additional
+right. A helper can preserve that right with `owns right: completion(h)`.
+The handle selects the right even if the caller omits the map
+(`mdtests/completion_implicit.md`). If supplied, the name must match
+the handle. A callback contract cannot hide the requirement to hold the
+right (`mdtests/completion_callback.md`, `mdtests/completion_refinement.md`).
+The preserving helper cannot itself collect the worker
+(`mdtests/completion_preserve_cannot_join.md`). See `mdtests/completion_preserve.md`
+for a rejected second join and `mdtests/completion_across_loop.md` for a loop
+that keeps the right live.
+
+A forwarding helper can give its output a different name. The invocation
+in the clause binds the new handle to a direct, verified, terminating worker
+and its argument. At a call the parent supplies the output slot and the
+worker's actual inputs.
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    if result == 0 {
+        produces pending: completion(*out, worker(job));
+    }
+```
+
+A collecting helper takes `consumes task: completion(h)`. The caller in
+`mdtests/completion_helpers.md` can read the worker's result after that call.
+`mdtests/completion_helper_early_read.md` rejects a read before collection.
+The [collecting call](../reference/program-points.md#values-a-region-names)
+names its own status with `R.result` and the worker's return with
+`R.completion.result`. This proof name works with a null C result slot and
+grants no permission to read through the returned pointer
+(`mdtests/completion_result_no_permission.md`).
+
+Both helpers must directly return the runtime call's status. They take
+only the parameters shown in that fixture. The runtime still requires
+null options, a unique joining parent and a resolved creation status before
+a second launch. A completion cannot be folded into another resource.
 
 ### Conditional and recursive bodies
 
@@ -1920,7 +2071,14 @@ Click implements:
   a resource instance the proof just folded and a cell owned beside it;
   only a memory operand may instead lie inside a larger owned range. A
   viewed field or two references to the same owned field cannot justify
-  that separation,
+  that separation. Inside `with(R(p))` the open resource and what its body
+  exposes describe the same bytes, so neither is separate from the other;
+  `R(p)` stays separate from what was held beside it when the block began,
+  until a step writes memory: the body may then cover more. When the block
+  closes over exactly the cells and folded resources it opened, `R(p)` covers
+  what it did before the block and keeps its separations, whatever was written.
+  State a separation from a neighbour that the block folds or unfolds before
+  that change,
 - composite resources project direct `contains(parent, child)` facts for owned
   contained resources and direct `separate(child1, child2)` facts for owned
   sibling resources without exposing the hidden owned resource facts,

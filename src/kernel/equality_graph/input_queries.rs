@@ -387,24 +387,6 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn reset_closure(&mut self) {
-        let sources = {
-            let state = self.state.lock().expect("equality graph");
-            (
-                state.pointer_fact_inputs.clone(),
-                state.condition_pointer_fact_inputs.clone(),
-            )
-        };
-        let admitted = std::mem::take(&mut self.admitted);
-        *self = Self::default();
-        self.admitted = admitted;
-        for (_, source) in sources.0.iter().chain(sources.1.iter()) {
-            self.adjust_pointer_fact_source(source, true);
-        }
-    }
-}
-
-impl EqualityGraph {
     pub(in crate::kernel) fn identity_only(&self) -> Self {
         let mut identity = Self::default();
         identity.admitted.typed_pointer_read_definitions =

@@ -65,6 +65,67 @@ impl PureFactContext {
         Some((0, i64::try_from(upper).ok()?))
     }
 
+    /// The range of a byte displacement, from the constant or the recorded
+    /// constant bounds of each index in it. Keyed lookups per index.
+    pub(in crate::kernel) fn indexed_byte_displacement(
+        &self,
+        offset: &crate::kernel::AddressOffset,
+    ) -> Option<(i64, i64)> {
+        use crate::kernel::{OffsetTree, OffsetView};
+        let (byte_width, range) = match offset.view() {
+            OffsetView::Constant(bytes) => return Some((bytes, bytes)),
+            OffsetView::Variable(_) => return None,
+            OffsetView::Add(left, right) => {
+                let left = self.indexed_byte_displacement(left)?;
+                let right = self.indexed_byte_displacement(right)?;
+                return Some((left.0.checked_add(right.0)?, left.1.checked_add(right.1)?));
+            }
+            OffsetView::Int32Scaled { index, byte_width } => {
+                let term = index.operand_view();
+                // `p - n` is the index `0 - n`, whose bounds are those of `n`.
+                let subtracted = match term.binary() {
+                    Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [zero, by]))
+                        if is_int32_literal(zero, 0) =>
+                    {
+                        Some(by)
+                    }
+                    _ => None,
+                };
+                let term = subtracted.unwrap_or(term);
+                let range = match self.equality_graph.scalar_normalization_class_view(term) {
+                    Some((_, SignedConstantResolution::Known(value))) => Some((value, value)),
+                    _ => self.indexed_constant_interval_view(term, false),
+                };
+                let range = match subtracted {
+                    // `0 - n` wraps at the least `int` alone.
+                    Some(_) => range
+                        .filter(|(low, _)| *low > i64::from(i32::MIN))
+                        .map(|(low, high)| (-high, -low)),
+                    None => range,
+                };
+                (byte_width, range)
+            }
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned,
+            } => {
+                let term = index.operand_view();
+                let constant = self.equality_graph.uint64_constant_view(term);
+                let range = match constant {
+                    Some(value) if unsigned => i64::try_from(value).ok().map(|v| (v, v)),
+                    Some(value) => Some((value as i64, value as i64)),
+                    None if unsigned => self.unsigned_wide_index_interval_view(term),
+                    None => self.indexed_signed_wide_constant_interval_view(term),
+                };
+                (byte_width, range)
+            }
+        };
+        let (low, high) = range?;
+        let (first, second) = (low.checked_mul(byte_width)?, high.checked_mul(byte_width)?);
+        Some((first.min(second), first.max(second)))
+    }
+
     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(
         &self,
         term: MachineOperandView<'_>,
@@ -308,11 +369,7 @@ impl PureFactContext {
             );
             return self.decide_unrecorded(condition.producer_view());
         }
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide_overflow_query(query))
-        {
+        if let Some(value) = self.difference_graph.graph().decide_overflow_query(query) {
             if let Some(source) = self.stated_overflow_source(query, value) {
                 record_implicit_consulted_premises(self, source);
             }

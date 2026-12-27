@@ -709,11 +709,15 @@ impl SpecValue {
                 a, op, b,
             ));
         }
-        let (Some(left), Some(right)) = (
+        let (left, right) = match (
             native_comparison_operand(self)?,
             native_comparison_operand(right)?,
-        ) else {
-            return Ok(None);
+        ) {
+            (NativeOperand::Value(left), NativeOperand::Value(right)) => (left, right),
+            (NativeOperand::Unadmitted, _) | (_, NativeOperand::Unadmitted) => return Ok(None),
+            (NativeOperand::RootOnly, _) | (_, NativeOperand::RootOnly) => {
+                return self.promoted_root_comparison(op, right, conditional_guard);
+            }
         };
         let proposition = bool_comparison_proposition(&left, op, &right)
             .transpose()?
@@ -730,6 +734,45 @@ impl SpecValue {
         }
         Ok(proposition)
     }
+
+    /// Compare machine words of two formats, one of which has no native
+    /// word, through their written terms: each is converted to the type C's
+    /// usual arithmetic conversions give the pair.
+    fn promoted_root_comparison(
+        &self,
+        op: ComparisonOperator,
+        right: &Self,
+        conditional_guard: bool,
+    ) -> ExecutionResult<Option<Proposition>> {
+        let (Some((left_format, left)), Some((right_format, right))) =
+            (self.machine(), right.machine())
+        else {
+            return Ok(None);
+        };
+        let Some((format, [left, right])) =
+            promoted_machine_operands((left_format, left), (right_format, right))
+        else {
+            return Ok(None);
+        };
+        let (relation, asserted) = op.relation_and_truth();
+        let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
+            format,
+            relation,
+            [&left, &right].map(MachineOperandView::Shared),
+            conditional_guard,
+        );
+        Ok(Some(Proposition::condition_is(condition, asserted)))
+    }
+}
+
+/// An operand as the native comparison rules take it.
+enum NativeOperand<'a> {
+    Value(std::borrow::Cow<'a, ProgramValue>),
+    /// A machine read whose written atom is not admitted.
+    Unadmitted,
+    /// A 64-bit word whose written term has no native word, such as the
+    /// conversion of an `if`: `((if c { a } else { b }) as int64)`.
+    RootOnly,
 }
 
 /// Borrow a machine read's written atom for the native comparison rules.
@@ -738,25 +781,34 @@ impl SpecValue {
 /// operation over a widened `match`, and an `int64` reading of an unsigned
 /// word over an unregistered memory read have no native carrier yet; each is
 /// refused by name rather than exported.
-fn native_comparison_operand(
-    value: &SpecValue,
-) -> ExecutionResult<Option<std::borrow::Cow<'_, ProgramValue>>> {
+fn native_comparison_operand(value: &SpecValue) -> ExecutionResult<NativeOperand<'_>> {
+    use std::borrow::Cow;
     if let Some(root) = value.shared()
         && let KernelType::Program(ty) = root.ty()
         && let Some(format) = MachineIntegerType::from_program_type(*ty)
         && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
     {
-        return Ok(crate::kernel::wrap_machine_root(format, root).map(std::borrow::Cow::Owned));
+        return Ok(crate::kernel::wrap_machine_root(format, root)
+            .map_or(NativeOperand::Unadmitted, |value| {
+                NativeOperand::Value(Cow::Owned(value))
+            }));
     }
     let SpecValue::Shared(root) = value else {
-        return Ok(Some(value.native()));
+        return Ok(NativeOperand::Value(value.native()));
     };
     match value.clone().try_into_native() {
-        Ok(native) => Ok(Some(std::borrow::Cow::Owned(native))),
+        Ok(native) => Ok(NativeOperand::Value(Cow::Owned(native))),
         Err(_) if calls_with_a_pointer_word(root) => Err(ExecutionLimit::PointerWordCallArgument),
         Err(_) if widens_a_match_operand(root) => Err(ExecutionLimit::WidenedMatchOperand),
         Err(_) if reads_memory_in_a_signed_wide_reading(root) => {
             Err(ExecutionLimit::MemoryReadInSignedWideReading)
+        }
+        Err(_)
+            if value
+                .machine()
+                .is_some_and(|(format, _)| format.bits() == 64) =>
+        {
+            Ok(NativeOperand::RootOnly)
         }
         Err(error) => panic!("machine expression result: {error:?}"),
     }
