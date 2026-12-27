@@ -159,10 +159,6 @@ pub fn admit_declared_entry_resources(
                 RuntimeError::FunctionContract("entry resource has no declared body".into())
             })?;
         let definition = &definitions[index];
-        if !definition.witnesses.is_empty() {
-            // The body names a pointer that only its own opening supplies.
-            continue;
-        }
         let mut evaluation = match fact.resource() {
             Resource::Instance(instance) => instance_body_evaluation(&state, instance, definition)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?,
@@ -188,11 +184,11 @@ pub fn admit_declared_entry_resources(
                     );
                 }
                 if !definition.witnesses.is_empty()
-                    && bind_composite_witnesses_with_held(
+                    && bind_composite_witnesses(
                         definition,
-                        &arguments.native_values(),
+                        arguments,
                         &mut evaluation,
-                        &ResourceContext::default(),
+                        WitnessedBody::Held,
                         &body_assumptions,
                     )
                     .is_none()
