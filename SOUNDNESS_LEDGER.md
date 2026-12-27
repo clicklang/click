@@ -3582,3 +3582,4 @@ generated in resource bodies. Speed not measured.
 - 07:05 (real, 12-27): #8091 (in += n repair) MERGED.
 - 07:07 (real, 12-27): #8089, #8090 (row 372) MERGED: 347 fixed. #8095 = follow-up to 399 (7005147d8c) opened, auto-merge.
 - 07:08 (real, 12-27): lane 16: #8093 examples comparison CLEAN (178 files same verdict; 6 fail on both); mdtests 9,182 one failure (#8073). Holding ~10 min for the four files that fail on both, rerun with 3b58bfe3d1.
+- 07:09 (real, 12-27): SIX ROWS correction: closed-scope set master accepts 278 of 283 true, ours 231: 48 LOST, 1 gained (39 = close() exhausts budget, 9 search misses; 38 have a swap). False: master 171 of 372, ours 0. Lane 12 looks for ways round / cause of the exhaustion before the page. Loop-in-with fix still needed (internal error on master too).
