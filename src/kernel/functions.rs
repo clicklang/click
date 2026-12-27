@@ -15030,7 +15030,8 @@ fn prepare_contract_resource_transfer_unexplained(
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
         let bindings = caller_state.borrow_bindings();
-        let held_partition = caller_state.held_partition(assumptions);
+        // Built once, by the first head this call lends.
+        let held_partition = std::cell::LazyCell::new(|| caller_state.held_partition(assumptions));
         let composite_backings = {
             let mut backings = BTreeMap::new();
             for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
