@@ -3039,9 +3039,36 @@ pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
 
 The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
 `i` and `mid + j` without a `Copy` bound. Each half has its own loan,
-so both references may be live during the call. The generic contracts
-cover direct splits of a vector and local indexed borrows. Returning a
-half or splitting it again is outside this support.
+so both references may be live during the call.
+
+A function can return both halves of a generic vector or select one
+of them. Its input vector and midpoint must be traceable to its parameters
+or, for the midpoint, a literal. A returned half can be split again.
+
+```rust
+pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
+    v.split_at_mut(mid)
+}
+
+pub fn exchange_nested<T>(v: &mut Vec<Option<Box<T>>>, mid: usize, cut: usize) {
+    let (_, rest) = halves_mut(v, mid);
+    let (left, right) = rest.split_at_mut(cut);
+    std::mem::swap(&mut left[0], &mut right[0]);
+}
+```
+
+The second split needs `cut <= v.len() - mid`. Access to both first
+elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
+are `mid` and `mid + cut`. The child loans restore the parent range before
+the vector becomes available. When only one half escapes, the function
+ends the unused loan locally. For a mutable borrow the caller also holds
+a resource recording that the sibling has expired. A return through
+multiple nested splits in the same function still needs more than one
+captured origin.
+
+The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
+show the result offset, width and backing sequence clauses for shared and
+mutable wrappers.
 
 See the [split contracts](library/index.md#split-vector-loans) and
 [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
