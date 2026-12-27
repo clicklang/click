@@ -1,6 +1,11 @@
 use super::*;
 use crate::kernel::program_expression::{pointer_value, typed_load};
 
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/resource_argument_point_tests.rs");
+}
+
 #[test]
 fn entry_arguments_use_the_frame_at_the_entry_point() {
     let _session = crate::kernel::VerificationSession::enter();

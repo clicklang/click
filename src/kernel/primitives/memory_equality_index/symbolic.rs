@@ -123,15 +123,17 @@ pub(super) struct EdgeClasses {
 }
 impl EdgeClasses {
     pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Self {
-        let class = |edge: Address| {
-            let (root, distance) = AffineOffset::edge_key(&edge)?;
+        // A constant bound is found by the interval indexes, unless the
+        // address before it is one that another piece spells differently.
+        let class = |edge: Address, symbolic: bool| {
+            let ((root, distance), respelled) = AffineOffset::edge_key_and_spelling(&edge)?;
+            (symbolic || respelled).then_some(())?;
             Some((graph.address_class(&root)?, distance))
         };
-        // A constant bound is found by the interval indexes.
         let [start, end] = range.symbolic_bounds();
         Self {
-            start: start.then(|| class(range.start_pointer())).flatten(),
-            end: end.then(|| class(range.end_pointer())).flatten(),
+            start: class(range.start_pointer(), start),
+            end: end.then(|| class(range.end_pointer(), end)).flatten(),
         }
     }
 }
@@ -914,9 +916,9 @@ mod wide_range_reader_tests {
             true,
         );
         let held = ResourceFact::view_memory(wide.clone());
-        let resources = ResourceContext::new().unchecked_with_fact(held.clone());
+        let resources =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
         // Register the resource input at publication, before bounded queries.
-        resources.admit_memory_input(&facts);
         let supplier = resources.occurrences_for_fact(&held)[0];
         assert_eq!(
             resources.symbolic_range_read_supported(&wide.with_base(alias), &facts, Some(supplier)),
