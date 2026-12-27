@@ -22,7 +22,7 @@ No test is weakened and no other proof changes.
 
 ## Tests
 
-Clippy, the repaired Rust tests and the 11 `frozen` example tests pass on this base. The full gate, the docs check and 51 generic, trait and `Copy`-bound Rust tests passed for the first two repairs on an earlier `master`. The fact-stability audit, run on that earlier build, reports one failure, which `master` already had. The rest of the nightly suite was not run.
+The full gate, Clippy and the docs check pass on this branch merged with master 1bc8faad6e. The repaired Rust tests and the 11 `frozen` example tests pass on the branch itself. 51 generic, trait and `Copy`-bound Rust tests and the fact-stability audit ran on an earlier `master` with the first two repairs; the audit reports one failure, which `master` already had. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
