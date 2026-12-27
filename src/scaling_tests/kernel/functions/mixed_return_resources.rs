@@ -475,7 +475,9 @@ fn consumed_scalar_return_ignores_aliases_and_retained_owners() {
                 caller.clone(),
                 &facts,
             );
-            let mut frame = transfer.caller_resources_after_requirements.clone();
+            let mut frame = transfer
+                .caller_resources_after_requirements
+                .fork_with_equalities(&facts);
             for index in 0..count {
                 match axis {
                     "aliases" | "same block aliases" => {
@@ -555,12 +557,15 @@ fn mixed_occurrence_transfers_ignore_ambient_aliases_and_owners() {
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
             let function = super::tests::mixed_scalar_contract(false, false);
-            let state = super::tests::mixed_scalar_state();
             let mut facts = PureFactContext::new();
+            let state =
+                super::tests::mixed_scalar_state_in(ResourceContext::new_with_equalities(&facts));
             let transfer = super::tests::prepare_mixed_scalar(&function, &state, &facts);
             let pointer = Address::symbolic(Variable(8_880_000));
-            let mut caller = state.resources().clone();
-            let mut frame = transfer.caller_resources_after_requirements.clone();
+            let mut caller = state.resources().fork_with_equalities(&facts);
+            let mut frame = transfer
+                .caller_resources_after_requirements
+                .fork_with_equalities(&facts);
             for index in 0..count {
                 let other = Address::symbolic(Variable(8_890_000 + u64::from(index)));
                 if axis == "owners" {
@@ -904,11 +909,15 @@ fn fresh_allocation_returns_ignore_creation_history_aliases_and_retained_owners(
         let mut samples = Vec::new();
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let (caller, entry, post, pointer) = super::fresh_allocation_tests::allocated_call(16);
+            let mut facts = PureFactContext::new();
+            let (caller, entry, post, pointer) = super::fresh_allocation_tests::allocated_call_in(
+                ResourceContext::new_with_equalities(&facts),
+                16,
+            );
             let creator = checked_allocation_creator(&caller, &entry).unwrap();
             let mut events = post.population_effects.creation.as_ref().unwrap().clone();
-            let mut frame = caller.resources().clone();
-            let mut facts = PureFactContext::new();
+            let mut frame = caller.resources().fork_with_equalities(&facts);
+
             for index in 0..count {
                 match axis {
                     "history" => {
@@ -1090,7 +1099,7 @@ fn flat_return_body_consumers_scale_with_output_and_ignore_ambient_state() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_839_001));
             let mut facts = PureFactContext::new();
-            let mut frame = ResourceContext::new();
+            let mut frame = ResourceContext::new_with_equalities(&facts);
             let mut definitions = vec![tests::flat_body_definition(
                 "selected",
                 &pointer,
@@ -1187,8 +1196,12 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                         start + 1,
                     ))
                 };
-                let mut frame =
-                    ResourceContext::new().unchecked_with_fact(owner(pointer.clone(), 4));
+                let mut frame = if axis == "cold" {
+                    ResourceContext::new()
+                } else {
+                    ResourceContext::new_with_equalities(&facts)
+                }
+                .unchecked_with_fact(owner(pointer.clone(), 4));
                 for index in 0..count {
                     let other = Address::symbolic(Variable(8_839_600 + u64::from(index)));
                     match axis {
@@ -1219,6 +1232,7 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                     ));
                 }
                 if axis != "cold" {
+                    frame.advance_prepared_memory_equalities(&facts);
                     frame.admit_memory_input(&facts);
                 }
                 let (evaluated, bodies) =
@@ -1337,11 +1351,15 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
         let mut samples = Vec::new();
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let (caller, entry, mut post, pointer) =
-                super::fresh_allocation_tests::allocated_call(16);
-            let mut events = post.population_effects.creation.as_ref().unwrap().clone();
             let mut facts = PureFactContext::new();
-            let mut frame = caller.resources().clone();
+            let (caller, entry, mut post, pointer) =
+                super::fresh_allocation_tests::allocated_call_in(
+                    ResourceContext::new_with_equalities(&facts),
+                    16,
+                );
+            let mut events = post.population_effects.creation.as_ref().unwrap().clone();
+
+            let mut frame = caller.resources().fork_with_equalities(&facts);
             for index in 0..count {
                 events = events.created(AddressBase::Heap(8_960_000 + u64::from(index)));
                 let alias = Address::symbolic(Variable(8_841_000 + u64::from(index)));
@@ -1361,6 +1379,7 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
                     crate::kernel::test_terms::int32_literal_value(index),
                 );
             }
+            frame.publish_memory_changes_from(caller.resources(), &facts);
             frame.admit_memory_input(&facts);
             let (evaluated, _) = super::tests::constructed_flat_return(&pointer, 1, &facts);
             let definition = super::tests::flat_body_definition("boundary_return", &pointer, 1);
@@ -1604,7 +1623,12 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new();
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -1622,7 +1646,6 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.admit_memory_input(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -1795,7 +1818,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let pointer = Address::symbolic(Variable(8_861_000));
                 let mut facts = PureFactContext::new();
-                let mut frame = ResourceContext::new();
+                let mut frame = ResourceContext::new_with_equalities(&facts);
                 let mut definitions = vec![recursive_definition()];
                 for index in 0..count {
                     let other = Address::symbolic(Variable(8_861_100 + u64::from(index)));
@@ -1836,6 +1859,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                         crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
                     ));
                 }
+                frame.advance_prepared_memory_equalities(&facts);
                 frame.admit_memory_input(&facts);
                 let state = ExecutionState::new().with_resource_context(frame.clone());
                 let evaluated = recursive_output(
@@ -2739,7 +2763,12 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new();
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -2757,7 +2786,6 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.admit_memory_input(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -3174,14 +3202,14 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             });
             let left = memory(pointer.clone(), 0, 2);
             let right = memory(pointer.clone(), 2, 4);
-            let mut context = ResourceContext::new().unchecked_with_facts([
+            let mut facts = PureFactContext::new();
+            let mut context = ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
                 head.clone(),
                 left.clone(),
                 right.clone(),
             ]);
             let left_occurrence = context.unique_owned_occurrence_for_fact(&left).unwrap().0;
             let right_occurrence = context.unique_owned_occurrence_for_fact(&right).unwrap().0;
-            let mut facts = PureFactContext::new();
             for index in 0..count {
                 let other = Address::symbolic(Variable(9_831_100 + u64::from(index)));
                 match axis {
@@ -3201,6 +3229,7 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             }
             let whole = memory(pointer.clone(), 0, 4);
             let context = context.with_cached_supported_expansion(&head, vec![whole.clone()]);
+            context.advance_prepared_memory_equalities(&facts);
             context.admit_memory_input(&facts);
             let at = ExecutionState::new().program_point();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -185,3 +185,70 @@ fn owner_beside_a_symbolic_window_ignores_other_pieces() {
         );
     }
 }
+
+/// Taking a member of `a[i]` out of an array of structs, and joining the array
+/// again from the pieces, follows only the pieces of that array. Members taken
+/// at other indices and in other blocks do not add work.
+#[test]
+fn a_struct_split_at_a_symbolic_index_ignores_other_pieces() {
+    let (mut splits, mut joins) = (Vec::new(), Vec::new());
+    for size in [16u64, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(963_000));
+        let index = int32_var(Variable(963_001));
+        let facts = PureFactContext::new()
+            .assume_condition_field(signed_less_equal(int32_literal(0), index.clone()), true)
+            .assume_condition_field(signed_less_than(index.clone(), int32_literal(4)), true);
+        let at = |base: &Address, index: &KernelTerm| {
+            int32_width_range(base.clone(), index.clone(), index.clone(), 20).start_pointer()
+        };
+        let bytes = |element: &Address, start, end| {
+            let range = [start, end].map(int32_literal);
+            let [start, end] = range;
+            ResourceFact::own_memory(int32_width_range(element.clone(), start, end, 1))
+        };
+        let array = ResourceFact::own_memory(int32_width_range(
+            base.clone(),
+            int32_literal(0),
+            int32_literal(4),
+            20,
+        ));
+        let mut held =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(array.clone());
+        for i in 0..size {
+            let other = int32_var(Variable(964_000 + i));
+            let block = Address::symbolic(Variable(965_000 + i));
+            for element in [at(&base, &other), at(&block, &index)] {
+                for (start, end) in [(0, 4), (4, 20)] {
+                    held = held.unchecked_with_fact(bytes(&element, start, end));
+                }
+            }
+        }
+        let member = bytes(&at(&base, &index), 4, 20);
+        let split = || {
+            held.clone()
+                .without_fact_incrementally(&member, &facts)
+                .expect("the member is held")
+        };
+        // Admit the queries' own addresses, then measure steady ones.
+        split();
+        let (rest, work) = crate::instrumentation::measure_deterministic_work(split);
+        splits.push(work);
+        let pieces = rest.unchecked_with_fact(member.clone());
+        let join = || {
+            pieces
+                .clone()
+                .without_fact_incrementally(&array, &facts)
+                .is_some()
+        };
+        assert!(join(), "{size} other pieces");
+        let (_, work) = crate::instrumentation::measure_deterministic_work(join);
+        joins.push(work);
+    }
+    for samples in [&splits, &joins] {
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] * 2 + 64),
+            "splits {splits:?}, joins {joins:?}"
+        );
+    }
+}
