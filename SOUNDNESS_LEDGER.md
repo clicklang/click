@@ -3852,3 +3852,4 @@ generated in resource bodies. Speed not measured.
 - 17:43 (real, 12-27): third+fourth small fixes 7b397d339c on 6619ef600e, gate 11,366+5+Clippy; 12 of 75 accepted = known 46/95 via #8097; counts on master pending. NEXT GROUP candidate.
 - 17:43 (real, 12-27): 46/95 rebuilt on 6619ef600e+752325403e; leftover view gap: 0 of 15 false on plain master. Asked to push early and share sets with 17, 20, 26.
 - 17:45 (real, 12-27): 412 also in memory cells (b->p) and switch; ended-local twin closed by 377 stack; keep(&t) promise = documented row 297.
+- 17:45 (real, 12-27): ITEM 6 a6cd540c10 READY (gate, Clippy). Second tree (items 1,2,4,5,6 + equal pointer on 752325403e) gate 11,374+5, Clippy; separation hole refused; 62-file audit running.
