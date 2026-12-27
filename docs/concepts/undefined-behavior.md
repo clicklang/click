@@ -202,7 +202,10 @@ pointer, and when the older pointer is:
 
 - at a stated displacement in the same live block, such as the end of a buffer
   under `ensures result == a + n`
-  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`);
+  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`). If the
+  contract only says `exists (k: int32) { ... and result == a + k }`, name the
+  place with `let k = obtain(...)` before the comparison
+  (`mdtests/a_new_block_is_compared_with_a_place_a_contract_does_not_name.md`);
 - to an object the function owns or views
   (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
 - known to be null
