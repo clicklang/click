@@ -1190,7 +1190,9 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
         assumptions,
         &StatedSite::new(form, state, contract_environment.values),
     )
-    .map_err(ClickError::new)?;
+    .map_err(|message| {
+        ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    })?;
     let propositions = obligations
         .iter()
         .map(|obligation| obligation.proposition().clone())

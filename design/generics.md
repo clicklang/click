@@ -266,7 +266,7 @@ use that same expression. The definition proves Rust's panic checks,
 and expiry uses the operands saved at the call. This works independently
 of whether the element is a word or an `Option<Box<T>>`.
 
-Two design costs remain visible.
+Three costs showed up in this example.
 
 - [ReturnedLoan](../src/languages/rust/lowering/returned_loans.rs)
   distinguishes a second field that also expires, an alternative that
@@ -281,8 +281,15 @@ Two design costs remain visible.
   preserving grouping, binder scope and machine types through that second
   parse. In particular, the `usize` binder in the frame for untouched
   elements must still be unsigned when a proof is printed and replayed.
+- One expression can occur in a source program and in its logical
+  contract. In `stride_mut`, Rust requires a nonzero divisor for `%`.
+  In a [resource argument](../mdtests/quotients_in_resource_arguments.md)
+  the same operation is total at zero. A signed quotient can still
+  require an overflow exclusion. The resource evaluator has to check
+  that premise in the incoming context. Passing a source expression
+  through unchanged can accidentally apply the execution rules twice.
 
-**Next architectural test.** Before extending the list of vector
+**Consolidate loan handling next.** Before extending the list of vector
 operations, make one typed description per returned loan carry the result
 path, guard, backing, saved operands and expiry operation. Derive the
 contract bindings and the final uses of captures from it. Keep MIR block
