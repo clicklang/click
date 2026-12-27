@@ -251,10 +251,10 @@ pub use functions::{
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
 };
-pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub use loops::memory_range_bounds_refusal;
+pub use loops::{LocalsLeftFreed, LoopBinder};
 pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
     loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,

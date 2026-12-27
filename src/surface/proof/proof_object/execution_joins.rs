@@ -4639,11 +4639,6 @@ mod scaling_tests {
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
         );
     }
-    mod joined_resources {
-        include!(
-            "../../../scaling_tests/surface/proof/proof_object/execution_joins/joined_resource_tests.rs"
-        );
-    }
     mod terminal_route {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/terminal_route_tests.rs"

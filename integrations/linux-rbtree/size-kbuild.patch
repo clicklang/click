@@ -272,16 +272,15 @@
  import "rbtree_size_context_resources.click";
 --- rbtree_size_insert_flip_chain.click
 +++ rbtree_size_insert_flip_chain.click
-@@ -4,4 +4,6 @@
- verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+@@ -5,2 +5,4 @@
  import click::integer;
 +import "rbtree_size_rotate_set_parents.click";
 +import "rbtree_size_packed_tag.click";
  import "rbtree_size_insert_flips.click";
- import "rbtree_size_context_flip_frames.click";
-@@ -81,18 +83,4 @@
- }
- 
+@@ -80,16 +82,2 @@
+     fact sized_flip_chain_node(up) == 1;
+-}
+-
 -// The packed word already identifies a typed parent, possibly null.
 -struct rb_node* insert::rb_parent(struct rb_node* r) {
 -    consumes word: sized_flip_chain_grand_word(r);
@@ -294,108 +293,39 @@
 -    unfold(word);
 -    step_until(function.exit);
 -    let kept = fold(sized_flip_chain_grand_word(r), { up: old(word.up), word: old(word.word) });
--}
--
- void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
-                  void (*augment_rotate)(struct rb_node*, struct rb_node*)) {
-@@ -293,14 +281,17 @@
+ }
+@@ -299,5 +287,4 @@
                                                      step();
-                                                     step();
--                                                    let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
-+                                                    let uncle_word = fold(sized_context_flip_black_word(u, g), { word: u->__rb_parent_color });
-                                                     step();
-                                                     have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
--                                                    let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
--                                                    step();
 -                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
-+                                                    let parent_word = fold(sized_context_flip_black_word(p, g), { word: p->__rb_parent_color });
-                                                     step();
+-                                                    step();
                                                      unfold(grand_word);
 +                                                    step();
                                                      have node == g by close();
--                                                    have parent == sized_flip_parent(up) by close();
-+                                                    have parent == ((node->__rb_parent_color & ~3) as (struct rb_node *));
-+                                                    have parent == ((g->__rb_parent_color & ~3) as (struct rb_node *)) by { rewrite(g, node); close(); }
-+                                                    have parent == sized_flip_parent(up) by {
-+                                                        rewrite(parent, ((g->__rb_parent_color & ~3) as (struct rb_node *))); close();
-+                                                    }
-                                                     have aligned(parent, 8) by close();
+@@ -474,5 +461,4 @@
                                                      step();
-@@ -468,14 +459,17 @@
-                                                     step();
-                                                     step();
--                                                    let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
-+                                                    let uncle_word = fold(sized_context_flip_black_word(u, g), { word: u->__rb_parent_color });
-                                                     step();
-                                                     have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
--                                                    let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
--                                                    step();
 -                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
-+                                                    let parent_word = fold(sized_context_flip_black_word(p, g), { word: p->__rb_parent_color });
-                                                     step();
+-                                                    step();
                                                      unfold(grand_word);
 +                                                    step();
                                                      have node == g by close();
--                                                    have parent == sized_flip_parent(up) by close();
-+                                                    have parent == ((node->__rb_parent_color & ~3) as (struct rb_node *));
-+                                                    have parent == ((g->__rb_parent_color & ~3) as (struct rb_node *)) by { rewrite(g, node); close(); }
-+                                                    have parent == sized_flip_parent(up) by {
-+                                                        rewrite(parent, ((g->__rb_parent_color & ~3) as (struct rb_node *))); close();
-+                                                    }
-                                                     have aligned(parent, 8) by close();
+@@ -655,5 +641,4 @@
                                                      step();
-@@ -649,14 +643,17 @@
-                                                     step();
-                                                     step();
--                                                    let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
-+                                                    let uncle_word = fold(sized_context_flip_black_word(u, g), { word: u->__rb_parent_color });
-                                                     step();
-                                                     have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
--                                                    let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
--                                                    step();
 -                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
-+                                                    let parent_word = fold(sized_context_flip_black_word(p, g), { word: p->__rb_parent_color });
-                                                     step();
+-                                                    step();
                                                      unfold(grand_word);
 +                                                    step();
                                                      have node == g by close();
--                                                    have parent == sized_flip_parent(up) by close();
-+                                                    have parent == ((node->__rb_parent_color & ~3) as (struct rb_node *));
-+                                                    have parent == ((g->__rb_parent_color & ~3) as (struct rb_node *)) by { rewrite(g, node); close(); }
-+                                                    have parent == sized_flip_parent(up) by {
-+                                                        rewrite(parent, ((g->__rb_parent_color & ~3) as (struct rb_node *))); close();
-+                                                    }
-                                                     have aligned(parent, 8) by close();
+@@ -836,5 +821,4 @@
                                                      step();
-@@ -830,14 +827,17 @@
-                                                     step();
-                                                     step();
--                                                    let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
-+                                                    let uncle_word = fold(sized_context_flip_black_word(u, g), { word: u->__rb_parent_color });
-                                                     step();
-                                                     have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
--                                                    let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
--                                                    step();
 -                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
-+                                                    let parent_word = fold(sized_context_flip_black_word(p, g), { word: p->__rb_parent_color });
-                                                     step();
+-                                                    step();
                                                      unfold(grand_word);
 +                                                    step();
                                                      have node == g by close();
--                                                    have parent == sized_flip_parent(up) by close();
-+                                                    have parent == ((node->__rb_parent_color & ~3) as (struct rb_node *));
-+                                                    have parent == ((g->__rb_parent_color & ~3) as (struct rb_node *)) by { rewrite(g, node); close(); }
-+                                                    have parent == sized_flip_parent(up) by {
-+                                                        rewrite(parent, ((g->__rb_parent_color & ~3) as (struct rb_node *))); close();
-+                                                    }
-                                                     have aligned(parent, 8) by close();
-                                                     step();
-@@ -1128,6 +1128,6 @@
-                     }
+@@ -1129,4 +1113,4 @@
                      have sized_plug(path.model, focus.model) == sized_flip_result(old(state.chain), old(state.model)) by {
 -                        rewrite(path.model, at(region(78).entry, state.context));
 -                        rewrite(focus.model, at(region(78).entry, state.model));
 +                        rewrite(path.model, at(statement(1).exit, state.context));
 +                        rewrite(focus.model, at(statement(1).exit, state.model));
                          close();
-                     }

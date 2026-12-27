@@ -122,8 +122,6 @@ impl ResourceContext {
                 return Clear;
             }
         }
-        // Every indexed check below needs this revision's own frame.
-        let registered = self.memory_frame(&assumptions.equality_graph).is_some();
         match self.constant_owned_overlap(fact, assumptions) {
             Unsupported => {}
             result => return result,
@@ -164,7 +162,7 @@ impl ResourceContext {
         }
         // Only a producer-published lineage is eligible. A query must never
         // initialize an ambient resource/fact snapshot to obtain coverage.
-        if !registered {
+        if MemoryFrames::get(&assumptions.equality_graph, &self.storage).is_none() {
             return Unsupported;
         }
         let source = graph_for_memory_query(assumptions, range.base());

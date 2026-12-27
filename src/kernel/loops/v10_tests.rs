@@ -21,13 +21,33 @@ fn loop_havoc_requires_a_checked_set_disjoint_from_active_borrows() {
     let opening = ledger.lend(owner, owner, support, escrow).unwrap();
     let ledger = ledger.apply(&opening.transition).unwrap();
 
-    assert!(loop_head_borrow_requirements(&ledger, None).is_err());
-    assert!(
-        loop_head_borrow_requirements(&ledger, Some(&[MemoryRange::unnamed_footprint()])).is_err()
-    );
-    let requirements =
-        loop_head_borrow_requirements(&ledger, Some(&[memory_range(0, 1), memory_range(2, 3)]))
+    let owned = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(memory_range(2, 3)))
+        .unchecked_with_fact(ResourceFact::own_memory(memory_range(4, 5)));
+    assert!(loop_head_borrow_requirements(&ledger, None, &owned).is_err());
+    // A body that may write memory no range names writes only what the
+    // function owns, so every owner is separated from the borrow.
+    let unnamed =
+        loop_head_borrow_requirements(&ledger, Some(&[MemoryRange::unnamed_footprint()]), &owned)
             .unwrap();
+    assert_eq!(unnamed.len(), 2);
+    for (requirement, range) in unnamed.iter().zip([memory_range(2, 3), memory_range(4, 5)]) {
+        assert!(requirement.requires_statement_entry());
+        assert!(!requirement.is_assumable());
+        assert_eq!(
+            requirement.proposition(),
+            &Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(range)),
+                right: Box::new(Resource::Memory(memory_range(0, 1))),
+            },
+        );
+    }
+    let requirements = loop_head_borrow_requirements(
+        &ledger,
+        Some(&[memory_range(0, 1), memory_range(2, 3)]),
+        &owned,
+    )
+    .unwrap();
     assert_eq!(requirements.len(), 2);
     for (requirement, range) in requirements
         .iter()

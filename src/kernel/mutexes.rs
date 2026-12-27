@@ -2133,6 +2133,9 @@ impl MutexLedger {
     /// observed it; once it has been forgotten later derivations name only
     /// forgotten memory and forget nothing further. The fresh instance's
     /// footprint is not derived here: unfolding names it in current memory.
+    ///
+    /// `kept_owners` is what the running thread owns outside the mutex. It is
+    /// asked for only when part of the footprint has no name.
     pub(super) fn havoc_protected_for_call(
         state: &ExecutionState,
         mutex: &Address,
@@ -2141,6 +2144,7 @@ impl MutexLedger {
         assumptions: &PureFactContext,
         budget: &mut super::ExecutionBudget,
         site: ProtocolSite<'_>,
+        kept_owners: impl FnOnce() -> super::ResourceContext,
     ) -> Result<(ExecutionState, Vec<super::MemoryRange>), MutexTransitionError> {
         let Some(ledger) = state.mutex_ledger.as_ref() else {
             return Ok((state.clone(), Vec::new()));
@@ -2173,11 +2177,8 @@ impl MutexLedger {
                 .iter()
                 .any(super::MemoryRange::is_unnamed_footprint)
                 .then(|| {
-                    super::functions::call_kept_ownership(
-                        &state.owners_kept_outside_open_members(&state.resources, assumptions),
-                        definitions,
-                        assumptions,
-                    )
+                    super::functions::call_kept_ownership(&kept_owners(), definitions, assumptions)
+                        .keeping_cells()
                 });
             super::functions::without_given_written_records(
                 state.memory().clone().with_call_memory_havoc(
@@ -4613,6 +4614,7 @@ mod tests {
                 &assumptions,
                 &mut budget,
                 ProtocolSite::Own,
+                || state.resources.clone(),
             )
             .unwrap();
             let held = MutexContext::new(fresh)
@@ -4664,6 +4666,7 @@ mod tests {
             &assumptions,
             &mut budget,
             ProtocolSite::Own,
+            || released.state().resources.clone(),
         )
         .unwrap();
         let destroyed = MutexContext::new(fresh)
