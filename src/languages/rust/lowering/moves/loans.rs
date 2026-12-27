@@ -631,15 +631,39 @@ fn lends_holder(cx: &Context<'_>, ty: &Type) -> bool {
 }
 
 /// Whether the body behind `function` is analyzed itself, so that a store it
-/// makes through a parameter is refused there.
+/// makes through a parameter is refused there. A generic body is analyzed
+/// once, for a `T` that shows no loan, so it answers only for calls that give
+/// `T` none.
 fn checked_body(cx: &Context<'_>, function: &str) -> Result<bool, String> {
     let callee = cx.callee(function)?;
-    Ok(callee.mir.is_some()
-        || callee
-            .instance_of
-            .as_deref()
-            .and_then(|generic| cx.functions.get(generic))
-            .is_some_and(|generic| generic.mir.is_some()))
+    let Some(generic) = callee.instance_of.as_deref() else {
+        return Ok(callee.mir.is_some());
+    };
+    let generic = cx.callee(generic)?;
+    Ok(generic.mir.is_some()
+        && generic
+            .parameters
+            .iter()
+            .zip(&callee.parameters)
+            .all(|(written, given)| !gives_loan(cx, &written.value_type, &given.value_type)))
+}
+
+/// Whether `given`, an instance of the type `written`, holds a mutable loan
+/// that `written` does not show.
+fn gives_loan(cx: &Context<'_>, written: &Type, given: &Type) -> bool {
+    match (written, given) {
+        (Type::Reference { pointee: a, .. }, Type::Reference { pointee: b, .. })
+        | (Type::Box { pointee: a }, Type::Box { pointee: b })
+        | (Type::Slice { element: a }, Type::Slice { element: b })
+        | (Type::Vec { element: a }, Type::Vec { element: b })
+        | (Type::Borrowed { element: a, .. }, Type::Borrowed { element: b, .. }) => {
+            gives_loan(cx, a, b)
+        }
+        (Type::Tuple { components: a }, Type::Tuple { components: b }) => {
+            a.iter().zip(b).any(|(a, b)| gives_loan(cx, a, b))
+        }
+        _ => holds_exclusive(cx, given) && !holds_exclusive(cx, written),
+    }
 }
 
 /// Whether storing `value` can put a mutable loan at its target.

@@ -3027,6 +3027,10 @@ cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
 `std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
 reference and swaps of the yielded elements are supported, and so is
 swapping two `Iter` cursors.
+The body of a generic function shows no loan in its `T`. A call that gives
+`T` an `IterMut` through a mutable reference is therefore refused if it
+passes another mutable reference or loan too, even if the body exchanges
+nothing.
 Integer slice loops use the separate slice iterator support.
 
 ### Returning an optional vector element

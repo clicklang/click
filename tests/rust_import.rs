@@ -5032,6 +5032,8 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
     const HELPERS: &str = "use std::slice::{Iter, IterMut};
         pub fn step<T>(it: &mut IterMut<'_, Option<Box<T>>>, n: &mut u32) { *n = 1; }
         pub fn count<T>(v: &mut Vec<Option<Box<T>>>, n: &mut usize) { *n = v.len(); }
+        pub fn exchange<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
+        pub fn put<T>(a: &mut T, b: T) { *a = b; }
     ";
     let import = |source: &str| {
         let p = Project::isolated(source);
@@ -5039,7 +5041,7 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
             p.project_file(),
             r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
                 "crate": {"name": "borrow", "edition": "2021", "features": [],
-                    "roots": ["borrow::f", "borrow::step", "borrow::count"],
+                    "roots": ["borrow::f", "borrow::step", "borrow::count", "borrow::exchange", "borrow::put"],
                     "files": ["borrow.rs"]}}}}"#,
         )
         .unwrap();
@@ -5068,6 +5070,13 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
         caller(
             "let mut p: &mut [Option<Box<T>>] = v; let q: &mut [Option<Box<T>>] = w;
              { let r = &mut p; *r = q; } let mut a = p.iter_mut();",
+        ),
+        // A generic body shows no loan in its `T`, so its caller is refused.
+        caller(&format!("{both} exchange(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let b = w.iter_mut(); put(&mut a, b);"),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             exchange(&mut p, &mut q); let mut a = p.iter_mut();",
         ),
         // Only one side's loan is opened here.
         format!(
@@ -5104,10 +5113,11 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
     for source in [
         caller(both),
         caller("let mut a = v.iter_mut(); let mut n = 0; step(&mut a, &mut n);"),
+        caller("let mut n = 1; let mut m = 2; exchange(&mut n, &mut m); let mut a = v.iter_mut();"),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
-                 let mut a = v.iter(); let mut b = w.iter(); std::mem::swap(&mut a, &mut b);
+                 let mut a = v.iter(); let mut b = w.iter(); exchange(&mut a, &mut b);
                  match a.next() {{ Some(_) => true, None => false }}
              }}"
         ),
