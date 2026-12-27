@@ -266,6 +266,23 @@ known; `q != n` does not say that. Knowing that the two addresses are equal
 does not allow the comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
+Integers made from two such pointers are checked where they are used together:
+`(uintptr_t)q == (uintptr_t)n`, `(uintptr_t)n - (uintptr_t)q`, and a call given
+both are refused with `use together of integers made from a new allocation and
+from a pointer that is not shown to point to a live object`
+(`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_compared.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
+Converting a pointer to a block a call returned, when nothing shows the block
+still live, is refused by itself
+(`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
+
+For these integers and for the pointers, a folded resource shows its argument
+live when its body owns the first bytes there, always or unless the pointer is
+null, or passes it to a resource that does
+(`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
+
 Known unsound gaps remain, where the verifier does not see that one side is a
 new allocation or does not check the comparison:
 
@@ -275,8 +292,10 @@ new allocation or does not check the comparison:
   own;
 - with a pointer known to have only the same address as the new one, by
   `(uintptr_t)k == (uintptr_t)n`;
-- in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may
-  still take the pointers to differ;
+- of integers made from the two, when the verifier no longer sees which pointer
+  an integer came from: it was converted in a called function or returned by
+  one, converted in a loop and used after it, or kept in memory across a call,
+  or the pointer is past the first 256 terms of the integer's value;
 - of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch

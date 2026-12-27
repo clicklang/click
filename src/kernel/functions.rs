@@ -6898,6 +6898,20 @@ fn coerce_native_arguments(
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
+    // A callee can compare them, and does not see where they came from.
+    for (index, left) in native_arguments.iter().enumerate() {
+        for right in &native_arguments[index + 1..] {
+            if super::eval::operators::combines_possibly_stale_integers(
+                caller_state,
+                [left, right],
+                assumptions,
+            ) {
+                return Err(FunctionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleIntegers,
+                ));
+            }
+        }
+    }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,

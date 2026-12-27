@@ -6623,6 +6623,14 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from the start of a freed block, as the block
+    /// was named when it was freed. One keyed lookup.
+    pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
+        self.heap
+            .deallocated_allocations
+            .contains_key(&pointer.object_base())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
@@ -6640,6 +6648,23 @@ impl SymbolicMemory {
         self.heap.pending_allocations.contains_key(&start)
             || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
     }
 
     /// Records that each of `starts` may be the start of a block a call
@@ -13719,6 +13744,16 @@ impl ExecutionState {
 
     pub fn with_next_local_lifetime(mut self, next: u64) -> Self {
         self.next_local_lifetime = next;
+        self
+    }
+
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
         self
     }
 

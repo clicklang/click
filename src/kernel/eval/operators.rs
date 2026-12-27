@@ -983,6 +983,16 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
             };
 
             if let ExpressionOutcome::Value(value) = right_path.outcome {
+                if combines_possibly_stale_integers(state, [&left, &value], assumptions) {
+                    paths.push(ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PossiblyStaleIntegers,
+                        ),
+                        facts,
+                        obligations,
+                    });
+                    continue;
+                }
                 paths.extend(apply(left.clone(), value, facts, obligations));
             } else {
                 paths.push(ExpressionPath {
@@ -7582,6 +7592,129 @@ fn live_object_differs_from_null(
         })
 }
 
+/// Whether `pointer` is known to be null or shown to be formed in a live
+/// object: a byte at it, or at the start it is formed from, is enough, so the
+/// end of a held array is shown too.
+pub(super) fn is_shown_live_or_null(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    state.memory().is_unfreed_own_allocation(pointer)
+        || object_is_live(state, pointer, assumptions)
+        || object_is_live(state, &pointer.object_base(), assumptions)
+        || is_known_null(pointer, assumptions)
+        || is_named_by_held_resource(state, pointer)
+}
+
+/// Whether the sole folded resource held about `pointer` shows it live or null,
+/// by its definition.
+fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
+    let resources = state.resources();
+    let Some(definitions) = &state.resource_definitions else {
+        return false;
+    };
+    let shows = |fact: &ResourceFact| {
+        fact.resource()
+            .shows_pointer_live_or_null(pointer, definitions)
+    };
+    resources
+        .owned_instances_with_pointer_argument(pointer)
+        .next()
+        .is_some_and(|(_, fact)| shows(fact))
+        || resources
+            .unique_owned_composite_with_pointer_argument(pointer)
+            .is_some_and(shows)
+}
+
+/// The most terms of an integer's value looked at for addresses in it.
+const INTEGER_TERMS_CHECKED: usize = 256;
+
+/// Adds the addresses an integer value is computed from, as far as the first
+/// [`INTEGER_TERMS_CHECKED`] terms of it show them.
+fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
+    let value = value.numeric_value();
+    let Some(width) = scalar_width(value, value) else {
+        return;
+    };
+    let Some(root) = promote_program_path_root(value, width.format()) else {
+        return;
+    };
+    let mut pending = vec![root];
+    let mut steps = 0;
+    while let Some(term) = pending.pop() {
+        steps += 1;
+        crate::instrumentation::record_deterministic_work(1);
+        if steps > INTEGER_TERMS_CHECKED {
+            return;
+        }
+        let view = MachineOperandView::Shared(&term);
+        if let Some(address) = view.integer_address() {
+            if let Ok(address) = address.written() {
+                into.push(address.clone());
+            }
+            continue;
+        }
+        if term.owned_integer_read().is_none() {
+            pending.extend(term.children().iter().cloned());
+        }
+    }
+}
+
+/// Whether an operation takes integers made from a new block's pointer and from
+/// one that may have been kept from the freed block it replaced. GCC takes the
+/// two to differ whatever the addresses are, in a comparison or in arithmetic,
+/// as in [`compares_with_possibly_stale_pointer`]. Facts only allow the
+/// operation; they do not choose its term.
+pub(in crate::kernel) fn combines_possibly_stale_integers(
+    state: &ExecutionState,
+    values: [&ProgramValue; 2],
+    assumptions: &PureFactContext,
+) -> bool {
+    if SpecificationAccessScope::is_active() || !state.memory().heap_may_have_reused_a_block() {
+        return false;
+    }
+    let mut integer = false;
+    let [left, right] = values.map(|value| {
+        let mut addresses = Vec::new();
+        if let ProgramValue::Pointer(pointer) = value {
+            addresses.push(pointer.address().clone());
+        } else {
+            addresses_in(value, &mut addresses);
+            integer |= !addresses.is_empty();
+        }
+        addresses
+    });
+    // The integer of a block this function made and freed again still tells its
+    // storage from the one a pointer was kept from.
+    let made_here_and_freed = |pointer: &Address| {
+        matches!(pointer.base, AddressBase::Heap(_))
+            && state.memory().is_formed_from_freed_block(pointer)
+    };
+    let unshown = |pointer: &Address| {
+        !made_here_and_freed(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
+    // A pointer to a block known to have ended, or that a call returned here,
+    // can only have been converted while the block was live.
+    let converted_live = |pointer: &Address| {
+        state.memory().is_formed_from_freed_block(pointer)
+            || state.memory().is_new_heap_object(pointer)
+    };
+    let may_be_stale = |pointer: &Address| {
+        !converted_live(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
+    integer
+        && left.iter().any(|left| {
+            right.iter().any(|right| {
+                (may_be_stale(left) || may_be_stale(right))
+                    && (compares_with_possibly_stale_pointer(state, left, right, assumptions)
+                        || (made_here_and_freed(left) && unshown(right)
+                            || made_here_and_freed(right) && unshown(left))
+                            && !answer_does_not_use_equality(left, right, assumptions))
+            })
+        })
+}
+
 fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
     assumptions.decide_boolean_operand(
         StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
@@ -7617,6 +7750,7 @@ fn compares_with_possibly_stale_pointer(
     let is_shown = |pointer: &Address| {
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
+            || is_named_by_held_resource(state, pointer)
     };
     let may_be_stale = |new: Option<Address>, other: &Address| {
         new.is_some_and(|new| {

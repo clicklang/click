@@ -1091,6 +1091,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
         returns_record: _,
+        resource_definitions: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3771,6 +3772,8 @@ fn loop_exit_state_difference(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
+        // The function's own, the same on every path.
+        resource_definitions: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
