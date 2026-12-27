@@ -3886,3 +3886,4 @@ generated in resource bodies. Speed not measured.
 - 19:06 (real, 12-27): ITEM 1 fact-stability: 1 of 999,477 fails, OLD (unfolding_a_struct_does_not_write_bytes_inside_an_eight_byte_field.md, on master since 12-24). Item 1 clear. CORRECTION: the 12 come from a36cf99360 (#8097), not aef7dfb08a (#8104, proof files only).
 - 19:12 (real, 12-27): #8107 MERGED (master 48d9f78f1d, registers resource addresses at producers): no text conflicts with ours, lanes 7 and 16 re-gate. User's OPEN #8110 (zen-allen, 692f70161d) covers items 7 and 8 (WITHDRAWN) and likely item 6 (lane 16 checking).
 - 19:14 (real, 12-27): 377 FINAL counts on 762f8f2cfd: 0 of 1,984 false (master 1,278); lost 135/2,729, 80/1,420, 0/1,494. Page updated.
+- 19:15 (real, 12-27): arrays draft e7308da2c9 (claude/soundness-21-partition-index, on A+B): call@128 524,200->116,392 (master refuses), loop 458,825->132,681; checks running; lane 21 asked to rebase A+B on 48d9f78f1d first; lane 7 attacks later.
