@@ -3902,3 +3902,4 @@ generated in resource bodies. Speed not measured.
 - 19:43 (real, 12-27): ITEM 1 (6619ef600e) CLEARED on 48d9f78f1d: gate 11,386, scaling 341/341 incl. nightly-only, strict lookup corpus, Clippy. Lend repair merged acb40ffa94 (local), gate running.
 - 19:44 (real, 12-27): fourth tree restarted on d072f3b1b0 with ce14c2b812 + ec029762bb: local 3be12e7415, gate running.
 - 19:56 (real, 12-27): crash fix e210a6c77e (on d072f3b1b0, ~20 lines, also realloc and cell; gate queued) -> user's NEXT LIST. 412 ec029762bb tests 11,361+5 pass; Clippy/audits running.
+- 19:59 (real, 12-27): everything together: units -0.151% vs abccd0fe0d. Lane 1 on d072f3b1b0: plain ~20:15, items 1+2+3+5+9 ~20:29, +377+412 ~20:43.
