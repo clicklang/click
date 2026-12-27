@@ -3786,8 +3786,14 @@ impl MemoryRange {
         if self.has_holes() {
             return None;
         }
-        let (start, end) = super::resource_algebra::constant_relative_byte_endpoints(self);
+        let (start, end) = self.constant_byte_ends();
         Some((start?, end?))
+    }
+
+    /// The offsets of the range's first byte and its end from its base, each
+    /// when it is constant.
+    pub(in crate::kernel) fn constant_byte_ends(&self) -> (Option<i128>, Option<i128>) {
+        super::resource_algebra::constant_relative_byte_endpoints(self)
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.
