@@ -3426,3 +3426,4 @@ generated in resource bodies. Speed not measured.
 - 00:44 (real, 12-27): 398 fix 81b0de96b6: unit 11,288 OK; Charon 608/614 (6 being compared with master); rebasing on d545e94b95; sw2 loss has NO way round without changing the Rust -> ASK USER.
 - 00:45 (real, 12-27): USER MERGED #8073 (d545e94b95), #8075; opened #8076 (removes fact graph rebuilds). All five ready heads + 322, 391, six rows merge textually.
 - 00:45 (real, 12-27): six-row head ccee8989 cJSON 33/33.
+- 00:51 (real, 12-27): SIX-ROW HEAD 282a6ad18c (observe + master d545e94b95), gate+Clippy running; ccee gate: 2 mdtest messages changed. Sent to 1 7 13 19 20 26. Lane 7: lend merge on it, store proposal after (no gate yet).
