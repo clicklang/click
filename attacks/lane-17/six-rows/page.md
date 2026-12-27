@@ -27,7 +27,7 @@ My own test set for claims made after a `with` block gives this:
 | Correct programs verified, of 283 | 278 | 231 |
 | False programs accepted, of 372 | 171 | 0 |
 
-It loses 48 correct programs and gains 1. This is not a rate for ordinary code: the 283 were picked because an earlier version of this work refused them. In all 48, two resources swap buffers, or one is resized or pointed at a new buffer. What fails is always a claim that a resource is separate from one cell; 39 run out of the proof search budget and 9 are search misses. I wrote and ran a way round for each of the 48, changing only the proof:
+It loses 48 correct programs and gains 1. This is not a rate for ordinary code: the 283 were picked because an earlier version of this work refused them. In all 48, two resources swap buffers, or one is resized or pointed at a new buffer. What fails is always a claim that a resource is separate from one cell; 39 run out of the proof search budget and 9 are search misses. In four of the 39 that another session measured, that step costs about 9,000 work units on master, which finds the old claim and stops there. That is the unsound step. This change searches for a proof instead and reaches the 2,000,000 limit, so these refusals are slow. The search itself is being looked at separately. I wrote and ran a way round for each of the 48, changing only the proof:
 
 - **33:** one line, the claim itself as a `have ... by close()` after the last block.
 - **6:** the ten lines in the first row of the table below.
