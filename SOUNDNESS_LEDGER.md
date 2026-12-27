@@ -3795,3 +3795,4 @@ generated in resource bodies. Speed not measured.
 - 15:46 (real, 12-27): OPENED: 8097 (#8073 repair a36cf99360), 8098 (403 5df53b70b4), 8099 (402 d3da015e36), 8100 (empty frames), 8101 (footprint), 8102 (returned halves), 8103 (halves docs); auto-merge on. NEXT: item 7 rbtree edits aef7dfb08a after 8097; item 3 when lane 20 sends its merged hash.
 - 15:47 (real, 12-27): lane 13 growth fix written (calls flat; unfold+fold 6/clause, fixed 25k); reminded of moving-piece loops. 388 = 7f4a61fbc1 (local at lane 23, gate running), 7 hand + 8 generated lost, shapes listed.
 - 15:48 (real, 12-27): #8093 expansion repair 05db288d67 pushed (gate queued; six files pass); lane 19 reviews. Lane 16 second tree hashes sent.
+- 15:49 (real, 12-27): text pr-8093-expansion.md saved; f2ecaffa9c conflicts with #8092 -> lane 20's merged head needed.
