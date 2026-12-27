@@ -3958,3 +3958,4 @@ generated in resource bodies. Speed not measured.
 - 22:19 (real, 12-27): 412 now 4b86aee049 (was quadratic; linear except cells that held a freed pointer x joins ~273 units each); still open to lane 17's two ways past -> HELD for the family design (407 412 413 414 416 417 418). Stack rebuilt ungated: 380 74983d26f2, stored+381 ab8235a8bf. 414 design at soundness-29/p32/row414-design.md.
 - 22:22 (real, 12-27): 413 trial 3733c5c55c keeps swap-remove, shift, pop (fallback); 407 W refuses pop + lending the whole array. Lane 3 stops coding, feeds the family design.
 - 22:23 (real, 12-27): lock 41bc1f1838 cJSON pass, 0 units; landing conflict end of src/kernel/owned_footprint_reach.rs (keep both test mods). Lane 1 idle.
+- 22:27 (real, 12-27): lane 17's callee-leaves-freed-pointer = second half of 407 (no new row). Lane 17 builds one labelled set for the family. Lane 13 replacing 7224573f02.
