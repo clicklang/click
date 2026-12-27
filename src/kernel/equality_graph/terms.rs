@@ -561,6 +561,9 @@ pub(super) struct TermClasses {
     // `EqualityGraph::freed_spellings`.
     freed_addresses: PersistentMap<u64, Address>,
     freed_places: freed_places::FreedPlaces,
+    /// Pointers a comparison found to have one numeric address, whose places
+    /// are related when the closure ends.
+    compared_addresses: imbl::Vector<(AddressOffset, AddressOffset)>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -871,6 +874,13 @@ impl TermClasses {
             OffsetView::Constant(bytes) => bytes != 0,
             _ => false,
         };
+        if let Some(prior) = self.numeric_addresses.get(&root)
+            && *prior != pointer
+            && [prior, &pointer].map(|p| &p.base) == [&AddressBase::ExternalArgument; 2]
+        {
+            self.compared_addresses
+                .push_back((prior.offset.clone(), pointer.offset.clone()));
+        }
         if self
             .numeric_addresses
             .get(&root)
@@ -2171,7 +2181,10 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
-        self.relate_places(left, right);
+        // Two pointers with nothing added become one class.
+        if [left, right].map(freed_places::is_sum) != [false; 2] {
+            self.relate_places(left, right);
+        }
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
@@ -3079,6 +3092,7 @@ impl TermClasses {
         }
         self.closing = was_closing;
         if !was_closing {
+            self.relate_compared_addresses();
             self.fire_queued_constructor_matches();
         }
         changed
