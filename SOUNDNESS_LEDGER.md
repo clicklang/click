@@ -3876,3 +3876,4 @@ generated in resource bodies. Speed not measured.
 - 18:42 (real, 12-27): full stack d5316f45ba gate 11,347+5, Clippy; row 412 = 3e989f8804 on 762f8f2cfd, gate running; lane 16 third tree = second + master 5deed95f9e + casts/405 + 377 + 412.
 - 18:43 (real, 12-27): item 1 merged with 5deed95f9e: gate 11,379/11,379, Clippy (lane 7 local). Lane 21 growth table on it: +47 units per step at most. Master abccd0fe0d (#8109); lane 17 attacks it.
 - 18:44 (real, 12-27): 11 raise-lower facts: 1 old, 10 from item 1's commits (goals close() rewrites in REFUSED proofs; report only, no accepted proof). Lane 7 running fact-stability on item 1, then idea for a follow-up.
+- 18:44 (real, 12-27): third tree c22d61913c (lane 16 local): all nine + 377 + 412 on 5deed95f9e; one conflict 377 vs item 1 in kernel/loops.rs loop_exit_state_difference (keep both `resource_definitions: _` and `maybe_freed: _`). fact-stability on second tree running.
