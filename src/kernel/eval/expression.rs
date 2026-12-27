@@ -1241,6 +1241,15 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
+    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// The freed allocation that `address` is known to point into, if any.
+pub(in crate::kernel) fn freed_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
@@ -1255,16 +1264,15 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
         let memory = state.memory();
-        if memory
+        let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .is_some()
-            || memory
-                .deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(&address, freed) || known_apart(&earlier, freed)
+            .or_else(|| {
+                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
+                    known_apart(address, freed) || known_apart(&earlier, freed)
                 })
-                .is_some()
-        {
-            return Some(UndefinedBehavior::FreedPointerUse);
+            });
+        if freed.is_some() {
+            return freed;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
