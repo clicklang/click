@@ -3611,3 +3611,4 @@ generated in resource bodies. Speed not measured.
 - 07:52 (real, 12-27): lane 20 attacked 2b9306d5de: 0 of 1,114 false, none lost.
 - 07:54 (real, 12-27): 402 head d3da015e36 (gate 11,317+5, Clippy OK; clean on master); own sets running, then READY.
 - 07:54 (real, 12-27): 402 d3da015e36 vs 377 90b21cd4ff: one-closure conflict in eval/expression.rs (keep both). Order: 402 first, lane 29 then merges master into 377.
+- 07:58 (real, 12-27): lane 1 re-confirmed 377 (33bf78a10b) cJSON/json-c; goes to user as 90b21cd4ff (= that + master). Lane 29 branch tip now 5ad93670 with 380 call 4f321e6f / loop 022ddfec: ask which hashes are final when it reports.
