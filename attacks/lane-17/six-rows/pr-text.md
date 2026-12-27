@@ -7,7 +7,7 @@ Design check
 - Why this part: every write must decide whether a held resource's facts still apply, and every separation must know who owns the cells.
 - Fast: lookups by resource occurrence, program point, definition name, open scope, and family name with arguments. Opening a scope withdraws its own head's published views, and each step does one indexed removal per open enclosing scope. A fold or closing scope reads only its own resource's body, with one lookup per clause. No fact or resource collection is scanned. Scaling tests, each at several sizes: `scaling_tests/kernel/primitives/held_since.rs`, `primitives/opened_extent.rs`, `population_access/tests.rs`, `proof/facts/held_separation_tests.rs`, `owned_footprint_reach.rs`, and in `scaling_tests/surface/tests/scaling_tests.rs` `a_loop_does_not_plan_the_separations_a_refold_keeps` and `a_call_opens_the_folded_resource_it_borrows_from`.
 - Slow: `close()` on a `contains` goal follows assumed `contains` facts from the goal's resource. It reads at most 64, then gives the usual "could not establish" message. Expansion writes one `apply(click::separation::contains_trans(...))` per link, which is existing syntax and replays without search. Scaling test: `scaling_tests/kernel/search/contains_chain.rs`. This adds an entry to `build_support/proof_search_targets.txt` and `proof_search_edges.tsv`; please review those lines.
-- Fact-stable: the state a description names comes from the program state and the resources held, never from facts. Comparing bodies at a fold adds `contains` facts and changes no term. @@AUDITS@@
+- Fact-stable: the state a description names comes from the program state and the resources held, never from facts. Comparing bodies at a fold adds `contains` facts and changes no term. The fact-stability audit gives the same result as master. The raise-lower audit lists ten more entries, all in must-fail mdtests this adds, and all of kinds master already has: one is there on master for the same file, and the other nine are goals a failing search reaches by rewriting one pointer to an equal one, which master also mishandles on a program with no `with`.
 - Failure: the existing "could not establish `separate(...)`" and missing-resource messages. `observe` of an open resource whose body is gone says "the observed resource is open and its body is not held here; observe it after its scope closes".
 
 ## What was accepted
@@ -70,7 +70,7 @@ No checked-in proof, example or mdtest changed.
 - @@cJSON on the final head@@
 - Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; 47 of the 48 lost swap or resize buffers.
 - Programs that read, observe or free through an open resource: 0 of 23 false ones accepted, where master accepts all 23. Of 19 correct ones 18 verify; the other repeats `observe`.
-- Seven sets of generated programs: no false one accepted. @@two more sets and the audits@@
+- Nine sets of generated programs: no false one accepted. On a further 720, master accepts 35 false ones and this accepts none; 200 correct ones verify, against 124 on master, and none is lost.
 
 - Nightly tests were not run.
 

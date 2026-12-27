@@ -42,7 +42,7 @@ Each row has a pair of programs in `ways-round/`. All were run on release builds
 
 **Size.** About 1,800 lines of code added and 290 removed in `src`, not counting test files, comments or blank lines (2,141 and 310 with comments and blank lines). It adds 78 mdtests. Nine existing Rust test files were edited; no check in them was relaxed.
 
-**Tests.** The full gate (`scripts/check.sh`) and Clippy pass. The gate skips five slow examples (`arena`, `string-get-size` and three red-black trees). @@NIGHTLY: these five fail on master too, for another reason that is being fixed; rerun with that fix@@ @@AUDIT: an audit of every proof in the repository is still running@@
+**Tests.** The full gate (`scripts/check.sh`) and Clippy pass. The gate skips five slow examples (`arena`, `string-get-size` and three red-black trees). @@NIGHTLY: these five fail on master too, for another reason that is being fixed; rerun with that fix@@ My two audits show no new kind of failure. @@AUDIT: another session's audit of every proof in the repository is still running@@
 
 **The choice.**
 1. **Merge it as one change.** This is what I recommend. Every hole above is a false proof today, and the parts depend on each other: the first commit alone refuses nearly every proof that states a separation across a `with` block.
