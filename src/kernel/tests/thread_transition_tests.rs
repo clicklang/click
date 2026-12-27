@@ -119,8 +119,11 @@ fn range(index: usize, start: u32, end: u32) -> MemoryRange {
 }
 
 fn parent(size: usize) -> ExecutionState {
+    parent_in(ResourceContext::new(), size)
+}
+
+fn parent_in(mut resources: ResourceContext, size: usize) -> ExecutionState {
     let mut memory = SymbolicMemory::new();
-    let mut resources = ResourceContext::new();
     for index in 0..size {
         memory = memory
             .with_block(pointer(index).base.clone(), 8)

@@ -8,10 +8,9 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_919_000));
             let mut aliases = Vec::new();
-            let mut resources =
-                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                    crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1),
-                ));
+            let mut inputs = vec![ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1),
+            )];
             for index in 0..count {
                 if axis == "aliases" {
                     aliases.push(Proposition::condition_is(
@@ -27,13 +26,14 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
                     } else {
                         (Address::symbolic(Variable(8_919_200 + u64::from(index))), 0)
                     };
-                    resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                    inputs.push(ResourceFact::own_memory(
                         crate::kernel::test_terms::int32_width_range(base, start, start + 4, 1),
                     ));
                 }
             }
             let store = PureFactStore::from_ordered(&aliases);
-            resources.admit_memory_input(store.assumptions());
+            let resources = ResourceContext::new_with_equalities(store.assumptions())
+                .unchecked_with_facts(inputs);
             let state = ExecutionState::new().with_resource_context(resources);
             let mut facts = ProofResourcePureFacts::new(store);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

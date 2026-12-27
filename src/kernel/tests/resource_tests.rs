@@ -498,9 +498,9 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
     let owner = Address::symbolic(Variable(810_000));
     let alias = Address::symbolic(Variable(810_001));
     let shifted = owner.with_offset(AddressOffset::constant(8));
-    let resources = ResourceContext::new().unchecked_with_fact(cell(shifted.clone()));
     let empty = PureFactContext::new();
-    resources.admit_memory_input(&empty);
+    let resources =
+        ResourceContext::new_with_equalities(&empty).unchecked_with_fact(cell(shifted.clone()));
     // Force the graph to retain the alias representative, while the heavier
     // resource payload retains its own independent address coordinates.
     let mut assumptions = empty.clone();
@@ -615,11 +615,10 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
         0,
         1,
     ));
-    let resources = ResourceContext::new()
+    let empty = PureFactContext::new();
+    let resources = ResourceContext::new_with_equalities(&empty)
         .unchecked_with_fact(field.clone())
         .unchecked_with_fact(bytes(12, 16));
-    let empty = PureFactContext::new();
-    resources.admit_memory_input(&empty);
     assert!(
         resources
             .clone()
@@ -688,8 +687,7 @@ fn owned_fragment_reservation_preserves_native_supplier_bounds() {
         1,
     ));
     let facts = PureFactContext::new();
-    let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
-    resources.admit_memory_input(&facts);
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
     let (remaining, supports) = resources
         .clone()
         .reserve_owned_memory_fragments(&required, &facts)
@@ -739,8 +737,8 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         ];
         let whole = memory(0, 2, 4);
         let context = |fields: Vec<ResourceFact>| {
-            let resources = ResourceContext::new().unchecked_with_facts(fields);
-            resources.admit_memory_input(&facts);
+            let resources =
+                ResourceContext::new_with_equalities(&facts).unchecked_with_facts(fields);
             resources
         };
         let resources = context(fields.to_vec());

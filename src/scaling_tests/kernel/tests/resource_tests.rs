@@ -72,7 +72,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
         let pointer = |i| Address::symbolic(Variable(800_000 + i));
         let cell = |base| crate::kernel::test_terms::int32_literal_range(base, 0, 1);
         let mut assumptions = PureFactContext::new();
-        let mut resources = ResourceContext::new()
+        let mut resources = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_fact(ResourceFact::own_memory(cell(pointer(size))));
         for i in 1..=size {
             assumptions = assumptions.assume_condition_field(
@@ -82,7 +82,6 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
         }
         // Establish the paired state once. Subsequent queries and forks
         // must share its persistent index, rather than enumerate aliases.
-        resources.admit_memory_input(&assumptions);
         resources = resources
             .without_fact_incrementally(&ResourceFact::view_memory(cell(pointer(0))), &assumptions)
             .unwrap();
@@ -106,7 +105,8 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
     let mut samples = Vec::new();
     for size in [16_u64, 64, 256] {
         let root = Address::symbolic(Variable(820_000));
-        let mut resources = ResourceContext::new();
+        let mut assumptions = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&assumptions);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(
@@ -116,8 +116,6 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
                 ),
             ));
         }
-        let mut assumptions = PureFactContext::new();
-        resources.admit_memory_input(&assumptions);
         let (assumptions, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 1..=size {
                 assumptions = assumptions.assume_condition_field(
@@ -160,7 +158,11 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
     for size in [16_u64, 64, 256] {
         let owner = Address::symbolic(Variable(840_000));
         let alias = Address::symbolic(Variable(840_001));
-        let mut resources = ResourceContext::new();
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&owner, &alias.clone()),
+            true,
+        );
+        let mut resources = ResourceContext::new_with_equalities(&assumptions);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(
@@ -170,11 +172,6 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
                 ),
             ));
         }
-        let assumptions = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::address_equal(&owner, &alias.clone()),
-            true,
-        );
-        resources.admit_memory_input(&assumptions);
         let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             alias,
             size as u32,
@@ -210,7 +207,8 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
                 AddressOffset::variable(Variable(870_000 + id)),
             )
         };
-        let mut resources = ResourceContext::new();
+        let facts = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&facts);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(at(i), 0, 1),
@@ -218,17 +216,18 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
         }
         let limit = int32_var(Variable(871_100));
         let index = int32_var(Variable(869_000));
-        let symbolic = resources
-            .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                at(size),
-                &int32_literal(0),
-                &limit,
-            )));
+        let symbolic =
+            resources
+                .fork_with_equalities(&facts)
+                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+                    at(size),
+                    &int32_literal(0),
+                    &limit,
+                )));
         let concrete = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_literal_range(at(size), 0, 4),
         ));
-        let facts = PureFactContext::new()
+        let facts = facts
             .assume_condition_field(
                 root_condition::signed_less_equal(int32_literal(0), index.clone()),
                 true,
@@ -266,7 +265,8 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
     for size in [16_u64, 64, 256] {
         let owner = Address::symbolic(Variable(860_000));
         let alias = Address::symbolic(Variable(860_001));
-        let mut resources = ResourceContext::new();
+        let empty = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&empty);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
@@ -277,8 +277,6 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
                 ),
             ));
         }
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
             true,
@@ -335,14 +333,14 @@ fn owned_fragment_reservation_scales_with_fragments_not_ambient_memory() {
             ))
         };
         let measure = |fragments: u32, ambient: u32| {
-            let mut resources = ResourceContext::new();
+            let facts = PureFactContext::new();
+            let mut resources = ResourceContext::new_with_equalities(&facts);
             for i in 0..fragments {
                 resources = resources.unchecked_with_fact(fact(i * 4, i * 4 + 4));
             }
             for i in 0..ambient {
                 resources = resources.unchecked_with_fact(fact(8192 + i * 8, 8196 + i * 8));
             }
-            let facts = PureFactContext::new();
             resources.admit_memory_input(&facts);
             let required = fact(0, fragments * 4);
             let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -388,7 +386,8 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
     for size in [16_u64, 64, 256] {
         let owner = Address::symbolic(Variable(850_000));
         let alias = Address::symbolic(Variable(850_001));
-        let mut resources = ResourceContext::new();
+        let facts = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&facts);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(
@@ -398,7 +397,6 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
                 ),
             ));
         }
-        let facts = PureFactContext::new();
         resources.admit_memory_input(&facts);
         let facts = facts.assume_condition_field(
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
@@ -471,6 +469,8 @@ fn stored_child_arguments_require_owned_memory() {
     let open = rewrite(&state, &definition, &assumptions, true)
         .unwrap()
         .state;
+    open.resources()
+        .publish_memory_changes_from(state.resources(), &assumptions);
     rewrite(&open, &definition, &assumptions, false).unwrap();
     let mut unreadable = definition.clone();
     unreadable.matched.as_mut().unwrap().arms[1]
@@ -550,7 +550,7 @@ fn stored_child_arguments_require_owned_memory() {
         let mut framed = open.clone();
         // Cloning detaches the builder. Publish the unrelated frame as it
         // is constructed, so the measurement covers the child fold itself.
-        framed.resources.admit_memory_input(&assumptions);
+        framed.resources = open.resources().fork_with_equalities(&assumptions);
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,

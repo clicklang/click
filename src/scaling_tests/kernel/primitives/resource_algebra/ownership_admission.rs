@@ -152,7 +152,8 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
             };
             let mut assumptions = PureFactContext::new();
             let before = owner(0, 4);
-            let body = ResourceContext::new().unchecked_with_fact(before.clone());
+            let body = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_fact(before.clone());
             let mut frame = body.clone();
             for index in 0..count {
                 if aliases {
@@ -167,7 +168,6 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
                     frame = frame.unchecked_with_fact(owner(32 + 8 * index, 36 + 8 * index));
                 }
             }
-            frame.admit_memory_input(&assumptions);
             let exit = body
                 .clone()
                 .without_exact_representation(&before)

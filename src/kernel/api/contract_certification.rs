@@ -1446,8 +1446,8 @@ pub fn program_function_contract_entry(
 #[derive(Clone)]
 pub(crate) struct EntryResourceRoot(Box<PureFactContext>);
 
-/// A private, premise-free fork point. A caller that changed the resource
-/// frame during binding must register the resulting revision separately.
+/// The premise-free registration of the resources produced during startup
+/// and clause evaluation. Binding extends this revision before the fork.
 #[derive(Clone)]
 pub struct SurfaceEntryRoot {
     resources: ResourceContext,
@@ -1455,13 +1455,33 @@ pub struct SurfaceEntryRoot {
 }
 
 impl SurfaceEntryRoot {
-    pub fn register_surface_entry(resources: &ResourceContext) -> Self {
-        let root = EntryResourceRoot(Box::new(PureFactContext::new()));
-        resources.admit_memory_input(&root.0);
+    pub fn empty() -> Self {
         Self {
-            resources: resources.clone(),
-            root,
+            resources: ResourceContext::new(),
+            root: EntryResourceRoot(Box::new(PureFactContext::new())),
         }
+    }
+
+    pub(in crate::kernel) fn context(&self) -> &PureFactContext {
+        &self.root.0
+    }
+
+    pub(in crate::kernel) fn track(&mut self, resources: &ResourceContext) {
+        self.resources = resources.clone();
+    }
+
+    fn extend(mut self, resources: &ResourceContext) -> Self {
+        if !resources.shares_storage_with(&self.resources) {
+            resources.publish_memory_changes_from(&self.resources, self.context());
+            self.track(resources);
+        }
+        self
+    }
+
+    pub fn register_surface_entry(self, resources: &ResourceContext) -> Self {
+        let registered = self.extend(resources);
+        resources.admit_memory_input(registered.context());
+        registered
     }
 
     pub fn surface_facts(&self, facts: &[Proposition]) -> crate::kernel::proof::PureFactStore {
@@ -1644,17 +1664,18 @@ fn program_function_contract_entry_facts(
     {
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
-    // Register addresses once, before the two premise sets diverge.
-    let root = if let Some(prepared) =
-        surface.filter(|s| s.resources.shares_storage_with(caller_state.resources()))
-    {
-        prepared.root.clone()
-    } else {
-        let root = EntryResourceRoot(Box::new(PureFactContext::new()));
-        caller_state.resources().admit_memory_input(&root.0);
-        root
+    // The standalone entry API has no source of registered addresses.
+    // Refuse an unsupported input there before entering the checked path.
+    let root = match surface {
+        Some(surface) => surface.clone().extend(caller_state.resources()).root,
+        None if caller_state.resources().needs_memory_registration() => {
+            return Err(ContractEntryRefusal::InvalidResource(
+                "opening a resource-bearing entry requires its surface registration".into(),
+            ));
+        }
+        None => EntryResourceRoot(Box::new(PureFactContext::new())),
     };
-    let mut assumptions = root.0.as_ref().clone();
+    caller_state.resources().admit_memory_input(&root.0);
     let mut budget = ExecutionBudget::beside_live_state();
     let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
         caller_state,
@@ -1669,6 +1690,12 @@ fn program_function_contract_entry_facts(
             ));
         }
     };
+    // Binding an address-taken parameter can create storage. Both the body
+    // and certification need that revision before their premises diverge.
+    argument_state
+        .resources()
+        .publish_memory_changes_from(caller_state.resources(), &root.0);
+    let mut assumptions = root.0.as_ref().clone();
     let mut entry_state = argument_state.clone();
     if function
         .parameters()
@@ -1700,6 +1727,9 @@ fn program_function_contract_entry_facts(
                 ));
             }
         };
+        entry_state
+            .resources()
+            .publish_memory_changes_from(argument_state.resources(), &assumptions);
     }
     // Rust slices and fixed array references are valid bounded references,
     // even when the contract observes only metadata. This supplies no readable bytes.
@@ -4109,12 +4139,18 @@ mod prepared_entry_cases_tests {
     pub(super) fn fixture(
         guards: usize,
         unrelated: usize,
-    ) -> (ExecutionState, ProgramFunction, Vec<ProgramExpression>) {
+    ) -> (
+        ExecutionState,
+        ProgramFunction,
+        Vec<ProgramExpression>,
+        SurfaceEntryRoot,
+    ) {
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
         let mut definitions = Vec::new();
         let mut requirements = Vec::new();
-        let mut resources = ResourceContext::new();
+        let registration = SurfaceEntryRoot::empty();
+        let mut resources = ResourceContext::new_with_equalities(registration.context());
         for index in 0..guards {
             let name = format!("guarded_{index}");
             let parameter = format!("flag_{index}");
@@ -4171,23 +4207,26 @@ mod prepared_entry_cases_tests {
             true,
         )
         .with_composite_resource_definitions(definitions);
+        let registration = registration.register_surface_entry(&resources);
         (
             ExecutionState::new().with_resource_context(resources),
             function,
             arguments,
+            registration,
         )
     }
 
     #[test]
     fn opening_many_guarded_resources_keeps_one_symbolic_entry() {
         // Independent truth assignments would exceed the old 10,000-case cap.
-        let (state, function, arguments) = fixture(14, 0);
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let (state, function, arguments, registration) = fixture(14, 0);
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &state,
             &function,
             &arguments,
             &Vec::<Proposition>::new(),
             &ExecutionEnvironment::new(),
+            Some(&registration),
         )
         .unwrap();
         assert_eq!(opened.prepared_cases().case_count(), 1);

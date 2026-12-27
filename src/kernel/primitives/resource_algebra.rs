@@ -2990,6 +2990,7 @@ impl ResourceContext {
                     .install_established_partition_occurrences(
                         [(fact, Some(occurrence))],
                         assumptions,
+                        None,
                     )
                     .ok()?
                     .0;
@@ -7510,9 +7511,20 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
+        self.install_partition_with_root(body, assumptions, None)
+    }
+
+    pub(in crate::kernel) fn install_partition_with_root(
+        self,
+        body: impl IntoIterator<Item = ResourceFact>,
+        assumptions: &PureFactContext,
+        root: Option<&PureFactContext>,
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    {
         self.install_established_partition_occurrences(
             body.into_iter().map(|fact| (fact, None)),
             assumptions,
+            root,
         )
     }
 
@@ -7520,6 +7532,7 @@ impl ResourceContext {
         mut self,
         body: impl IntoIterator<Item = (ResourceFact, Option<ResourceOccurrenceId>)>,
         assumptions: &PureFactContext,
+        root: Option<&PureFactContext>,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
         let mut inserted = Vec::new();
@@ -7544,6 +7557,7 @@ impl ResourceContext {
                 );
             }
             let entry = self.storage.next_entry_id;
+            let before = root.map(|_| self.storage.clone());
             self.insert_fact_with_support_at_entry(
                 fact.clone(),
                 None,
@@ -7555,6 +7569,10 @@ impl ResourceContext {
             );
             if let Some(error) = self.exclusive_validity_error(&fact) {
                 return Err(error);
+            }
+            if let (Some(root), Some(before)) = (root, before) {
+                // File the new occurrence without transferring the clause evaluator's premises.
+                self.clone().publish_memory_delta(&before, root);
             }
             inserted.push((fact, self.occurrence(entry)));
         }

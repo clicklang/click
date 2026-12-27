@@ -135,6 +135,86 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "missing resource registration at memory input admission")]
+    fn admission_rejects_a_frame_created_on_an_unrelated_graph() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (_, _, _, range) = fixture();
+        let producer = PureFactContext::new();
+        let resources = ResourceContext::new_with_equalities(&producer)
+            .unchecked_with_fact(ResourceFact::own_memory(range));
+        resources.admit_memory_input(&PureFactContext::new());
+    }
+
+    #[test]
+    fn a_standalone_entry_refuses_a_missing_registration() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (_, function, segment, range) = fixture();
+        let function =
+            function.with_resource_summary(vec![ResourceSpec::owned_memory(segment)], vec![]);
+        let (caller, _) = registered_caller(range);
+        let result = crate::kernel::program_function_contract_entry(&caller, &function, &[]);
+        assert!(matches!(result, Err(message) if message.contains("surface registration")));
+    }
+
+    fn registered_caller(range: MemoryRange) -> (ExecutionState, SurfaceEntryRoot) {
+        let registration = SurfaceEntryRoot::empty();
+        let resources = ResourceContext::new_with_equalities(registration.context())
+            .unchecked_with_fact(ResourceFact::own_memory(range));
+        let registration = registration.register_surface_entry(&resources);
+        (
+            ExecutionState::new().with_resource_context(resources),
+            registration,
+        )
+    }
+
+    #[test]
+    fn a_surface_partition_reaches_body_opening_without_a_full_walk() {
+        use crate::instrumentation::memory_index::take;
+        let _session = crate::kernel::VerificationSession::enter();
+        let (state, function, segment, range) = fixture();
+        let function =
+            function.with_resource_summary(vec![ResourceSpec::owned_memory(segment)], vec![]);
+        let args = [ProgramExpression::value(
+            state.locals.get_native("p").unwrap().as_ref().clone(),
+        )];
+        let evaluation = state.clone().with_resource_context(
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
+        );
+        let mut producer = SurfaceEntryRoot::empty();
+        let (resources, _) = producer
+            .evaluate_surface_resources(
+                &evaluation,
+                function.resource_requires(),
+                &[],
+                &PureFactContext::new().assume_entry_clause_spans(),
+                &mut ExecutionBudget::beside_live_state(),
+            )
+            .unwrap()
+            .unwrap();
+        let caller = ExecutionState::new().with_resource_context(resources);
+        // Creation files the evaluator's and premise-free frames. The
+        // following forks should only consume those registrations.
+        let _ = take();
+        let registration = producer.register_surface_entry(caller.resources());
+        let surface = registration.surface_facts(&[]);
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
+            &caller,
+            &function,
+            &args,
+            &surface,
+            &crate::kernel::ExecutionEnvironment::new(),
+            Some(&registration),
+        )
+        .unwrap();
+        assert!(caller.resources().permits_memory_read(
+            range.base(),
+            4,
+            opened.facts().assumptions()
+        ));
+        assert!(take().is_empty());
+    }
+
+    #[test]
     fn opening_the_body_inherits_the_caller_registration_once() {
         use crate::instrumentation::memory_index::{Site, take};
         let _session = crate::kernel::VerificationSession::enter();
@@ -144,16 +224,15 @@ mod tests {
         let arguments = [ProgramExpression::value(
             state.locals.get_native("p").unwrap().as_ref().clone(),
         )];
-        let caller = ExecutionState::new().with_resource_context(
-            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
-        );
         let _ = take();
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let (caller, registration) = registered_caller(range.clone());
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &caller,
             &function,
             &arguments,
             &Vec::<Proposition>::new(),
             &crate::kernel::ExecutionEnvironment::new(),
+            Some(&registration),
         )
         .unwrap();
         assert!(caller.resources().permits_memory_read(
@@ -177,33 +256,27 @@ mod tests {
         let arguments = [ProgramExpression::value(
             state.locals.get_native("p").unwrap().as_ref().clone(),
         )];
-        let make_state = || {
-            ExecutionState::new().with_resource_context(
-                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
-            )
-        };
-        let caller = make_state();
+        let _ = take();
+        let (caller, registration) = registered_caller(range.clone());
         let alias = Address::symbolic(Variable(918_734));
         let only_surface = Proposition::condition_is(
             crate::kernel::StoredConditionTerm::address_equal(&alias, range.base()),
             true,
         );
-        let _ = take();
-        let registration = SurfaceEntryRoot::register_surface_entry(caller.resources());
         let surface = registration.surface_facts(std::slice::from_ref(&only_surface));
         assert!(surface.assumptions().proves_exact(&only_surface));
-        let open = |input: &ExecutionState| {
+        let open = |input: &ExecutionState, root: &SurfaceEntryRoot| {
             crate::kernel::proof::OpenedContractEntry::open_with_surface(
                 input,
                 &function,
                 &arguments,
                 &surface,
                 &crate::kernel::ExecutionEnvironment::new(),
-                Some(&registration),
+                Some(root),
             )
             .unwrap()
         };
-        let opened = open(&caller);
+        let opened = open(&caller, &registration);
         assert!(!opened.facts().assumptions().proves_exact(&only_surface));
         assert!(caller.resources().permits_memory_read(
             range.base(),
@@ -212,9 +285,9 @@ mod tests {
         ));
         assert_eq!(take()[&Site::Input].calls, 1);
         // Equal descriptions from a distinct revision still need their own input.
-        let other = make_state();
+        let (other, other_root) = registered_caller(range.clone());
         assert!(!other.resources().shares_storage_with(caller.resources()));
-        let other_opened = open(&other);
+        let other_opened = open(&other, &other_root);
         assert!(
             !other_opened
                 .facts()
@@ -240,11 +313,12 @@ mod tests {
             let arguments = vec![ProgramExpression::value(
                 state.locals.get_native("p").unwrap().as_ref().clone(),
             )];
-            let caller = ExecutionState::new().with_resource_context(
-                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range)),
-            );
+            let (caller, registration) = registered_caller(range);
             let (_, facts, _, _) = super::super::program_function_contract_entry_facts(
-                &caller, &function, &arguments, None,
+                &caller,
+                &function,
+                &arguments,
+                Some(&registration),
             )
             .unwrap();
             assert_eq!(

@@ -395,17 +395,21 @@ mod tests {
                 .collect(),
             true,
         );
-        let resources = ResourceContext::new().unchecked_with_facts(
-            (0..clauses).map(|index| ResourceFact::own_token(format!("input_{index}"), vec![])),
-        );
+        let registration = crate::kernel::SurfaceEntryRoot::empty();
+        let resources = ResourceContext::new_with_equalities(registration.context())
+            .unchecked_with_facts(
+                (0..clauses).map(|index| ResourceFact::own_token(format!("input_{index}"), vec![])),
+            );
+        let registration = registration.register_surface_entry(&resources);
         let caller = ExecutionState::new().with_resource_context(resources);
         let environment = ExecutionEnvironment::new();
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &caller,
             &function,
             &[],
             &Vec::<Proposition>::new(),
             &environment,
+            Some(&registration),
         )
         .unwrap();
         let entry = opened.prepared_cases().clone();
@@ -549,14 +553,14 @@ mod tests {
         let FunctionOutcome::Return { state, .. } = &mut outcome else {
             unreachable!()
         };
+        let retained = &entry.closing_entry;
+        let assumptions = retained.assumptions.clone();
         **state = (**state).clone().with_resource_context(
             state
                 .resources()
-                .clone()
+                .fork_with_equalities(&assumptions)
                 .unchecked_with_fact(ResourceFact::own_composite("boxed".into(), vec![])),
         );
-        let retained = &entry.closing_entry;
-        let assumptions = retained.assumptions.clone();
         path.post_assumptions = Some(assumptions.clone());
         let prepared = FunctionEnsureGoalContext::from_retained_entry(
             &function,
@@ -588,14 +592,15 @@ mod tests {
 
     #[test]
     fn a_return_case_shares_clause_metadata_and_keeps_its_guard() {
-        let (state, function, arguments) =
+        let (state, function, arguments, registration) =
             super::super::super::prepared_entry_cases_tests::fixture(1, 0);
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &state,
             &function,
             &arguments,
             &Vec::<Proposition>::new(),
             &ExecutionEnvironment::new(),
+            Some(&registration),
         )
         .unwrap();
         let entry = &opened.prepared_cases().closing_entry;

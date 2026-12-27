@@ -914,9 +914,9 @@ mod wide_range_reader_tests {
             true,
         );
         let held = ResourceFact::view_memory(wide.clone());
-        let resources = ResourceContext::new().unchecked_with_fact(held.clone());
+        let resources =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
         // Register the resource input at publication, before bounded queries.
-        resources.admit_memory_input(&facts);
         let supplier = resources.occurrences_for_fact(&held)[0];
         assert_eq!(
             resources.symbolic_range_read_supported(&wide.with_base(alias), &facts, Some(supplier)),

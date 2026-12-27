@@ -17,7 +17,8 @@ use read_intervals::ReadIntervals;
 
 use super::*;
 use crate::kernel::equality_graph::{
-    AffineOffset, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge, RangeClasses,
+    AffineOffset, CallerGraph, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge,
+    RangeClasses,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -1071,6 +1072,7 @@ impl ObjectEvidenceSources {
     pub(in crate::kernel) fn admit(
         &mut self,
         changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+        graph: &CallerGraph,
     ) {
         let source = changes.source;
         if !source.borrow_dependencies.map.is_empty() {
@@ -1109,7 +1111,12 @@ impl ObjectEvidenceSources {
                 self.partition_sources.insert(base, sources);
             }
         }
-        Self::admit_into(&mut self.resources, &mut self.source_checkpoints, changes);
+        Self::admit_into(
+            &mut self.resources,
+            &mut self.source_checkpoints,
+            changes,
+            true,
+        );
         if !source.storage.index.memory_by_block.is_empty()
             && source
                 .memory_equalities
@@ -1118,11 +1125,7 @@ impl ObjectEvidenceSources {
                 .published
                 .is_some()
         {
-            Self::admit_into(
-                &mut self.address_resources,
-                &mut self.address_source_checkpoints,
-                changes,
-            );
+            self.register_admitted_addresses(changes, graph);
         }
     }
 
@@ -1159,6 +1162,7 @@ impl ObjectEvidenceSources {
         resources: &mut ResourceContext,
         checkpoints: &mut PersistentMap<usize, ResourceContext>,
         changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+        inherit_first: bool,
     ) {
         let source = changes.source;
         // Retained sources keep their origin alive; keys cannot be reused.
@@ -1166,7 +1170,7 @@ impl ObjectEvidenceSources {
         let delta = checkpoints
             .get(&origin)
             .and_then(|prior| changes.memory_since(prior));
-        if resources.is_empty() {
+        if resources.is_empty() && inherit_first {
             *resources = source.clone();
         } else if let Some(delta) = delta {
             *resources = resources.clone().unchecked_with_facts(delta);
@@ -1197,19 +1201,30 @@ impl ObjectEvidenceSources {
         checkpoints.insert(origin, source.clone());
     }
 
-    /// File a newly admitted composition in the graph that receives the fact.
-    /// Its producer prepared it on another fork, whose classes this graph
-    /// cannot use. When the graph holds an earlier revision, only the changes
-    /// since then are filed, so a composition is read in full once.
-    pub(in crate::kernel) fn register_admitted_addresses(&self, assumptions: &PureFactContext) {
-        let resources = &self.address_resources;
-        if !shape_points::payload_is_empty(&resources.storage)
-            && resources
-                .memory_frame(&assumptions.equality_graph)
-                .is_none()
-        {
-            resources.admit_memory_input(assumptions);
-        }
+    /// Inherit the first input when this graph already has its frame. For
+    /// a composition supplied by a sibling, insert the newly stated memory
+    /// facts into the receiving graph's address projection. This uses the
+    /// same set difference as every later composition, never the sibling's
+    /// class IDs, non-memory resources or mutation history.
+    fn register_admitted_addresses(
+        &mut self,
+        changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+        graph: &CallerGraph,
+    ) {
+        let previous = self.address_resources.storage.clone();
+        let inherit_first =
+            self.address_resources.is_empty() && changes.source.memory_frame(graph).is_some();
+        Self::admit_into(
+            &mut self.address_resources,
+            &mut self.address_source_checkpoints,
+            changes,
+            inherit_first,
+        );
+        let index = self
+            .address_resources
+            .updated_memory_index(&previous, graph)
+            .expect("admitted addresses must extend the receiving graph's own frame");
+        self.address_resources.retain_memory_index(graph, index);
     }
 
     /// Apply admitted class deltas at their producer, so selecting a logical
@@ -2483,36 +2498,30 @@ impl ResourceContext {
         select(candidates, false)
     }
 
-    /// Introduce the explicit resource input of a new reasoning scope.
-    /// The only full input walk is here. A fork already has the frame
-    /// and needs no registration, even after a sibling admitted new terms.
+    pub(in crate::kernel) fn needs_memory_registration(&self) -> bool {
+        !shape_points::payload_is_empty(&self.storage)
+    }
+
+    /// Pair a resource revision with the graph that already registered it.
+    /// Producers publish changes before handing the frame to a new scope.
+    #[track_caller]
     pub fn admit_memory_input(&self, assumptions: &PureFactContext) {
         let graph = &assumptions.equality_graph;
         let frame = MemoryFrames::get(graph, &self.storage);
-        let updates = if frame.is_some() || shape_points::payload_is_empty(&self.storage) {
-            Vec::new()
-        } else {
-            #[cfg(any(test, feature = "test-support"))]
-            crate::instrumentation::memory_index::record_input(self.storage.facts.len());
-            self.storage
-                .facts
-                .iter()
-                .map(|(entry, fact)| EntryUpdate::new(*entry, true, fact))
-                .collect()
-        };
-        self.retain_memory_index(
-            assumptions,
-            self.apply_memory_updates(graph, frame, updates),
+        assert!(
+            frame.is_some() || !self.needs_memory_registration(),
+            "missing resource registration at memory input admission"
         );
+        self.retain_memory_index(graph, self.apply_memory_updates(graph, frame, Vec::new()));
     }
 
-    fn retain_memory_index(&self, assumptions: &PureFactContext, index: PairedMemoryIndex) {
-        MemoryFrames::publish(&assumptions.equality_graph, &index);
+    fn retain_memory_index(&self, graph: &CallerGraph, index: PairedMemoryIndex) {
+        MemoryFrames::publish(graph, &index);
         let mut pairing = self
             .memory_equalities
             .lock()
             .expect("memory equality index");
-        pairing.caller = assumptions.equality_graph.registration_target();
+        pairing.caller = graph.registration_target();
         pairing.published = Some(std::sync::Arc::new(index));
     }
 
@@ -2551,7 +2560,7 @@ impl ResourceContext {
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
         if shape_points::payload_is_empty(&self.storage) {
             let index = self.apply_memory_updates(&assumptions.equality_graph, None, Vec::new());
-            self.retain_memory_index(assumptions, index);
+            self.retain_memory_index(&assumptions.equality_graph, index);
         }
     }
 
@@ -2571,7 +2580,7 @@ impl ResourceContext {
             && let Some(index) =
                 self.updated_memory_index(&old.resources, &assumptions.equality_graph)
         {
-            self.retain_memory_index(assumptions, index);
+            self.retain_memory_index(&assumptions.equality_graph, index);
         }
     }
 
@@ -2657,7 +2666,7 @@ impl ResourceContext {
             return;
         }
         if let Some(index) = self.updated_memory_index(previous, graph) {
-            self.retain_memory_index(assumptions, index);
+            self.retain_memory_index(&assumptions.equality_graph, index);
         }
     }
 
@@ -2740,6 +2749,10 @@ impl ResourceContext {
         frame: Option<std::sync::Arc<RegisteredFrame>>,
         mut changed: Vec<EntryUpdate<'_>>,
     ) -> PairedMemoryIndex {
+        #[cfg(any(test, feature = "test-support"))]
+        if frame.is_none() {
+            crate::instrumentation::memory_index::record_input(changed.len());
+        }
         let mut symbolic = frame
             .as_ref()
             .map(|frame| frame.symbolic.clone())
@@ -3402,15 +3415,14 @@ mod tests {
                 StoredConditionTerm::address_equal(&narrow, &wide.clone()),
                 true,
             );
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            crate::kernel::test_terms::wide_range(
+        let resources = ResourceContext::new_with_equalities(&aliases).unchecked_with_fact(
+            ResourceFact::view_memory(crate::kernel::test_terms::wide_range(
                 base.clone(),
                 crate::kernel::test_terms::uint64_literal(0),
                 crate::kernel::test_terms::uint64_literal(5552),
                 1,
-            ),
-        ));
-        resources.admit_memory_input(&aliases);
+            )),
+        );
         let facts = aliases.clone().assume_condition_field(
             roots::conditions::uint64_less_than(index.clone(), roots::uint64_literal(5552)),
             true,
@@ -3499,8 +3511,8 @@ mod tests {
             t::root_condition::uint64_less_equal(t::uint64_literal(1), remaining.clone()),
             true,
         );
-        let held = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(available));
-        held.admit_memory_input(&facts);
+        let held = ResourceContext::new_with_equalities(&facts)
+            .unchecked_with_fact(ResourceFact::view_memory(available));
         assert!(
             held.satisfies_fact(&required, &facts),
             "a nonempty held suffix authorizes one byte"
@@ -3583,13 +3595,12 @@ mod tests {
         let range = |base: Address, start: u32, end: u32| {
             crate::kernel::test_terms::int32_literal_range(base, start, end)
         };
-        let resources = ResourceContext::new()
+        let resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(ResourceFact::own_memory(range(parameter.clone(), 0, 2)))
             .unchecked_with_fact(ResourceFact::own_memory(range(parameter, 4, 6)))
             .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 2, 6)))
             .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 20, 24)))
             .unchecked_with_fact(ResourceFact::view_memory(range(model, 6, 8)));
-        resources.admit_memory_input(&facts);
         let required = ResourceFact::own_memory(range(cursor.clone(), 4, 6));
         let residual = resources
             .clone()
@@ -3660,10 +3671,9 @@ mod tests {
                 8,
             ))
         };
-        let resources = ResourceContext::new()
+        let resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(owner(8))
             .unchecked_with_fact(owner(0));
-        resources.admit_memory_input(&facts);
         assert!(
             facts
                 .equality_graph
@@ -3730,8 +3740,8 @@ mod tests {
         let base = Address::symbolic(Variable(851_000));
         let alias = Address::symbolic(Variable(851_001));
         let empty = PureFactContext::new();
-        let resources = ResourceContext::new().unchecked_with_fact(view(&base, 0, 8));
-        resources.admit_memory_input(&empty);
+        let resources =
+            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(view(&base, 0, 8));
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
@@ -3775,11 +3785,10 @@ mod tests {
         let owned = ResourceFact::own_memory(owned_range.clone());
         // An exact-size view must neither grant writes nor hide a longer owner.
         let short = view(&base, 8, 12);
-        let resources = ResourceContext::new()
+        let empty = PureFactContext::new();
+        let resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(owned.clone())
             .unchecked_with_fact(short.clone());
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let sibling = resources.clone();
         let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty
@@ -3876,10 +3885,9 @@ mod tests {
         let base = Address::symbolic(Variable(851_020));
         let alias = Address::symbolic(Variable(851_021));
         let empty = PureFactContext::new();
-        let resources = ResourceContext::new()
+        let resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(view(&base, 0, 32))
             .unchecked_with_fact(view(&base, 4, 8));
-        resources.admit_memory_input(&empty);
         let middle = Address::symbolic(Variable(851_022));
         let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty

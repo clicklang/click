@@ -2784,8 +2784,8 @@ mod checking_budget_tests {
     }
 }
 
-/// Per-verifier-thread accounting of full resource input admissions.
-/// Query scopes catch any future introduction of a whole-input fallback.
+/// Per-verifier-thread accounting of the first changes to empty memory indexes.
+/// Query scopes catch any attempt to start such an index during lookup.
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory_index {
     use std::cell::{Cell, RefCell};

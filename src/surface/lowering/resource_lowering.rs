@@ -348,6 +348,7 @@ fn input_arguments(
 }
 
 pub(in crate::surface) fn initial_call_state(
+    registration: &mut crate::kernel::SurfaceEntryRoot,
     requires: &[Requirement],
     parameters: &[crate::languages::interface::ImportedParameter],
     globals: &crate::languages::interface::GlobalDeclarations,
@@ -392,7 +393,8 @@ pub(in crate::surface) fn initial_call_state(
     // Everything setup adds after them (the input objects and loadable
     // cells) holds the entry point's own reads of its cells, which its
     // recorded memory must not hold: such a read would resolve to itself.
-    let mut state = crate::kernel::initialize_program_function_globals(&initial, function)
+    let mut state = registration
+        .initialize_globals(&initial, function)
         .record_function_entry_memory();
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
