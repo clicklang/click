@@ -3905,3 +3905,4 @@ generated in resource bodies. Speed not measured.
 - 19:59 (real, 12-27): everything together: units -0.151% vs abccd0fe0d. Lane 1 on d072f3b1b0: plain ~20:15, items 1+2+3+5+9 ~20:29, +377+412 ~20:43.
 - 20:04 (real, 12-27): lock fix HELD: lane 17 closes set (0 of 61; 46/49 twins; no everyday lost; 2,172 same) but a payload that depends on a tag (cs(c): a if tag==0 else b) forgets only the branch true before the lock; lane 14 repairing.
 - 20:05 (real, 12-27): lend repair passes on item 1 + 48d9f78f1d: 11,387 (acb40ffa94 local). Ready for NEXT LIST; edits one checked-in test.
+- 20:05 (real, 12-27): c420699565 WITHDRAWN; page-first-lock.md/pr-first-lock.md OUTDATED until lane 14's new hash (payload depending on memory => forget everything not owned).
