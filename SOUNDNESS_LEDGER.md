@@ -3922,3 +3922,4 @@ generated in resource bodies. Speed not measured.
 - 20:50 (real, 12-27): units items 1+2+3+5+9 on d072f3b1b0: -0.321%; max rise partial-cleanup +2.56% (4,243).
 - 20:51 (real, 12-27): A+B's 13 nightly scaling failures all fail on plain 48d9f78f1d (5+1 are #8107 test setup 'missing resource registration'); 3 of lane 16's 4 are master's; only indexed_store_bounds_preparation_ignores_order_chain_length open. Lane 21 prepares test-only repair + Clippy line on d072f3b1b0 (would replace the lone Clippy PR; needs user's yes).
 - 20:53 (real, 12-27): 377 ce14c2b812 PASSES gate on d072f3b1b0 (11,359+5; 64 nightly scaling). Remaining: cJSON on top of first list ~21:05, Clippy rest. 412 repair in lane 29's working copy.
+- 20:56 (real, 12-27): A+B 6e7ea25faa READY for next list (pr-loop-speed.md; no accepted-program change; merge with d072f3b1b0 not built).
