@@ -291,6 +291,14 @@ its backing pointer from the selected parent field. Each child passes
 the saved pointer along one edge, so a deep split never needs to walk
 back up the chain at expiry.
 
+The source type matters for proof replay too. In
+[`exchange`](charon-trial/iterator-loans/slots.click), the second iterator
+item points to an `Option<Box<T>>`. The [printer](../src/surface/diagnostics/rust_spelling.rs)
+uses the imported type name to write `Option<*mut Option<Box<T>>>::Some(y)`.
+The pointer identifies the payload. The iterator contract supplies permission
+to write it. The same example's loops return a Boolean, so a zero test on
+the returned byte must come back as a Boolean claim about `result`.
+
 **Two translation risks remain.**
 
 - [Generic resource composition](../src/surface/parser/generic_resources/composition.rs)
