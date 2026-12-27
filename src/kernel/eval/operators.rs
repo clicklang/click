@@ -6938,6 +6938,19 @@ pub(super) fn apply_program_equality(
         {
             facts.push(live_addresses_differ_fact(left, right));
         }
+        if std::env::var("N401").is_ok_and(|trial| trial.contains('D'))
+            && let [Some(left), Some(right)] = views.map(|view| view.integer_address())
+            && let (Ok(left), Ok(right)) = (left.written(), right.written())
+            && compares_with_possibly_stale_pointer(state, left, right, assumptions)
+        {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleComparison,
+                ),
+                facts,
+                obligations,
+            }];
+        }
         let condition = StoredConditionTerm::word64_equal_views(views);
         return condition_as_program_int32_paths_valued(
             condition,
@@ -6954,12 +6967,14 @@ pub(super) fn apply_program_equality(
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
                 let trial = std::env::var("N401").unwrap_or_default();
-                if trial == "C" && compares_unshown_pointers(state, &left, &right, assumptions) {
+                if trial.contains('C')
+                    && compares_unshown_pointers(state, &left, &right, assumptions)
+                {
                     // Counting only: an answer of its own, true only if the
                     // addresses are equal.
                     use std::hash::{Hash, Hasher};
                     let mut hash = std::collections::hash_map::DefaultHasher::new();
-                    format!("{left:?}{right:?}").hash(&mut hash);
+                    format!("{left:?}{right:?}{:?}", state.program_point()).hash(&mut hash);
                     let answer = pointer_is_null_condition(Address::symbolic(Variable(
                         (1 << 40) + (hash.finish() >> 30),
                     )));
@@ -6980,7 +6995,8 @@ pub(super) fn apply_program_equality(
                     );
                 }
                 if compares_with_possibly_stale_pointer(state, &left, &right, assumptions)
-                    || trial == "B" && compares_unshown_pointers(state, &left, &right, assumptions)
+                    || trial.contains('B')
+                        && compares_unshown_pointers(state, &left, &right, assumptions)
                 {
                     return vec![ExpressionPath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
