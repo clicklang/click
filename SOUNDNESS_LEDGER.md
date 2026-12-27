@@ -3685,3 +3685,4 @@ generated in resource bodies. Speed not measured.
 - 10:38 (real, 12-27): COVERING OWNER FINAL 24147cb608 READY (gate 11,340, fmt, history OK), after six rows; pr-covering-owner.md.
 - 10:42 (real, 12-27): USER'S LIST TREE: kernel nightly scaling tests 2,321 run, only master's own 9 fail, no count up >5%. Surface scaling tests running; then one-footprint gate.
 - 10:45 (real, 12-27): 380 8c343582f3: cJSON 33/33, json-c 16/16 (with 8cb32e374b); no proof covers cJSON_Delete, so only a no-harm check.
+- 10:47 (real, 12-27): #8073 repair: quadratic cause found (fold/unfold at exit didn't publish its change), fixed locally; all nightly scaling running, new hash later. On 8cb32e374b: 47/47 size proofs, 395 files none refused, +4 verify, +0.0..0.8%, 36 of 36 shapes, 0 of 17 false.
