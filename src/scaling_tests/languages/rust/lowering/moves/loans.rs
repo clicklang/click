@@ -25,6 +25,7 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
             plan.opened.insert(
                 id,
                 Loan {
+                    second: None,
                     order: n - i,
                     parents: parent.into_iter().collect(),
                     captures: vec![],
@@ -85,6 +86,7 @@ fn sibling_loans_expire_before_their_shared_parent() {
             plan.opened.insert(
                 id,
                 Loan {
+                    second: None,
                     order: n - id,
                     parents: (id != 0).then_some(0).into_iter().collect(),
                     captures: vec![],

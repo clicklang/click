@@ -1716,6 +1716,7 @@ impl SharedOpenedClaimEntry {
 
 #[derive(Clone)]
 pub(super) struct InitialClaimContext {
+    pub(super) surface_root: Arc<crate::kernel::SurfaceEntryRoot>,
     pub(super) opened_entry: SharedOpenedClaimEntry,
     pub(super) state: ExecutionState,
     pub(super) arguments: Vec<ProgramExpression>,
@@ -2351,7 +2352,11 @@ pub(super) fn initial_claim_context_with_caller_owner(
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     // From here the entry facts only grow, so every context read of them
     // below extends one built context.
-    let mut requirement_pure_facts = PureFactList::from(requirement_pure_facts);
+    let surface_root = Arc::new(crate::kernel::SurfaceEntryRoot::register_surface_entry(
+        state.resources(),
+    ));
+    let mut requirement_pure_facts =
+        PureFactList::from_produced_store(surface_root.surface_facts(&requirement_pure_facts));
     for requirement in function_block.requires() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -2403,14 +2408,6 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Publishing an arm fact can also materialize consequences of entry
     // requirements. Both the published facts and their consequences are derived.
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
-    // Export the selected function-entry input in the final execution lineage.
-    // Clause evaluation used a separate context with projection-derived read
-    // facts excluded; its prepared index cannot stand in for this one. Entry
-    // construction owns this whole-input boundary, once before proof steps.
-    // Permission lookup must only advance its checked resource/equality deltas.
-    state
-        .resources()
-        .admit_memory_input(requirement_pure_facts.store().assumptions());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,
@@ -2420,6 +2417,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     )?;
     state.settle_held_since_at_entry();
     Ok(InitialClaimContext {
+        surface_root,
         opened_entry: SharedOpenedClaimEntry::default(),
         state,
         arguments,

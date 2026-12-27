@@ -139,6 +139,29 @@ fn the_wide_spelling_keeps_a_whole_index_in_either_order() {
     }
 }
 
+/// `6 + k` ends in a wide index too, but not in the complete displacement of
+/// the equal `k + n`. Neither replaces the other.
+#[test]
+fn a_partial_wide_index_does_not_replace_a_split_one() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let scaled = |index: KernelTerm| crate::kernel::test_terms::scale_int64_root(index, 1, true);
+    let at = |offset| Address::new(AddressBase::ExternalArgument, offset);
+    let index = || scaled(count(950_082));
+    let split = at(AddressOffset::raw_add(index(), scaled(count(950_083))));
+    let partial = at(AddressOffset::raw_add(AddressOffset::constant(6), index()));
+    for spellings in [[&split, &partial], [&partial, &split]] {
+        let cursor = Address::symbolic(Variable(950_081));
+        let mut graph = EqualityGraph::default();
+        for spelling in spellings {
+            graph.add_equality(&cursor, spelling);
+        }
+        assert_eq!(
+            graph.wide_additive_address(&cursor),
+            Some(spellings[0].clone())
+        );
+    }
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/equality_graph/wide_pointer_tests.rs");
