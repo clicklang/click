@@ -5,6 +5,7 @@ use super::*;
 #[ignore = "nightly: source-level store proofs across context sizes"]
 fn indexed_store_bounds_preparation_ignores_order_chain_length() {
     let mut samples = Vec::new();
+    let mut written_samples = Vec::new();
     let mut solver_samples = Vec::new();
     for related in [false, true] {
         for size in [16, 31, 32, 64] {
@@ -50,10 +51,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let [work] = work.as_slice() else {
-                panic!("expected one store preparation at size {size}: {work:?}");
+            // A refused step prepares the bare store, then the form a written
+            // proof would check, since that form may owe nothing.
+            let [bare, written] = work.as_slice() else {
+                panic!("expected two store preparations at size {size}: {work:?}");
             };
-            samples.push((related, size, *work));
+            samples.push((related, size, *bare));
+            written_samples.push((related, size, *written));
 
             if related {
                 let sources = [("store.c", c.as_str())];
@@ -96,11 +100,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
             }
         }
     }
-    eprintln!("indexed store preparation: {samples:?}");
-    assert!(
-        samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
-        "{samples:?}"
-    );
+    for samples in [samples, written_samples] {
+        eprintln!("indexed store preparation: {samples:?}");
+        assert!(
+            samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
+            "{samples:?}"
+        );
+    }
     eprintln!("indexed store bounds solver: {solver_samples:?}");
     assert!(
         solver_samples
