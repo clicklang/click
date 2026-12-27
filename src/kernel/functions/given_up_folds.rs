@@ -1,7 +1,7 @@
 //! The blocks a fold can own at its own arguments.
 //!
 //! A fold whose case is not known has no definite allocation to free, so a call
-//! that gives it up records the block a case would own as possibly
+//! or loop that gives it up records the block a case would own as possibly
 //! freed. The record only refuses uses of pointers into the block.
 
 use super::*;
@@ -42,7 +42,7 @@ fn composite_definition<'a>(
 /// reached through memory is not among them. The work is the clauses of the
 /// definitions read, each once for a fold and its
 /// arguments.
-pub(super) fn blocks_of_given_up_folds<'a>(
+pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
     given_up: impl IntoIterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -187,7 +187,7 @@ fn read_fold<'a>(
 /// a block it is not proven apart from, unless it was held `before` too, beside
 /// the fold that owned the block; a folded resource not known to own
 /// none could own any of them, so the folds are asked once for all blocks.
-pub(super) fn blocks_left_unowned<'a>(
+pub(in crate::kernel) fn blocks_left_unowned<'a>(
     mut blocks: Vec<(Address, AllocationSize)>,
     held: impl IntoIterator<Item = &'a ResourceFact>,
     before: &ResourceContext,
