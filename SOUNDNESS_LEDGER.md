@@ -3598,3 +3598,4 @@ generated in resource bodies. Speed not measured.
 - 07:30 (real, 12-27): 403 49f4e6f254 Clippy OK; refuses lane 14's 3 borrow/loop forms. Gap: abstract resource without body hiding the block; ~30-line extension on #8093 being corpus-tested. Lane 16: #8093 all six examples verify with 30529e87da proofs; 94/94 #8073 programs back.
 - 07:31 (real, 12-27): SIX ROWS stands: 48 losses all have proof-only ways round (33 one line, 6 ten lines, 9 up to ten have lines); budget failures = search reached instead of the unsound shortcut (lane 7 looks at making it fail sooner); 10 unraised facts exist on master too (provenance spelling: DESIGN ITEM later list). Lane 17 finishes page -> USER.
 - 07:35 (real, 12-27): #8093 (row 322) MERGED: 349 fixed.
+- 07:36 (real, 12-27): #8095 MERGED (399 follow-up). All six approved tonight are in. Master d5098900f2 incl. user's #8094 (multi-splits; lane 20 to attack later).
