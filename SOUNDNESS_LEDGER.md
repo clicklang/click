@@ -3823,3 +3823,4 @@ generated in resource bodies. Speed not measured.
 - 16:49 (real, 12-27): MERGED 8104; 8100, 8105 in queue. 377 counts (c6490435b0): 0 of 1,984 false (master 1,278); lost 137/2,729 + 83/1,420. Still open in 377: do-while / while(1)+break when callee frees through &d and promises *x unchanged (master too): lane 29 to close. rd(&d) after free = row 407.
 - 16:49 (real, 12-27): 377 alone = a89210e034 on 524b18f183 (gate running; do-while hole may change it); full stack d28f8487fe (same verifier as 78b2ed9130). Missing environment: proven harmless (throwaway build, 300 loops 0 of 79 false).
 - 16:57 (real, 12-27): lane 1 THIRD COMBINATION passes: master 524b18f183 + six rows/equal pointer/loop-in-with/exit repair + 78b2ed9130 + casts 7c76c732b9: cJSON 33/33, json-c 16/16. Units next.
+- 16:59 (real, 12-27): MERGED 8100; lane 19 told. Only 8105 left of the approved set.
