@@ -2824,6 +2824,12 @@ impl ResourceContext {
         Some(common)
     }
 
+    /// Whether both contexts come from one input, so either one's changes
+    /// can be read against the other.
+    pub(in crate::kernel) fn shares_lineage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.storage.origin, &other.storage.origin)
+    }
+
     /// Apply a body's direct resource exchange into its enclosing frame.
     /// Only changed keys are visited. Derived projections are not independent
     /// authority: remove affected cached projections and let later reads derive
@@ -2833,6 +2839,28 @@ impl ResourceContext {
         &self,
         body: &Self,
         frame: &Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        self.apply_exchange_to_frame(body, frame, false, assumptions)
+    }
+
+    /// The same exchange when the body held every fact of its frame. The
+    /// body's own checks already placed what it holds beside all the rest,
+    /// so nothing is left for the additions to be separate from.
+    pub(in crate::kernel) fn restore_whole_frame_after_exchange(
+        &self,
+        body: &Self,
+        frame: &Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        self.apply_exchange_to_frame(body, frame, true, assumptions)
+    }
+
+    fn apply_exchange_to_frame(
+        &self,
+        body: &Self,
+        frame: &Self,
+        nothing_withheld: bool,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         let changed = self.changed_facts_since(body)?;
@@ -2905,10 +2933,11 @@ impl ResourceContext {
             })
             .collect::<Vec<_>>();
         for (fact, occurrence) in additions {
-            if self
-                .framed_origins
-                .get(&occurrence)
-                .is_some_and(|root| body.owned_fact_for_occurrence(*root).is_some())
+            if nothing_withheld
+                || self
+                    .framed_origins
+                    .get(&occurrence)
+                    .is_some_and(|root| body.owned_fact_for_occurrence(*root).is_some())
             {
                 restored = restored
                     .install_established_partition_occurrences(
