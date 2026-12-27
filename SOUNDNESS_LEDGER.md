@@ -3933,3 +3933,4 @@ generated in resource bodies. Speed not measured.
 - 21:21 (real, 12-27): 414 also through loops. 388 d4b2ce64a6: only 4 false at the documented limit (>=5 stores after a loop), 91/91 ordinary loops, 3/24 contrived lost; final counts on b57ba92e7a. 412 ec029762bb: 24 of 1,338 lost (all double tests of one condition), 0 of 707 ordinary.
 - 21:28 (real, 12-27): NEXT LIST passes cJSON/json-c on top of first list + 377 (6e7ea25faa, f9f0009eea, e210a6c77e, e88e1bcfdf). Lane 16 builds a fourth tree of both lists (without 412/equal pointer).
 - 21:29 (real, 12-27): fourth tree 1d4d4061c0 (both lists, no 412/equal pointer), gate running. Third tree: 0 of 642 false accepted.
+- 21:35 (real, 12-27): crash fix e210a6c77e gate PASSES (11,356+5). 412 new d1bcd620eb (434/25 lines; gate running; lanes 17, 26 attack). 414 separate, ~150+ lines for all forms, after 412.
