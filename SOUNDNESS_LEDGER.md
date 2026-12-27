@@ -3967,3 +3967,4 @@ generated in resource bodies. Speed not measured.
 - 22:51 (real, 12-27): 46/95 7224573f02 to be replaced; its 98 losses mostly fixed locally; 0 of 3,000 false loops.
 - 22:52 (real, 12-27): CORRECTION: user has NOT chosen the 46/95 design (I told them so at 20:22); decision page needed: +4,358 lines, memset contract, edits to 39 mdtests + 3 examples.
 - 22:57 (real, 12-27): test-only + Clippy commit READY 4825307c2d (gate 11,356+5, Clippy clean; pr-nightly-setup.md). Three nightly scaling failures left: fold filing (#8087+#8106 double fix), store preparation (#8110), join among readers (#8087; growth?): user's yes for the first two.
+- 22:57 (real, 12-27): 388 a38d7eb003: hand sets pass (106 more false refused, 0 correct lost vs b57ba92e7a); 3,200 random running. Family set +196 everyday (126 correct all verify on master).
