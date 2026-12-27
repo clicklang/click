@@ -13,6 +13,11 @@
 | master 480d04b0b0 | 283 | 191 |
 | combined patch on it | 0 | 178 |
 | rows 313, 346, 348 and the combined patch, on 31f1eb2458 | 225, none of `join` | 0 |
+| all eight rows, `78b56884ce` | 231 | 0 |
+| master 7d4cbb6d1c | 278 | 171 |
+
+`lost-ways-round/` has the 48 of `true/` that master 7d4cbb6d1c accepts and `78b56884ce`
+refuses, each with a proof that `78b56884ce` accepts. The contracts and C are unchanged.
 
 The 178 use the holes of rows 313, 346 and 348 and are listed in
 `false-accepted-by-combined-patch.txt`. The combined patch row was measured before

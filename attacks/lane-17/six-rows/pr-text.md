@@ -68,7 +68,7 @@ No checked-in proof, example or mdtest changed.
 
 - The full gate (`scripts/check.sh`) and Clippy pass.
 - @@cJSON on the final head@@
-- Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; 47 of the 48 lost swap or resize buffers.
+- Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; the 283 were picked because an earlier version refused them. In all 48 lost, resources swap buffers, or one is resized or pointed at a new buffer. Each has a tested way round that changes only the proof; for 33 it is one line.
 - Programs that read, observe or free through an open resource: 0 of 23 false ones accepted, where master accepts all 23. Of 19 correct ones 18 verify; the other repeats `observe`.
 - Nine sets of generated programs: no false one accepted. On a further 720, master accepts 35 false ones and this accepts none; 200 correct ones verify, against 124 on master, and none is lost.
 

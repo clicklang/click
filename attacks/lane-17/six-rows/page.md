@@ -20,7 +20,18 @@ Master proves that `f` returns 0 when it is called with a valid pointer. It retu
 
 **What you would notice: some correct proofs stop verifying.** No checked-in proof, example or mdtest had to change. In the outside projects we check, cJSON (33 of 33) and json-c (16 of 16) verify as before. @@CJSON: that was measured before the last fix; confirm on the final head@@
 
-On a test set built to stress this change, master verifies 278 of 283 correct programs and this change verifies 231. It loses 48 and gains 1. Of the 48, 47 swap or resize buffers, which that set does far more often than ordinary code. Of 372 false programs, master accepts 171 and this change accepts none.
+My own test set for claims made after a `with` block gives this:
+
+| | Master | This change |
+|---|---|---|
+| Correct programs verified, of 283 | 278 | 231 |
+| False programs accepted, of 372 | 171 | 0 |
+
+It loses 48 correct programs and gains 1. This is not a rate for ordinary code: the 283 were picked because an earlier version of this work refused them. In all 48, two resources swap buffers, or one is resized or pointed at a new buffer. What fails is always a claim that a resource is separate from one cell; 39 run out of the proof search budget and 9 are search misses. I wrote and ran a way round for each of the 48, changing only the proof:
+
+- **33:** one line, the claim itself as a `have ... by close()` after the last block.
+- **6:** the ten lines in the first row of the table below.
+- **9:** up to ten added `have` lines: the claim made earlier or in each arm of an `if`, proved through the other resource that holds the cell, or with the old pointer named first.
 
 Another session's random programs give the same picture. On one set, 266 more correct programs verify than on master and 58 are lost; 47 of those claim something about a resource while its own `with` is open. On its newest set, of loops that refold resources and swap their buffers, master accepts 78 of 1,543 false programs and this change accepts none. In that round 72 correct programs were lost: 42 state `contains` or `separate` inside a `with`, 15 swap buffers in the loop set, 12 are about stored results and 3 move cells between resources. Both rounds ran on earlier versions of this change, from before the last two fixes.
 
@@ -36,7 +47,7 @@ Another session's random programs give the same picture. On one set, 266 more co
 | Any write, when a resource with a field takes its length from a cell it only views, or from an array element | Make the claim about the resource as it was at entry: `at(function.entry, r)` |
 | `observe` repeated inside a block, after a call gave back part of the contents | Leave out the second `observe`: what the first one stated still holds |
 
-Each row has a pair of programs in `ways-round/`. All were run on release builds of this change (`78b56884ce`) and of master (`7d4cbb6d1c`), as were the counts from my own test set above.
+The 48 are in `closed-scope-set/lost-ways-round/`. Each row has a pair of programs in `ways-round/`. All were run on release builds of this change (`78b56884ce`) and of master (`7d4cbb6d1c`), as were the counts from my own test set above.
 
 **Cost.** Proof work on cJSON goes down by 0.36%. @@COST: confirm on the final head@@ In a loop that refolds a resource and restates 8, 32 or 64 separations of it, work is 4%, 6% and 3% above master.
 
