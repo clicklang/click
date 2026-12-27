@@ -3782,3 +3782,4 @@ generated in resource bodies. Speed not measured.
 - 15:25 (real, 12-27): lane 20: all 65 refused on tree with 283a196283+6a4c31ec42+aef7dfb08a+5df53b70b4+4a6f937b47; the 32 map to 403 (14), 46/95 (12), with-separation (6): NO new row. Attacking 87e379eb7b next.
 - 15:27 (real, 12-27): casts landing commit 7c76c732b9 (438 lines, on 75162a3fee), gate running; three differences from trial -> 26 reruns counts.
 - 15:29 (real, 12-27): CORRECTED SHORT LIST PASSES at lane 16: 11,339+5, Clippy, 9,230 mdtests, 183 of 195. ITEMS 1-8 FULLY CHECKED, only user's yes missing (403 also lane 17's loops). Lane 16 owns #8093 expansion repair (~60 lines), then second tree.
+- 15:29 (real, 12-27): 388 now 662fc65e00 (cleanup loops verify; loses 8 of 817 generated + ~5 hand, 0 of 383 false); to rebase on 328ded0686 + gate. 407 CONFIRMED on master both forms: form 1 rule loses 4 of 8 ordinary -> document; form 2 counting build after 388.
