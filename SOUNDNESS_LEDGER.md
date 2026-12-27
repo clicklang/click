@@ -3463,3 +3463,4 @@ generated in resource bodies. Speed not measured.
 - 02:17 (real, 12-27): #8073 fix hash 852f5a1859 (lane 19), cJSON at lane 1 ~02:31. New #8073 regression (lane 16): r[i] with variable index after an if containing an owning call, 94/2,241 correct C programs -> lane 19. 322 head 1192fa929f gate+Clippy OK; merging fb810a79b5, then page.
 - 02:20 (real, 12-27): 398 head 6f09e1780b passes lane 20; final head (two type params) to come. Lane 20 attacks #8073 repair 852f5a1859.
 - 02:22 (real, 12-27): lane 23: 398 b690f7a2ed clean on all its forms; 399 remainder follow-up being built (~40 lines, compared pointers join distance map, constant distances only; 'a == c + n' stays open).
+- 02:23 (real, 12-27): #8076 IN QUEUE (6887426c12), producers publish now; may cure part of #8073 loss. Lanes 19 (retest+rebase), 1, 20, 12 told. 8078/8079/8080 merge with it textually; queue builds test them.
