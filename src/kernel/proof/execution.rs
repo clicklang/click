@@ -11406,6 +11406,12 @@ impl ExecutionProofCore {
                 facts.with_kernel_checked_fact(fact)
             });
         let facts = rewrite.after_facts.clone();
+        // The body proof can extend a different equality graph from the
+        // preparation. Commit the checked resource delta on its successor.
+        rewrite
+            .after_state
+            .resources()
+            .publish_memory_changes_from(rewrite.before_state.resources(), facts.assumptions());
         for trace in self.execution_evidence.iter_mut() {
             crate::instrumentation::record_deterministic_work(1);
             trace.push(CheckedExecutionEvent::ResourceRewrite(Box::new(
