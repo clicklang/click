@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// What the contracts of the functions a loop calls say about their pointer
 /// arguments.
 pub(super) struct CallsThatFree<'a> {
-    environment: &'a ExecutionEnvironment,
+    environment: Option<&'a ExecutionEnvironment>,
     /// What each function asked about frees.
     freed: std::cell::RefCell<BTreeMap<*const FunctionContractInterface, Arc<[GivenBlock]>>>,
 }
@@ -24,7 +24,7 @@ pub(super) enum Reached<'a> {
 }
 
 impl<'a> CallsThatFree<'a> {
-    pub(super) fn new(environment: &'a ExecutionEnvironment) -> Self {
+    pub(super) fn new(environment: Option<&'a ExecutionEnvironment>) -> Self {
         Self {
             environment,
             freed: Default::default(),
@@ -54,15 +54,18 @@ impl<'a> CallsThatFree<'a> {
         assumptions: &PureFactContext,
         budget: &mut ExecutionBudget,
     ) -> Vec<&'a FunctionContractInterface> {
+        let Some(environment) = self.environment else {
+            return Vec::new();
+        };
         let direct = |name: &str| {
-            let function = self.environment.callee_declaration(name);
+            let function = environment.callee_declaration(name);
             Vec::from_iter(function.map(ProgramFunction::contract_interface))
         };
         let Some(callee) = callee else {
             return match dispatch {
                 crate::kernel::CallDispatch::Direct => direct(function_name),
                 crate::kernel::CallDispatch::CppVirtual => {
-                    let function = self.environment.virtual_callee(function_name);
+                    let function = environment.virtual_callee(function_name);
                     Vec::from_iter(function.map(ProgramFunction::contract_interface))
                 }
             };
@@ -82,7 +85,7 @@ impl<'a> CallsThatFree<'a> {
         }
         assumptions
             .function_contract_facts_for(pointer.address())
-            .filter_map(|(name, _)| self.environment.get_function_contract(&name))
+            .filter_map(|(name, _)| environment.get_function_contract(&name))
             .map(|contract| contract.interface())
             .collect()
     }
@@ -94,7 +97,9 @@ impl<'a> CallsThatFree<'a> {
         function_name: &str,
         arguments: &'s [ProgramExpression],
     ) -> (Vec<&'s BindingName>, Reached<'s>) {
-        let function = self.environment.get_function(function_name);
+        let function = self
+            .environment
+            .and_then(|known| known.get_function(function_name));
         let blocks = function.map(|function| self.blocks(function.contract_interface()));
         let mut freed = Vec::new();
         let mut reached = Reached::Only(Vec::new());

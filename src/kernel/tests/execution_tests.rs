@@ -1700,9 +1700,9 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
         &[],
         &[],
         &[],
-        &crate::kernel::ExecutionEnvironment::new(),
         &Default::default(),
         &body,
+        None,
         &PureFactContext::new(),
         0,
     )
@@ -2906,7 +2906,6 @@ fn loop_preservation_contexts_allocate_above_the_executions_counter() {
             &[],
             &[],
             &[],
-            &crate::kernel::ExecutionEnvironment::new(),
             &[],
             &body,
             &PureFactContext::new(),

@@ -2492,7 +2492,7 @@ impl EqualityGraph {
     }
 
     /// Recover one typed handle witness from the selected word's equality
-    /// class. This is a value identity lookup; the thread ledger grants rights.
+    /// class. Only an owned completion authorizes a join.
     pub(in crate::kernel) fn thread_handle_for_word<'a>(
         &self,
         term: impl Into<MachineOperandView<'a>>,

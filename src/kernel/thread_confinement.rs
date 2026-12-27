@@ -3,9 +3,9 @@
 //! An authority control owns a population authority, and moving the control
 //! alone does not transfer the authority's borrows or mutex custody. Until a
 //! synchronization protocol owns it, the control stays in its creating
-//! thread, as a mutex authority does. A resource containing such a control
-//! inherits the restriction. This property is computed once when definitions are
-//! installed; a worker handoff only reads it.
+//! thread. Only the parent may collect a completion. Wrapping either resource
+//! preserves its confinement. Compute this property when installing definitions
+//! so that worker handoff only needs to read it.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -13,24 +13,23 @@ use super::{CompositeResourceDefinition, Resource, ResourceFact};
 
 pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceDefinition]) {
     for definition in definitions.iter_mut() {
-        definition.contains_mutex_authority = definition
-            .contains
-            .iter()
-            .chain(
-                definition
-                    .matched
-                    .iter()
-                    .flat_map(|body| body.arms.iter())
-                    .flat_map(|arm| arm.contains.iter()),
-            )
-            .any(|spec| {
-                matches!(
-                    spec.family(),
-                    super::ResourceFamily::MutexGuard
-                        | super::ResourceFamily::MutexLive
-                        | super::ResourceFamily::MutexUse
-                )
-            });
+        let ingredients = definition.contains.iter().chain(
+            definition
+                .matched
+                .iter()
+                .flat_map(|body| body.arms.iter())
+                .flat_map(|arm| arm.contains.iter()),
+        );
+        definition.contains_mutex_authority = false;
+        for spec in ingredients {
+            match spec.family() {
+                super::ResourceFamily::MutexGuard
+                | super::ResourceFamily::MutexLive
+                | super::ResourceFamily::MutexUse => definition.contains_mutex_authority = true,
+                super::ResourceFamily::Completion => definition.thread_confined = true,
+                _ => {}
+            }
+        }
         definition.thread_confined |= definition.contains_mutex_authority;
     }
     let dependents = definition_dependents(definitions);
@@ -429,6 +428,8 @@ pub(super) fn confined_resource_name<'a>(
         ResourceFact::Own(Resource::MutexUse(_), _) | ResourceFact::View(Resource::MutexUse(_)) => {
             return Some("mutex use");
         }
+        ResourceFact::Own(Resource::Completion(_), _)
+        | ResourceFact::View(Resource::Completion(_)) => return Some("completion"),
         ResourceFact::Own(Resource::MutexLive(_), _)
         | ResourceFact::View(Resource::MutexLive(_)) => return Some("mutex lifetime"),
         ResourceFact::Own(Resource::ConditionalMutexGuard(_), _)
@@ -548,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn guard_ingredient_confines_its_transitive_wrappers() {
+    fn guards_and_completions_confine_their_transitive_wrappers() {
         use crate::kernel::{
             Address, ProgramExpression, ProgramValue, ResourceQuantity, ResourceStateSource,
             ResourceTerm, ResourceTransferRole,
@@ -566,35 +567,54 @@ mod tests {
             ResourceStateSource::Current,
         )
         .unwrap();
-        let inner =
-            CompositeResourceDefinition::new("inner", vec![], None, false, vec![guard], vec![]);
-        let outer = CompositeResourceDefinition::new(
-            "outer",
-            vec![],
-            None,
-            false,
-            vec![ResourceSpec::composite(
-                ResourceAccessMode::Own,
-                "inner".into(),
+        let completion = ResourceSpec::new(
+            ResourceTerm::Completion {
+                handle: Box::new(ProgramExpression::value(ProgramValue::uint64_literal(1))),
+                state_source: ResourceStateSource::Current,
+            },
+            ResourceAccessMode::Own,
+            ResourceQuantity::One,
+            ResourceTransferRole::Consume,
+            ResourceStateSource::Current,
+        )
+        .unwrap();
+        for ingredient in [guard, completion] {
+            let inner = CompositeResourceDefinition::new(
+                "inner",
                 vec![],
+                None,
+                false,
+                vec![ingredient],
                 vec![],
-            )],
-            vec![],
-        );
-        let mut definitions = vec![inner, outer];
-        propagate_thread_confinement(&mut definitions);
-        assert!(
-            definitions
-                .iter()
-                .all(CompositeResourceDefinition::is_thread_confined)
-        );
-        assert_eq!(
-            confined_resource_name(
-                &ResourceFact::own_composite("outer".into(), vec![]),
-                &definitions
-            ),
-            Some("outer")
-        );
+            );
+            let outer = CompositeResourceDefinition::new(
+                "outer",
+                vec![],
+                None,
+                false,
+                vec![ResourceSpec::composite(
+                    ResourceAccessMode::Own,
+                    "inner".into(),
+                    vec![],
+                    vec![],
+                )],
+                vec![],
+            );
+            let mut definitions = vec![inner, outer];
+            propagate_thread_confinement(&mut definitions);
+            assert!(
+                definitions
+                    .iter()
+                    .all(CompositeResourceDefinition::is_thread_confined)
+            );
+            assert_eq!(
+                confined_resource_name(
+                    &ResourceFact::own_composite("outer".into(), vec![]),
+                    &definitions
+                ),
+                Some("outer")
+            );
+        }
     }
 
     #[test]

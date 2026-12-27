@@ -545,9 +545,9 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &[],
                     &[],
                     &[],
-                    &crate::kernel::ExecutionEnvironment::new(),
                     &Default::default(),
                     &body,
+                    None,
                     &assumptions,
                     size,
                 )
@@ -627,7 +627,6 @@ fn maintenance_join_ignores_ambient_facts() {
                 &[],
                 &[],
                 &[],
-                &crate::kernel::ExecutionEnvironment::new(),
                 &[],
                 &body,
                 &assumptions,

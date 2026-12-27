@@ -186,7 +186,7 @@ impl MutexUseCallTransfer {
             .clone()
             .without_fact_delaying_normalization(source, assumptions)
             .ok_or_else(|| MutexUseCallError::MissingResource(source.clone()))?
-            .insert_checked_mutex_authority(ledger.mutex_use_resource(retained, caller)?)
+            .insert_checked_exclusive_authority(ledger.mutex_use_resource(retained, caller)?)
             .map_err(MutexUseCallError::InvalidResources)?;
         let callee_resources = ResourceContext::new_with_equalities(assumptions)
             .unchecked_with_fact(ledger.mutex_use_resource(borrow.usage, callee)?);
@@ -350,7 +350,7 @@ impl MutexUseCallTransfer {
             })
             .collect();
         caller_resources = caller_resources
-            .insert_checked_mutex_authority(restored)
+            .insert_checked_exclusive_authority(restored)
             .map_err(MutexUseCallError::InvalidResources)?;
         Ok(MutexUseCallReturn {
             ledger,
@@ -560,7 +560,7 @@ impl MutexUseCallTransfer {
         let caller_resources = self
             .caller_resources
             .clone()
-            .insert_checked_mutex_authority(restored)
+            .insert_checked_exclusive_authority(restored)
             .map_err(MutexUseCallError::InvalidResources)?;
         Ok(MutexUseCallReturn {
             ledger,

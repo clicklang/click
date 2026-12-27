@@ -46,7 +46,7 @@ fn finding_the_cells_a_pass_may_leave_freed_is_linear_in_the_body() {
         let budget = ExecutionBudget::for_new_execution();
         let entry = EnteredAt::new(&state, &budget);
         let environment = ExecutionEnvironment::new();
-        let calls = CallsThatFree::new(&environment);
+        let calls = CallsThatFree::new(Some(&environment));
         let (expected, work) = crate::instrumentation::measure_deterministic_work(|| {
             ExpectedCells::of(
                 &body,
