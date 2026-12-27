@@ -17836,6 +17836,7 @@ mod shared_wide_bound_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
         include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/last_piece_cut.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );
