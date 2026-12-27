@@ -518,16 +518,147 @@ pub(in crate::kernel) struct ExpectedCells {
 /// What a pass has written on the way to a statement of the body.
 #[derive(Clone, Default)]
 struct Written {
+    /// The cells every path here stores to.
     cells: PersistentMap<ProgramExpression, ()>,
     /// A call may have written any cell. A read after one is judged where it
     /// happens, by the value it finds.
     by_call: bool,
+    /// The cells some path here leaves with a pointer the body may free.
+    stale: PersistentMap<ProgramExpression, ()>,
 }
 
 impl Written {
     fn holds(&self, cell: &ProgramExpression) -> bool {
         self.by_call || self.cells.contains_key(cell)
     }
+
+    /// Record that `cell` now holds a pointer, one the body may free or not.
+    fn store(&mut self, cell: ProgramExpression, freed: bool) {
+        if freed {
+            self.stale.insert(cell.clone(), ());
+        } else {
+            self.stale.remove(&cell);
+        }
+        self.cells.insert(cell, ());
+    }
+
+    fn may_be_stale_as_in(&mut self, other: &Self) {
+        let own = self.stale.clone();
+        for (cell, _, on_other) in own.changed_entries(&other.stale) {
+            if on_other.is_some() {
+                self.stale.insert(cell.clone(), ());
+            }
+        }
+    }
+
+    /// What holds whichever of the two paths ran.
+    fn on_both(mut self, other: &Self) -> Self {
+        let own = self.cells.clone();
+        for (cell, _, on_other) in own.changed_entries(&other.cells) {
+            if on_other.is_none() {
+                self.cells.remove(cell);
+            }
+        }
+        self.may_be_stale_as_in(other);
+        self.by_call &= other.by_call;
+        self
+    }
+}
+
+/// What a body frees, by the locals that hold it.
+#[derive(Default)]
+struct FreedValues<'a> {
+    /// The locals it frees, and those it gives a pointer read from memory or
+    /// computed.
+    locals: BTreeSet<&'a BindingName>,
+    loaded: BTreeSet<&'a BindingName>,
+    /// Each local with the one it is assigned.
+    same: Vec<(&'a BindingName, &'a BindingName)>,
+    /// Whether it frees a pointer that is not a local's value.
+    others: bool,
+    /// The values it stores in cells.
+    stored: Vec<&'a ProgramExpression>,
+    /// Whether a cell may hold a pointer the body frees at some time, so that
+    /// one copied from another cell may be such a pointer.
+    copies: bool,
+}
+
+/// The local that `value` is, casts aside.
+fn as_local(value: &ProgramExpression) -> Option<&BindingName> {
+    match under_casts(value) {
+        ProgramExpression::Variable(BindingName::Named(_)) => None,
+        ProgramExpression::Variable(name) => Some(name),
+        _ => None,
+    }
+}
+
+impl<'a> FreedValues<'a> {
+    fn assign(&mut self, name: &'a BindingName, value: &'a ProgramExpression) {
+        if let Some(other) = as_local(value) {
+            self.same.push((name, other));
+        } else if !is_constant(value) {
+            self.loaded.insert(name);
+        }
+    }
+
+    /// Add every local whose value may be freed under another name. A cell
+    /// may hold a freed pointer already when the loop is entered.
+    fn close(mut self, freed_before: bool) -> Self {
+        if self.others {
+            self.locals.append(&mut self.loaded);
+        }
+        let mut same = BTreeMap::<_, Vec<_>>::new();
+        for (left, right) in &self.same {
+            same.entry(*left).or_default().push(*right);
+            same.entry(*right).or_default().push(*left);
+        }
+        let mut open = self.locals.iter().copied().collect::<Vec<_>>();
+        while let Some(name) = open.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            for other in same.remove(name).into_iter().flatten() {
+                if self.locals.insert(other) {
+                    open.push(other);
+                }
+            }
+        }
+        self.copies = freed_before
+            || self.others
+            || self.stored.iter().any(|value| {
+                as_local(value).map_or(!is_constant(value) && !is_read(value), |name| {
+                    self.locals.contains(name)
+                })
+            });
+        self
+    }
+
+    /// Whether the body may free `value`.
+    fn may_free(&self, value: &ProgramExpression) -> bool {
+        match as_local(value) {
+            Some(name) => self.locals.contains(name),
+            None if is_constant(value) => false,
+            None => self.copies || !is_read(value),
+        }
+    }
+}
+
+fn under_casts(mut value: &ProgramExpression) -> &ProgramExpression {
+    while let ProgramExpression::Cast { expression, .. } = value {
+        value = expression;
+    }
+    value
+}
+
+/// Whether `value` is a constant, which is no block's address.
+fn is_constant(value: &ProgramExpression) -> bool {
+    matches!(under_casts(value), ProgramExpression::Value(_))
+}
+
+/// Whether `value` is what another cell holds.
+fn is_read(value: &ProgramExpression) -> bool {
+    matches!(
+        under_casts(value),
+        ProgramExpression::TypedLoad { .. } | ProgramExpression::Variable(BindingName::Named(_))
+    )
 }
 
 /// The pointer cells written in a loop's body, as the source spells them.
@@ -552,6 +683,19 @@ struct WrittenCells<'a> {
     inside: Vec<Option<(Option<&'a ProgramExpression>, i64)>>,
     /// The address each local was last assigned a pointer from.
     from: BTreeMap<&'a BindingName, &'a ProgramExpression>,
+    /// What the body frees: gathered by one walk, and used by the next.
+    freed: FreedValues<'a>,
+    known: Option<FreedValues<'a>>,
+    /// The cells that are given a pointer the body may free, at any time.
+    ever_stale: BTreeSet<ProgramExpression>,
+    /// The same in the order they are met.
+    met_stale: Vec<ProgramExpression>,
+    /// What the paths that end the pass have written by then.
+    ended: Option<Written>,
+    /// The statements met that leave the one around them.
+    jumps: usize,
+    /// Whether one of them may end the pass from anywhere.
+    any_end: bool,
 }
 
 /// The blocks the calls of a body free: for a name, its dispatch and the
@@ -563,40 +707,121 @@ type FreedByCall<'r> = &'r mut dyn FnMut(
 ) -> Vec<Arc<[GivenBlock]>>;
 
 impl<'a> WrittenCells<'a> {
+    /// What `body` writes and frees.
+    fn of(body: &'a ProgramStatement, freed_before: bool, called: FreedByCall<'_>) -> Self {
+        let mut first = Self::default();
+        first.walk(body, &mut Some(Written::default()), called);
+        if !first.frees {
+            return first;
+        }
+        let mut written = Self {
+            known: Some(first.freed.close(freed_before)),
+            ..Self::default()
+        };
+        let mut last = Some(Written::default());
+        written.walk(body, &mut last, called);
+        if let Some(last) = last {
+            written.end(last);
+        }
+        written.ever_stale = std::mem::take(&mut written.met_stale).into_iter().collect();
+        written
+    }
+
+    /// Whether every pass ends with a pointer in `cell` that the body does not
+    /// free, given that the address is the same throughout the pass or not.
+    fn leaves_usable(&self, cell: &ProgramExpression, same: bool) -> bool {
+        !self.ever_stale.contains(cell)
+            || same
+                && !self.any_end
+                && self
+                    .ended
+                    .as_ref()
+                    .is_none_or(|ended| !ended.stale.contains_key(cell))
+    }
+
+    fn end(&mut self, written: Written) {
+        self.ended = Some(match self.ended.take() {
+            Some(ended) => ended.on_both(&written),
+            None => written,
+        });
+    }
+
+    fn store(&mut self, cell: ProgramExpression, value: &'a ProgramExpression, at: &mut Written) {
+        self.freed.stored.push(value);
+        let freed = self
+            .known
+            .as_ref()
+            .is_none_or(|known| known.may_free(value));
+        if freed {
+            self.met_stale.push(cell.clone());
+        }
+        at.store(cell, freed);
+    }
+
+    fn leave(&mut self, cell: ProgramExpression, at: &mut Written) {
+        self.met_stale.push(cell.clone());
+        at.stale.insert(cell, ());
+    }
+
     /// A call whose contract consumes the allocation of a block frees it, for
     /// all its caller knows: it leaves the cell the argument was read from.
-    fn call(&mut self, freed: &[GivenBlock], arguments: &'a [ProgramExpression]) {
+    fn call(&mut self, freed: &[GivenBlock], arguments: &'a [ProgramExpression], at: &mut Written) {
         for block in freed {
             crate::instrumentation::record_deterministic_work(1);
             self.frees = true;
             match *block {
                 GivenBlock::Argument(index) => {
                     if let Some(argument) = arguments.get(index) {
-                        self.free(argument);
+                        self.free(argument, at);
                     }
                 }
                 GivenBlock::Inside { argument, offset } => {
                     let argument = argument.and_then(|index| arguments.get(index));
+                    self.freed.others = true;
                     self.inside.push(Some((argument, offset)));
                 }
-                GivenBlock::Unknown => self.inside.push(None),
+                GivenBlock::Unknown => {
+                    self.freed.others = true;
+                    self.inside.push(None);
+                }
             }
         }
     }
 
     /// What frees `freed`: the cell it is read from, or the cell its local
     /// was.
-    fn free(&mut self, freed: &'a ProgramExpression) {
-        match freed {
-            ProgramExpression::Cast { expression, .. } => self.free(expression),
-            ProgramExpression::TypedLoad { pointer, .. } => self.left.push(pointer),
-            ProgramExpression::Variable(name) => {
-                if matches!(name, BindingName::Named(_)) {
-                    self.named.insert(name.clone());
-                }
-                self.left.extend(self.from.get(name).copied());
+    fn free(&mut self, freed: &'a ProgramExpression, at: &mut Written) {
+        match under_casts(freed) {
+            ProgramExpression::TypedLoad { pointer, .. } => {
+                self.freed.others = true;
+                self.left.push(pointer);
+                self.leave((**pointer).clone(), at);
             }
-            _ => {}
+            ProgramExpression::Variable(name) => {
+                self.freed.locals.insert(name);
+                if matches!(name, BindingName::Named(_)) {
+                    self.freed.others = true;
+                    self.named.insert(name.clone());
+                    self.leave(ProgramExpression::Variable(name.clone()), at);
+                }
+                if let Some(pointer) = self.from.get(name).copied() {
+                    self.left.push(pointer);
+                    self.leave(pointer.clone(), at);
+                }
+            }
+            _ => self.freed.others = true,
+        }
+    }
+
+    fn assign(&mut self, name: &'a BindingName, value: &'a ProgramExpression) {
+        self.freed.assign(name, value);
+        match value {
+            ProgramExpression::TypedLoad { pointer, .. } => {
+                self.from.insert(name, pointer);
+            }
+            _ => {
+                self.from.remove(name);
+            }
         }
     }
 
@@ -640,43 +865,35 @@ impl<'a> WrittenCells<'a> {
             ProgramStatement::TypedStore {
                 pointer,
                 value_type,
+                value,
                 ..
             } if value_type.is_pointer() => {
                 self.left.push(pointer);
-                before.cells.insert(pointer.clone(), ());
+                self.store(pointer.clone(), value, before);
             }
             ProgramStatement::CopyAggregate { target, layout, .. } => {
                 self.copied.push((target, layout));
             }
             ProgramStatement::HeapFree { pointer } => {
                 self.frees = true;
-                self.free(pointer);
+                self.free(pointer, before);
             }
             ProgramStatement::Assign {
                 name, expression, ..
             } => {
                 if matches!(name, BindingName::Named(_)) {
                     self.named.insert(name.clone());
-                    before
-                        .cells
-                        .insert(ProgramExpression::Variable(name.clone()), ());
-                }
-                match expression {
-                    ProgramExpression::TypedLoad { pointer, .. } => {
-                        self.from.insert(name, pointer);
-                    }
-                    _ => {
-                        self.from.remove(name);
-                    }
+                    let cell = ProgramExpression::Variable(name.clone());
+                    self.store(cell, expression, before);
+                } else {
+                    self.assign(name, expression);
                 }
             }
             ProgramStatement::Declare {
                 name,
-                initializer: Some(ProgramExpression::TypedLoad { pointer, .. }),
+                initializer: Some(expression),
                 ..
-            } => {
-                self.from.insert(name, pointer);
-            }
+            } => self.assign(name, expression),
             ProgramStatement::Call {
                 function_name,
                 arguments,
@@ -693,7 +910,7 @@ impl<'a> WrittenCells<'a> {
             } => {
                 self.calls = true;
                 for freed in called(function_name, *dispatch, callee.as_ref()) {
-                    self.call(&freed, arguments);
+                    self.call(&freed, arguments, before);
                 }
                 before.by_call = true;
             }
@@ -715,30 +932,45 @@ impl<'a> WrittenCells<'a> {
                 self.walk(then_branch, written, called);
                 self.walk(else_branch, &mut otherwise, called);
                 *written = match (written.take(), otherwise) {
-                    (Some(left), Some(right)) => {
-                        let mut both = left.cells.clone();
-                        for (pointer, _, on_right) in left.cells.changed_entries(&right.cells) {
-                            if on_right.is_none() {
-                                both.remove(pointer);
-                            }
-                        }
-                        Some(Written {
-                            cells: both,
-                            by_call: left.by_call && right.by_call,
-                        })
-                    }
+                    (Some(left), Some(right)) => Some(left.on_both(&right)),
                     (one, other) => one.or(other),
                 };
             }
+            ProgramStatement::Continue => {
+                self.jumps += 1;
+                self.end(before.clone());
+                *written = None;
+            }
+            ProgramStatement::Goto { .. } => {
+                self.jumps += 1;
+                self.any_end = true;
+                *written = None;
+            }
             ProgramStatement::Break
-            | ProgramStatement::Continue
-            | ProgramStatement::Goto { .. }
             | ProgramStatement::Return(_)
             | ProgramStatement::Throw(_)
-            | ProgramStatement::ThrowOpaque(_) => *written = None,
-            _ => for_each_statement_child(statement, |child| {
-                self.walk(child, &mut Some(before.clone()), called);
-            }),
+            | ProgramStatement::ThrowOpaque(_) => {
+                self.jumps += 1;
+                *written = None;
+            }
+            _ => {
+                let entered = before.clone();
+                for_each_statement_child(statement, |child| {
+                    let jumps = self.jumps;
+                    let met = self.met_stale.len();
+                    let mut inner = Some(entered.clone());
+                    self.walk(child, &mut inner, called);
+                    // A path that jumps out may leave any cell the child sets.
+                    if self.jumps != jumps {
+                        for cell in &self.met_stale[met..] {
+                            before.stale.insert(cell.clone(), ());
+                        }
+                    }
+                    if let Some(inner) = inner {
+                        before.may_be_stale_as_in(&inner);
+                    }
+                });
+            }
         }
     }
 }
@@ -765,8 +997,7 @@ impl ExpectedCells {
                 .map(|interface| calls.blocks(interface))
                 .collect()
         };
-        let mut written = WrittenCells::default();
-        written.walk(body, &mut Some(Default::default()), &mut called);
+        let mut written = WrittenCells::of(body, !state.has_no_stale_pointers(), &mut called);
         if !written.frees && !written.calls {
             return Self::default();
         }
@@ -788,7 +1019,10 @@ impl ExpectedCells {
             ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(name.clone())))
         };
         let named_read = written.named_read.iter().map(address).collect::<Vec<_>>();
-        for expression in written.read.into_iter().chain(&named_read) {
+        for expression in std::mem::take(&mut written.read)
+            .into_iter()
+            .chain(&named_read)
+        {
             if let Some(cell) = at(expression)
                 && entry.knows_base(&cell.base)
                 && entry.knows_offset(&cell.offset)
@@ -799,8 +1033,15 @@ impl ExpectedCells {
         if !written.frees {
             return expected;
         }
-        for expression in written.left {
-            let cell = at(expression)
+        for expression in std::mem::take(&mut written.left) {
+            let cell = at(expression);
+            let same = cell.as_ref().is_some_and(|cell| {
+                entry.knows_base(&cell.base) && entry.knows_offset(&cell.offset)
+            });
+            if written.leaves_usable(expression, same) {
+                continue;
+            }
+            let cell = cell
                 .and_then(|cell| LeftCell::of(&cell, entry, &BTreeSet::new(), state, assumptions))
                 .or_else(|| {
                     is_member(expression).then_some(())?;
@@ -810,7 +1051,7 @@ impl ExpectedCells {
                 });
             expected.left.insert(cell.unwrap_or(LeftCell::Anywhere));
         }
-        for cell in written.inside {
+        for cell in std::mem::take(&mut written.inside) {
             let left = match cell {
                 Some((argument, offset)) => argument
                     .and_then(&mut at)
@@ -822,7 +1063,9 @@ impl ExpectedCells {
             };
             expected.left.extend(left);
         }
-        for (target, layout) in written.copied {
+        let copied = std::mem::take(&mut written.copied);
+        let copies = written.known.as_ref().is_none_or(|known| known.copies);
+        for (target, layout) in copied.into_iter().filter(|_| copies) {
             let count = layout.size().bytes().map_or(i64::MAX, i64::from) / POINTER;
             let Some(target) = at(target).filter(|_| count <= MOST_COPIED) else {
                 expected.left.insert(LeftCell::Anywhere);
@@ -834,6 +1077,9 @@ impl ExpectedCells {
             }));
         }
         for name in &written.named {
+            if written.leaves_usable(&ProgramExpression::Variable(name.clone()), true) {
+                continue;
+            }
             if let Some(cell) = at(&address(name)) {
                 let named = LeftCell::of(&cell, entry, &BTreeSet::new(), state, assumptions);
                 expected.left.extend(named);

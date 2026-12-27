@@ -12,9 +12,16 @@ fn point(at: u64) -> ProgramPoint {
 }
 
 /// One store of a pointer and one free per unit: reading the body costs what
-/// the body holds.
+/// the body holds, also when each unit is under its own `if`, which joins what
+/// the units before it left.
 #[test]
 fn finding_the_cells_a_pass_may_leave_freed_is_linear_in_the_body() {
+    for under_if in [false, true] {
+        finding_the_cells_is_linear(under_if);
+    }
+}
+
+fn finding_the_cells_is_linear(under_if: bool) {
     let mut costs = Vec::new();
     for size in [16u32, 64, 256] {
         let body = (0..size)
@@ -23,7 +30,7 @@ fn finding_the_cells_a_pass_may_leave_freed_is_linear_in_the_body() {
                     pointer: Box::new(variable("b")),
                     bytes: (8 * index).into(),
                 };
-                ProgramStatement::seq(
+                let unit = ProgramStatement::seq(
                     std::sync::Arc::new(ProgramStatement::TypedStore {
                         pointer,
                         value: variable("m"),
@@ -36,7 +43,11 @@ fn finding_the_cells_a_pass_may_leave_freed_is_linear_in_the_body() {
                     std::sync::Arc::new(ProgramStatement::HeapFree {
                         pointer: variable("m"),
                     }),
-                )
+                );
+                match under_if {
+                    true => crate::kernel::program_if(variable("c"), unit, ProgramStatement::Skip),
+                    false => unit,
+                }
             })
             .reduce(|left, right| {
                 ProgramStatement::seq(std::sync::Arc::new(left), std::sync::Arc::new(right))
