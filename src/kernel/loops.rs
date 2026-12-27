@@ -6208,10 +6208,14 @@ pub(super) fn prepare_loop_top_state(
         kept_with_frame = Some(withheld);
     }
     // The body holds none of the resources outside the loop's declarations, so
-    // a loop that declares nothing but memory leaves those hiding what they hid.
+    // a loop that declares nothing with a body, only memory and abstract
+    // resources, leaves those hiding what they hid.
     if !resource_specs.is_empty()
         && resource_specs.iter().all(|spec| {
-            spec.family() == ResourceFamily::Memory || spec.access() != ResourceAccessMode::Own
+            matches!(
+                spec.family(),
+                ResourceFamily::Memory | ResourceFamily::Token
+            ) || spec.access() != ResourceAccessMode::Own
         })
     {
         top_state.keep_witness_names_of(&entry_state);
