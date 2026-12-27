@@ -22,6 +22,7 @@ An equality of addresses alone does not allow it, since a proof may assume it fo
 Correct code that is refused, with its way round:
 
 - a new node compared with a pointer the function does not own: `views` it, split on null and `unfold`, or compare before the free;
+- a new block compared with a pointer that a contract places in it at an unnamed offset (`result == 0 or exists(k: int32) { ... result == a + k }`): name the offset first with `let k = obtain(...)`, or split on null;
 - a block a pool hands out, compared with one given to it before: contracts that say what `give` keeps and `take` returns (`a_pool_may_return_the_block_it_was_given.md`).
 
 ## Still open

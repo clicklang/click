@@ -3404,3 +3404,4 @@ generated in resource bodies. Speed not measured.
 - 23:53 (real, 12-26): 322 HEAD 206b95bc1a (gate 11,298/11,299, waits for #8073 c3befd99fc; C 332/2,241 true lost, 0/642 false vs 286; Rust 0/160) -> lanes 1, 19, 26; page when nightly+audits in. User opened #8075 (Vec first_mut/last_mut).
 - 23:54 (real, 12-26): 391 losses CORRECTED: only shapes 3 (non-constant bounds) and 4 (>=5 var equalities) are truly safe programs; others may be block end. Way round views/owns x[0..1].
 - 23:56 (real, 12-26): CORRECTION: lane 26's 73 'still open' for 383 are not false proofs: 68 undetected uses of a freed pointer (39 loop=377, 24 other pointer, 5 copy/struct), 5 mislabelled; 111 false claims all refused.
+- 00:01 (real, 12-27): 383 projects interim clean; 0/340 false (master 81); EXTRA LOSS: pointer at unnamed offset in the new block (way round let k = obtain) told user; callee gap known. 360: projects clean, no item +1%, 0/432 false.
