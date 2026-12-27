@@ -4,9 +4,9 @@
 Design check
 - Part: symbolic execution, loop heads and exits, and the freed-pointer check (fast)
 - Why this part: every evaluated pointer use must be checked for undefined behavior
-- Fast: one walk over the loop body finds the pointers each pass assigns before reading; a use
-  is one lookup keyed by the pointer's block. Scaling test
-  `finding_overwritten_locals_is_linear_in_the_body`, at 16, 64 and 256 statements
+- Fast: two walks over the loop body find the pointers a pass may leave freed; a use is one lookup
+  keyed by the pointer's block. Scaling test `finding_overwritten_locals_is_linear_in_the_body`, at
+  16, 64 and 256 locals
 - Slow: none
 - Fact-stable: adds no fact and changes no term; it only selects a refusal
 - Failure: `use of a pointer into a freed allocation`, or `the next pass of the loop may read
@@ -15,38 +15,51 @@ Design check
 
 ## Problem
 
-Follow-up to row 372. A loop gives each local it assigns an unknown value at its head and exit.
-If a pass left `z` pointing into a block it had freed, nothing remembered that, so `z` was usable
-in the next pass and after the loop. Click then proved results that compilers do not give.
+A loop gives each local it assigns an unknown value at its head and exit. If a pass left `z`
+pointing into a block it had freed, nothing remembered that, so `z` was usable in the next pass and
+after the loop. Click then proved results that compilers don't give.
 
 ## Change
 
-- At the loop head, a pointer that every pass assigns before reading is marked as possibly freed.
+- At the loop head, a pointer is marked as possibly freed if every pass assigns it before reading
+  it, or if its address is taken and some path through the pass ends by freeing it.
 - Any other pointer the loop assigns may not end a pass freed.
 - After the loop, the mark stays only if some pass, or the way in, left the pointer freed.
+- A join of branches keeps the marks of each branch.
 
-Reads in invariants, `owns` clauses and effect clauses count as reads. 390 lines added and 8
-removed, 241 of the added ones in one new file.
+A local with no value at the loop head needs no mark: reading it is already refused as a read of
+uninitialized storage, also through its address.
 
-## Still accepted, and a compiler can give a wrong result
-
-- `z = p` inside the loop and `free(p)` after it. This needs the loop to record which outside
-  blocks a pass left `z` pointing at: roughly 60 to 80 more lines. Blocks that differ in each
-  pass, such as `z = a[i]` and then `free(a[0])`, would stay open even then.
-- A pointer to a list's first node, used after a call or loop has freed the list (row 380).
+Reads in invariants, `owns` clauses and effect clauses count as reads. 509 lines added and 11
+removed, 327 of the added ones in one new file. In loops with 2, 4 and 8 such locals the work grows
+by less than 0.1%.
 
 ## What is lost
 
-Nothing found. The usual loops that free a list, in four forms, still verify. Of 2,543 mdtests
-with a loop, one correct program was refused by an earlier version and verifies now.
+Correct programs where a pass leaves a pointer freed and the next pass never really uses it:
+
+- its address is taken, and the block is freed through another pointer (`*slot = m; ... free(m);`);
+- the next pass reads it only under a flag that makes the read harmless;
+- the next pass only copies it.
+
+Setting the pointer to 0 after the free keeps the program valid.
+
+## Still accepted, and a compiler can give a wrong result
+
+- `z = p` inside the loop, then `free(p)` after it.
+- A struct field, `y.p`, that a pass leaves freed.
+- A local that a call inside the loop leaves freed, when the call's contract doesn't say so.
+- A pointer to a list's first node, used after a call or loop has freed the list.
 
 ## Checked
 
-- Gate with Charon on `5633f9662f`: 11,229 unit tests and 5 of 5 fixture suites pass. This head
-  differs from it by one `&` that Clippy asked for. Clippy is clean here.
-- Audits on the 626 mdtests that use `free` or `realloc`: fact-stability 0 failing of 51,594;
-  raise-lower 8 differences, the same number as before.
-- Not run: the nightly suite, the whole-repository audits, cJSON and json-c.
+On master 38480096d4 with 8f22891d8f and row 372:
+
+- `scripts/check.sh` passes: 11,281 tests, then 5 more, including all mdtests.
+- Clippy finds only the 10 problems that base already had, since fixed on master.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,731 checks.
+  Raise-lower lists 8 facts that come back in another form, as many as before.
+- Not run: the nightly suite, cJSON and json-c.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
