@@ -14298,9 +14298,7 @@ impl ExecutionState {
         written: Option<(Address, u32)>,
     ) {
         let may_free = kept.has_owned_allocation_tokens();
-        let may_be_stale =
-            !self.memory().heap_has_no_stale_pointers() || !self.cells_across_loops.is_empty();
-        if (may_free || may_be_stale)
+        if (may_free || !self.has_no_stale_pointers())
             && let Some(id) = self.program_point().id()
         {
             let kept = Arc::new((before.program_point(), kept.clone(), written));

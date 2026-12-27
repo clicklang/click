@@ -1224,15 +1224,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
-    if !state.maybe_freed.is_empty()
-        && state.maybe_freed.contains_key(address.atom())
-        && !address
-            .export()
-            .is_ok_and(|address| known_null(address, assumptions))
-    {
-        return Some(UndefinedBehavior::FreedPointerUse);
-    }
-    if state.memory().heap_has_no_stale_pointers() && state.cells_across_loops.is_empty() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
@@ -1276,6 +1268,13 @@ pub(in crate::kernel) fn may_point_into_freed_block(
         let Some(earlier) = place else {
             return false;
         };
+        // The unknown value of a local that some pass of a loop left freed.
+        if state.maybe_freed.contains_key(&earlier.base)
+            && !known_null(address.clone(), assumptions)
+            && !known_null(earlier.clone(), assumptions)
+        {
+            return true;
+        }
         let memory = state.memory();
         let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
