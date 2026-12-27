@@ -3692,3 +3692,4 @@ generated in resource bodies. Speed not measured.
 - 10:53 (real, 12-27): 409 confined to the loop back edge, but in C, C++ and Rust; other joins refuse. 380 8c343582f3 confirmed by lane 17: 5 of 20 new false (master 16), 0 of 11 correct lost; gap: header as named resource hbox(h).
 - 10:55 (real, 12-27): #7710 merge now cbea1614a4 (tick()/abstract-resource loss fixed there); LOSS 558 vs 646 of 750 two-box programs; lane 14 sizing 'names per box' alternative. Returned halves 029c69f8d9 gate OK, Rust import running; loses two rare kinds.
 - 10:56 (real, 12-27): 380 PASS lane 26: 0 of 4,509 lost, +10, 558 false newly refused. Cost to list: list handed over for an abstract token. Lane 26 next 381 2b7272be39, 405 77c85115ff, then #7710.
+- 10:56 (real, 12-27): #7710 option 2 (names per box): 90-130 kernel lines; 129 lost/41 gained of 750; lane 20 sorting; prototype on private branch if it recovers >= half.
