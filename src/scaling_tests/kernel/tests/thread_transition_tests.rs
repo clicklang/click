@@ -289,28 +289,43 @@ fn a_worker_with_no_inputs_shares_the_frame_and_the_declarations() {
                 })
             })
         };
-        // The first ordinary call indexes the variable ceiling of each
-        // previously unseen fact. The next one must reuse those subtrees
-        // on the actual returned frame, including across the join.
+        // Exercise the actual returned frame before repeating on the original
+        // input. Both must retain the variable ceilings of untouched subtrees.
         let ((first, cold), cold_indexed) = run(&caller);
-        let ((joined, work), indexed) = run(&first);
+        let ((joined, returned), returned_indexed) = run(&first);
+        let ((_, work), indexed) = run(&caller);
         assert_eq!(joined.parent().resources(), caller.parent().resources());
-        (size, cold, cold_indexed, work, indexed)
-    });
-    for (size, cold, cold_indexed, work, indexed) in samples {
+
+        // Inserting and removing the completion can rebalance the ownership
+        // indexes. Compare first-use costs on the same tree so cheaper paths
+        // after a join cannot be mistaken for extra visits on the first call.
         assert!(
             cold <= work + size + 16 && cold_indexed <= indexed + size + 16,
-            "initial reservation exceeded one visit per input fact: {samples:?}"
+            "initial reservation exceeded one visit per input fact at {size}: \
+             cold ({cold}, {cold_indexed}), warm ({work}, {indexed})"
         );
         assert!(
-            work <= samples[0].3 + 8,
-            "empty invocation visited unrelated resources: {samples:?}"
+            returned <= work + 8 && returned_indexed <= indexed + 16,
+            "join lost the indexed frame at {size}: \
+             returned ({returned}, {returned_indexed}), warm ({work}, {indexed})"
         );
-    }
-    // The private argument view updates several AVL indexes. Sixteen
-    // times as many unrelated owners may add paths, never double the work.
-    for pair in samples.windows(2) {
-        assert!(pair[1].4 < 2 * pair[0].4, "frame indexing: {samples:?}");
+        [(work, indexed), (returned, returned_indexed)]
+    });
+    for frame in [0, 1] {
+        for sample in &samples {
+            assert!(
+                sample[frame].0 <= samples[0][frame].0 + 8,
+                "empty invocation visited unrelated resources: {samples:?}"
+            );
+        }
+        // The private argument view and completion update several AVL
+        // indexes. Sixteen times as many owners may never double the work.
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1][frame].1 < 2 * pair[0][frame].1,
+                "frame indexing: {samples:?}"
+            );
+        }
     }
 }
 
@@ -373,8 +388,10 @@ fn check_named_join(sizes: [usize; 3]) {
                 }
                 // A preserving helper only selects the right. A successful
                 // join also returns the loan through both interval indexes.
-                let ledger = context.parent().thread_ledger.as_ref().unwrap();
-                ledger.selected_right(handle, Some(name)).unwrap();
+                assert_eq!(
+                    context.parent().resolve_named_authority(name),
+                    Some(&handle.completion_fact())
+                );
                 let ((next, _), recovery) = crate::persistent::measure_persistent_work(|| {
                     context
                         .join_selected(handle, Some(name), runtime, &assumptions)
@@ -384,9 +401,12 @@ fn check_named_join(sizes: [usize; 3]) {
                     next.join_selected(handle, Some(name), runtime, &assumptions)
                         .is_err()
                 );
-                let ledger = next.parent().thread_ledger.as_ref().unwrap();
-                assert!(!ledger.has_completion_name(name));
-                assert!(ledger.has_completion_name(children[size].1));
+                assert!(next.parent().resolve_named_authority(name).is_none());
+                assert!(
+                    next.parent()
+                        .resolve_named_authority(children[size].1)
+                        .is_some()
+                );
                 recovery
             })
         });

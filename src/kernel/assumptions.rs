@@ -6692,6 +6692,8 @@ impl PureFactContext {
                 self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
                     .advance_memory_equalities(self);
+                self.composition_object_resources
+                    .register_admitted_addresses(self);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
                 self.admit_shared_exact_propagation(shared);
             }
@@ -11936,12 +11938,13 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        Some(&self.call_result.as_ref()?.value)
+        let value = &self.call_result.as_ref()?.value;
+        (value.program_type() != super::ProgramType::Void).then_some(value)
     }
 
-    /// The result of a suspended invocation collected by this step.
-    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
-        self.call_result.as_ref()?.completion.as_ref()
+    /// Results of the suspended invocations collected by this step.
+    pub fn completion_results(&self) -> Option<&super::CollectedResults> {
+        self.call_result.as_ref()?.completions.as_ref()
     }
 
     /// The entry premises this path was checked under.

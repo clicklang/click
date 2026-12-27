@@ -545,7 +545,7 @@ fn clause_supplies(
 fn resource_fact_supports_framed_refinement(resource: &ResourceFact) -> bool {
     matches!(
         resource,
-        ResourceFact::Own(Resource::Memory(_) | Resource::Instance(_), quantity)
+        ResourceFact::Own(Resource::Memory(_) | Resource::Instance(_) | Resource::Completion(_), quantity)
             if quantity.as_const() == Some(1)
     ) || matches!(
         resource,
@@ -566,7 +566,10 @@ fn unsupported_framing_family(resource: &ResourceSpec) -> Option<ResourceFamily>
     let family = resource.family();
     (!matches!(
         family,
-        ResourceFamily::Memory | ResourceFamily::Composite | ResourceFamily::Token
+        ResourceFamily::Memory
+            | ResourceFamily::Composite
+            | ResourceFamily::Token
+            | ResourceFamily::Completion
     ))
     .then_some(family)
 }
@@ -646,7 +649,10 @@ fn framed_resource_transition_refines(
     .find(|resource| !resource_fact_supports_framed_refinement(resource))
     {
         let detail = match resource {
-            ResourceFact::Own(Resource::Memory(_) | Resource::Instance(_), quantity) => {
+            ResourceFact::Own(
+                Resource::Memory(_) | Resource::Instance(_) | Resource::Completion(_),
+                quantity,
+            ) => {
                 let quantity = quantity.as_const().map_or_else(
                     || "a symbolic quantity".to_owned(),
                     |value| format!("quantity {value}"),
