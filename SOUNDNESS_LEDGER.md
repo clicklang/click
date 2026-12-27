@@ -3548,3 +3548,4 @@ generated in resource bodies. Speed not measured.
 - 05:37 (real, 12-27): 402 fix closes 36/36 false; 0 of 417 correct lost, 4 in new sets being removed (symbolic bounds); then gate.
 - 05:39 (real, 12-27): 322 2815c0bd0f cJSON 33/33, json-c 16/16, work +0.078% (max file +0.91%): condition met. 569055355a at lane 1 ~05:54.
 - 05:41 (real, 12-27): lend repair 61d63d2afa on de37e95f6a gate 11,337 + Clippy OK (+251/-16 total); to redo on final six-row head. LATER LIST: store x folded-resource cost on master (32: 0.417s vs 0.198s unfolded), needs folded memory in the owner index: design item for user; store proposal bc46c9d804 on hold behind it.
+- 05:42 (real, 12-27): 380 call ac126079a4 NOT READY (lane 26): 31 false left (returned list known empty), 28 of 2,378 correct lost (two lists, one via result == p then freed); 481 false newly refused; Rust none lost. Lane 29 fixes both.
