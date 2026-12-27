@@ -3605,3 +3605,4 @@ generated in resource bodies. Speed not measured.
 - 07:44 (real, 12-27): lane 21: 7 nightly scaling failures: 4 from #8046, 2 from #8076, 1 (checked_transition_projection) from #8060/8062/8065/8068/8070/8072 range (maybe ours, bisecting). Told: rerun on 2b9306d5de, sort, draft repairs, no limit raises.
 - 07:45 (real, 12-27): lane 21: none of the 7 cured by lane 19's repair. (a) real: checked_attachment, composite_parameter_footprints, owned_parameter_field_store; (b) just over limit: other four.
 - 07:50 (real, 12-27): lane 16: 3b58bfe3d1 audit CLEAN (9,183 mdtests, 195 files, 4 gained, 94/94). Next: combined audit master+six rows+lend+19+402+377.
+- 07:50 (real, 12-27): 377 READY 90b21cd4ff (gate 11,317+5, Clippy OK, on 01aaeb6bb9); 240/2,729 lost, 0/1,088 false (was 695); cJSON 33/33. 380 on d5098900f2: call c962109207 (gating), loop 6b72d677cb.
