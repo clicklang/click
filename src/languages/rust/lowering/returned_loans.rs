@@ -8,15 +8,22 @@ use crate::languages::rust::{
     standard_library,
 };
 
+/// Permissions to close at one split on the path to the returned slice.
+#[derive(Clone)]
+pub(super) enum Retire {
+    Root(String, usize),
+    Shared(String, Option<usize>),
+    Mutable(String, usize),
+}
+
 #[derive(Clone)]
 pub(super) struct ReturnedLoan<'a> {
     /// The main operation runs when this parameter is true, the other
     /// when false. Only the definition has two distinct opening blocks.
     pub alternative: Option<(usize, Box<ReturnedLoan<'a>>)>,
     /// Block opening the loan, absent on a library or generic instance.
-    /// Companion and unused field for a direct projection of a split.
-    pub retired: Option<(String, usize)>,
     pub origin: Option<usize>,
+    pub retired: BTreeMap<usize, Retire>,
     pub(super) library: &'a Function,
     pub interface: LoanInterface,
     pub expiry: String,
@@ -29,7 +36,7 @@ impl<'a> ReturnedLoan<'a> {
         Some(Self {
             alternative: None,
             origin: None,
-            retired: None,
+            retired: BTreeMap::new(),
             library: f,
             interface: LoanInterface {
                 operation: f.name.clone(),
@@ -219,6 +226,7 @@ impl<'a> FunctionIndex<'a> {
                             .collect::<Result<Vec<_>, _>>()?;
                         let call = Forwarding {
                             projection: None,
+                            nested: Vec::new(),
                             block,
                             inputs,
                             transparent: true,
@@ -332,7 +340,7 @@ impl<'a> FunctionIndex<'a> {
         }
         let (expiry_path, _) = names::split_type_arguments(&source.expiry);
         let inputs = &mut source.interface.inputs;
-        source.origin = call.map(|c| c.block);
+        source.origin = call.map(|c| c.nested.first().map_or(c.block, |&(block, _)| block));
         if let Some(call) = call {
             source.interface.transparent &= call.transparent;
             for input in inputs.iter_mut() {
@@ -358,8 +366,11 @@ impl<'a> FunctionIndex<'a> {
             expiry = operation.clone();
             names::push_path_segment(&mut expiry, "on_expiry");
         }
-        source.retired = None;
-        if let Some(index) = call.and_then(|c| c.projection) {
+        source.retired.clear();
+        if let Some(call) = call
+            && let Some(index) = call.projection
+            && (single || library.core_method.as_deref() == Some("Vec::split_at"))
+        {
             let mut retire = generic.clone();
             names::push_path_segment(&mut retire, "end_half");
             names::push_type_argument(&mut retire, &ty);
@@ -390,7 +401,65 @@ impl<'a> FunctionIndex<'a> {
                     f.span.clone(),
                 )
             });
-            source.retired = Some((retire, 1 - index));
+            source
+                .retired
+                .insert(call.block, Retire::Root(retire, 1 - index));
+        }
+        if let Some(call) = call
+            && !call.nested.is_empty()
+        {
+            let half = f.return_type.split_half().unwrap_or(&f.return_type);
+            let (_, mutable) = half.slice_handle().ok_or(NO_ORIGIN)?;
+            let (owner, method) = if mutable {
+                ("SliceMut", "split_at_mut")
+            } else {
+                ("SliceRef", "split_at")
+            };
+            let mut end = names::qualified_name([owner, method, "end_half"]);
+            names::push_type_argument(&mut end, &ty);
+            if self.functions.contains_key(end.as_str()) {
+                return Err("colliding Rust loan companion".into());
+            }
+            self.companions.entry(end.clone()).or_insert_with(|| {
+                let mut params = Vec::new();
+                if mutable {
+                    params.push(("v", input_type(f, inputs[0]).clone()));
+                }
+                params.push(("slot", half.clone()));
+                charon::core_declaration(
+                    &end,
+                    Type::Unit,
+                    params,
+                    format!("{owner}::{method}::end_half"),
+                    f.span.clone(),
+                )
+            });
+            for &(block, selected) in &call.nested {
+                crate::instrumentation::record_deterministic_work(1);
+                let unused = selected.map(|i| 1 - i);
+                if mutable {
+                    // The split consumes its parent permission.
+                    if let Some(index) = unused {
+                        source
+                            .retired
+                            .insert(block, Retire::Mutable(end.clone(), index));
+                    }
+                } else {
+                    source
+                        .retired
+                        .insert(block, Retire::Shared(end.clone(), unused));
+                }
+            }
+            if !single {
+                // A returned pair restores the vector with both children.
+                // No retired_half token crosses this boundary.
+                let index = call.projection.ok_or(NO_ORIGIN)?;
+                if mutable {
+                    source
+                        .retired
+                        .insert(call.block, Retire::Mutable(end, 1 - index));
+                }
+            }
         }
         names::push_type_argument(&mut operation, &ty);
         names::push_type_argument(&mut expiry, &ty);
@@ -531,8 +600,35 @@ fn local(mut expr: &E) -> Option<&MirLocalId> {
     }
 }
 
+/// A selected half can be copied to a local or appear directly as
+/// the next split's receiver after MIR temporary substitution.
+fn split_source<'a>(
+    value: &'a E,
+    expected: &Type,
+    projected: &mut Option<usize>,
+) -> Option<&'a MirLocalId> {
+    if let E::TupleField {
+        base,
+        components,
+        index,
+    } = value
+        && projected.is_none()
+        && expected.slice_handle().is_some()
+        && *index < 2
+        && matches!(components.as_slice(), [a,b] if a == expected && b == expected)
+    {
+        *projected = Some(*index);
+        local(base)
+    } else {
+        local(value)
+    }
+}
+
 struct Forwarding {
     projection: Option<usize>,
+    /// Innermost first. Each entry records the block and the selected
+    /// child, or neither child when returning the final pair intact.
+    nested: Vec<(usize, Option<usize>)>,
     block: usize,
     inputs: Vec<LoanInput>,
     transparent: bool,
@@ -599,8 +695,9 @@ fn returned_call<'a>(
     }
     let mut name = &mir.return_place;
     let mut expected = &f.return_type;
-    // Only a single projection of a verified pair can select a half.
-    // Both halves share the same captured arguments and expiry template.
+    // Walk each definition once, retaining the split edges up to the
+    // vector origin. Only the root arguments survive at the caller.
+    let mut nested = Vec::new();
     let mut projected = None;
     let (block, callee, arguments) = loop {
         crate::instrumentation::record_deterministic_work(1);
@@ -617,6 +714,27 @@ fn returned_call<'a>(
                     return Err(NO_ORIGIN.into());
                 };
                 let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
+                if matches!(
+                    method.core_method.as_deref(),
+                    Some("SliceRef::split_at" | "SliceMut::split_at_mut")
+                ) {
+                    let half = method.return_type.split_half().ok_or(NO_ORIGIN)?;
+                    let selected = if projected.is_some() {
+                        half
+                    } else {
+                        &method.return_type
+                    };
+                    if selected != expected {
+                        return Err(NO_ORIGIN.into());
+                    }
+                    let [receiver, _] = arguments.as_slice() else {
+                        return Err(NO_ORIGIN.into());
+                    };
+                    nested.push((block, projected.take()));
+                    expected = half;
+                    name = split_source(receiver, expected, &mut projected).ok_or(NO_ORIGIN)?;
+                    continue;
+                }
                 if projected.is_some() {
                     if method.return_type.split_half() != Some(expected) {
                         return Err(NO_ORIGIN.into());
@@ -637,19 +755,9 @@ fn returned_call<'a>(
                 expected = &parameter.value_type;
                 name = local(receiver).ok_or(NO_ORIGIN)?;
             }
-            Definition::Copy(E::TupleField {
-                base,
-                components,
-                index,
-            }) if projected.is_none()
-                && expected.slice_handle().is_some()
-                && *index < 2
-                && components.as_slice() == [expected.clone(), expected.clone()] =>
-            {
-                projected = Some(*index);
-                name = local(base).ok_or(NO_ORIGIN)?;
+            Definition::Copy(value) => {
+                name = split_source(value, expected, &mut projected).ok_or(NO_ORIGIN)?
             }
-            Definition::Copy(value) => name = local(value).ok_or(NO_ORIGIN)?,
         }
     };
     // Preserve only values known at the call boundary. In particular a
@@ -691,6 +799,7 @@ fn returned_call<'a>(
             block,
             inputs,
             projection: projected,
+            nested,
             transparent: transparent && calls == 1,
         },
         callee,
