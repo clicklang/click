@@ -168,6 +168,63 @@ mod tests {
     }
 
     #[test]
+    fn sharing_the_surface_frame_does_not_share_surface_aliases() {
+        use crate::instrumentation::memory_index::{Site, take};
+        let _session = crate::kernel::VerificationSession::enter();
+        let (state, function, segment, range) = fixture();
+        let function =
+            function.with_resource_summary(vec![ResourceSpec::owned_memory(segment)], vec![]);
+        let arguments = [ProgramExpression::value(
+            state.locals.get_native("p").unwrap().as_ref().clone(),
+        )];
+        let make_state = || {
+            ExecutionState::new().with_resource_context(
+                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
+            )
+        };
+        let caller = make_state();
+        let alias = Address::symbolic(Variable(918_734));
+        let only_surface = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::address_equal(&alias, range.base()),
+            true,
+        );
+        let _ = take();
+        let registration = SurfaceEntryRoot::register_surface_entry(caller.resources());
+        let surface = registration.surface_facts(std::slice::from_ref(&only_surface));
+        assert!(surface.assumptions().proves_exact(&only_surface));
+        let open = |input: &ExecutionState| {
+            crate::kernel::proof::OpenedContractEntry::open_with_surface(
+                input,
+                &function,
+                &arguments,
+                &surface,
+                &crate::kernel::ExecutionEnvironment::new(),
+                Some(&registration),
+            )
+            .unwrap()
+        };
+        let opened = open(&caller);
+        assert!(!opened.facts().assumptions().proves_exact(&only_surface));
+        assert!(caller.resources().permits_memory_read(
+            range.base(),
+            4,
+            opened.facts().assumptions()
+        ));
+        assert_eq!(take()[&Site::Input].calls, 1);
+        // Equal descriptions from a distinct revision still need their own input.
+        let other = make_state();
+        assert!(!other.resources().shares_storage_with(caller.resources()));
+        let other_opened = open(&other);
+        assert!(
+            !other_opened
+                .facts()
+                .assumptions()
+                .proves_exact(&only_surface)
+        );
+        assert_eq!(take()[&Site::Input].calls, 1);
+    }
+
+    #[test]
     fn only_admitted_initialized_clauses_publish_input_definedness() {
         for (active, uninitialized, expected) in
             [(true, false, 1), (false, false, 0), (true, true, 0)]
@@ -186,9 +243,10 @@ mod tests {
             let caller = ExecutionState::new().with_resource_context(
                 ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range)),
             );
-            let (_, facts, _, _) =
-                super::super::program_function_contract_entry_facts(&caller, &function, &arguments)
-                    .unwrap();
+            let (_, facts, _, _) = super::super::program_function_contract_entry_facts(
+                &caller, &function, &arguments, None,
+            )
+            .unwrap();
             assert_eq!(
                 facts
                     .iter()
