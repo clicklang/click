@@ -35,7 +35,6 @@ Of the 395 files, 286 verify on both and 105 fail on both in my setup, so those 
 
 **What still fails**
 - **One correct program that master accepts is refused:** reading `c->w` after `free(m)` when only `b->w` is viewed and `c == b`. The last build before #8073 refuses it too. Way round: view `c->w` instead; I checked that this verifies. Cause not yet known.
-- **`in += n`** (from #8077) was still refused when last checked, on 3b58bfe3d1.
 - **Five other nightly scaling tests** fail on master too. Lane 21 has repaired two of them separately.
 - **One new raise-lower mismatch,** in my new test break_after_a_call_keeps_memory_owned_under_an_equal_name. Master has 20 of that kind. Cause not traced.
 
