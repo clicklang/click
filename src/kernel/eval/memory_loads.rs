@@ -5833,6 +5833,96 @@ fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
     memory.may_be_an_unnamed_new_block(pointer)
 }
 
+/// Row 413 trial, off unless `N413` is set: whether a recent store may have left
+/// in the cell `pointer` was read from the pointer to a block `memory` shows
+/// freed. Looks at a fixed number of steps before the read.
+pub(in crate::kernel) fn trial_413_reads_a_freed_block(
+    pointer: &Address,
+    memory: &SymbolicMemory,
+    assumptions: &PureFactContext,
+) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("N413").is_some()) {
+        return false;
+    }
+    let AddressBase::Load(load) = &pointer.base else {
+        return false;
+    };
+    let cell = load.cell();
+    let point = load.point();
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
+        kept.range_holding(assumptions, None, cell, bytes).is_some()
+            || kept.folded_clause_holds(assumptions, cell, bytes)
+    };
+    let mut overwritten: Vec<Address> = Vec::new();
+    // Whether the places written since then are every place the cell can be, by
+    // its index's recorded bounds.
+    let covered = |overwritten: &[Address]| {
+        overwritten.iter().any(|anchor| {
+            cell.offset_from_base(anchor)
+                .and_then(|by| assumptions.indexed_byte_displacement(&by))
+                .filter(|(low, high)| high - low <= 8 * STORES_CHECKED_FOR_A_NEW_BLOCK as i64)
+                .is_some_and(|(low, high)| {
+                    (low..=high).step_by(bytes as usize).all(|place| {
+                        overwritten.iter().any(|written| {
+                            written
+                                .offset_from_base(anchor)
+                                .and_then(|by| by.as_const())
+                                == Some(place)
+                        })
+                    })
+                })
+        })
+    };
+    let steps = point.path_link().steps_back_from(&point.seen_memory());
+    for step in steps.take(4 * STORES_CHECKED_FOR_A_NEW_BLOCK) {
+        match &*step {
+            MemoryDerivation::Store {
+                pointer: written,
+                value,
+                ..
+            } => {
+                if let Some(stored) = value.value().pointer()
+                    && !overwritten.contains(written)
+                    && memory
+                        .deallocated_heap_allocation_holding(stored.address(), assumptions)
+                        .is_some()
+                    && assumptions.decide_boolean_operand(
+                        StoredConditionTerm::address_equal(pointer, stored.address())
+                            .producer_view(),
+                    ) != Some(false)
+                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                        written,
+                        cell,
+                        assumptions,
+                    )
+                {
+                    return true;
+                }
+                if written == cell {
+                    return false;
+                }
+                overwritten.push(written.clone());
+                if covered(&overwritten) {
+                    return false;
+                }
+            }
+            MemoryDerivation::CallHavoc { .. } => {
+                if kept_call_edge_base(&step, &holds).is_none() {
+                    return false;
+                }
+            }
+            MemoryDerivation::RepresentationWrite { .. }
+            | MemoryDerivation::LoopHavoc { .. }
+            | MemoryDerivation::BranchJoin { .. }
+            | MemoryDerivation::CellsSeeded { .. } => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The most calls, branch joins and loops a read looks back over for memory the
 /// caller kept.
 const KEPT_CALLS_CHECKED: usize = 16;

@@ -1246,7 +1246,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     let mut place = Some(address.clone());
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
-        let earlier = place?;
+        let Some(earlier) = place else { break };
         let memory = state.memory();
         if memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
@@ -1261,7 +1261,9 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
-    None
+    (super::trial_413_reads_a_freed_block(&address, state.memory(), assumptions)
+        && !super::operators::is_shown_live_or_null(state, &address, assumptions))
+    .then_some(UndefinedBehavior::FreedPointerUse)
 }
 
 /// How many frees, calls and stores a pointer read is followed back across.

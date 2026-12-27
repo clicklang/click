@@ -7003,6 +7003,73 @@ fn checked_contract_control_read_state(
     Ok(state.clone().with_resource_context(resources))
 }
 
+/// Row 407 trial, off unless `N407` is `W` or `N`.
+fn trial_407_refusal<'a>(
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    lent: impl Iterator<Item = &'a CheckedResourceFact>,
+    assumptions: &PureFactContext,
+) -> Option<RuntimeError> {
+    static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let mode = MODE.get_or_init(|| std::env::var("N407").unwrap_or_default());
+    if mode.is_empty()
+        || state.memory().has_no_stale_pointers()
+        || (mode == "N" && !state.memory().trial_407_new_block())
+    {
+        return None;
+    }
+    let ranges = lent
+        .filter(|checked| {
+            !checked
+                .section_index
+                .and_then(|index| interface.resource_requires().get(index))
+                .and_then(|spec| spec.term().memory_segment())
+                .is_some_and(|segment| segment.is_uninitialized())
+        })
+        .filter_map(|checked| checked.fact.memory_range())
+        .collect::<Vec<_>>();
+    if ranges.is_empty() {
+        return None;
+    }
+    state
+        .memory()
+        .trial_407_cells()
+        .into_iter()
+        .find_map(|(cell, value)| {
+            let bytes = MemoryRange::access(cell.clone(), ProgramType::Void.ptr());
+            if !ranges
+                .iter()
+                .any(|range| memory_range_covers(range, &bytes, assumptions))
+            {
+                return None;
+            }
+            let value = value.unwrap_or_else(|| {
+                let point = state.program_point();
+                let version = point
+                    .place_read_version(&cell, ProgramType::Void.ptr())
+                    .unwrap_or_else(|| point.pointer_read_point(&cell));
+                ProgramValue::Pointer(crate::kernel::Pointer::new(
+                    crate::kernel::Load::at(version, &cell).address(),
+                    ProgramType::Void.ptr(),
+                ))
+            });
+            // The cell of a tested `malloc` result can keep the result's own name.
+            let tested = value.pointer().is_some_and(|pointer| {
+                matches!(pointer.address().base, AddressBase::Symbolic(result)
+                if state.memory().is_formed_from_freed_block(&Address::new(
+                    AddressBase::Heap(result.0),
+                    pointer.address().offset.clone(),
+                )))
+            });
+            if !tested {
+                super::eval::expression::freed_pointer_use(state, &value, assumptions)?;
+            }
+            Some(RuntimeError::FunctionContract(
+                "row 407 trial: the call is lent a cell that holds a freed pointer".into(),
+            ))
+        })
+}
+
 fn coerce_native_arguments(
     caller_state: &ExecutionState,
     name: &str,
@@ -7373,6 +7440,21 @@ fn prepare_verified_function_call<'a>(
             )));
         }
     };
+    if let Some(error) = trial_407_refusal(
+        caller_state,
+        contract_interface,
+        transfer
+            .borrowed_inputs
+            .iter()
+            .chain(&transfer.consumed_inputs),
+        &path_assumptions,
+    ) {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::RuntimeError(error),
+            facts,
+            argument_obligations,
+        )));
+    }
     if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
         stale_pointer_contract_argument(
             caller_state,

@@ -6729,6 +6729,43 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Row 407 trial: cells that hold a pointer value, or that a freed pointer
+    /// was read from.
+    pub(in crate::kernel) fn trial_407_cells(&self) -> Vec<(Address, Option<ProgramValue>)> {
+        let mut cells: Vec<_> = self
+            .cells
+            .concrete()
+            .keys()
+            .filter_map(|cell| match self.cells.get(cell) {
+                Some(value @ ProgramValue::Pointer(_)) => Some((cell.clone(), Some(value))),
+                _ => None,
+            })
+            .collect();
+        for (freed, _) in self.heap.deallocated_allocations.iter() {
+            if let Some(read) = freed.as_loaded_value()
+                && !cells.iter().any(|(cell, _)| *cell == read.defining_address)
+            {
+                cells.push((read.defining_address.clone(), None));
+            }
+        }
+        cells
+    }
+
+    /// Row 407 trial: whether a block this function made or received is live.
+    pub(in crate::kernel) fn trial_407_new_block(&self) -> bool {
+        !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .iter()
+                .any(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
+            || self
+                .heap
+                .returned_allocations
+                .iter()
+                .any(|start| !self.heap.deallocated_allocations.contains_key(start))
+    }
+
     /// Whether this function has made or received a block.
     pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
         !self.heap.returned_allocations.is_empty()
