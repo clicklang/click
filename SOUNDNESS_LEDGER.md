@@ -3697,3 +3697,4 @@ generated in resource bodies. Speed not measured.
 - 10:59 (real, 12-27): landing combination with 8cb32e374b: cJSON 33/33, json-c 16/16. Lane 1 next: 408 fix 5366558b4a.
 - 11:01 (real, 12-27): 403 a69c7303b5 OFF THE LIST: refuses 10 of 85 ordinary programs (box folded across a call that takes a token or another box). Lane 3 repairing. User list now: docs, 402, 377, six rows, lend, three fixes, 401 document.
 - 11:10 (real, 12-27): 46/95 67a1711c6a NOT final: refuses 3 correct programs of the repo on d5098900f2 (abstract resource taken forgets written bytes); fix in suite; one more hash incl. lane 26's losses + cJSON line.
+- 11:12 (real, 12-27): 408 + 409 go TOGETHER (two commits, ~<150 lines, claude/soundness-12-open-resource-back-edge), gate pending; 5366558b4a alone never gated. Loses only ok_other (its invariant was too weak; proof relied on the hole).
