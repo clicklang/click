@@ -147,7 +147,7 @@ fn forks_inherit_indexed_candidates_without_input_rescans() {
             &at(size).offset.clone(),
         );
         let earlier = empty.clone().assume_condition_field(alias.clone(), true);
-        let mut resources = ResourceContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&empty);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
@@ -160,7 +160,6 @@ fn forks_inherit_indexed_candidates_without_input_rescans() {
                 .concrete_read_entries(&at(size), 4, &earlier)
                 .is_none()
         );
-        resources.admit_memory_input(&empty);
         let branch = empty.clone().assume_condition_field(alias, true);
         let sibling = empty.clone();
         let _ = crate::instrumentation::memory_index::take();
@@ -227,23 +226,23 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
         let parent = PureFactContext::new();
         // Removing a zero owner forces a real normalization delta.
         // The remaining entries keep their original positions.
-        let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
-            Resource::Memory(crate::kernel::test_terms::int32_width_range(
-                at(size + 2),
-                0,
-                4,
-                1,
-            )),
-            Box::new(crate::kernel::test_terms::stored(
-                crate::kernel::test_terms::int32_literal(0),
-            )),
-        ));
+        let mut resources =
+            ResourceContext::new_with_equalities(&parent).unchecked_with_fact(ResourceFact::Own(
+                Resource::Memory(crate::kernel::test_terms::int32_width_range(
+                    at(size + 2),
+                    0,
+                    4,
+                    1,
+                )),
+                Box::new(crate::kernel::test_terms::stored(
+                    crate::kernel::test_terms::int32_literal(0),
+                )),
+            ));
         for i in (0..size).rev() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
             ));
         }
-        resources.admit_memory_input(&parent);
         let _ = crate::instrumentation::memory_index::take();
         let resources = resources.normalized(&parent);
         assert_eq!(resources.storage.facts.len(), size as usize);
@@ -338,8 +337,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
             StoredConditionTerm::address_offset_equal(&at(0).offset.clone(), &at(1).offset.clone()),
             true,
         );
-        let resources = ResourceContext::new();
-        resources.admit_memory_input(&parent);
+        let resources = ResourceContext::new_with_equalities(&parent);
         let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
@@ -387,7 +385,9 @@ fn check_whole_cell_writes(bytes: u32) {
             )
         };
         let owner = ResourceFact::own_memory(int32_width_range(at(0), 0, 1, bytes));
-        let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
+        let empty = PureFactContext::new();
+        let mut resources =
+            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
         for i in 0..size {
             // Large footprint payload at the alias, plus unrelated owners.
             resources = resources
@@ -396,8 +396,6 @@ fn check_whole_cell_writes(bytes: u32) {
                     crate::kernel::test_terms::int32_literal_range(at(i + 2), 0, 1),
                 ));
         }
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let ((facts, merge_work), merge_map_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -449,12 +447,11 @@ fn late_offset_cell_hits_scale_with_affected_entries() {
                 AddressOffset::variable(Variable(853_000 + id)),
             )
         };
-        let mut resources = ResourceContext::new();
+        let empty = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&empty);
         for i in 0..size {
             resources = resources.unchecked_with_fact(view(&at(i), 0, 4));
         }
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let ((facts, update_work), update_map_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -511,9 +508,8 @@ fn cell_publication_and_forks_do_not_repeat_input_registration() {
                 AddressOffset::variable(Variable(854_000 + id)),
             )
         };
-        let mut resources = ResourceContext::new();
         let mut facts = PureFactContext::new();
-        resources.admit_memory_input(&facts);
+        let mut resources = ResourceContext::new_with_equalities(&facts);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for i in 0..size {
@@ -575,11 +571,10 @@ fn scratch_queries_do_not_force_input_registration_at_the_next_boundary() {
             )
         };
         let facts = PureFactContext::new();
-        let mut resources = ResourceContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&facts);
         for i in 0..size {
             resources = resources.unchecked_with_fact(view(&at(i), 0, 4));
         }
-        resources.admit_memory_input(&facts);
         let scratch = facts.clone();
         assert!(
             resources
@@ -614,12 +609,12 @@ fn cell_footprint_merges_and_queries_do_not_scan_other_sizes() {
             )
         };
         let (owner, alias) = (at(0), at(1));
-        let mut resources = ResourceContext::new().unchecked_with_fact(view(&owner, 0, 4));
+        let empty = PureFactContext::new();
+        let mut resources =
+            ResourceContext::new_with_equalities(&empty).unchecked_with_fact(view(&owner, 0, 4));
         for i in 0..size {
             resources = resources.unchecked_with_fact(view(&alias, 0, 8 + i * 4));
         }
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let facts = empty.assume_condition_field(
@@ -1700,10 +1695,14 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
                 .unwrap();
         let context = PureFactContext::new();
         context.register_pointer_read(&pointer, &retained_state, &field);
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 8, 1),
-        ));
-        resources.admit_memory_input(&context);
+        let resources = ResourceContext::new_with_equalities(&context).unchecked_with_fact(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                pointer.clone(),
+                0,
+                8,
+                1,
+            )),
+        );
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.read_access(&pointer, 4, &context).is_some()
         });
@@ -1730,11 +1729,10 @@ fn missed_change_work(missed: u64, unrelated: u64, earlier: u64) -> [usize; 2] {
     };
     let receiver = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
-    let mut held = ResourceContext::new().unchecked_with_fact(owner(1));
+    let mut held = ResourceContext::new_with_equalities(&receiver).unchecked_with_fact(owner(1));
     for id in 0..unrelated {
         held = held.unchecked_with_fact(owner(1_000 + id));
     }
-    held.admit_memory_input(&receiver);
     for id in 0..earlier {
         let next = held.clone().unchecked_with_fact(owner(100_000 + id));
         next.publish_memory_changes_from(&held, &receiver);
@@ -1803,9 +1801,8 @@ fn a_lookup_of_an_unregistered_input_does_not_read_its_history() {
     let samples = [4u64, 16, 64, 256].map(|size| {
         let facts = PureFactContext::new()
             .assume_condition_field(StoredConditionTerm::address_equal(&at(0), &at(1)), true);
-        ResourceContext::new()
-            .unchecked_with_fact(owner(2))
-            .admit_memory_input(&facts);
+        let _registered =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner(2));
         let mut other = ResourceContext::new();
         for id in 0..size {
             other = other.unchecked_with_fact(owner(1 + id));
@@ -1839,11 +1836,10 @@ fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
             opening
                 .equality_graph
                 .add_checked_read_equality(&at(2 + 2 * step), &at(3 + 2 * step));
-            let resources = ResourceContext::new();
+            let resources = ResourceContext::new_with_equalities(&opening);
             resources.capture_empty_memory_input(&caller);
             // Body evaluation uses a temporary stronger context before it
             // publishes the constructed read equation back to the caller.
-            resources.admit_memory_input(&opening);
             let resources = resources
                 .try_compose_into_valid_context_delaying_normalization(
                     [
@@ -1916,9 +1912,9 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
         );
         let first_point = first_state.program_point();
         let later_point = later_state.program_point();
-        let mut resources = ResourceContext::new();
-        let mut pairs = Vec::new();
         let facts = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&facts);
+        let mut pairs = Vec::new();
         for n in 0..count {
             let cell = Address::new(
                 AddressBase::ExternalArgument,
@@ -2096,11 +2092,11 @@ fn an_admitted_composition_answers_under_an_equal_name() {
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         );
-        let mut body = ResourceContext::new().unchecked_with_fact(own(base.clone()));
+        let mut body =
+            ResourceContext::new_with_equalities(&producer).unchecked_with_fact(own(base.clone()));
         for i in 0..size {
             body = body.unchecked_with_fact(own(Address::symbolic(Variable(991_100 + i))));
         }
-        body.admit_memory_input(&producer);
         let mut facts = receiver.assume_proposition(Proposition::ResourceComposition(body.clone()));
         let spelling = |facts: &PureFactContext| {
             facts
@@ -2127,6 +2123,45 @@ fn an_admitted_composition_answers_under_an_equal_name() {
     );
 }
 
+/// A sibling's first composition can contain many unrelated shape facts.
+/// Only the new memory input belongs in the receiver's address projection.
+#[test]
+fn the_first_foreign_address_ignores_non_memory_resources() {
+    use crate::instrumentation::memory_index::{Site, take};
+    let base = Address::symbolic(Variable(990_000));
+    let alias = Address::symbolic(Variable(990_001));
+    let mut samples = Vec::new();
+    for size in [4, 32, 256] {
+        let producer = PureFactContext::new();
+        let receiver = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&base, &alias), true);
+        let source = ResourceContext::new_with_equalities(&producer)
+            .unchecked_with_facts(
+                (0..size).map(|i| ResourceFact::own_token(format!("unrelated_{i}"), vec![])),
+            )
+            .unchecked_with_fact(ResourceFact::own_memory(int32_width_range(
+                base.clone(),
+                0,
+                4,
+                1,
+            )));
+        let mut evidence = ObjectEvidenceSources::default();
+        let _ = take();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            evidence.admit(&mut source.admission_changes(), &receiver.equality_graph);
+        });
+        let counts = take();
+        assert_eq!(counts[&Site::Input].items, 1);
+        assert!(!counts.contains_key(&Site::Query));
+        assert_eq!(
+            evidence.memory_address_spelling(&alias, &receiver),
+            Some(base.clone())
+        );
+        samples.push(work);
+    }
+    assert!(samples[2] <= 2 * samples[0], "{samples:?}");
+}
+
 /// Each opened body is filed once in the graph that receives it. The work
 /// follows the bodies, not a composition the context already held.
 #[test]
@@ -2140,8 +2175,8 @@ fn opened_bodies_are_filed_once_beside_an_unrelated_composition() {
         ))
     };
     let body = |first: u64, parts: u64, producer: &PureFactContext| {
-        let body = ResourceContext::new().unchecked_with_facts((0..parts).map(|i| own(first + i)));
-        body.admit_memory_input(producer);
+        let body = ResourceContext::new_with_equalities(producer)
+            .unchecked_with_facts((0..parts).map(|i| own(first + i)));
         Proposition::ResourceComposition(body)
     };
     let work = |held: u64, opened: u64, parts: u64| {
