@@ -20,10 +20,10 @@ pub(super) enum Retire {
 
 #[derive(Clone)]
 pub(super) struct ReturnedLoan<'a> {
-    /// The main operation runs when this parameter is true, the other
-    /// when false. Only the definition has two distinct opening blocks.
     /// Independent second field of a returned pair. Both expire.
     pub second: Option<Box<ReturnedLoan<'a>>>,
+    /// The main operation runs when this parameter is true, the other
+    /// when false. Only the definition has two distinct opening blocks.
     pub alternative: Option<(usize, Box<ReturnedLoan<'a>>)>,
     /// Block opening the loan, absent on a library or generic instance.
     pub origin: Option<usize>,

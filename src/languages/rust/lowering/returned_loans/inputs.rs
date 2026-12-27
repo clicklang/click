@@ -1,6 +1,5 @@
-//! The scalar part of a returned loan is a substitution, not a second
-//! execution of the callee. Admit only pure usize arithmetic over entry
-//! values. In particular, never chase a load or an arbitrary call.
+//! Substitute the scalar inputs of a returned loan using pure usize
+//! arithmetic over entry values. Never chase a load or an arbitrary call.
 use super::*;
 use crate::languages::rust::{LoanCalculation, LoanOperator};
 use std::sync::Arc;

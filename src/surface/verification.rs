@@ -7230,7 +7230,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             None,
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
-            Some(ResourceArgumentScope::Function(&lower_argument)),
+            Some(ResourceArgumentScope::Contract(&lower_argument)),
         )?);
         if let Some(guard) = &guard {
             for spec in &mut requires[first_spec..] {
@@ -7360,7 +7360,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             (!ensure.borrowed()).then(|| parsed_function.return_type().to_kernel_type()),
             role,
             retained_state,
-            Some(ResourceArgumentScope::Function(&lower_argument)),
+            Some(ResourceArgumentScope::Contract(&lower_argument)),
         )?;
         let guard = ensure
             .condition()
@@ -7513,7 +7513,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             None,
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
-            Some(ResourceArgumentScope::Function(&lower)),
+            Some(ResourceArgumentScope::Contract(&lower)),
         )?;
         if !matches!(spec.term(), crate::kernel::ResourceTerm::Composite { .. }) {
             return Err(
@@ -7953,7 +7953,7 @@ type ResourceArgumentLowerer<'a> = dyn Fn(&SyntaxTerm, Option<ProgramType>) -> R
 /// environment in both a function contract and a composite resource body.
 #[derive(Clone, Copy)]
 enum ResourceArgumentScope<'a> {
-    Function(&'a ResourceArgumentLowerer<'a>),
+    Contract(&'a ResourceArgumentLowerer<'a>),
     Body(&'a ResourceArgumentLowerer<'a>),
 }
 
@@ -8232,25 +8232,38 @@ fn resource_clause_to_resource_spec_with_metadata(
                 return Err(ClickError::new("unsupported resource type arguments"));
             }
             let access = resource_access_to_kernel(*access);
-            let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
-                let (inner, point) = crate::surface::lowering::resource_argument_source(term);
-                let value = match (inner, lower_argument) {
-                    (SyntaxTerm::Call { .. }
-                    | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)), Some(ResourceArgumentScope::Function(lower))) => {
-                        lower(inner, result_type)?
-                    }
-                    (SyntaxTerm::Call { .. }, _) => {
-                        return Err(ClickError::new("specification calls in resource arguments require a function contract")
+            use ResourceArgumentScope::{Body, Contract};
+            let lowered_arguments = arguments
+                .iter()
+                .zip(parameter_types)
+                .map(|(term, ty)| {
+                    let (inner, point) = crate::surface::lowering::resource_argument_source(term);
+                    let value = match (inner, lower_argument) {
+                        (
+                            SyntaxTerm::Call { .. }
+                            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)),
+                            Some(Contract(lower)),
+                        ) => lower(inner, result_type)?,
+                        (SyntaxTerm::Call { .. }, _) => {
+                            return Err(ClickError::new(
+                                "specification calls in resource arguments require a function contract",
+                            )
                             .with_kind(ClickErrorKind::Unsupported));
-                    }
-                    (_, Some(ResourceArgumentScope::Function(lower) | ResourceArgumentScope::Body(lower)))
-                        if resource_argument_has_division(inner) => lower(inner, result_type)?,
-                    _ => crate::kernel::SpecExpression::ProgramExpression(
-                        crate::surface::lowering::resource_argument_to_typed_program_expression(inner, *ty)?
-                    ),
-                };
-                Ok((value, point))
-            }).collect::<Result<Vec<_>, ClickError>>()?;
+                        }
+                        (_, Some(Contract(lower) | Body(lower)))
+                            if resource_argument_has_division(inner) =>
+                        {
+                            lower(inner, result_type)?
+                        }
+                        _ => crate::kernel::SpecExpression::ProgramExpression(
+                            crate::surface::lowering::resource_argument_to_typed_program_expression(
+                                inner, *ty,
+                            )?,
+                        ),
+                    };
+                    Ok((value, point))
+                })
+                .collect::<Result<Vec<_>, ClickError>>()?;
             let (arguments, argument_state_sources): (Vec<_>, Vec<_>) =
                 lowered_arguments.into_iter().unzip();
             let parameter_types = parameter_types
