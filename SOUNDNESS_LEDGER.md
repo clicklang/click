@@ -3962,3 +3962,4 @@ generated in resource bodies. Speed not measured.
 - 22:34 (real, 12-27): 407 costs: strict W 65 of 1,137 (5.7%), looser N 25 (2.2%), loops 0 of 823 both; every refusal = call overwriting the freed pointer unread. Goes into the family design.
 - 22:37 (real, 12-27): 415 fix c1eb54716e (+117/-15; gate running; lane 20 attacks). May lose cell(global_array) in a loop -> lane 19 checks; if a correct program is lost, needs the USER (not standing approval).
 - 22:39 (real, 12-27): FAMILY SET (lane 17): 796 programs, 308 false (master accepts 165, d1bcd620eb 110), correct all but 2 verify; acceptance test for lane 29's design; lane 17 adds realloc, list teardown, tree, buffer growth.
+- 22:39 (real, 12-27): 415 fix c1eb54716e LOSES cell(global_array) named in a resource body inside loops -> USER ASKED (item F). C++/Rust loops had the leak too, both refused now. Way round: parameter r(p, ga). Gate/Clippy/lane 20 pending.
