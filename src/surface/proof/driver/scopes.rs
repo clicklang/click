@@ -601,13 +601,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     ) -> Result<ProofScope<'a>, ClickError> {
         self.proof.body.driver().open_have_kernel(kernel, spelling)
     }
-
-    pub(in crate::surface::proof) fn open_source_have(
-        &self,
-        have: &ProofHave,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        self.proof.body.driver().open_source_have(have)
-    }
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
