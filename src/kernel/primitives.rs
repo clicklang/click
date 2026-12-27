@@ -10119,6 +10119,34 @@ impl AllocationSize {
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }
+
+    /// Whether a displacement of `by` bytes is known to be this signed count.
+    pub(in crate::kernel) fn is_displacement(
+        &self,
+        by: &AddressOffset,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.kind == AllocationSizeKind::Int32
+            && crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(by).is_some_and(
+                |by| {
+                    crate::kernel::quantity_comparison_holds_views(
+                        assumptions,
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [by.operand_view(), self.bytes.operand_view()],
+                    )
+                },
+            )
+    }
+}
+
+/// What is known of a pointer's place in a freed block: that it is the block's
+/// first byte, or its end. Neither is set for a place inside it, or for one
+/// that could be.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::kernel) struct FreedPlace {
+    pub(in crate::kernel) start: bool,
+    pub(in crate::kernel) end: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
