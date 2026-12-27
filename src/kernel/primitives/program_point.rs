@@ -1451,7 +1451,11 @@ impl PathLink {
         let mut after = after.clone();
         std::iter::from_fn(move || {
             crate::instrumentation::record_deterministic_work(1);
-            if log.is_none() {
+            // A point can record no step of its own. Pass a few of those.
+            for _ in 0..4 {
+                if log.is_some() {
+                    break;
+                }
                 let here = point.take()?;
                 if here.node()?.point_writes.is_some() {
                     return None;

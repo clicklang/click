@@ -5856,6 +5856,12 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
             || kept.folded_clause_holds(assumptions, cell, bytes)
     };
     let mut overwritten: Vec<Address> = Vec::new();
+    let proven_equal = |left: &Address, right: &Address| {
+        left == right
+            || assumptions.decide_boolean_operand(
+                StoredConditionTerm::address_equal(left, right).producer_view(),
+            ) == Some(true)
+    };
     // Whether the places written since then are every place the cell can be, by
     // its index's recorded bounds.
     let covered = |overwritten: &[Address]| {
@@ -5884,7 +5890,7 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
                 ..
             } => {
                 if let Some(stored) = value.value().pointer()
-                    && !overwritten.contains(written)
+                    && !overwritten.iter().any(|later| proven_equal(later, written))
                     && memory
                         .deallocated_heap_allocation_holding(stored.address(), assumptions)
                         .is_some()
@@ -5900,7 +5906,7 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
                 {
                     return true;
                 }
-                if written == cell {
+                if proven_equal(written, cell) {
                     return false;
                 }
                 overwritten.push(written.clone());
