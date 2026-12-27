@@ -14,11 +14,11 @@ A `with (r) { ... }` block whose body reaches a `loop` stopped with an internal 
 
 A loop that leaves by `break` after writing a cell of the open resource was refused for a second reason. Opening a resource publishes a view of each cell, and a write drops that view, so the two ways out of the loop held different resources. The exits now agree when one only has an extra view of a range that both own: the owner allows the same reads. A view with no owner, a view beside an owner of other bytes, and a borrow-bound view still count as different.
 
-This needs the back-edge fix 60c6ae98d4: without it, a loop written directly in a `with` could give the open resource's cell away and keep it.
+This relies on the back-edge fix that is now on master (#8096): without it, a loop written directly in a `with` could give the open resource's cell away and keep it.
 
 Tests: nine mdtests (three accepted, six refused), a unit test of the exit comparison and an expansion test.
 
-`scripts/check.sh` and Clippy pass on 87e379eb7b. The nightly suite was not run.
+`scripts/check.sh` and Clippy pass on 87e379eb7b, whose files are identical to this branch (ed7b712dba). The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
