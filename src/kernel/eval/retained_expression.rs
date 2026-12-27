@@ -914,6 +914,25 @@ fn apply_to_right_paths(
             });
             continue;
         };
+        if super::operators::trial('U')
+            && super::operators::combines_possibly_stale_integers(
+                state,
+                [
+                    &left_value.clone().into_native(),
+                    &right_value.clone().into_native(),
+                ],
+                assumptions,
+            )
+        {
+            paths.push(ExecutionValuePath {
+                outcome: ExpressionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleConversion,
+                ),
+                facts,
+                obligations,
+            });
+            continue;
+        }
         if let Binary::SliceFromRawParts = operation {
             paths.push(ExecutionValuePath {
                 outcome: slice_from_raw_parts(left_value, right_value),

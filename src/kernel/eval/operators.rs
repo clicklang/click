@@ -983,6 +983,16 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
             };
 
             if let ExpressionOutcome::Value(value) = right_path.outcome {
+                if combines_possibly_stale_integers(state, [&left, &value], assumptions) {
+                    paths.push(ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PossiblyStaleConversion,
+                        ),
+                        facts,
+                        obligations,
+                    });
+                    continue;
+                }
                 paths.extend(apply(left.clone(), value, facts, obligations));
             } else {
                 paths.push(ExpressionPath {
@@ -7594,6 +7604,82 @@ pub(super) fn is_shown_live_or_null(
         || object_is_live(state, pointer, assumptions)
         || object_is_live(state, &pointer.object_base(), assumptions)
         || is_known_null(pointer, assumptions)
+        || is_named_by_held_resource(state, pointer)
+}
+
+/// Counting only: the variants under trial, one letter each.
+pub(in crate::kernel) fn trial(letter: char) -> bool {
+    std::env::var("N3").is_ok_and(|trial| trial.contains(letter))
+}
+
+/// Counting only (F): a held folded resource names `pointer` as an argument.
+fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
+    let resources = state.resources();
+    trial('F')
+        && (resources
+            .owned_instances_with_pointer_argument(pointer)
+            .next()
+            .is_some()
+            || resources
+                .unique_owned_composite_with_pointer_argument(pointer)
+                .is_some())
+}
+
+/// Counting only (U): the addresses an integer value is computed from.
+fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
+    let Some(width) = scalar_width(value, value) else {
+        return;
+    };
+    let Some(root) = promote_program_path_root(value, width.format()) else {
+        return;
+    };
+    let mut pending = vec![root];
+    let mut steps = 0;
+    while let Some(term) = pending.pop() {
+        steps += 1;
+        if steps > 256 {
+            return;
+        }
+        let view = MachineOperandView::Shared(&term);
+        if let Some(address) = view.integer_address() {
+            if let Ok(address) = address.written() {
+                into.push(address.clone());
+            }
+            continue;
+        }
+        if term.owned_integer_read().is_none() {
+            pending.extend(term.children().iter().cloned());
+        }
+    }
+}
+
+/// Counting only (U): an operation takes integers made from a new block and
+/// from a pointer that may be to the freed one it replaced.
+pub(in crate::kernel) fn combines_possibly_stale_integers(
+    state: &ExecutionState,
+    values: [&ProgramValue; 2],
+    assumptions: &PureFactContext,
+) -> bool {
+    if !trial('U') || SpecificationAccessScope::is_active() {
+        return false;
+    }
+    let mut integer = false;
+    let [left, right] = values.map(|value| {
+        let mut addresses = Vec::new();
+        if let ProgramValue::Pointer(pointer) = value {
+            addresses.push(pointer.address().clone());
+        } else {
+            addresses_in(value, &mut addresses);
+            integer |= !addresses.is_empty();
+        }
+        addresses
+    });
+    integer
+        && left.iter().any(|left| {
+            right
+                .iter()
+                .any(|right| compares_with_possibly_stale_pointer(state, left, right, assumptions))
+        })
 }
 
 fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
@@ -7631,6 +7717,7 @@ fn compares_with_possibly_stale_pointer(
     let is_shown = |pointer: &Address| {
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
+            || is_named_by_held_resource(state, pointer)
     };
     let may_be_stale = |new: Option<Address>, other: &Address| {
         new.is_some_and(|new| {

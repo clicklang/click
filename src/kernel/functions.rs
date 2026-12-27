@@ -6852,6 +6852,21 @@ fn coerce_native_arguments(
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
+    if super::eval::operators::trial('U') {
+        for (index, left) in native_arguments.iter().enumerate() {
+            for right in &native_arguments[index + 1..] {
+                if super::eval::operators::combines_possibly_stale_integers(
+                    caller_state,
+                    [left, right],
+                    assumptions,
+                ) {
+                    return Err(FunctionOutcome::UndefinedBehavior(
+                        UndefinedBehavior::PossiblyStaleConversion,
+                    ));
+                }
+            }
+        }
+    }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,
