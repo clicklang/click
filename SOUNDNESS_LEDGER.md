@@ -3920,3 +3920,4 @@ generated in resource bodies. Speed not measured.
 - 20:37 (real, 12-27): the 20 closed-scope programs = rows 313/346; ITEM 1 refuses all 20 (d5316f45ba accepts all). Newer master only proves the true rest of the contract; suspect #8097, being confirmed.
 - 20:43 (real, 12-27): lane 1: units of items 1+2+3+5+9 ~20:51; +377 ce14c2b812 verdict ~21:05, units ~21:13.
 - 20:50 (real, 12-27): units items 1+2+3+5+9 on d072f3b1b0: -0.321%; max rise partial-cleanup +2.56% (4,243).
+- 20:51 (real, 12-27): A+B's 13 nightly scaling failures all fail on plain 48d9f78f1d (5+1 are #8107 test setup 'missing resource registration'); 3 of lane 16's 4 are master's; only indexed_store_bounds_preparation_ignores_order_chain_length open. Lane 21 prepares test-only repair + Clippy line on d072f3b1b0 (would replace the lone Clippy PR; needs user's yes).
