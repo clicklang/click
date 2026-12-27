@@ -7637,6 +7637,7 @@ fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool 
 
 /// Counting only (U): the addresses an integer value is computed from.
 fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
+    let value = value.numeric_value();
     let Some(width) = scalar_width(value, value) else {
         return;
     };
