@@ -3912,3 +3912,4 @@ generated in resource bodies. Speed not measured.
 - 20:15 (real, 12-27): plain d072f3b1b0 cJSON 33/33. #8108 repair 7813a55004 (lane 19; +39/-18 src, 4 mdtests; narrower than reported, ways round exist, no checked-in proof affected): gate + attack + cJSON pending; NEXT LIST, not urgent.
 - 20:21 (real, 12-27): lane 19 rediscovered 46/95 (fold hides unwritten cell; variants to lane 13). #8108 repair 7813a55004 HELD (format, more regressions than said); new version coming.
 - 20:22 (real, 12-27): #8109 attacked (lane 17): 0 of ~3,800 false, 0 correct lost, 95 more verify; limits: second index after a borrow with variable count; &a[k].y in a loop refused (LATER LIST). 412 3e989f8804 still accepts 16 of 343 (from 45), two shapes sent to lane 29.
+- 20:28 (real, 12-27): items 1+2+3+5+9 on d072f3b1b0: cJSON 33/33, json-c 16/16. Item 4 doesn't touch verification of these. Waits lane 16's gate + lane 3's two test-only updates.
