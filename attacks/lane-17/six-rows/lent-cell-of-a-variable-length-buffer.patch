@@ -1,0 +1,127 @@
+From d031a236d44fa41ba5ea0be7a01330bfe9bc1ed7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 05:29:31 +0000
+Subject: [PATCH] Index the body a call opens from its caller's registered
+ state
+
+After a `with` closed, the caller's resources could point at an index one step
+behind their registered state. A body opened from it was not indexed, so a
+call borrowing one cell of a resource with a symbolic length was refused.
+Start from the registered state, as other checked transfers do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...a_variable_length_buffer_a_scope_closed.md | 36 +++++++++++++++++++
+ ...a_variable_length_buffer_a_scope_closed.md | 35 ++++++++++++++++++
+ src/kernel/functions.rs                       |  8 +++--
+ 3 files changed, 76 insertions(+), 3 deletions(-)
+ create mode 100644 mdtests/a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.md
+ create mode 100644 mdtests/a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.md
+
+diff --git a/mdtests/a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.md b/mdtests/a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.md
+new file mode 100644
+index 0000000000..1486e0c735
+--- /dev/null
++++ b/mdtests/a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.md
+@@ -0,0 +1,36 @@
++# A call does not read past a variable-length buffer a scope closed
++
++`i` may be `c`, one past the end of what `buf(p, c)` owns.
++
++```c filename=a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.c
++int rd(const int *q);
++int f(int *p, int c, int i) {
++    p[2] = 1;
++    return rd(p + i);
++}
++```
++
++```click
++verifying "a_call_does_not_read_past_a_variable_length_buffer_a_scope_closed.c";
++resource buf(p: int32*, n: int32) { owns p[0..n]; }
++extern int32 rd(const int32* q) {
++    views q[0..1];
++    ensures result == q[0];
++}
++int32 f(int32* p, int32 c, int32 i) {
++    owns buf(p, c);
++    requires 2 < c;
++    requires 0 <= i;
++    requires i <= c;
++    ensures 0 == 0;
++} by {
++    with (buf(p, c)) { step(); }
++    step();
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: cannot supply `views p[i]` at this call
++```
+diff --git a/mdtests/a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.md b/mdtests/a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.md
+new file mode 100644
+index 0000000000..8a2cc81e33
+--- /dev/null
++++ b/mdtests/a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.md
+@@ -0,0 +1,35 @@
++# A call reads a cell of a variable-length buffer a scope closed
++
++`buf(p, c)` owns a range whose length is not known. The body opened for the call
++after the scope is found for the cell just as it was at entry.
++
++```c filename=a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.c
++int rd(const int *q);
++int f(int *p, int c) {
++    p[2] = 1;
++    return rd(p + 2);
++}
++```
++
++```click
++verifying "a_call_reads_a_cell_of_a_variable_length_buffer_a_scope_closed.c";
++resource buf(p: int32*, n: int32) { owns p[0..n]; }
++extern int32 rd(const int32* q) {
++    views q[0..1];
++    ensures result == q[0];
++}
++int32 f(int32* p, int32 c) {
++    owns buf(p, c);
++    requires 2 < c;
++    ensures result == 1;
++} by {
++    with (buf(p, c)) { step(); }
++    step();
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 879decc9ff..876270b82c 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -13038,10 +13038,12 @@ fn candidate_planning_resources(
+     bindings: &super::borrows::BorrowBindings,
+     assumptions: &PureFactContext,
+ ) -> ResourceContext {
+-    let mut resources = caller_resources.clone();
+-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
+-        return resources;
++    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
++        return caller_resources.clone();
+     }
++    // A closed scope can leave the caller's index a step behind its registered
++    // state. A body opened from that index would miss its symbolic ranges.
++    let mut resources = caller_resources.fork_with_equalities(assumptions);
+     let is_viewed_composite = |requirement: &CheckedResourceFact| {
+         requirement.fact.is_view()
+             && matches!(requirement.fact.resource(), Resource::Composite { .. })
+-- 
+2.43.0
+
