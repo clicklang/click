@@ -3837,3 +3837,4 @@ generated in resource bodies. Speed not measured.
 - 17:13 (real, 12-27): lane 21's cost table agrees on six rows. Master: call/loop beside many arr(q){owns *q; owns (*q)[0..2]} quadratic, refused at 128 (one bucket for pointer params): lane 21 design+draft after A+B, lane 7 attacks.
 - 17:18 (real, 12-27): ITEM 7 READY 7a85555e14 (8 tests pass by name; gate/Clippy not run, CI will); text done. Item 8 remake pending at lane 19.
 - 17:18 (real, 12-27): loop speed A+B 177fefb463 gated, equal verdicts on 9,233 mdtests; ints@128 359,551->64,762; was dearer beside arr, refusal added, rerunning on 752325403e.
+- 17:19 (real, 12-27): lane 21 design check for arr index received, draft approved to write (key = block+pointer variable, falls back to whole block if a relating fact); lane 7 attacks.
