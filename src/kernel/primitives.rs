@@ -406,9 +406,10 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
-mod held_since;
+pub(in crate::kernel) mod held_since;
+mod opened_extent;
 pub(in crate::kernel) use held_since::HeldSince;
-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
+pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -447,6 +448,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
+pub(in crate::kernel) use memory_equality_index::MemoryFrames;
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -5496,6 +5498,8 @@ pub enum SpecResource {
     Instance {
         identity: InstanceId,
         at_entry: bool,
+        /// The definitions a description of it consults.
+        definitions: DescriptionDefinitions,
     },
     Value(Resource),
     Memory {
@@ -13412,7 +13416,6 @@ pub(super) enum ResourceChangeKind {
         entry: ResourceEntryId,
         inserted: bool,
     },
-    Normalization,
     CachedExpansion,
 }
 
@@ -18891,7 +18894,7 @@ pub struct SymbolicExecutionPath {
     /// have no separate proof-completion origin.
     pub(super) descent_step: Option<crate::kernel::DescentStep>,
     pub(super) completion_origin: Option<FunctionOutcome>,
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) assumptions: PureFactContext,
     /// The checked body context, retained by the Proof completion producer.
     /// It is available only after certification has checked the entry under
@@ -19039,13 +19042,36 @@ impl PartialEq for LoopInvariantCorrespondence {
 
 impl Eq for LoopInvariantCorrespondence {}
 
+/// The written call returns `value`. A call collecting a suspended
+/// invocation also publishes its result, independently of the C value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CallReturn {
+    pub(super) value: StoredExecutionValue,
+    pub(super) completion: Option<super::RetainedProgramValue>,
+}
+
+impl From<StoredExecutionValue> for CallReturn {
+    fn from(value: StoredExecutionValue) -> Self {
+        Self {
+            value,
+            completion: None,
+        }
+    }
+}
+
+impl From<ProgramValue> for CallReturn {
+    fn from(value: ProgramValue) -> Self {
+        StoredExecutionValue::from(value).into()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StatementExecutionPath {
     /// Declaration-indexed source correspondence for this loop's checked exit.
     /// This is presentation metadata, never an additional assumption.
     pub(super) loop_invariant_correspondence: LoopInvariantCorrespondence,
     /// Exact non-void result retained by the call producer, even when discarded.
-    pub(super) call_result: Option<StoredExecutionValue>,
+    pub(super) call_result: Option<CallReturn>,
     pub(super) outcome: StatementOutcome,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
@@ -19053,14 +19079,11 @@ pub(super) struct StatementExecutionPath {
 }
 
 impl StatementExecutionPath {
-    pub(super) fn with_call_result(
-        mut self,
-        result: Option<impl Into<StoredExecutionValue>>,
-    ) -> Self {
+    pub(super) fn with_call_result(mut self, result: Option<impl Into<CallReturn>>) -> Self {
         if matches!(self.outcome, StatementOutcome::Normal(_)) {
             self.call_result = result
                 .map(Into::into)
-                .filter(|value| value.program_type() != ProgramType::Void);
+                .filter(|result| result.value.program_type() != ProgramType::Void);
         }
         self
     }

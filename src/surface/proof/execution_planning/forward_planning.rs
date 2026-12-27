@@ -698,7 +698,8 @@ fn advance_execution_proof_statement(
                                 iterations: &crate::kernel::IntegerTerm,
                                 exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
                                 facts: &crate::kernel::ExecutionFacts,
-                                check_interface| {
+                                check_interface,
+                                cells_differ| {
             scoped_loop_exit_facts(
                 loop_index.expect("selected loop"),
                 state,
@@ -709,6 +710,7 @@ fn advance_execution_proof_statement(
                 &context,
                 environment,
                 check_interface,
+                cells_differ,
             )
         };
         let exit_fact_scope = loop_index
@@ -826,7 +828,11 @@ fn advance_execution_proof_statement(
                 );
                 recorded_states.record_read_events(statement_index, &transition.execution_facts);
                 if let Some(result) = &transition.call_result {
-                    recorded_states.record_call_transition_result(statement_index, result.clone());
+                    recorded_states.record_call_transition_result(
+                        statement_index,
+                        result.clone(),
+                        transition.native_step.completion_result().cloned(),
+                    );
                 }
             }
             if matches!(statement, ProgramStatement::Loop { .. }) {

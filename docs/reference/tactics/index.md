@@ -4128,6 +4128,8 @@ children, then `observe(r.child)` to observe an exposed child.
 - Writing the body's memory, or consuming a child: `unfold` it.
 - A resource not held, including one held only inside another composite:
   `observe` the parent first, one layer per step.
+- A resource whose `with` scope is open, after a call took what its body owns:
+  `observe` it before the scope opens or after it closes.
 
 When projecting a composite body, `observe` reports an undecided guard and
 names the condition to prove or refute. A known-false guard selects an empty

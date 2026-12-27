@@ -1446,9 +1446,9 @@ impl PureFactStore {
     pub fn with_exact_partition_separation(
         &self,
         goal: &Proposition,
-        resources: &ResourceContext,
-        state: &crate::kernel::StateDescription,
+        state: &crate::kernel::ExecutionState,
     ) -> Self {
+        let described = state.description();
         let mut facts = self.clone();
         let mut pending = vec![goal];
         while let Some(part) = pending.pop() {
@@ -1456,10 +1456,48 @@ impl PureFactStore {
                 Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
                 Proposition::ResourceSeparate { left, right }
                     if !facts.contains(part)
-                        && resources.proves_exact_partition_separation(
-                            &left.held_in(state),
-                            &right.held_in(state),
-                        ) =>
+                        && state.separates_held_members(&self.assumptions, |resources| {
+                            resources.proves_exact_partition_separation(
+                                &left.held_in(&described),
+                                &right.held_in(&described),
+                            )
+                        }) =>
+                {
+                    facts = facts.with_fact(part.clone());
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
+    /// Carry a known containment in a held resource to each part `goal` names
+    /// as `state` has it.
+    ///
+    /// A part inside a held resource that owns every cell its extent is read
+    /// from covers what it did when the holder's body was last written. One
+    /// indexed lookup per leaf, of the part as that state has it.
+    pub fn with_containments_in_held_owners(
+        &self,
+        goal: &Proposition,
+        state: &crate::kernel::ExecutionState,
+    ) -> Self {
+        let described = state.description();
+        let mut facts = self.clone();
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                Proposition::ResourceContains { parent, child }
+                    if !facts.contains(part)
+                        && described
+                            .part_since_unwritten(parent, child)
+                            .is_some_and(|child| {
+                                facts.contains(&Proposition::ResourceContains {
+                                    parent: parent.clone(),
+                                    child: Box::new(child),
+                                })
+                            }) =>
                 {
                     facts = facts.with_fact(part.clone());
                 }
@@ -1483,11 +1521,13 @@ impl PureFactStore {
         };
         let described = state.description();
         if !self.contains(goal)
-            && self.assumptions.proves_held_resources_separate(
-                state.resources(),
-                &left.held_in(&described),
-                &right.held_in(&described),
-            )
+            && state.separates_held_members(&self.assumptions, |resources| {
+                self.assumptions.proves_held_resources_separate(
+                    resources,
+                    &left.held_in(&described),
+                    &right.held_in(&described),
+                )
+            })
         {
             self.with_fact(goal.clone())
         } else {

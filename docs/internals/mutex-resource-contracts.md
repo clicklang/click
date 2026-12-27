@@ -40,9 +40,13 @@ and replay the expanded proof with search disabled.
 ### One declaration for callers and execution
 
 The runtime loads `library/c/pthread.interface.click` against its declaration-only
-header. The C name table resolves the call. The interface supplies parameter
-types, status guarantees and named transfers. The selected ABI supplies storage
-size and alignment. The dependency identity includes the interface and the
+header. Like the standard library, this interface expands its resource clauses
+from its own declarations. Loading it needs no client imports. A client still
+resolves its selected library and checks its own resource families and fields.
+
+The C name table resolves the call. The interface supplies parameter types,
+status guarantees and named transfers. The selected ABI supplies storage size
+and alignment. The dependency identity includes the interface and the
 synchronization specification.
 
 A resource type can come from an earlier named input. `type_of(before)`
@@ -175,7 +179,18 @@ The [interface](../reference/library/index.md#pthread-contracts) uses
 of that output. Keeping the spelling in scope is harmless on the failure
 path, where the ledger contains no such right. A join uses the saved call
 without evaluating the worker again. Its status and the worker's return
-value are distinct.
+value are distinct. At the collecting call `R`, `R.result` names the status
+and `R.completion.result` names the worker's C return. These names work even
+when the C program discards both values.
+
+Keep the return with the facts that mention it. The verified call constructs
+`WorkerReturn` once, and the right holds it until collection. The successful
+path records both values at the same source call, including at a verified
+forwarder. The recorded call table copies or replaces them together. Raising
+a pointer uses the recorded address and collection index. It needs neither
+a traversal of prior calls nor an equality such as `result == p` to recover a
+spelling. No launch or preserving helper publishes this result, and the
+projection creates no program point or memory permission.
 
 For example, the worker in `examples/concurrency-fork-join/fork_join.click`
 consumes an output range and produces a folded `filled_range`. In the
@@ -276,8 +291,9 @@ bodies with other effects are outside this subset.
    `mdtests/completion_reverse.md` selects the two names explicitly.
    `mdtests/completion_wrong_handle.md` and `mdtests/completion_failed_create.md`
    reject mismatched selections. `mdtests/completion_across_loop.md` carries
-   the right through a loop. The kernel scaling test varies outstanding
-   invocations of one worker at 1, 16 and 256 unrelated live rights.
+   the right through a loop. The kernel scaling test measures one join
+   with 1, 4 and 16 other readers of the same cell in the gate. The
+   nightly test applies the same checks with 1, 16 and 256 other readers.
 
 ## Ordinary contracts determine the proof interface
 

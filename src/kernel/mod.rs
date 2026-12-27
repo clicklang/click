@@ -62,12 +62,13 @@ pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
-    composite_body_unwritten_range, composite_resource_contained_value_domains,
-    instance_body_memory_children, instantiate_composite_resource_facts_at,
-    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
-    lower_composite_resource_condition, lower_composite_resource_contained,
-    lower_composite_resource_required_facts, open_composite_body_initialization,
-    open_instance_body_initialization,
+    composite_body_unwritten_range, composite_extents_kept_since_opened,
+    composite_resource_contained_value_domains, instance_body_memory_children,
+    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
+    instantiate_private_member_body_facts, lower_composite_resource_condition,
+    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    open_composite_body_initialization, open_instance_body_initialization,
+    remember_opened_composite,
 };
 pub use functions::{borrowed_range_keeps_initialization, returned_range_is_initialized};
 pub use functions::{held_range_is_written, range_is_stated_defined, with_unwritten_range};

@@ -1017,6 +1017,9 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
     NumericWordKey::of_view(MachineOperandView::Shared(side))
 }
 
+/// How many `contains` facts one search for a chain of them reads.
+const RESOURCE_CONTAINS_CHAIN_FACTS: usize = 64;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::kernel) enum ResourceContainsKey {
     Block(AddressBase),
@@ -6408,6 +6411,71 @@ impl PureFactContext {
         separations
     }
 
+    /// The stated separation of `left` and `right`, or of `right` and a
+    /// resource stated to contain `left`, or the reverse, with the containment
+    /// facts that lead to it. The nearest container comes first, and each costs
+    /// one lookup of the exact fact: what else it is separate from is not read.
+    pub(in crate::kernel) fn stated_separation_premises(
+        &self,
+        left: &Resource,
+        right: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        self.stated_separation_from(left, right)
+            .or_else(|| self.stated_separation_from(right, left))
+    }
+
+    fn stated_separation_from(
+        &self,
+        resource: &Resource,
+        other: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        if matches!(resource, Resource::Memory(_)) {
+            return None;
+        }
+        // Each container found, with the fact that leads down from it and the
+        // place of the resource it contains.
+        let mut found: Vec<(&Resource, Option<(&Proposition, usize)>)> = vec![(resource, None)];
+        let mut seen = BTreeSet::from([resource]);
+        let mut next = 0;
+        while let Some(&(container, _)) = found.get(next) {
+            crate::instrumentation::record_deterministic_work(1);
+            let separate = |left: &Resource, right: &Resource| {
+                let fact = Proposition::ResourceSeparate {
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                };
+                self.contains_assumed_exact(&fact).then_some(fact)
+            };
+            if let Some(stated) = separate(container, other).or_else(|| separate(other, container))
+                && !self.resource_separation_conflicts_with_equalities(container, other)
+            {
+                let mut premises = vec![stated];
+                let mut at = next;
+                while let Some((contains, below)) = found[at].1 {
+                    premises.push(contains.clone());
+                    at = below;
+                }
+                return Some(premises);
+            }
+            for fact in self
+                .resource_containers
+                .get(container)
+                .into_iter()
+                .flat_map(crate::persistent::PersistentSet::iter)
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Proposition::ResourceContains { parent, .. } = fact
+                    && !matches!(**parent, Resource::Memory(_))
+                    && seen.insert(parent)
+                {
+                    found.push((parent, Some((fact, next))));
+                }
+            }
+            next += 1;
+        }
+        None
+    }
+
     /// The `ResourceContains` facts whose parent `current` may contain by
     /// `resource_contains_builtin`: filed under `current` itself, or for a
     /// memory range under its base block and the blocks of the base's exact
@@ -6427,6 +6495,56 @@ impl PureFactContext {
             .flat_map(crate::persistent::PersistentSet::iter)
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .collect()
+    }
+
+    /// A shortest chain of assumed `contains` facts from `parent` to `child`.
+    /// Reads at most `RESOURCE_CONTAINS_CHAIN_FACTS` facts, each filed under a
+    /// resource the chain has reached.
+    pub(crate) fn resource_contains_chain(
+        &self,
+        _permission: crate::SearchPermission,
+        parent: &Resource,
+        child: &Resource,
+    ) -> Option<Vec<Proposition>> {
+        // Each fact followed, with the place of the one that led to it.
+        let mut followed: Vec<(&Proposition, Option<usize>)> = Vec::new();
+        let mut seen = BTreeSet::from([parent]);
+        let mut facts_left = RESOURCE_CONTAINS_CHAIN_FACTS;
+        let (mut current, mut led_here, mut next) = (parent, None, 0);
+        loop {
+            let key = ResourceContainsKey::of(current);
+            for fact in self
+                .resource_contains_facts
+                .get(&key)
+                .into_iter()
+                .flat_map(crate::persistent::PersistentSet::iter)
+            {
+                facts_left = facts_left.checked_sub(1)?;
+                crate::instrumentation::record_deterministic_work(1);
+                let Proposition::ResourceContains { parent, child: to } = fact else {
+                    continue;
+                };
+                if parent.as_ref() != current || !seen.insert(to) {
+                    continue;
+                }
+                followed.push((fact, led_here));
+                if to.as_ref() == child {
+                    let mut link = Some(followed.len() - 1);
+                    let mut chain = Vec::new();
+                    while let Some(at) = link {
+                        chain.push(followed[at].0.clone());
+                        link = followed[at].1;
+                    }
+                    chain.reverse();
+                    return Some(chain);
+                }
+            }
+            let Proposition::ResourceContains { child, .. } = followed.get(next)?.0 else {
+                return None;
+            };
+            (current, led_here) = (child, Some(next));
+            next += 1;
+        }
     }
 
     fn adjust_memory_separation_fact(&mut self, proposition: &Proposition) {
@@ -6450,11 +6568,10 @@ impl PureFactContext {
             })
         };
         if let (Some(left), Some(right)) = (anchor(&pair.0), anchor(&pair.1)) {
-            self.separated_address_classes.adjust(
+            self.index_separated_addresses(
                 proposition,
                 pair.0.base().with_offset(left),
                 pair.1.base().with_offset(right),
-                &self.equality_graph,
             );
         }
         let key = Self::memory_separation_key(&pair.0.base().base, &pair.1.base().base);
@@ -7722,17 +7839,9 @@ impl PureFactContext {
             return false;
         }
         let source = if synchronize {
-            self.separated_address_classes.exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.separated_exact_spans(left_range, right_range)
         } else {
-            self.separated_address_classes.prepared_exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.prepared_separated_exact_spans(left_range, right_range)
         };
         let Some(source) = source else {
             return false;
@@ -12049,7 +12158,12 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        self.call_result.as_ref()
+        Some(&self.call_result.as_ref()?.value)
+    }
+
+    /// The result of a suspended invocation collected by this step.
+    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
+        self.call_result.as_ref()?.completion.as_ref()
     }
 
     /// The entry premises this path was checked under.

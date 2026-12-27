@@ -2783,3 +2783,46 @@ mod checking_budget_tests {
         });
     }
 }
+
+/// Why a memory index could not be advanced by resource and class deltas.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum MemoryIndexBuild {
+    Initial,
+    GraphOrigin,
+    ResourceHistory,
+    AddressClasses,
+}
+
+/// Per-verifier-thread accounting of nonempty input registration.
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory_index {
+    use super::MemoryIndexBuild;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default, Debug, PartialEq, Eq)]
+    pub struct Count {
+        pub calls: usize,
+        pub items: usize,
+    }
+
+    pub type Census = BTreeMap<(bool, MemoryIndexBuild), Count>;
+
+    thread_local! {
+        static CENSUS: RefCell<Census> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    pub(crate) fn record(query: bool, reason: MemoryIndexBuild, items: usize) {
+        if items != 0 {
+            CENSUS.with_borrow_mut(|census| {
+                let count = census.entry((query, reason)).or_default();
+                count.calls += 1;
+                count.items += items;
+            });
+        }
+    }
+
+    pub fn take() -> Census {
+        CENSUS.take()
+    }
+}

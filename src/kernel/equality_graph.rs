@@ -510,13 +510,6 @@ pub(in crate::kernel) struct EqualityGraph {
     // forks; each fork still closes these definitions against its own facts.
     logical_reads: std::sync::Arc<std::sync::Mutex<LogicalPointerReads>>,
     resolve_stored_values: bool,
-    /// Whether a read definition derived while registering a term is logged
-    /// as an input. The shared definition table grows after a graph registers
-    /// a read, so a definition one graph derived may be absent from another
-    /// with the same logged inputs; logging it makes replay reproduce it.
-    /// A resource index's graph does not log: it is extended only by
-    /// appending its source's inputs, which must stay a prefix of them.
-    records_derived_inputs: bool,
 }
 
 #[derive(Clone, Default)]
@@ -672,7 +665,6 @@ impl Default for EqualityGraph {
             admitted: Default::default(),
             logical_reads: LOGICAL_POINTER_READS.with(|reads| reads.borrow().clone()),
             resolve_stored_values: true,
-            records_derived_inputs: true,
         }
     }
 }
@@ -682,7 +674,6 @@ impl Clone for EqualityGraph {
         Self {
             logical_reads: self.logical_reads.clone(),
             resolve_stored_values: self.resolve_stored_values,
-            records_derived_inputs: self.records_derived_inputs,
             admitted: self.admitted.clone(),
             state: std::sync::Mutex::new(self.state.lock().expect("equality graph").clone()),
         }
@@ -726,8 +717,69 @@ enum OffsetPart {
     Term(u64, OffsetAtom, i128),
 }
 
+/// Positions in the two append-only merge journals. Only a graph-owned
+/// consumer may keep one. A query-local graph inherits both positions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::kernel) struct ClassCursor {
+    terms: usize,
+    pointers: usize,
+}
+
+impl EqualityGraphState {
+    fn class_cursor(&self) -> ClassCursor {
+        ClassCursor {
+            terms: self.terms.merge_depth(),
+            pointers: self.merge_history.as_ref().map_or(0, |node| node.depth),
+        }
+    }
+}
+
+impl EqualityGraph {
+    pub(in crate::kernel) fn with_memory_frames<R>(
+        &self,
+        access: impl FnOnce(&mut crate::kernel::primitives::MemoryFrames) -> R,
+    ) -> R {
+        access(&mut self.state.lock().expect("equality graph").memory_frames)
+    }
+
+    pub(in crate::kernel) fn class_cursor(&self) -> ClassCursor {
+        self.state.lock().expect("equality graph").class_cursor()
+    }
+
+    /// Only the context that owns both this graph and the separation
+    /// index advances the latter's typed address cursor.
+    pub(in crate::kernel) fn take_address_merges(
+        &self,
+        cursor: &mut Option<ClassCursor>,
+    ) -> Vec<terms::TermClassMerge> {
+        let state = self.state.lock().expect("equality graph");
+        cursor
+            .replace(state.class_cursor())
+            .map(|old| state.terms.merges_after(old.terms))
+            .unwrap_or_default()
+    }
+
+    pub(in crate::kernel) fn class_delta(
+        &self,
+        cursor: ClassCursor,
+    ) -> (Vec<terms::TermClassMerge>, Vec<PointerClassMerge>) {
+        let state = self.state.lock().expect("equality graph");
+        let mut pointers = Vec::new();
+        let mut next = state.merge_history.as_deref();
+        while let Some(node) = next.filter(|node| node.depth > cursor.pointers) {
+            crate::instrumentation::record_deterministic_work(1);
+            pointers.push(node.merge.clone());
+            next = node.parent.as_deref();
+        }
+        pointers.reverse();
+        (state.terms.merges_after(cursor.terms), pointers)
+    }
+}
+
 #[derive(Clone, Default)]
 struct EqualityGraphState {
+    /// The registration and class payloads fork under the same lock.
+    memory_frames: crate::kernel::primitives::MemoryFrames,
     registered_shared_pointer_operands: crate::persistent::PersistentSet<u64>,
     separation_sources: crate::persistent::PersistentSet<usize>,
     /// Exact source handles survive closure reconstruction and branch cloning.
@@ -946,7 +998,7 @@ impl EqualityGraph {
             .terms
             .add_address_equality(left_address, right_address);
         // Keep the selected producer terms even when definitions already
-        // imply the union: checkpoint replay must register these dependencies.
+        // imply the union. Read diagnostics name this producer.
         state.remember_input(inputs::Input::CheckedRead(left.clone(), right.clone()));
         if state.close(vec![(left.clone(), right.clone())]) || address_changed {
             state.checked_read_generation =
@@ -967,7 +1019,7 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left.address(), right.address());
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Other);
         if state.terms.add_pointer_equality(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -992,7 +1044,7 @@ impl EqualityGraph {
         }
         self.add_checked_read_equality(left, right);
         let mut state = self.state.lock().expect("equality graph");
-        state.remember_input(inputs::Input::PointerReadValue(left.clone(), right.clone()));
+        state.remember_input(inputs::Input::Other);
         if state.terms.merge_pointer_read_domains(left, right) {
             state.checked_read_generation =
                 NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1140,35 +1192,23 @@ impl EqualityGraph {
         // the graph so lowering can retain the read's structural identity.
         for (read, stored) in stored_values {
             let read = Pointer::new(read, stored.program_type());
-            if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
-            }
+            state.remember_input(inputs::Input::Other);
             state.terms.add_pointer_equality(&read, &stored);
         }
         for (read, stored) in stored_slices {
-            if self.records_derived_inputs {
-                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
-            }
+            state.remember_input(inputs::Input::Other);
             state.terms.add_pointer_equality(&read, &stored);
         }
-        if self.records_derived_inputs {
-            for (value, application) in &definitions {
-                state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
-            }
+        for (value, application) in &definitions {
+            state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
         }
         state.close(definitions);
-    }
-
-    /// This graph as a resource index's working graph, which derives read
-    /// definitions in its own state without logging them as inputs.
-    pub(in crate::kernel) fn for_resource_index(mut self) -> Self {
-        self.records_derived_inputs = false;
-        self
     }
 
     /// Merges added after `ancestor`, oldest first. `None` means the graphs
     /// do not share a persistent merge prefix (for example, after restricting
     /// premises); a class-keyed consumer must not reuse that ancestor index.
+    #[cfg(test)]
     pub(in crate::kernel) fn pointer_merges_since(
         &self,
         ancestor: &Self,
@@ -1381,18 +1421,6 @@ impl EqualityGraph {
             .expect("equality graph")
             .terms
             .class_root(id)
-    }
-
-    pub(in crate::kernel) fn address_merges_since(
-        &self,
-        ancestor: &Self,
-    ) -> Option<Vec<terms::TermClassMerge>> {
-        let previous = ancestor.state.lock().expect("equality graph").terms.clone();
-        self.state
-            .lock()
-            .expect("equality graph")
-            .terms
-            .merges_since(&previous)
     }
 
     /// Read the class coordinate without registering new applications.
@@ -1731,31 +1759,6 @@ impl EqualityGraph {
         Some(base.with_offset(AddressOffset::add(base.offset.clone(), displacement)))
     }
 
-    /// The initial pairing boundary applies this graph's merge deltas once.
-    /// Successors use `pointer_merges_since`, sharing the persistent prefix.
-    /// The retained merge prefix's size, without enumerating its history.
-    pub(in crate::kernel) fn pointer_merge_count(&self) -> usize {
-        self.state
-            .lock()
-            .expect("equality graph")
-            .merge_history
-            .as_ref()
-            .map_or(0, |node| node.depth)
-    }
-
-    pub(in crate::kernel) fn pointer_merges(&self) -> Vec<PointerClassMerge> {
-        let state = self.state.lock().expect("equality graph");
-        let mut cursor = state.merge_history.as_ref();
-        let mut merges = Vec::new();
-        while let Some(node) = cursor {
-            crate::instrumentation::record_deterministic_work(1);
-            merges.push(node.merge.clone());
-            cursor = node.parent.as_ref();
-        }
-        merges.reverse();
-        merges
-    }
-
     /// A contradiction maintained as typed classes merge: unequal scalar
     /// constants, including through model getters, or two constructors of
     /// one model class. No term registration or fact scan.
@@ -1932,7 +1935,7 @@ impl EqualityGraph {
         let changed = state.terms.add_pointer_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Other);
         }
     }
 
@@ -1962,10 +1965,7 @@ impl EqualityGraph {
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Algebraic(
-                inputs::AlgebraicSide::new(left),
-                inputs::AlgebraicSide::new(right),
-            ));
+            state.remember_input(inputs::Input::Other);
         }
         changed
     }
@@ -2672,7 +2672,7 @@ impl EqualityGraph {
         let changed = changed || modular || native;
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Integer(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Other);
         }
         changed
     }
@@ -3286,30 +3286,19 @@ impl EqualityGraph {
         state.parent.contains_key(block) || state.members.contains_key(block)
     }
 
-    /// The affine class containing one selected base, without rebuilding
-    /// unrelated admitted merges. Used only for a disposable cold resource
-    /// view; published indexes retain their incremental merge protocol.
-    pub(in crate::kernel) fn pointer_merges_for_block(
+    /// A class with exactly two blocks can supply the other written
+    /// coordinate directly. Never walk a larger class to find a spelling.
+    pub(in crate::kernel) fn sole_affine_member(
         &self,
-        block: &AddressBase,
-    ) -> Vec<PointerClassMerge> {
-        let mut state = self.state.lock().expect("equality graph");
-        state.register_blocks([block.clone()]);
-        let (kept, _) = state.find(block);
-        state
-            .members
-            .get(&kept)
-            .into_iter()
-            .flat_map(|members| members.iter())
-            .map(|(moved, delta)| {
-                crate::instrumentation::record_deterministic_work(1);
-                PointerClassMerge {
-                    moved: moved.clone(),
-                    kept: kept.clone(),
-                    moved_from_kept: delta.clone(),
-                }
-            })
-            .collect()
+        representative: &AddressBase,
+    ) -> Option<AddressBase> {
+        let state = self.state.lock().expect("equality graph");
+        let members = state.members.get(representative)?;
+        if members.len() != 1 {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some(members.iter().next()?.0.clone())
     }
 
     /// The blocks of `block`'s affine class, itself included: the blocks
@@ -5752,7 +5741,7 @@ mod tests {
                 }
                 let fork = addresses.clone();
                 drop(addresses);
-                assert_eq!(fork.pointer_merges().len() as u64, LENGTH);
+                assert_eq!(fork.class_cursor().pointers as u64, LENGTH);
                 drop(fork);
 
                 let mut comparison = None;

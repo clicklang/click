@@ -83,11 +83,12 @@ fn publication_in_one_branch_keeps_sibling_input_pairing() {
             }
         };
         let parent = PureFactContext::new();
-        let first = parent.clone().assume_condition_field(equality(0, 1), true);
-        let sibling = parent.clone().assume_condition_field(equality(0, 2), true);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
+        resources.synchronize_memory_equalities(&parent);
+        let first = parent.clone().assume_condition_field(equality(0, 1), true);
+        let sibling = parent.clone().assume_condition_field(equality(0, 2), true);
         resources.synchronize_memory_equalities(&first);
         for (facts, alias) in [
             (&sibling, at(2)),
@@ -162,15 +163,22 @@ fn cell_index_follows_completed_pointer_reads_and_preserves_states() {
         1,
     ));
     let resources = ResourceContext::new().unchecked_with_fact(cell.clone());
-    // The pure branch and resource sibling both fork before publication.
+    // A resource clone keeps its revision. The premise fork inherits
+    // the registered buckets and adds the equality only on that fork.
     let sibling = resources.clone();
+    resources.synchronize_memory_equalities(&facts);
+    // Shifted whole cells register only their retained read-atom dependency.
+    // Storage-relative names with symbolic coordinates are still outside the
+    // concrete interval fragment, but exact address evidence does apply.
+    let shifted =
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_width_range(x.offset_by_bytes(8), 0, 4, 1),
+        ));
     let connected = facts.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
         true,
     );
-    resources.synchronize_memory_equalities(&facts);
-    // Resource lookup must register retained read definitions itself. A prior
-    // pointer-equality query must not be needed to warm the graph.
+    // No prior pointer-equality query should be needed to warm the graph.
     assert!(
         resources
             .concrete_read_entries(&y, 4, &connected)
@@ -209,13 +217,6 @@ fn cell_index_follows_completed_pointer_reads_and_preserves_states() {
         resources.memory_write_range(&old, 4, &connected),
         cell.memory_own_range()
     );
-    // Shifted whole cells register only their retained read-atom dependency.
-    // Storage-relative names with symbolic coordinates are still outside the
-    // concrete interval fragment, but exact address evidence does apply.
-    let shifted =
-        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_width_range(x.offset_by_bytes(8), 0, 4, 1),
-        ));
     for value in [&y, &old] {
         let query = value.offset_by_bytes(8);
         let mut candidates = shifted
@@ -293,7 +294,7 @@ fn typed_cell_candidates_follow_raw_offset_syntax_and_check_ownership() {
             .is_none()
     );
     let view_only =
-        ResourceContext::new_with_equalities(&empty).unchecked_with_fact(view(&owner, 0, 4));
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view(&owner, 0, 4));
     assert!(view_only.permits_memory_read(&alias, 4, &facts));
     assert!(view_only.memory_write_range(&alias, 4, &facts).is_none());
     assert!(
@@ -567,9 +568,6 @@ fn interval_candidates_follow_loaded_pointer_origins_without_spelling_retry() {
     let x = Address::loaded_value(&retained_state, &a);
     let y = Address::loaded_value(&retained_state, &b);
     let initial = PureFactContext::new();
-    let connected = initial
-        .clone()
-        .assume_condition_field(StoredConditionTerm::address_equal(&a, &b), true);
     let resources = ResourceContext::new_with_equalities(&initial).unchecked_with_fact(
         ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             x.clone(),
@@ -578,6 +576,9 @@ fn interval_candidates_follow_loaded_pointer_origins_without_spelling_retry() {
             1,
         )),
     );
+    let connected = initial
+        .clone()
+        .assume_condition_field(StoredConditionTerm::address_equal(&a, &b), true);
     let query = y.offset_by_bytes(8);
     let mut candidates = resources
         .concrete_read_entries(&query, 4, &connected)
@@ -727,6 +728,12 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let i = int32_var(Variable(961_102));
     let n = int32_var(Variable(961_103));
     let empty = PureFactContext::new();
+    let range = int32_width_range(base.clone(), int32_literal(1), n.clone(), 1);
+    let owner = ResourceFact::own_memory(range.clone());
+    let resources = ResourceContext::new_with_equalities(&empty)
+        .unchecked_with_fact(ResourceFact::view_memory(range.clone()))
+        .unchecked_with_fact(owner.clone());
+    resources.synchronize_memory_equalities(&empty);
     let bounds = empty
         .clone()
         .assume_condition_field(
@@ -741,12 +748,6 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
         StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
         true,
     );
-    let range = int32_width_range(base.clone(), int32_literal(1), n.clone(), 1);
-    let owner = ResourceFact::own_memory(range.clone());
-    let resources = ResourceContext::new_with_equalities(&empty)
-        .unchecked_with_fact(ResourceFact::view_memory(range.clone()))
-        .unchecked_with_fact(owner.clone());
-    resources.synchronize_memory_equalities(&empty);
     let query = alias.offset_by_elements(crate::kernel::MachineOperandView::Shared(&i), 1);
     assert_eq!(
         resources.memory_write_range(&query, 1, &facts),
@@ -777,12 +778,14 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
         .clone()
         .without_exact_representation(&owner)
         .unwrap();
+    views.publish_memory_changes_from(&resources, &facts);
     assert!(views.memory_write_range(&query, 1, &facts).is_none());
     for quantity in [0u32, u32::MAX] {
         let invalid = views.clone().unchecked_with_fact(ResourceFact::Own(
             Resource::Memory(range.clone()),
             Box::new(quantity.into()),
         ));
+        invalid.publish_memory_changes_from(&views, &facts);
         assert!(invalid.memory_write_range(&query, 1, &facts).is_none());
     }
     // Both occurrences must follow the late class merge. Selection reports
@@ -794,8 +797,10 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
         1,
     ));
     let ambiguous = resources.clone().unchecked_with_fact(second.clone());
+    ambiguous.publish_memory_changes_from(&resources, &facts);
     assert!(ambiguous.write_access(&query, 1, &facts).is_none());
     let restored = ambiguous.without_exact_representation(&second).unwrap();
+    restored.publish_memory_changes_from(&resources, &facts);
     assert_eq!(restored.memory_write_range(&query, 1, &facts), Some(&range));
     assert_eq!(
         resources.memory_write_range(&query, 1, &facts),
@@ -1065,10 +1070,6 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
     let base = Address::symbolic(Variable(989_000));
     let split = uint64_var(Variable(989_001));
     let empty = PureFactContext::new();
-    let facts = empty.clone().assume_condition_field(
-        root_conditions::uint64_less_than(split.clone(), uint64_literal(32)),
-        true,
-    );
     let prefix = uint64_range(base.clone(), uint64_literal(0), split.clone(), 1);
     let suffix = uint64_range(base.clone(), split.clone(), uint64_literal(32), 1);
     let owner = ResourceFact::own_memory(suffix.clone());
@@ -1077,6 +1078,10 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
         .unchecked_with_fact(ResourceFact::view_memory(suffix.clone()))
         .unchecked_with_fact(owner.clone());
     resources.synchronize_memory_equalities(&empty);
+    let facts = empty.clone().assume_condition_field(
+        root_conditions::uint64_less_than(split.clone(), uint64_literal(32)),
+        true,
+    );
     let query = suffix.start_pointer();
     assert_eq!(
         resources.memory_write_range(&query, 1, &facts),
@@ -1420,20 +1425,7 @@ fn prepared_access_selection_does_not_extend_the_graph() {
     assert!(ResourceContext::indexed_access_entries(&index, &missing, 4, false).is_none());
     assert_eq!(registrations, ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get()));
     assert_eq!(before.term_count(), index.graph.term_count());
-    assert!(
-        index
-            .graph
-            .address_merges_since(&before)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        index
-            .graph
-            .pointer_merges_since(&before)
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(before.class_cursor(), index.graph.class_cursor());
     assert!(index.graph.input_key() == before.input_key());
 }
 
@@ -1464,4 +1456,134 @@ fn attached_resource_updates_advance_only_their_caller() {
     let resources = resources.without_exact_representation(&first).unwrap();
     assert!(current(&resources));
     assert!(resources.is_empty());
+}
+
+#[test]
+fn memory_index_census_excludes_query_builds_in_an_earlier_fork() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let _ = take();
+    let parent = PureFactContext::new();
+    let sibling = parent.clone();
+    let address = Address::symbolic(Variable(896_100));
+    let resources = ResourceContext::new().unchecked_with_facts([
+        view(&address, 0, 4),
+        view(&Address::symbolic(Variable(896_101)), 0, 4),
+    ]);
+    resources.synchronize_memory_equalities(&parent);
+    let initial = take();
+    assert_eq!(initial.len(), 1);
+    let build = &initial[&(false, MemoryIndexBuild::Initial)];
+    assert_eq!((build.calls, build.items), (1, 2));
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+    let cold = resources.pair_memory_equalities(&sibling, false, Some(&address));
+    assert!(!cold.points_initialized);
+    assert!(resources.permits_memory_read(&address, 4, &sibling));
+    assert!(take().is_empty());
+    assert!(
+        resources
+            .concrete_read_entries(&address, 4, &parent)
+            .unwrap()
+            .exact()
+    );
+    assert!(take().is_empty());
+}
+
+#[test]
+fn a_checked_resource_delta_crosses_back_from_a_temporary_fork_without_its_equalities() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = |id: u64| Address::symbolic(Variable(896_200 + id));
+    let parent = PureFactContext::new();
+    let original = view(&address(0), 0, 4);
+    let input = ResourceContext::new_with_equalities(&parent).unchecked_with_fact(original.clone());
+    let branch = |alias| {
+        parent.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&address(1), &address(alias)),
+            true,
+        )
+    };
+    let actual = branch(2);
+    let sibling = branch(3);
+    let temporary = actual.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&address(1), &address(4)),
+        true,
+    );
+    let _ = take();
+    let output = input
+        .clone()
+        .without_exact_representation(&original)
+        .unwrap()
+        .unchecked_with_fact(view(&address(1), 0, 4));
+    output.publish_memory_changes_from(&input, &temporary);
+    assert!(output.permits_memory_read(&address(4), 4, &temporary));
+    assert!(MemoryFrames::get(&actual.equality_graph, &output.storage).is_none());
+    output.publish_memory_changes_from(&input, &actual);
+    assert!(
+        output
+            .concrete_read_entries(&address(2), 4, &actual)
+            .is_some_and(|entries| entries.exact())
+    );
+    assert!(!output.permits_memory_read(&address(0), 4, &actual));
+    assert!(!output.permits_memory_read(&address(3), 4, &actual));
+    assert!(!output.permits_memory_read(&address(4), 4, &actual));
+    assert!(MemoryFrames::get(&sibling.equality_graph, &output.storage).is_none());
+    output.publish_memory_changes_from(&input, &sibling);
+    assert!(
+        output
+            .concrete_read_entries(&address(3), 4, &sibling)
+            .is_some_and(|entries| entries.exact())
+    );
+    assert!(!output.permits_memory_read(&address(2), 4, &sibling));
+    assert!(input.permits_memory_read(&address(0), 4, &parent));
+    assert!(!input.permits_memory_read(&address(1), 4, &parent));
+    assert!(MemoryFrames::get(&parent.equality_graph, &output.storage).is_none());
+    assert!(take().is_empty());
+}
+
+#[test]
+fn clause_supply_and_consumption_publish_only_finished_revisions_in_their_own_fork() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = |i: u64| Address::symbolic(Variable(896_300 + i));
+    let owner = ResourceFact::own_memory(int32_width_range(address(0), 0, 4, 1));
+    let parent = PureFactContext::new();
+    let input = ResourceContext::new_with_equalities(&parent)
+        .unchecked_with_facts([owner.clone(), view(&address(1), 0, 4)]);
+    let frame_count = |facts: &PureFactContext| {
+        facts
+            .equality_graph
+            .with_memory_frames(|frames| frames.0.len())
+    };
+    assert_eq!(frame_count(&parent), 1);
+    let branch = parent.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&address(2), &address(3)),
+        true,
+    );
+    let _ = take();
+    let supply = input
+        .fork_with_equalities(&branch)
+        .unchecked_with_facts([view(&address(2), 0, 4), view(&address(4), 0, 4)]);
+    assert_eq!(frame_count(&branch), 2);
+    assert!(MemoryFrames::get(&branch.equality_graph, &supply.storage).is_some());
+    let remaining = supply
+        .clone()
+        .without_fact_incrementally(&owner, &branch)
+        .expect("the first clause consumes its owner");
+    assert!(MemoryFrames::get(&branch.equality_graph, &remaining.storage).is_some());
+    assert!(
+        remaining
+            .concrete_read_entries(&address(3), 4, &branch)
+            .is_some_and(|entries| entries.exact())
+    );
+    assert!(!remaining.permits_memory_read(&address(0), 4, &branch));
+    assert!(input.permits_memory_read(&address(0), 4, &parent));
+    assert_eq!(frame_count(&parent), 1);
+    assert!(take().is_empty());
 }

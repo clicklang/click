@@ -137,6 +137,20 @@ that result while retaining the inserted occurrence IDs. There is no automatic
 ownership-discovery fallback. The fast operation has a required test-build
 discovery guard.
 
+An execution fork copies the equality closure and the registered resource
+indexes under the same lock. Class numbers belong to that graph. Two
+siblings can allocate the same number for different terms. A resource
+revision selects its registered buckets in the current graph, and each
+bucket set has cursors into that graph's typed and affine merge histories.
+Advancing a frame applies the new merges and changed occurrences only.
+
+When a checked operation prepares its result in a temporary branch, commit
+the resource changes from its input revision in the receiving branch.
+Never transfer the temporary branch's class numbers or premises. Each
+consumer still checks the selected occurrence, its quantity, provenance and
+coverage. A raw resource lookup may nominate a supplier for checking, but
+cannot establish the absence of a conflicting owner from a missing class.
+
 The symbolic boundary checker uses producer-published memory indexes: constant
 intervals plus at most one selected symbolic owner, with direct endpoint bounds
 and equality-class coverage. It never enumerates an owner bucket or alias class.

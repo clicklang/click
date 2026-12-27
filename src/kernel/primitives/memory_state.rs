@@ -4181,6 +4181,8 @@ pub struct CallKeptRanges {
     /// Residual composite heads absent from that original composition. They
     /// still need checking even inside an original flat owner.
     introduced_composites: ResourceContext,
+    /// The answers of [`Self::holds_cell`], which depend on this record alone.
+    held_cells: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(Address, u32), bool>>>,
 }
 
 #[derive(Debug)]
@@ -4368,6 +4370,7 @@ impl CallKeptRanges {
             direct,
             caller_before_transfer: None,
             introduced_composites: ResourceContext::new(),
+            held_cells: Default::default(),
         }
     }
 
@@ -4420,6 +4423,7 @@ impl CallKeptRanges {
             direct: self.direct.clone(),
             caller_before_transfer: self.caller_before_transfer.clone(),
             introduced_composites,
+            held_cells: Default::default(),
         }
     }
 
@@ -4537,6 +4541,29 @@ impl CallKeptRanges {
             .iter()
             .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
             .any(|fact| self.direct_ranges(fact).contains(range))
+    }
+
+    /// Whether a kept range holds the access under the recorded premises
+    /// alone. Every read of a cell after the call asks this to name its
+    /// version, so each cell is placed once.
+    pub(in crate::kernel) fn holds_cell(&self, pointer: &Address, bytes: u32) -> bool {
+        let cell = (pointer.clone(), bytes);
+        let known = self
+            .held_cells
+            .lock()
+            .expect("kept cells")
+            .get(&cell)
+            .copied();
+        known.unwrap_or_else(|| {
+            let holds = self
+                .range_holding(&PureFactContext::new(), None, pointer, bytes)
+                .is_some();
+            self.held_cells
+                .lock()
+                .expect("kept cells")
+                .insert(cell, holds);
+            holds
+        })
     }
 
     /// The kept range holding the access. `placement` is the premises already
@@ -13566,9 +13593,9 @@ impl ExecutionState {
             self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"
         );
+        self.keep_held_since_over(&source, &view);
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
-        self.keep_held_since_over(&source, &view);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -13917,7 +13944,8 @@ impl ExecutionState {
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();
-        fresh.held_since = state.held_since.clone();
+        // It holds nothing itself, so a record is of what `state` holds.
+        fresh.held_since = state.held_since_or_started();
         fresh
     }
 

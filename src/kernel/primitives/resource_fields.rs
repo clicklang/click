@@ -243,8 +243,8 @@ impl ResourceMoment {
     fn key(&self) -> (&SharedMemory, bool) {
         (&self.memory, self.while_held)
     }
-    pub fn is_of(&self, memory: &SymbolicMemory) -> bool {
-        self.memory == intern_memory_ref(memory)
+    pub fn is_of(&self, state: &ExecutionState) -> bool {
+        self.memory == *state.description().current_memory()
     }
     pub fn memory(&self) -> &SymbolicMemory {
         self.memory.memory()
@@ -259,7 +259,16 @@ impl ResourceMoment {
 #[derive(Clone)]
 enum FieldStorage {
     Input(NativeResourceArguments),
-    Retained(Box<[StoredResourceField]>),
+    Retained(Arc<[StoredResourceField]>),
+}
+impl FieldStorage {
+    fn shares_with(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Input(left), Self::Input(right)) => Arc::ptr_eq(left, right),
+            (Self::Retained(left), Self::Retained(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
 }
 impl AsRef<ResourceFieldValues> for ResourceFieldValues {
     fn as_ref(&self) -> &ResourceFieldValues {
@@ -487,7 +496,7 @@ impl ResourceFieldValues {
         self.0.moment.as_ref()
     }
 
-    /// The same arguments, described in `moment`. Copies the argument list.
+    /// The same arguments, described in `moment`. Shares the argument list.
     pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
         Self(Arc::new(FieldData {
             values: self.0.values.clone(),
@@ -511,6 +520,7 @@ impl ResourceFieldValues {
 
     pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.values.shares_with(&other.0.values) && self.same_moment(other))
     }
 }
 impl From<NativeResourceArguments> for ResourceFieldValues {
