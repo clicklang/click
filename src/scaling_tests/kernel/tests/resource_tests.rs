@@ -4243,9 +4243,24 @@ fn constant_ownership_query_scales_with_selected_pieces(native: bool) {
             .1
             .iter()
             .zip(&samples[0].1)
-            .all(|(big, small)| big.0 <= small.0 * 96 + 256 && big.1 <= small.1 * 192 + 1024),
+            .all(|(big, small)| big.0 <= small.0 * 96 + 256),
         "{samples:?}"
     );
+    // Each piece costs a fixed number of lookups in persistent maps, whose
+    // depth is the logarithm of the count, so the steps per piece and level
+    // do not rise. The smallest size is left out: its fixed cost dominates.
+    let per_level = |(count, queries): &(u64, Vec<(usize, usize)>), query: usize| {
+        queries[query].1 / (*count as usize * count.ilog2() as usize)
+    };
+    for query in 0..3 {
+        let first = per_level(&samples[1], query);
+        assert!(
+            samples[2..]
+                .iter()
+                .all(|sample| per_level(sample, query) * 4 <= first * 5),
+            "map steps per piece and level grew: {samples:?}"
+        );
+    }
 }
 
 fn constant_query_range(p: Address, start: u64, end: u64, native: bool) -> MemoryRange {

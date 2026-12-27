@@ -938,8 +938,10 @@ fn overlapping_memory_view_clustering_handles_chains_and_equal_starts() {
         let mut equal_requirements = Vec::with_capacity(size * 3);
         for index in 0..size {
             // Keep lexicographic address order stable as the fixture grows.
+            // Each size has its own names: a name an earlier size used costs
+            // less, so shared names would compare warm groups with cold ones.
             let base = Address::new(
-                crate::kernel::AddressBase::Concrete(format!("overlap-{index:02}")),
+                crate::kernel::AddressBase::Concrete(format!("overlap-{size:02}-{index:02}")),
                 AddressOffset::constant(0),
             );
             let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
