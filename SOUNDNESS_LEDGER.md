@@ -3466,3 +3466,4 @@ generated in resource bodies. Speed not measured.
 - 02:23 (real, 12-27): #8076 IN QUEUE (6887426c12), producers publish now; may cure part of #8073 loss. Lanes 19 (retest+rebase), 1, 20, 12 told. 8078/8079/8080 merge with it textually; queue builds test them.
 - 02:23 (real, 12-27): LEND REPAIR READY on six rows: b0e0f8405e (claude/soundness-07-lent-body-boundary, +28/-3 real lines, one test edited), gate 11,324 OK; goes with six rows. Store-while-folded gate running.
 - 02:27 (real, 12-27): 398 FINAL CANDIDATE d07113d1b0 (+175/-7), gate + lanes 20, 23 running. #7710 trial merge with 391 good so far.
+- 02:32 (real, 12-27): shared_log one-line repair 067ca97eda (claude/soundness-21-shared-log) gate OK -> USER (pr-sharedlog.md). 8078/8079/8080 all in merge queue.
