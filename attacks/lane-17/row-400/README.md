@@ -8,6 +8,8 @@ Both programs are lane 20's. Master `1c95464bd5` accepts both.
   its own body, so `run()` is proved to return 0 and returns 1. Refused by the
   six-row change (`../six-rows/`), whose first commit removes that cause. The
   row 360 patch still accepts it.
-- `true/`: correct programs that call into an open body and observe it. All
-  verify on master and with the row 360 patch. The first version of that patch
-  refused `itr.click`.
+- `true/`: correct programs that call into an open body. Master verifies all.
+
+
+`true/itr.click` observes a body that a call gave back in two pieces. The final
+fix refuses it: see `../row-360/false/pieces.click`.
