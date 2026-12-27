@@ -5809,7 +5809,9 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
         statement_may_make_a_block(body)
-            && loop_may_hold_a_block(entry_state, resource_specs, definitions),
+            && loop_may_hold_a_block(entry_state, resource_specs, definitions)
+            || entry_state.memory().has_a_new_block()
+                && statement_may_store_a_new_block(body, entry_state, &escaped),
     )?;
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();
@@ -8936,8 +8938,8 @@ fn loop_borrow_separation(
     })
 }
 
-/// Whether what a loop keeps from one iteration to the next can own a block: a resource it declares, or without declarations one it is
-/// entered with.
+/// Whether what a loop keeps from one iteration to the next can own a block: a
+/// resource it declares, or without declarations one it is entered with.
 fn loop_may_hold_a_block(
     entry_state: &ExecutionState,
     resource_specs: &[ResourceSpec],
@@ -8972,6 +8974,44 @@ fn statement_may_make_a_block(statement: &ProgramStatement) -> bool {
             | ProgramStatement::CallResult { .. }
             | ProgramStatement::HeapAllocate { .. }
     ) || any_statement_child(statement, statement_may_make_a_block)
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().is_new_heap_object(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 pub(super) fn statement_may_write_memory(

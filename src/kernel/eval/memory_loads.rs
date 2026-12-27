@@ -5789,7 +5789,7 @@ fn recent_stores_kept_new_blocks_out_of(
                 ..
             } => {
                 let memory = step.base().memory();
-                if let ProgramValue::Pointer(stored) = value.native() {
+                if let Some(stored) = value.value().pointer() {
                     if may_be_a_new_block(stored.address(), memory)
                         && !overwritten.contains(written)
                         && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(

@@ -274,6 +274,10 @@ Facts such as `0 < k` that place the read elsewhere allow the comparison, as
 does overwriting the cell first. Click looks back through at most 16 memory
 steps for this, and not past a loop, a join of branches or a call
 (`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
+A loop that stores a pointer or copies an object while a new block exists, and a
+call given a new block's pointer, count as storing it
+(`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
