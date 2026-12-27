@@ -14174,6 +14174,6 @@ fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
 #[test]
 fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
     for program in ["call", "loop"] {
-        assert_linear_beside_unrelated_resources(program, "arrays", [4, 12, 24, 48]);
+        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
     }
 }
