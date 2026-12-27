@@ -8859,6 +8859,7 @@ impl PureFactContext {
             keys.len().saturating_sub(1)
         };
         crate::instrumentation::record_deterministic_work(extra_work);
+        let relates_addresses = may_relate_addresses(proposition);
         let shared = SharedIndexFact::new(proposition.clone());
         if all_keys.is_empty() {
             self.atomic_ground_facts = self.atomic_ground_facts.with_value(shared.clone());
@@ -8875,6 +8876,7 @@ impl PureFactContext {
                 &mut bucket.propositions
             };
             *facts = facts.with_value(shared.clone());
+            bucket.relates_addresses |= relates_addresses;
             if matches!(proposition, Proposition::Or(..)) {
                 bucket.disjunctions = bucket.disjunctions.with_value(shared.clone());
             }
@@ -8971,6 +8973,23 @@ impl PureFactContext {
                 .witnesses(variable)
                 .next()
                 .is_some()
+    }
+
+    /// Whether a fact held here may equate an address based at the scalar
+    /// `variable` with an address based elsewhere. Read from what admission
+    /// keeps for the variable, so the facts are not walked and each branch
+    /// answers from its own. A scalar condition counts, unless it is the only
+    /// one and says two values differ, as a null check does: a difference
+    /// equates nothing. See [`may_relate_addresses`] for the other facts.
+    pub(in crate::kernel) fn may_relate_scalar_address(&self, variable: Variable) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.atomic_connection_facts
+            .get(&AtomicConnectionKey::Variable(variable))
+            .is_some_and(|bucket| bucket.relates_addresses)
+            || self.has_condition_variable(variable)
+                && !self
+                    .singleton_condition_variable(variable)
+                    .is_some_and(|(condition, value)| states_a_difference(condition, value))
     }
 
     fn singleton_condition_variable(
@@ -9768,6 +9787,45 @@ fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i128, 
         covered_until = end;
         if covered_until >= target_end {
             return true;
+        }
+    }
+    false
+}
+
+/// Whether a condition held at `value` says only that two pointers or two
+/// machine integers differ.
+fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
+    let view = condition.operand_view();
+    !value
+        && (condition.is_pointer_equality()
+            || view
+                .comparison_roots()
+                .is_some_and(|(_, relation, _)| relation == CompareRelation::Equal))
+}
+
+/// Whether `proposition` may let a proof equate two scalar addresses.
+///
+/// Ownership, read and store permission, definedness and subobject coverage
+/// say what may be done at an address, not which address it is. A quantified
+/// or guarded fact concludes no more than its conclusion. Everything else
+/// counts, including model equalities, whose projections may expose a
+/// pointer equality.
+fn may_relate_addresses(proposition: &Proposition) -> bool {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            Proposition::ForAll { body, .. } => pending.push(body),
+            Proposition::ConditionIs(condition, value)
+                if states_a_difference(condition, *value) => {}
+            Proposition::Implies(_, conclusion) => pending.push(conclusion),
+            Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+            Proposition::Predicate { name, .. }
+                if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) => {}
+            Proposition::ResourceComposition(_)
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryCanStore { .. }
+            | Proposition::MemoryReadDefined { .. } => {}
+            _ => return true,
         }
     }
     false

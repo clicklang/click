@@ -1549,10 +1549,11 @@ fn a_range_missing_a_cell_reads_only_the_members_at_their_roots() {
         let cell =
             |identity: u64| parameter_base(identity).offset_by_elements(view(&int32_literal(1)), 4);
         let ask = |frame: &ResourceContext, write: u64, read: u64| {
+            let (write, read) = (written(write), cell(read));
             crate::instrumentation::measure_deterministic_work(|| {
                 frame.proves_owned_range_separate_from_pointer_shallow(
-                    &written(write),
-                    &cell(read),
+                    &write,
+                    &read,
                     &assumptions,
                     crate::kernel::assumptions::pointer_in_memory_range_shallow,
                 )

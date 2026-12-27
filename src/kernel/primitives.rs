@@ -446,6 +446,7 @@ mod iterated;
 pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
+pub(in crate::kernel) use composition_member_index::OwnerLookup;
 mod memory_equality_index;
 pub(in crate::kernel) use memory_equality_index::MemoryFrames;
 mod sequence_values;
@@ -17999,6 +18000,9 @@ pub(super) struct AtomicConnectionFacts {
     pub conditions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub propositions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub disjunctions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
+    /// Whether some fact filed here may equate two addresses; see
+    /// [`PureFactContext::may_relate_scalar_address`].
+    pub relates_addresses: bool,
 }
 
 /// The representation and deferral choices a context reasons under, one bit

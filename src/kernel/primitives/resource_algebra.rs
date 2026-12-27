@@ -435,10 +435,61 @@ fn memory_base_variable(base: &Address) -> Option<Variable> {
     variable
 }
 
-fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
+pub(super) fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
     range.signed_constant_start()?;
     range.signed_constant_end()?;
     memory_base_variable(range.base())
+}
+
+/// The scalar `at` is a constant distance from, when no fact held can relate
+/// it to another. An owned range based at a different scalar then cannot hold
+/// `at` (see [`ResourceContext::owned_memory_candidates_at`]). A question
+/// that reads no facts passes `None`.
+fn unrelated_base_variable(
+    at: &Address,
+    assumptions: Option<&PureFactContext>,
+) -> Option<Variable> {
+    let variable = memory_base_variable(at)?;
+    assumptions
+        .is_none_or(|assumptions| !assumptions.may_relate_scalar_address(variable))
+        .then_some(variable)
+}
+
+/// Where the owned ranges that can hold the access at `at` are listed.
+pub(in crate::kernel) fn owners_of_address(
+    at: &Address,
+    assumptions: Option<&PureFactContext>,
+) -> OwnerLookup {
+    match unrelated_base_variable(at, assumptions) {
+        Some(variable) => OwnerLookup::Variable(at.base.clone(), variable),
+        None => OwnerLookup::Block(at.base.clone()),
+    }
+}
+
+/// Where the owned ranges that can hold `range` are listed. Symbolic bounds
+/// may cancel against another base, so they ask the whole block.
+pub(in crate::kernel) fn owners_of_range(
+    range: &MemoryRange,
+    assumptions: Option<&PureFactContext>,
+) -> OwnerLookup {
+    if range.signed_constant_start().is_none() || range.signed_constant_end().is_none() {
+        return OwnerLookup::Block(range.base().base.clone());
+    }
+    owners_of_address(range.base(), assumptions)
+}
+
+/// Where `ResourceContext::proves_owned_memory_ranges_separate_by` looks for
+/// the owner of a range at `base`.
+pub(in crate::kernel) fn owners_at_related_roots(
+    base: &Address,
+    assumptions: &PureFactContext,
+) -> OwnerLookup {
+    let roots = related_pointer_roots(base, assumptions);
+    if roots.iter().any(|(_, atom)| atom.is_none()) {
+        OwnerLookup::Block(base.base.clone())
+    } else {
+        OwnerLookup::Roots(roots)
+    }
 }
 
 /// Exact byte coordinates relative to the base, for ordered neighbour probes
@@ -6551,38 +6602,10 @@ impl ResourceContext {
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
                 .collect()
         };
-        let Some(variable) = memory_base_variable(at) else {
+        let Some(variable) = unrelated_base_variable(at, Some(assumptions)) else {
             return full_block();
         };
-        // Any scalar condition already makes this candidate set conservative.
-        // Read the maintained existence witness, without enumerating its facts.
-        if assumptions.has_condition_variable(variable) {
-            return full_block();
-        }
-        let key = AtomicConnectionKey::Variable(variable);
-        let (mut facts, _) = assumptions.atomic_facts_connected_to(&key, true);
-        // Authority, read permissions, and subobject coverage do not equate
-        // scalar addresses. Keep other propositions conservatively, including
-        // model equalities whose projections may expose a pointer equality.
-        let related = facts.any(|fact| {
-            crate::instrumentation::record_deterministic_work(1);
-            match fact {
-                AtomicConnectedFact::Condition(..) => true,
-                AtomicConnectedFact::Proposition(Proposition::Predicate { name, .. })
-                    if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) =>
-                {
-                    false
-                }
-                AtomicConnectedFact::Proposition(proposition) => !matches!(
-                    proposition,
-                    Proposition::ResourceComposition(_)
-                        | Proposition::MemoryLoadable { .. }
-                        | Proposition::MemoryCanStore { .. }
-                        | Proposition::MemoryReadDefined { .. }
-                ),
-            }
-        });
-        if at.base != *block || related {
+        if at.base != *block {
             return full_block();
         }
         crate::instrumentation::record_deterministic_work(2);
