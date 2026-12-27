@@ -173,7 +173,7 @@ impl Loans {
                     captures,
                     slot,
                     expiry_uses_slot: crate::languages::rust::standard_library::expiry_uses_slot(
-                        callee,
+                        loan.library,
                     ),
                     expiry: primary,
                     alternative,
@@ -285,33 +285,47 @@ impl Loans {
                         unreachable!()
                     };
                     let parent = &plan.opened[&origin];
-                    // A forwarding function can put the receiver anywhere.
-                    // Use the same parameter that supplied the snapshot.
-                    let (receiver, _) = parent
-                        .expiry
-                        .before
-                        .ok_or("missing Rust backing loan snapshot")?;
-                    if cx
-                        .callee(source)?
-                        .parameters
-                        .get(receiver)
-                        .map(|p| &p.value_type)
-                        != Some(&expected)
+                    // A nested split already captured the root pointer.
+                    // Carry it forward once per edge, without walking the
+                    // parent chain or taking a second vector snapshot.
+                    let source = cx.callee(source)?;
+                    let (ty, backing) = if let Some(ty) =
+                        crate::languages::rust::standard_library::backing_input(source)
                     {
+                        (
+                            ty,
+                            parent
+                                .expiry
+                                .inputs
+                                .last()
+                                .cloned()
+                                .ok_or("missing inherited backing")?,
+                        )
+                    } else {
+                        let (receiver, _) = parent
+                            .expiry
+                            .before
+                            .ok_or("missing Rust backing loan snapshot")?;
+                        let saved = parent
+                            .captures
+                            .get(receiver)
+                            .copied()
+                            .flatten()
+                            .ok_or("missing Rust backing loan receiver")?;
+                        (
+                            &source.parameters[receiver].value_type,
+                            observe_operand(operand(saved)),
+                        )
+                    };
+                    if ty != &expected {
                         return Err("unsupported Rust construct: incompatible backing loan".into());
                     }
-                    let saved = parent
-                        .captures
-                        .get(receiver)
-                        .copied()
-                        .flatten()
-                        .ok_or("missing Rust backing loan receiver")?;
                     plan.opened
                         .get_mut(&block)
                         .unwrap()
                         .expiry
                         .inputs
-                        .push(observe_operand(operand(saved)));
+                        .push(backing);
                 }
                 plan.opened.get_mut(&block).unwrap().parents = parents;
                 // Even a result that is immediately discarded must be returned.
@@ -579,6 +593,57 @@ impl Loans {
         let (call, result) = cx.call_value(function, inputs);
         let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;
         let open = program_seq(prefix, program_seq(call, capture));
+        // Close only the permissions outside the exported path. The
+        // caller receives the leaf, with the original vector's expiry.
+        let open = if let Some(retire) = cx
+            .returned_loans
+            .get(cx.function)
+            .and_then(|loan| loan.retired.get(&block))
+        {
+            use returned_loans::Retire;
+            let field = |index| ProgramExpression::EnumField {
+                value: Box::new(observe_operand(saved.clone())),
+                variant: crate::program_types::tuples::type_name(2),
+                index,
+            };
+            match retire {
+                Retire::Root(name, index) => {
+                    let mut args = loan.expiry.inputs.clone();
+                    if self.returned != Some(block) {
+                        // A descendant still needs the captured vector pointer.
+                        args[0] = observe_operand(args[0].clone());
+                    }
+                    args.push(field(*index));
+                    program_seq(open, program_call(name, args))
+                }
+                Retire::Mutable(name, index) => {
+                    let receiver = if backed {
+                        loan.expiry.inputs.last()
+                    } else {
+                        loan.expiry.inputs.first()
+                    }
+                    .ok_or("missing split backing")?;
+                    program_seq(
+                        open,
+                        program_call(name, vec![observe_operand(receiver.clone()), field(*index)]),
+                    )
+                }
+                Retire::Shared(name, index) => {
+                    let mut open = open;
+                    if let Some(index) = index {
+                        open = program_seq(open, program_call(name, vec![field(*index)]));
+                    }
+                    // Unlike a mutable split, a shared split only views
+                    // its input. Release that view as well as the sibling.
+                    program_seq(
+                        open,
+                        program_call(name, vec![loan.expiry.inputs[0].clone()]),
+                    )
+                }
+            }
+        } else {
+            open
+        };
         if cx.scalar_operands.contains_key(destination) {
             Ok(open)
         } else {

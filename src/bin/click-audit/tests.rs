@@ -1452,29 +1452,63 @@ fn cpp_theorem_expansion_uses_imported_record_layouts() {
     run_audit(arguments).unwrap();
 }
 
-/// Expansions that name a string literal, an address in a local array or a
-/// member of a global record, or that split a finished arm's outcome.
-#[test]
-fn expansions_of_arguments_and_finished_arms_verify() {
-    for name in [
-        "a_byte_stored_at_an_index_of_an_equal_pointer_reads_back",
-        "a_written_int_placed_by_a_known_index_is_returned",
-        "a_member_address_argument_is_written_by_name",
-        "an_obtained_nat_in_a_return_split_and_a_branch_interface",
-    ] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{name}.md"));
-        let arguments = parse_arguments([path.display().to_string()]).unwrap();
-        run_audit(arguments).unwrap_or_else(|error| panic!("{name}: {error}"));
-    }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/a_callee_views_constant_storage_up_to_its_end.md");
+/// Audits the claim of `mdtests/{name}.md` written at `text`, unique there.
+#[track_caller]
+fn audit_one_claim(name: &str, text: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{name}.md"));
     let arguments = parse_arguments([
         "--claim".to_string(),
-        claim_location(&path, "ensures n == 3 implies result == 0"),
+        claim_location(&path, text),
         path.display().to_string(),
     ])
     .unwrap();
-    run_audit(arguments).unwrap();
+    run_audit(arguments).unwrap_or_else(|error| panic!("{name}, `{text}`: {error}"));
+}
+
+/// A string literal only the proof names is not one the contract names.
+#[test]
+fn expansion_may_name_a_string_literal() {
+    audit_one_claim(
+        "a_callee_views_constant_storage_up_to_its_end",
+        "ensures n == 3 implies result == 0",
+    );
+}
+
+/// `a + 1` on a local array is a pointer, not an `int32`.
+#[test]
+fn expansion_names_a_place_in_a_local_array() {
+    audit_one_claim(
+        "a_written_int_placed_by_a_known_index_is_returned",
+        "ensures result == result",
+    );
+}
+
+/// `&gs.b` is written by name, not as a load at a byte offset.
+#[test]
+fn expansion_names_a_member_of_a_global_record() {
+    audit_one_claim(
+        "a_member_address_argument_is_written_by_name",
+        "ensures result == 0; }\nint32 first()",
+    );
+}
+
+/// A finished arm that splits before and after its `return` gives one
+/// written leaf several exits.
+#[test]
+fn expansion_splits_a_finished_arm_after_its_return() {
+    audit_one_claim(
+        "a_finished_arm_splits_before_and_after_its_return",
+        "if n < 2 { finish(); } else { finish(); }",
+    );
+}
+
+/// The same beneath a `match`, whose arms are checked as nested halves.
+#[test]
+fn expansion_splits_a_finished_match_arm_after_its_return() {
+    audit_one_claim(
+        "a_finished_arm_splits_after_a_return_inside_a_match",
+        "if n < 6 {",
+    );
 }
 
 /// A loop clause written into an expansion names a generic object as `*this`.

@@ -135,6 +135,39 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_body_inherits_the_caller_registration_once() {
+        use crate::instrumentation::memory_index::{Site, take};
+        let _session = crate::kernel::VerificationSession::enter();
+        let (state, function, segment, range) = fixture();
+        let function =
+            function.with_resource_summary(vec![ResourceSpec::owned_memory(segment)], vec![]);
+        let arguments = [ProgramExpression::value(
+            state.locals.get_native("p").unwrap().as_ref().clone(),
+        )];
+        let caller = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
+        );
+        let _ = take();
+        let opened = crate::kernel::proof::OpenedContractEntry::open(
+            &caller,
+            &function,
+            &arguments,
+            &Vec::<Proposition>::new(),
+            &crate::kernel::ExecutionEnvironment::new(),
+        )
+        .unwrap();
+        assert!(caller.resources().permits_memory_read(
+            range.base(),
+            4,
+            opened.facts().assumptions()
+        ));
+        let counts = take();
+        assert_eq!(counts[&Site::Input].calls, 1);
+        assert_eq!(counts[&Site::Input].items, 1);
+        assert!(!counts.contains_key(&Site::Query));
+    }
+
+    #[test]
     fn only_admitted_initialized_clauses_publish_input_definedness() {
         for (active, uninitialized, expected) in
             [(true, false, 1), (false, false, 0), (true, true, 0)]
@@ -153,7 +186,7 @@ mod tests {
             let caller = ExecutionState::new().with_resource_context(
                 ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range)),
             );
-            let (_, facts, _) =
+            let (_, facts, _, _) =
                 super::super::program_function_contract_entry_facts(&caller, &function, &arguments)
                     .unwrap();
             assert_eq!(
