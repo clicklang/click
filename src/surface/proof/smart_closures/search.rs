@@ -5923,6 +5923,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(proof));
         }
+        if let Some(surface_goal) = goal_spelling.as_ref()
+            && let Some(proof) =
+                Self::try_resource_contains_chain_closure(search_input, surface_goal)?
+        {
+            return Ok(Some(proof));
+        }
         if let Some(proof) = Self::try_ordinary_viewability_restriction_closure(search_input, None)
         {
             return Ok(Some(proof));
@@ -10410,6 +10416,76 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         Ok(None)
+    }
+
+    /// Follow assumed `contains` facts from a named resource to what the goal
+    /// says it contains, as after a fold said the resource still covers what
+    /// it did when it was opened. Expansion writes one `contains_trans` per
+    /// link, and replay searches for none.
+    fn try_resource_contains_chain_closure(
+        search_input: &Proof<'a>,
+        surface_goal: &SyntaxProposition,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_resource_contains_chain_closure");
+        let SyntaxProposition::Contains { parent, .. } = surface_goal else {
+            return Ok(None);
+        };
+        let Some(mut kernel_goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        while let Proposition::And(stated, _) = kernel_goal {
+            kernel_goal = stated;
+        }
+        let Proposition::ResourceContains {
+            parent: goal_parent,
+            child: goal_child,
+        } = kernel_goal
+        else {
+            return Ok(None);
+        };
+        // One range contains another by their bounds, which other steps prove.
+        if matches!(goal_parent.as_ref(), Resource::Memory(_)) {
+            return Ok(None);
+        }
+        let Some(chain) = crate::kernel::search::resource_contains_chain(
+            search_input.facts().assumptions(),
+            goal_parent,
+            goal_child,
+        ) else {
+            return Ok(None);
+        };
+        let mut proof = search_input.clone();
+        let mut reached = None;
+        for fact in &chain {
+            let Some(link @ SyntaxProposition::Contains { child: next, .. }) =
+                &search_input.unsigned_surface_fact(fact)
+            else {
+                return Err(search_input
+                    .step_error("a containment this goal follows from has no Surface form"));
+            };
+            if let Some(reached) = &reached {
+                let so_far = SyntaxProposition::Contains {
+                    parent: parent.clone(),
+                    child: Clone::clone(reached),
+                };
+                proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
+                    application: TheoremApplication {
+                        name: "click::separation::contains_trans".into(),
+                        arguments: [parent, reached, next]
+                            .map(|resource| SyntaxTerm::Resource(Box::new(resource.clone())))
+                            .to_vec()
+                            .into(),
+                    },
+                    premises: vec![so_far, link.clone()],
+                })?;
+            }
+            reached = Some(next.clone());
+        }
+        if proof.is_complete() || proof.goal() != search_input.goal() {
+            return Ok(Some(proof));
+        }
+        Self::try_direct_logical_closure(&proof)
     }
 
     /// Expand separation from a conjunction through the existing library laws.

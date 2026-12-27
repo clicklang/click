@@ -13145,6 +13145,45 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
         .expect_err("the unchanged prefix must exclude the overwritten element");
 }
 
+/// Closing a containment a refolded resource keeps writes the chain it
+/// followed, one library step per link, and replay searches for none.
+#[test]
+fn a_containment_chain_expands_to_one_step_per_link() {
+    let c_source = "struct s { int *data; }; void f(struct s *n, int *q) { *q = 1; }";
+    let click_source = r#"
+        import click::separation;
+        verifying "chain.c";
+        resource buf(p: struct s*) { owns *p; owns p->data[0..4]; }
+        void f(struct s* n, int32* q, int32* z) {
+            owns buf(n);
+            owns *q;
+            requires contains(buf(n), memory(*z));
+            ensures contains(buf(n), memory(*z));
+        } by {
+            unfold(buf(n));
+            step();
+            fold(buf(n));
+            step_until(function.exit);
+            close();
+        }
+    "#;
+    let c_source = &c_source.replace("int *q)", "int *q, int *z)");
+    let files = [("chain.c", c_source.as_str())];
+    let label = crate::surface::claim_labels::claim(click_source, &files, "unfold(buf(n));");
+    let expanded = expand_c_claim_source_by_label(click_source, &files, &label).unwrap();
+    assert_eq!(expanded.matches("contains_trans(").count(), 1, "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
+            &expanded,
+            &files,
+            &label,
+        ),
+        || verify_c_sources(&expanded, &files).map_err(|error| error.report()),
+    )
+    .expect("the written chain should replay without implicit solve");
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_44")]
 fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {
@@ -33202,8 +33241,9 @@ fn an_indexed_read_through_a_variables_address_expands_with_its_subscript() {
 
 /// Expansions around calls to `memcpy`, `memset` and `memmove` parse and
 /// replay: `n - 1` takes the type of the parameter it is passed for, a range
-/// can start at an offset from a call's result, and a struct pointer can be
-/// cast from a displaced byte view.
+/// can start at an offset from a call's result, a struct pointer can be cast
+/// from a displaced byte view, and an array member of an indexed struct is
+/// written as the load of its array type.
 #[test]
 fn expansions_around_byte_copies_replay() {
     for (c, contract, expected) in [
@@ -33232,6 +33272,21 @@ fn expansions_around_byte_copies_replay() {
             "void f(int32* a) { owns a[0..2]; ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
             "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
+        // An array member of an indexed struct has no `->` place to name it.
+        (
+            "struct p { int y; int x[4]; }; \
+             void f(struct p *a) { memmove(a[1].x + 1, a[1].x, 12); }",
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "load<int32[4]>(byte_offset(",
+        ),
+        (
+            "struct in { int u; int v; }; struct p { int y; struct in s[3]; }; \
+             void f(struct p *a) { memmove(a[1].s + 1, a[1].s, 16); }",
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 8u64, after: 0u64 }); }",
+            "load<struct in[3]>(byte_offset(",
         ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");

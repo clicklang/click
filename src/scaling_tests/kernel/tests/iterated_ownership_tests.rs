@@ -218,3 +218,33 @@ fn a_guard_store_skips_facts_of_other_declared_objects() {
     }
     assert_constant_plus_log("a store beside unrelated facts", &samples, 4.0);
 }
+
+/// The cells an opened range seeds are one run. A run over the guard cells
+/// drops the fact at its first changed cell, and a run elsewhere has no fact
+/// to judge, so neither reads the rest of the run.
+#[test]
+fn seeded_guard_cells_are_read_only_while_a_fact_is_left_to_judge() {
+    let source = crate::kernel::intern_memory(SymbolicMemory::new());
+    for (written, keeps) in [(OCCUPIED, false), (UNRELATED, true)] {
+        let mut samples = Vec::new();
+        for size in SIZES {
+            let resources = ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own(Resource::iterated(cells_fact(size))));
+            let before = SymbolicMemory::new();
+            let after = before.clone().with_seeded_cells(
+                heap_base(written),
+                4,
+                ProgramType::Int32,
+                0,
+                size,
+                source.clone(),
+            );
+            let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+                resources.invalidate_iterated_facts(&before, &after, false, None, None)
+            });
+            assert_eq!(kept.has_iterated_facts(), keeps);
+            samples.push((size, work));
+        }
+        assert_constant_plus_log("a seeded run", &samples, 4.0);
+    }
+}
