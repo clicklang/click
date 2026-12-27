@@ -809,6 +809,7 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn an_unbound_completion_argument_is_a_contract_type_error() {
     let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";
     let source = r#"
@@ -4533,6 +4534,7 @@ test_batches! {
     diagnostic_batch_04: [
         uninitialized_mutex_is_a_named_proof_prerequisite,
         worker_without_protocol_contract_is_a_proof_error,
+        an_unbound_completion_argument_is_a_contract_type_error,
         concise_error_context_preserves_click_binder_colons,
         concise_reason_keeps_list_entries_and_definitions_whole,
     ],
