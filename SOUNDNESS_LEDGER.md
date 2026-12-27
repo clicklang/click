@@ -3745,3 +3745,4 @@ generated in resource bodies. Speed not measured.
 - 13:21 (real, 12-27): PR #8096 OPENED for rows 408+409 (60c6ae98d4) under standing approval; everything-build with exactly that hash: cJSON 33/33, json-c 16/16, units -0.309%. Auto-merge after checks appear.
 - 13:38 (real, 12-27): #8096 green, in queue. #7710 merge 281546f474 (with 60c6ae98d4): 300 pair attacks 0 false; only lane 7's head missing before full gate.
 - 13:39 (real, 12-27): lane 1: 60c6ae98d4 + aef7dfb08a alone cJSON 33/33, json-c 16/16.
+- 13:39 (real, 12-27): 377 FROZEN 352f5f52c7 (keeps make(&d);drop(d); ~930 lines total; loses 10 of 356; 0 of 144 false), 380 = 2edef00247, stored-block 7d2f4e4a17, 381 = a4b0fe8b54; gates running. Lane 17: stored-block 4bcd7e0a38 nothing wrong (1,256 false, +102 correct). 388 to rebase on 2edef00247 sharing the callee helper.
