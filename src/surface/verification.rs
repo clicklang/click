@@ -2799,37 +2799,57 @@ fn verify_program_in_context(
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
     {
         let runtime = parser::transfers::runtime_binding()?;
-        let mut uses_forwarder = BTreeSet::new();
+        // Worker contracts and collecting helpers are proof dependencies.
+        // Order by their actual calls so wrappers can nest to any depth.
+        let contracts = invocation_contracts(&ordered_function_blocks);
+        let mut callers = BTreeMap::<String, Vec<String>>::new();
+        let mut outstanding = BTreeMap::new();
         for block in &ordered_function_blocks {
             if block.is_external() {
                 continue;
             }
             let name = block.signature().name();
-            if let Some((_, _, parsed)) =
+            let Some((_, _, parsed)) =
                 parsed_function_for_source_name(&parsed_sources, name, Some(block.signature()))?
-            {
-                for (callee, _) in direct_call_sites(parsed.body()) {
-                    if runtime.worker_parameter(callee).is_some() {
-                        needs_workers.insert(name.to_owned());
-                    }
-                    if function_environment.get_function(callee).is_some_and(|f| {
-                        f.contract_interface()
-                            .dependent_transfers()
-                            .iter()
-                            .any(|t| t.source.is_invocation())
-                    }) {
-                        uses_forwarder.insert(name.to_owned());
-                        needs_workers.insert(name.to_owned());
+            else {
+                continue;
+            };
+            let inputs = invocation_dependencies(parsed, &runtime, &contracts);
+            if inputs.launches_worker {
+                needs_workers.insert(name.to_owned());
+            }
+            for dependency in &inputs.proofs {
+                callers
+                    .entry(dependency.clone())
+                    .or_default()
+                    .push(name.to_owned());
+            }
+            outstanding.insert(name.to_owned(), inputs.proofs.len());
+        }
+        let mut ready = outstanding
+            .iter()
+            .filter(|(_, count)| **count == 0)
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        let mut rank = BTreeMap::new();
+        let mut level = 0;
+        while !ready.is_empty() {
+            for name in std::mem::take(&mut ready) {
+                rank.insert(name.clone(), level);
+                for caller in callers.remove(&name).into_iter().flatten() {
+                    let count = outstanding.get_mut(&caller).expect("indexed caller");
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(caller);
                     }
                 }
             }
+            level += 1;
         }
-        // Establish ordinary workers before the invocation that suspends
-        // them, then the forwarding proof before its clients.
-        ordered_function_blocks.sort_by_key(|b| {
-            let name = b.signature().name();
-            (uses_forwarder.contains(name), needs_workers.contains(name))
-        });
+        // A missing or recursive dependency will be refused by application
+        // if its verified rule has not been established.
+        ordered_function_blocks
+            .sort_by_key(|block| rank.get(block.signature().name()).copied().unwrap_or(level));
     }
     // Name the inputs of every function this file verifies, in the order a
     // whole-file run verifies them, before any proof runs. Naming them when
@@ -3401,7 +3421,7 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
             claim.describe()
         ))
     })?;
-    let Some((kernel_name, _, parsed)) = parsed_function_for_source_name(
+    let Some((kernel_name, _, _)) = parsed_function_for_source_name(
         parsed_sources,
         &function_name,
         Some(function_block.signature()),
@@ -3414,17 +3434,12 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
     // contracts are interfaces and do not select their implementations.
     required.insert(kernel_name.clone());
     required.insert(function_name);
-    if file.selected_thread_runtime()
-        == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
-    {
-        let runtime = parser::transfers::runtime_binding()?;
-        required.extend(invocation_dependencies(
-            parsed,
-            &runtime,
-            &forwarding_contracts(file),
-        ));
-    }
-    Ok(required)
+    with_modeled_pthread_workers(
+        file,
+        required,
+        parsed_sources,
+        file.selected_thread_runtime(),
+    )
 }
 
 pub(in crate::surface) fn tactic_expansion_dependency_context(
@@ -4153,50 +4168,56 @@ fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
         .map(str::to_string)
 }
 
-fn forwarding_contracts(file: &ClickFile) -> BTreeMap<&str, &crate::kernel::TransferSource> {
-    file.function_blocks()
+/// A helper that can collect a suspended invocation must have an actual
+/// proof. An assumed contract alone may not publish its postconditions.
+fn invocation_contracts(blocks: &[FunctionBlock]) -> BTreeSet<&str> {
+    blocks
         .iter()
-        .filter_map(|b| {
-            let [transfer] = b.dependent_transfers.as_slice() else {
-                return None;
-            };
-            transfer
-                .source
-                .is_invocation()
-                .then_some((b.signature().name(), &transfer.source))
+        .filter(|block| {
+            block
+                .dependent_transfers
+                .iter()
+                .any(|t| t.source.is_invocation())
+                || block.requires().iter().any(|requirement| {
+                    matches!(requirement, Requirement::Resource(resource) if matches!(
+                        resource.without_name(), ResourceClause::Declared {
+                            kind: ResourceKind::Completion, ..
+                        }
+                    ))
+                })
         })
+        .map(|block| block.signature().name())
         .collect()
+}
+
+#[derive(Default)]
+struct InvocationDependencies {
+    proofs: BTreeSet<String>,
+    // Only the first actual suspension needs early termination evidence.
+    // A proof using an abstract completion may run before any worker.
+    launches_worker: bool,
 }
 
 fn invocation_dependencies(
     function: &crate::languages::interface::ImportedFunction,
     runtime: &ThreadRuntimeBinding,
-    forwards: &BTreeMap<&str, &crate::kernel::TransferSource>,
-) -> BTreeSet<String> {
-    use crate::kernel::{DeferredWorker, TransferSource};
-    let mut workers = BTreeSet::new();
+    contracts: &BTreeSet<&str>,
+) -> InvocationDependencies {
+    let mut dependencies = InvocationDependencies::default();
     for (name, arguments) in direct_call_sites(function.body()) {
         if let Some(index) = runtime.worker_parameter(name)
             && let Some(syntax::CExpression::FunctionAddress(worker)) = arguments.get(index)
         {
-            workers.insert(worker.clone());
+            dependencies.launches_worker = true;
+            dependencies.proofs.insert(worker.clone());
         }
-        if let Some(source) = forwards.get(name) {
-            workers.insert(name.to_owned());
-            if let TransferSource::Suspend {
-                worker: DeferredWorker::Direct(worker),
-                ..
-            } = source
-            {
-                workers.insert(worker.clone());
-            }
+        if contracts.contains(name) {
+            dependencies.proofs.insert(name.to_owned());
         }
     }
-    workers
+    dependencies
 }
 
-/// Runtime declaration checks, dependency selection and proof ordering
-/// must agree on every direct call, including calls in loop tests.
 fn direct_call_sites(
     statement: &syntax::CStatement,
 ) -> impl Iterator<Item = (&str, &[syntax::CExpression])> {
@@ -4265,22 +4286,27 @@ fn with_modeled_pthread_workers(
     runtime: crate::languages::c::thread_runtime::CThreadRuntime,
 ) -> Result<BTreeSet<String>, ClickError> {
     if runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
-        let mut workers = BTreeSet::new();
         let binding = parser::transfers::runtime_binding()?;
-        let forwards = forwarding_contracts(file);
-        for name in &selected {
+        let contracts = invocation_contracts(file.function_blocks());
+        let signatures = file
+            .function_blocks()
+            .iter()
+            .map(|block| (block.signature().name(), block.signature()))
+            .collect::<BTreeMap<_, _>>();
+        let mut pending = selected.iter().cloned().collect::<Vec<_>>();
+        while let Some(name) = pending.pop() {
             if let Some((_, _, parsed)) = parsed_function_for_source_name(
                 parsed_sources,
-                name,
-                file.function_blocks()
-                    .iter()
-                    .find(|block| block.signature().name() == name)
-                    .map(FunctionBlock::signature),
+                &name,
+                signatures.get(name.as_str()).copied(),
             )? {
-                workers.extend(invocation_dependencies(parsed, &binding, &forwards));
+                for dependency in invocation_dependencies(parsed, &binding, &contracts).proofs {
+                    if selected.insert(dependency.clone()) {
+                        pending.push(dependency);
+                    }
+                }
             }
         }
-        selected.extend(workers);
     }
     Ok(selected)
 }
@@ -5953,7 +5979,8 @@ fn validate_modeled_pthread_calls(
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires {} arguments",
                     contract.parameters().len()
-                )));
+                ))
+                .with_kind(ClickErrorKind::Type));
             }
             if let Some(parameter) = runtime.null_parameter(function_name)
                 && !is_null(&arguments[parameter])
@@ -5962,14 +5989,15 @@ fn validate_modeled_pthread_calls(
                     "modeled-pthread `{function_name}` in `{source_path}` requires a null pointer for argument {} (`{} == 0`)",
                     parameter + 1,
                     contract.parameters()[parameter].name()
-                )));
+                )).with_kind(ClickErrorKind::Unsupported));
             }
             if let Some(parameter) = runtime.worker_parameter(function_name)
                 && !matches!(arguments[parameter], E::FunctionAddress(_))
             {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires a direct worker"
-                )));
+                ))
+                .with_kind(ClickErrorKind::Unsupported));
             }
         }
     }
@@ -7202,7 +7230,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             None,
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
-            Some(&lower_argument),
+            Some(ResourceArgumentScope::Function(&lower_argument)),
         )?);
         if let Some(guard) = &guard {
             for spec in &mut requires[first_spec..] {
@@ -7332,7 +7360,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             (!ensure.borrowed()).then(|| parsed_function.return_type().to_kernel_type()),
             role,
             retained_state,
-            Some(&lower_argument),
+            Some(ResourceArgumentScope::Function(&lower_argument)),
         )?;
         let guard = ensure
             .condition()
@@ -7485,7 +7513,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             None,
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
-            Some(&lower),
+            Some(ResourceArgumentScope::Function(&lower)),
         )?;
         if !matches!(spec.term(), crate::kernel::ResourceTerm::Composite { .. }) {
             return Err(
@@ -7920,13 +7948,22 @@ pub(in crate::surface) fn append_entry_resource_specs(
 type ResourceArgumentLowerer<'a> = dyn Fn(&SyntaxTerm, Option<ProgramType>) -> Result<crate::kernel::SpecExpression, ClickError>
     + 'a;
 
+/// Only function contracts resolve standalone names against the linked
+/// declaration and admit specification calls. Division needs the typed
+/// environment in both a function contract and a composite resource body.
+#[derive(Clone, Copy)]
+enum ResourceArgumentScope<'a> {
+    Function(&'a ResourceArgumentLowerer<'a>),
+    Body(&'a ResourceArgumentLowerer<'a>),
+}
+
 fn resource_clause_to_resource_specs_with_metadata(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
     result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
-    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
+    lower_argument: Option<ResourceArgumentScope<'_>>,
 ) -> Result<Vec<ResourceSpec>, ClickError> {
     if let ResourceClause::MemoryAggregate { access, segments } = resource {
         return segments
@@ -8070,7 +8107,7 @@ fn resource_clause_to_resource_spec_for_body(
         None,
         role,
         ResourceStateSource::Current,
-        Some(lower_argument),
+        Some(ResourceArgumentScope::Body(lower_argument)),
     )
 }
 
@@ -8080,7 +8117,7 @@ fn resource_clause_to_resource_spec_with_metadata(
     result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
-    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
+    lower_argument: Option<ResourceArgumentScope<'_>>,
 ) -> Result<ResourceSpec, ClickError> {
     match resource {
         ResourceClause::Conditional { .. } => Err(ClickError::new(
@@ -8197,18 +8234,20 @@ fn resource_clause_to_resource_spec_with_metadata(
             let access = resource_access_to_kernel(*access);
             let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
                 let (inner, point) = crate::surface::lowering::resource_argument_source(term);
-                let value = if matches!(inner, SyntaxTerm::Call { .. })
-                    || lower_argument.is_some() && resource_argument_has_division(inner)
-                {
-                    let lower = lower_argument.ok_or_else(|| {
-                        ClickError::new("specification calls in resource arguments require a function contract")
-                            .with_kind(ClickErrorKind::Unsupported)
-                    })?;
-                    lower(inner, result_type)?
-                } else {
-                    crate::kernel::SpecExpression::ProgramExpression(
+                let value = match (inner, lower_argument) {
+                    (SyntaxTerm::Call { .. }
+                    | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)), Some(ResourceArgumentScope::Function(lower))) => {
+                        lower(inner, result_type)?
+                    }
+                    (SyntaxTerm::Call { .. }, _) => {
+                        return Err(ClickError::new("specification calls in resource arguments require a function contract")
+                            .with_kind(ClickErrorKind::Unsupported));
+                    }
+                    (_, Some(ResourceArgumentScope::Function(lower) | ResourceArgumentScope::Body(lower)))
+                        if resource_argument_has_division(inner) => lower(inner, result_type)?,
+                    _ => crate::kernel::SpecExpression::ProgramExpression(
                         crate::surface::lowering::resource_argument_to_typed_program_expression(inner, *ty)?
-                    )
+                    ),
                 };
                 Ok((value, point))
             }).collect::<Result<Vec<_>, ClickError>>()?;
@@ -8243,6 +8282,24 @@ fn resource_clause_to_resource_spec_with_metadata(
                             schema: anchor.schema.clone(),
                         }),
                         state_source: retained_state,
+                    },
+                    access,
+                    crate::kernel::ResourceQuantity::One,
+                    role,
+                    retained_state,
+                )
+                .map_err(|error| ClickError::new(error.to_string()));
+            }
+            if *kind == ResourceKind::Completion {
+                let [crate::kernel::SpecExpression::ProgramExpression(handle)] =
+                    arguments.as_slice()
+                else {
+                    return Err(ClickError::new("completion expects one thread handle"));
+                };
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::Completion {
+                        handle: Box::new(handle.clone()),
+                        state_source: argument_state_sources[0],
                     },
                     access,
                     crate::kernel::ResourceQuantity::One,
@@ -8372,6 +8429,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                 match kind {
                     ResourceKind::Composite => ResourceFamily::Composite,
                     ResourceKind::Token => ResourceFamily::Token,
+                    ResourceKind::Completion => unreachable!("handled above"),
                 },
                 access,
                 name.clone(),

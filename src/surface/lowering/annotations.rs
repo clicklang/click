@@ -2959,7 +2959,8 @@ fn contract_term_lowerer<'a>(
     }
 }
 
-/// Index parameters only once per scope, and only if an argument uses a spec call.
+/// Check names against the linked declaration. Build a full lowering
+/// environment for specification calls and division, once per scope.
 pub(in crate::surface) fn resource_argument_lowerer<'a>(
     function: &'a crate::languages::interface::ImportedFunction,
     entry_state: impl Fn() -> &'a ExecutionState + 'a,
@@ -2968,7 +2969,33 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
 {
     let entry = std::cell::OnceCell::new();
     let exit = std::cell::OnceCell::new();
+    let parameters = std::cell::OnceCell::new();
     move |expression, result_type, binder| {
+        // The earlier scalar type pass knows only the function signature.
+        // A plain name can also denote a global or an iteration index.
+        if let SyntaxTerm::ProgramExpression(value @ ProgramExpression::Variable(binding)) =
+            expression
+        {
+            if let Some(name) = binding.named()
+                && binder != Some(name)
+                && !parameters
+                    .get_or_init(|| {
+                        function
+                            .parameters()
+                            .iter()
+                            .map(|p| p.name())
+                            .collect::<BTreeSet<_>>()
+                    })
+                    .contains(name)
+                && !function.global_declarations().declares(binding)
+            {
+                return Err(ClickError::new(format!(
+                    "unbound variable `{name}` in resource argument"
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+            return Ok(SpecExpression::ProgramExpression(value.clone()));
+        }
         let scope = if result_type.is_some() { &exit } else { &entry };
         let lowerer = scope.get_or_init(|| {
             let parameters = function.parameters().iter().collect::<Vec<_>>();
@@ -9057,6 +9084,14 @@ fn declared_resource(
             name: name.to_string(),
             arguments,
             moment,
+        },
+        ResourceKind::Completion => SpecResource::Completion {
+            handle: Box::new(
+                arguments
+                    .into_iter()
+                    .next()
+                    .expect("checked completion handle"),
+            ),
         },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),

@@ -111,6 +111,12 @@ impl Loan {
 fn loan_field(value: &E, fields: &BTreeMap<MirLocalId, usize>) -> Option<usize> {
     match value {
         E::TupleField { index, .. } => Some(*index),
+        // A reference to a local that holds one field.
+        E::Borrow { place, .. }
+            if matches!(place.as_ref(), E::Local { .. } | E::TupleField { .. }) =>
+        {
+            loan_field(place, fields)
+        }
         _ => fields.get(returned_loans::local(value)?).copied(),
     }
 }
@@ -265,7 +271,7 @@ impl Loans {
                     && !matches!(target, E::Local { .. })
                     && stores_exclusive(cx, value, local_types)
                 {
-                    same_loan(&aliases, target, value)?;
+                    same_loan(&plan.opened, &aliases, &fields, target, value)?;
                 }
                 let target = match statement {
                     S::Assign { target, .. } => Some(target),
@@ -314,7 +320,7 @@ impl Loans {
                 ..
             } = &node.terminator
             {
-                exchanges_no_loan(cx, &aliases, function, arguments)?;
+                exchanges_no_loan(cx, &plan.opened, &aliases, &fields, function, arguments)?;
             }
             if let T::Call {
                 function: MirCallee::Direct(function),
@@ -809,7 +815,9 @@ fn lends_holder(cx: &Context<'_>, ty: &Type) -> bool {
 /// two type parameters.
 fn exchanges_no_loan(
     cx: &Context<'_>,
+    opened: &BTreeMap<usize, Loan>,
     aliases: &BTreeMap<&MirLocalId, usize>,
+    fields: &BTreeMap<MirLocalId, usize>,
     function: &str,
     arguments: &[E],
 ) -> Result<(), String> {
@@ -838,7 +846,7 @@ fn exchanges_no_loan(
                 holds_exclusive(cx, &given.value_type)
             };
             if i != j && reaches {
-                same_loan(aliases, lent, other)?;
+                same_loan(opened, aliases, fields, lent, other)?;
             }
         }
     }
@@ -919,10 +927,25 @@ fn stores_exclusive(cx: &Context<'_>, value: &E, locals: &BTreeMap<&MirLocalId, 
 /// The local that held a loan names it afterwards too, so what is put behind
 /// a reference to that local must hold the same one. Two values with no loan
 /// opened here may come from different callers' loans.
-fn same_loan(aliases: &BTreeMap<&MirLocalId, usize>, held: &E, value: &E) -> Result<(), String> {
+/// The two fields of a returned pair have one call lifetime, but each borrows
+/// its own vector.
+fn same_loan(
+    opened: &BTreeMap<usize, Loan>,
+    aliases: &BTreeMap<&MirLocalId, usize>,
+    fields: &BTreeMap<MirLocalId, usize>,
+    held: &E,
+    value: &E,
+) -> Result<(), String> {
+    let field = |expr: &E| match expr {
+        E::Deref { reference, .. } => loan_field(reference, fields),
+        _ => loan_field(expr, fields),
+    };
+    let same_vector = |loan| {
+        opened[loan].second.is_none() || field(held).is_some_and(|of| field(value) == Some(of))
+    };
     let loans = |expr| Loans::record_uses(std::iter::once(expr), 0, aliases, &mut Vec::new());
-    let held = loans(held);
-    if held.len() == 1 && held == loans(value) {
+    let origins = loans(held);
+    if origins.len() == 1 && origins == loans(value) && origins.iter().all(same_vector) {
         return Ok(());
     }
     Err(AMBIGUOUS.into())
