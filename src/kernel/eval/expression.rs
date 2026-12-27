@@ -1280,6 +1280,23 @@ fn known_null(place: Address, assumptions: &PureFactContext) -> bool {
 /// How many frees, calls and stores a pointer read is followed back across.
 const KEPT_STEPS: usize = 4;
 
+/// Whether the program converts to an integer a pointer to a block a call
+/// returned, and nothing shows that the block is still live. Its value may then
+/// be indeterminate (C11 6.2.4p2). Facts only allow the conversion; they do not
+/// choose its term.
+fn converts_possibly_ended_block(
+    state: &ExecutionState,
+    value: &ProgramValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    let ProgramValue::Pointer(pointer) = value else {
+        return false;
+    };
+    !SpecificationAccessScope::is_active()
+        && state.memory().is_new_heap_object(pointer.address())
+        && !super::operators::is_shown_live_or_null(state, pointer.address(), assumptions)
+}
+
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.
 pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
@@ -2269,7 +2286,11 @@ pub(super) fn evaluate_cast_value_paths(
         // a store. See `freed_pointer_use`.
         let outcome = match outcome {
             ExpressionOutcome::Value(value) if !target_type.is_thin_pointer() => {
-                match freed_pointer_use(state, &value, assumptions) {
+                match freed_pointer_use(state, &value, assumptions).or_else(|| {
+                    (target_type != ProgramType::Bool
+                        && converts_possibly_ended_block(state, &value, assumptions))
+                    .then_some(UndefinedBehavior::PossiblyStaleConversion)
+                }) {
                     Some(undefined_behavior) => {
                         ExpressionOutcome::UndefinedBehavior(undefined_behavior)
                     }

@@ -1594,11 +1594,9 @@ fn prepare_closing_path(
         });
     }
 
-    // A certificate can instantiate exit terms by variable substitution,
-    // which intentionally rebuilds structural resources without old graph
-    // equalities. Publish that explicit output once at path preparation,
-    // before any individual claim consumes it. Already published persistent
-    // outputs keep their pairing; claim lookup must never attach a cold frame.
+    // Bind the exit revision to this path's graph before checking claims.
+    // A producer that instantiates exit terms must have registered the
+    // resulting resources without importing the previous graph's equalities.
     claim_exit_state
         .resources()
         .admit_memory_input(&assumptions);

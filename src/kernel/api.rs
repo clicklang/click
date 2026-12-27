@@ -4671,9 +4671,11 @@ pub fn execution_state_with_borrowed_contract_inputs(
             .filter(|(installed_on, _)| installed_on == &state)
             .map(|(_, rooted)| rooted.clone())
     }) {
-        // Borrow identities are reused across separately checked claims, but
-        // their pure contexts have independent graph lineages. This is the
-        // selected contract-input producer boundary, not a permission query.
+        // Reuse the borrow identities. Each claim has its own fork of the
+        // entry graph and must receive the changes made during installation.
+        rooted
+            .resources()
+            .publish_memory_changes_from(state.resources(), assumptions);
         rooted.resources().admit_memory_input(assumptions);
         return Ok(rooted);
     }
@@ -4873,6 +4875,9 @@ pub fn execution_state_with_borrowed_contract_inputs(
         )
         .map_err(|_| BorrowRefusal::InvalidEvidence.diagnostic(BorrowRefusalOperation::Entry))?;
     }
+    rooted
+        .resources()
+        .publish_memory_changes_from(state.resources(), assumptions);
     BORROWED_INPUT_ROOTS.with(|roots| {
         roots
             .borrow_mut()

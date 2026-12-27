@@ -26,6 +26,10 @@ pub(super) fn propagate_footprint_reads(
     dependents: &[Vec<usize>],
 ) {
     propagate_reads_of_owned_cells(definitions, dependents);
+    let shown = find_shown_arguments(definitions, dependents);
+    for (definition, shown) in definitions.iter_mut().zip(shown) {
+        definition.shown_arguments = shown;
+    }
     for definition in definitions.iter_mut() {
         definition.footprint_reads_memory = footprint_reads_memory(definition);
     }
@@ -169,6 +173,146 @@ fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a, 
         },
         _ => false,
     }
+}
+
+fn is_parameter(expression: &super::SpecExpression, name: &super::BindingName) -> bool {
+    use super::SpecExpression as E;
+    match expression {
+        E::ProgramExpression(super::ProgramExpression::Variable(variable)) => variable == name,
+        E::PointerCoercion(inner, _) => is_parameter(inner, name),
+        _ => false,
+    }
+}
+
+fn is_null(expression: &super::SpecExpression) -> bool {
+    use super::SpecExpression as E;
+    match expression {
+        E::ProgramExpression(super::ProgramExpression::Cast { expression, .. }) => {
+            constant(expression) == Some(0)
+        }
+        E::ProgramExpression(super::ProgramExpression::Value(value)) | E::Value(value) => {
+            value.pointer().is_some_and(super::Pointer::is_null)
+                || constant(&super::ProgramExpression::Value(value.clone())) == Some(0)
+        }
+        E::PointerCoercion(inner, _) | E::Cast(inner, _) => is_null(inner),
+        _ => false,
+    }
+}
+
+/// Whether `fact` says that `name` is null (`equal`) or that it is not.
+fn compares_with_null(
+    fact: &super::SpecProposition,
+    name: &super::BindingName,
+    equal: bool,
+) -> bool {
+    use super::SpecProposition as P;
+    match fact {
+        P::Not(inner) => compares_with_null(inner, name, !equal),
+        P::Comparison {
+            left,
+            operator,
+            right,
+        } => {
+            *operator
+                == if equal {
+                    super::ComparisonOperator::Equal
+                } else {
+                    super::ComparisonOperator::NotEqual
+                }
+                && (is_parameter(left, name) && is_null(right)
+                    || is_parameter(right, name) && is_null(left))
+        }
+        _ => false,
+    }
+}
+
+/// Whether owning `clauses` and `children` shows `parameter` live or null: a
+/// clause owns a byte of what it points to, or passes it to a family that shows it.
+fn body_shows(
+    parameter: &super::BindingName,
+    clauses: &[super::ResourceSpec],
+    children: &[super::ResourceChildSpec],
+    shown: &HashMap<String, Vec<bool>>,
+) -> bool {
+    let passes = |family: &str, arguments: &[super::SpecExpression]| {
+        shown.get(family).is_some_and(|shown| {
+            arguments
+                .iter()
+                .zip(shown)
+                .any(|(argument, shown)| *shown && is_parameter(argument, parameter))
+        })
+    };
+    let variable = super::ProgramExpression::Variable(parameter.clone());
+    let mut owned = OwnedCells::default();
+    for spec in clauses {
+        if spec.access() != super::ResourceAccessMode::Own
+            || spec.guard().is_some()
+            || spec.view_iteration.is_some()
+            || !matches!(spec.quantity(), super::ResourceQuantity::One)
+        {
+            continue;
+        }
+        match spec.term() {
+            super::ResourceTerm::Memory(segment) if segment.guard.is_none() => owned.own(segment),
+            super::ResourceTerm::Composite {
+                name, arguments, ..
+            } if passes(name, arguments) => return true,
+            _ => {}
+        }
+    }
+    owned.cells.contains_key(&variable)
+        || children
+            .iter()
+            .any(|child| passes(&child.resource, &child.arguments))
+}
+
+/// Decide, for each family and pointer parameter, whether a held instance shows
+/// the argument live or null. A family is asked again only when one it names
+/// shows a further parameter.
+fn find_shown_arguments(
+    definitions: &[CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) -> Vec<Vec<bool>> {
+    let mut shown: HashMap<String, Vec<bool>> = HashMap::new();
+    let mut pending: VecDeque<usize> = (0..definitions.len()).collect();
+    while let Some(index) = pending.pop_front() {
+        crate::instrumentation::record_deterministic_work(1);
+        let definition = &definitions[index];
+        let flags: Vec<bool> = definition
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let name = &parameter.binding_name().clone();
+                if definition.sealed || !parameter.program_type().is_pointer() {
+                    return false;
+                }
+                if definition
+                    .condition
+                    .as_ref()
+                    .is_some_and(|condition| !compares_with_null(condition, name, false))
+                {
+                    return false;
+                }
+                body_shows(name, &definition.contains, &definition.children, &shown)
+                    || definition.matched.as_ref().is_some_and(|matched| {
+                        matched.arms.iter().all(|arm| {
+                            arm.facts
+                                .iter()
+                                .any(|fact| compares_with_null(fact, name, true))
+                                || body_shows(name, &arm.contains, &arm.children, &shown)
+                        })
+                    })
+            })
+            .collect();
+        let before = shown.insert(definition.name().to_owned(), flags.clone());
+        if before.unwrap_or_default() != flags && flags.contains(&true) {
+            pending.extend(&dependents[index]);
+        }
+    }
+    definitions
+        .iter()
+        .map(|definition| shown.remove(definition.name()).unwrap_or_default())
+        .collect()
 }
 
 fn state_free_condition(condition: &super::SpecProposition) -> bool {

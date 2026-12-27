@@ -1320,6 +1320,8 @@ are not provable without one
 (`mdtests/a_specification_quotient_needs_no_divisor_premise.md`,
 `mdtests/a_quotient_by_zero_is_not_zero.md`,
 `mdtests/a_quotient_by_a_divisor_that_may_be_zero_is_not_bounded.md`).
+The same rule applies to [quotients and remainders in resource arguments](https://github.com/clicklang/click/blob/master/mdtests/quotients_in_resource_arguments.md),
+including an argument of a resource held inside another resource.
 Signed `MIN / -1` and `MIN % -1` overflow their format, so a signed quotient
 still owes `a != MIN or b != -1`, as signed `+`, `-` and `*` owe their range
 (`mdtests/a_signed_specification_quotient_still_owes_its_overflow_exclusion.md`).

@@ -1111,6 +1111,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
         returns_record: _,
+        resource_definitions: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3817,6 +3818,8 @@ fn loop_exit_state_difference(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        // The function's own, the same on every path.
+        resource_definitions: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -5899,7 +5902,9 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept,
-        may_leave_a_block,
+        may_leave_a_block
+            || entry_state.memory().has_a_new_block()
+                && statement_may_store_a_new_block(body, entry_state, &escaped),
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -6252,9 +6257,12 @@ pub(super) fn prepare_loop_top_state(
             .into_iter()
             .filter(|fact| !body_state.resources().contains_exact_representation(fact))
             .collect::<Vec<_>>();
-        body_state = body_state
-            .clone()
-            .with_resource_context(body_state.resources().clone().unchecked_with_facts(missing));
+        body_state = body_state.clone().with_resource_context(
+            body_state
+                .resources()
+                .fork_with_equalities(assumptions)
+                .unchecked_with_facts(missing),
+        );
     }
     // A declaring loop's body does not hold the frame's iterated ownership
     // facts, so a guard cell it writes escapes the store rule; the frame
@@ -6290,6 +6298,7 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    let before_views = body_state.resources().clone();
     let body_state = with_selected_arm_views_attached(
         body_state,
         &top_state,
@@ -6320,6 +6329,11 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    // Carry just the selected views into the preservation fork, without
+    // importing the temporary invariant assumptions used to select them.
+    body_state
+        .resources()
+        .publish_memory_changes_from(&before_views, assumptions);
     // The exit also keeps each observation attached to its owned instance.
     let premise_state = top_state.clone();
     let top_state = with_selected_arm_views_attached(
@@ -6713,7 +6727,7 @@ fn with_loop_frame_resources(
             viewed
         };
         match body_resources
-            .clone()
+            .fork_with_equalities(assumptions)
             .install_established_partition(std::iter::once(supplied), assumptions)
         {
             Ok((composed, inserted)) => {
@@ -6752,7 +6766,7 @@ fn loop_body_resource_context(
         Err(failure) => return Ok((top_state.clone(), vec![failure])),
     };
     let mut body_resources = with_loop_frame_resources(
-        declared.clone(),
+        declared.fork_with_equalities(assumptions),
         &withheld,
         !resource_specs.iter().any(resource_spec_is_view),
         top_state,
@@ -9160,6 +9174,44 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().is_new_heap_object(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 pub(super) fn statement_may_write_memory(

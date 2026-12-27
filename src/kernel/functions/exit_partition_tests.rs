@@ -1,7 +1,11 @@
 use super::*;
 
 fn split_credits(count: u32) -> ResourceContext {
-    ResourceContext::new().unchecked_with_facts((0..count).map(|_| {
+    split_credits_in(ResourceContext::new(), count)
+}
+
+fn split_credits_in(resources: ResourceContext, count: u32) -> ResourceContext {
+    resources.unchecked_with_facts((0..count).map(|_| {
         ResourceFact::own(Resource::Token {
             name: "credit".into(),
             arguments: vec![].into(),

@@ -996,6 +996,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
+            shown_arguments: definition.shown_arguments.clone(),
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1479,6 +1480,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         next_local_lifetime: state.next_local_lifetime,
         enclosing_frame_holds_locals: state.enclosing_frame_holds_locals,
         returns_record: state.returns_record,
+        resource_definitions: state.resource_definitions.clone(),
         observed_population_families: state.observed_population_families.clone(),
         population_effects: std::sync::Arc::new(crate::kernel::primitives::PopulationEffects {
             creation: state.population_effects.creation.clone(),

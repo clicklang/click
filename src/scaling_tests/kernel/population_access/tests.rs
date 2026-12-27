@@ -273,14 +273,14 @@ fn states_are_compared_beside_their_open_members_without_a_scan() {
     let assumptions = PureFactContext::new();
     let samples = [16, 64, 256, 1024].map(|size| {
         let owners = ResourceContext::new().unchecked_with_facts((0..size).map(head));
-        let closed = ExecutionState::new().with_resource_context(owners.clone());
-        let with_cell = closed
+        let folded = ExecutionState::new()
+            .with_resource_context(owners.clone().unchecked_with_fact(cell.clone()));
+        let with_cell = folded
             .clone()
-            .with_resource_context(owners.clone().unchecked_with_fact(cell.clone()))
             .open_population_body(
                 "population-00000001".into(),
                 ResourceArguments::default(),
-                &closed,
+                &folded,
                 &assumptions,
             )
             .unwrap();

@@ -3027,8 +3027,11 @@ cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
 `std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
 reference and swaps of the yielded elements are supported, and so is
 swapping two `Iter` cursors.
-The same rule covers the halves of `split_at_mut`. The two halves of one
-split share a loan and may be exchanged; halves of two vectors may not.
+The same rule covers the halves of `split_at_mut`. The import accepts
+exchanging the two halves of one split, which share a loan, and refuses
+halves of two vectors or of different splits. After `*q = r` through a
+reference to `l`, `l` is the right half. After `mem::swap(&mut l, &mut r)`
+no proof can use either half yet.
 The body of a generic function shows no loan in its `T`. A call that gives
 `T` an `IterMut` through a mutable reference is therefore refused if the
 type of another argument names `T` too, even if the body exchanges nothing.
@@ -3052,8 +3055,9 @@ The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
 so both references may be live during the call.
 
 A function can return both halves of a generic vector or select one
-of them. Its input vector and midpoint must be traceable to its parameters
-or, for the midpoint, a literal. A returned half can be split again.
+of them. Its input vector must be traceable to a parameter. The midpoint
+may be a [calculation on entry values](#computed-indices-and-midpoints).
+A returned half can be split again.
 
 ```rust
 pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
@@ -3117,6 +3121,7 @@ The function requires `i <= a.len()` and `j <= b.len()`. If `i < a.len()`
 and `0 < j`, swapping the first elements exchanges `a[i]` and `b[0]`.
 The caller holds both loans until the pair and its borrowed elements
 are finished. Each vector then recovers its own contents and length.
+The two returned halves may not be exchanged, only their elements.
 The shared version uses `split_at` and ties each read to its own backing
 sequence. The [two-vector proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/multi-splits/ranges.click)
 show the contracts and callers for `Vec<Option<Box<T>>>`.
@@ -3248,14 +3253,51 @@ it leaves in the slot. In `touch` the box pointer stays the same while
 the payload changes to `7`.
 
 The return must trace to a single indexing call, possibly through
-named references, whole-place reborrows and other getters. Each call
-in the chain passes parameters or literal `usize` values. A wrapper can
-reorder its inputs or fix an index, as in `first_mut`. The importer
-refuses a computed index inside the getter, a choice of loan origins,
-a recursive chain or a loan carried across a loop header. A caller can
-compute the index before passing it to the getter. In `take_next`, the
-caller passes `i + 1` to `slot_mut` on a `Vec<Option<Box<u32>>>`. Taking
-that option clears the next slot and leaves `v[i]` unchanged.
+named references, whole-place reborrows and other getters. A wrapper
+can reorder its inputs, fix an index as in `first_mut`, or compute an
+index. A choice of direct indexing calls, a recursive chain or a loan
+carried across a loop header is unsupported.
+
+### Computed indices and midpoints
+
+An element loan or split can return through a helper that computes its
+index or midpoint from `usize` parameters and literals. For example,
+
+```rust
+pub fn next_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
+    &mut v[i + 1]
+}
+
+pub fn after_mut<T>(skip: usize, v: &mut Vec<T>, start: usize) -> &mut T {
+    let i = start + skip;
+    next_mut(v, i)
+}
+```
+
+The requirement `start + skip + 1u64 < v.len()` compares the mathematical
+sum to the length. It proves both additions fit and the index exists.
+A bound on the wrapped sum alone would allow an overflow panic.
+In the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/computed-origins/ranges.click),
+`take_after` takes a value from a `Vec<Option<Box<T>>>` and proves the
+whole resulting sequence equals `vec::set(old(*v), start + skip + 1u64,
+Option<Box<T>>::None)`. The saved call arguments determine the writeback
+even when the caller reassigns its index, as in `snapshot`.
+
+The [Rust source](https://github.com/clicklang/click/blob/master/design/charon-trial/computed-origins/ranges.rs)
+also uses `get_mut(i + 1)`, a shared split at `n + 1`, a mutable split at
+`lo + (hi - lo) / 2` and two fields with different midpoints depending on
+the same `n`. Each split must fit its range. Reading the first element of
+a returned tail additionally requires a nonempty tail.
+
+Click follows single definitions and copies and preserves the grouping of
+`+`, `-`, `*`, `/` and `%` on `usize`. Rust's overflow and zero-divisor
+checks remain in the function performing the arithmetic. After composing
+helpers, one calculation can contain at most 16 nested operations and 512
+operations in total. Reassigned or mutably borrowed inputs, multiple
+definitions, loads through references and call results cannot supply an
+escaping index. For a computed input such as the vector length,
+`take_stride` reads `v.len()` once in the caller and passes that value
+to `stride_mut`.
 
 ## Tuples
 

@@ -11948,6 +11948,12 @@ impl ExecutionProofCore {
             .fold(before_facts.clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
+        // The next exchange starts from these facts. Without this change in
+        // their graph, it would walk every earlier exchange to find it.
+        result
+            .state
+            .resources()
+            .publish_memory_changes_from(before.resources(), facts.assumptions());
         self.record_return_resource_rewrite_with_children(
             function,
             path_index,

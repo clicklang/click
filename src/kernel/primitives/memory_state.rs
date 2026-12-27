@@ -1831,13 +1831,19 @@ pub(crate) fn resource_context_has_symbolic_range_read(
             .unwrap_or(false)
             || resources.permits_object_access(&footprint, false, assumptions)
     };
-    // Test the wide range first, then the signed range. Both footprints
-    // observe the same byte-count producer at their own bound format.
+    // The footprint counts bytes at the producer's own width. Read at the
+    // other one, a 32-bit product is no 64-bit value, and a 64-bit count
+    // keeps only its low word.
+    let counted_wide = matches!(bytes.ty(), KernelType::Program(ty)
+        if MachineIntegerType::from_program_type(*ty).is_some_and(|ty| ty.bits() == 64));
+    if counted_wide {
+        return check(
+            RangeIndexKind::UInt64,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
+        );
+    }
     check(
-        RangeIndexKind::UInt64,
-        StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
-        StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
-    ) || check(
         RangeIndexKind::Int32,
         0u32.into(),
         StoredMachineTerm::new(MachineIntegerType::Int32, bytes.clone()),
@@ -6705,6 +6711,14 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from the start of a freed block, as the block
+    /// was named when it was freed. One keyed lookup.
+    pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
+        self.heap
+            .deallocated_allocations
+            .contains_key(&pointer.object_base())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
@@ -6713,6 +6727,13 @@ impl SymbolicMemory {
             .returned_allocations
             .contains(&pointer.object_base())
             || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether this function has made or received a block.
+    pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
+        !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || !self.heap.live_allocations.is_empty()
     }
 
     /// Stands in the returned allocations for new blocks that no address names:
@@ -6751,6 +6772,23 @@ impl SymbolicMemory {
         self.heap.pending_allocations.contains_key(&start)
             || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
     }
 
     /// Records that each of `starts` may be the start of a block a call
@@ -9959,6 +9997,16 @@ impl SymbolicMemory {
         // reallocates the shared overlay map.
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
+        }
+        // A read at a place not known to be this one may still give the block.
+        if let Some(stored) = value.value().pointer()
+            && self.is_new_heap_object(stored.address())
+            && !self.may_have_an_unnamed_new_block()
+            && !block_is_never_address_taken_local(&pointer.base)
+        {
+            Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         record_memory_derivation(
             &mut self,
@@ -13868,6 +13916,16 @@ impl ExecutionState {
 
     pub fn with_next_local_lifetime(mut self, next: u64) -> Self {
         self.next_local_lifetime = next;
+        self
+    }
+
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
         self
     }
 

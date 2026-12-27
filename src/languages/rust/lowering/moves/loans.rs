@@ -3,7 +3,7 @@
 //! returned pointer for the companion, even across reassignment.
 use super::*;
 use crate::languages::rust::{
-    LoanInput,
+    LoanInput, LoanOperator,
     borrow_frontiers::MirPoint,
     charon::{expression_children, statement_expressions, terminator_expressions},
 };
@@ -42,6 +42,33 @@ fn operand(step: u32) -> ProgramExpression {
         step,
         origin: StepOrigin::Value("Rust operand"),
         ends: true,
+    }
+}
+
+/// Build expiry arguments in reverse use order. Only the final read
+/// releases an operand, even when two different expressions share it.
+/// These are pure values of the saved operands. The actual computation
+/// and all its panic checks remain in the verified Rust body.
+fn expiry_input(
+    input: &LoanInput,
+    capture: &mut impl FnMut(usize) -> ProgramExpression,
+) -> Result<ProgramExpression, String> {
+    crate::instrumentation::record_deterministic_work(1);
+    match input {
+        LoanInput::Parameter(position) => Ok(capture(*position)),
+        LoanInput::Usize(value) => Ok(crate::kernel::program_expression::uint64_literal(*value)),
+        LoanInput::Computed(expr) => {
+            let right = expiry_input(&expr.right, capture)?;
+            let left = expiry_input(&expr.left, capture)?;
+            let operator = match expr.operator {
+                LoanOperator::Add => "add",
+                LoanOperator::Subtract => "sub",
+                LoanOperator::Multiply => "mul",
+                LoanOperator::Divide => "div",
+                LoanOperator::Remainder => "rem",
+            };
+            binary_value(operator, &Type::Usize, &Type::Usize, left, right)
+        }
     }
 }
 
@@ -84,6 +111,12 @@ impl Loan {
 fn loan_field(value: &E, fields: &BTreeMap<MirLocalId, usize>) -> Option<usize> {
     match value {
         E::TupleField { index, .. } => Some(*index),
+        // A reference to a local that holds one field.
+        E::Borrow { place, .. }
+            if matches!(place.as_ref(), E::Local { .. } | E::TupleField { .. }) =>
+        {
+            loan_field(place, fields)
+        }
         _ => fields.get(returned_loans::local(value)?).copied(),
     }
 }
@@ -159,25 +192,22 @@ impl Loans {
                 step
             });
             let mut expiry = |source: &returned_loans::ReturnedLoan<'_>,
-                              previous: Option<(usize, u32)>|
+                              previous: Option<(usize, u32)>,
+                              used: &mut BTreeSet<usize>|
              -> Result<Expiry, String> {
                 let mut inputs = Vec::new();
-                let mut used = BTreeSet::new();
-                for &argument in &source.interface.inputs {
-                    inputs.push(match argument {
-                        LoanInput::Parameter(position) => {
-                            if !used.insert(position) {
-                                return Err(
-                                    "unsupported Rust construct: repeated loan argument".into()
-                                );
-                            }
-                            operand(*captures[position].get_or_insert_with(|| cx.result_step()))
+                for argument in source.interface.inputs.iter().rev() {
+                    inputs.push(expiry_input(argument, &mut |position| {
+                        let saved =
+                            operand(*captures[position].get_or_insert_with(|| cx.result_step()));
+                        if used.insert(position) {
+                            saved
+                        } else {
+                            observe_operand(saved)
                         }
-                        LoanInput::Usize(value) => {
-                            crate::kernel::program_expression::uint64_literal(value)
-                        }
-                    });
+                    })?);
                 }
+                inputs.reverse();
                 let before = source.snapshot.map(|index| {
                     previous
                         .filter(|&(p, _)| p == index)
@@ -189,23 +219,18 @@ impl Loans {
                     before,
                 })
             };
-            let mut primary = expiry(loan, None)?;
+            let mut used = BTreeSet::new();
             let second = loan
                 .second
                 .as_ref()
-                .map(|other| expiry(other, None))
+                .map(|other| expiry(other, None, &mut used))
                 .transpose()?;
-            if let Some(other) = &loan.second {
-                // Both fields can share a captured midpoint. Its first use
-                // must leave it available for the second companion.
-                for (input, value) in loan.interface.inputs.iter().zip(&mut primary.inputs) {
-                    if other.interface.inputs.contains(input) {
-                        *value = observe_operand(value.clone());
-                    }
-                }
-            }
+            let primary = expiry(loan, None, &mut used)?;
             let alternative = match guard.zip(loan.alternative.as_ref()) {
-                Some((step, (_, arm))) => Some((step, Box::new(expiry(arm, primary.before)?))),
+                Some((step, (_, arm))) => Some((
+                    step,
+                    Box::new(expiry(arm, primary.before, &mut BTreeSet::new())?),
+                )),
                 None => None,
             };
             plan.opened.insert(
@@ -246,7 +271,7 @@ impl Loans {
                     && !matches!(target, E::Local { .. })
                     && stores_exclusive(cx, value, local_types)
                 {
-                    same_loan(&aliases, target, value)?;
+                    same_loan(&plan.opened, &aliases, &fields, target, value)?;
                 }
                 let target = match statement {
                     S::Assign { target, .. } => Some(target),
@@ -295,7 +320,7 @@ impl Loans {
                 ..
             } = &node.terminator
             {
-                exchanges_no_loan(cx, &aliases, function, arguments)?;
+                exchanges_no_loan(cx, &plan.opened, &aliases, &fields, function, arguments)?;
             }
             if let T::Call {
                 function: MirCallee::Direct(function),
@@ -790,7 +815,9 @@ fn lends_holder(cx: &Context<'_>, ty: &Type) -> bool {
 /// two type parameters.
 fn exchanges_no_loan(
     cx: &Context<'_>,
+    opened: &BTreeMap<usize, Loan>,
     aliases: &BTreeMap<&MirLocalId, usize>,
+    fields: &BTreeMap<MirLocalId, usize>,
     function: &str,
     arguments: &[E],
 ) -> Result<(), String> {
@@ -819,7 +846,7 @@ fn exchanges_no_loan(
                 holds_exclusive(cx, &given.value_type)
             };
             if i != j && reaches {
-                same_loan(aliases, lent, other)?;
+                same_loan(opened, aliases, fields, lent, other)?;
             }
         }
     }
@@ -900,10 +927,25 @@ fn stores_exclusive(cx: &Context<'_>, value: &E, locals: &BTreeMap<&MirLocalId, 
 /// The local that held a loan names it afterwards too, so what is put behind
 /// a reference to that local must hold the same one. Two values with no loan
 /// opened here may come from different callers' loans.
-fn same_loan(aliases: &BTreeMap<&MirLocalId, usize>, held: &E, value: &E) -> Result<(), String> {
+/// The two fields of a returned pair have one call lifetime, but each borrows
+/// its own vector.
+fn same_loan(
+    opened: &BTreeMap<usize, Loan>,
+    aliases: &BTreeMap<&MirLocalId, usize>,
+    fields: &BTreeMap<MirLocalId, usize>,
+    held: &E,
+    value: &E,
+) -> Result<(), String> {
+    let field = |expr: &E| match expr {
+        E::Deref { reference, .. } => loan_field(reference, fields),
+        _ => loan_field(expr, fields),
+    };
+    let same_vector = |loan| {
+        opened[loan].second.is_none() || field(held).is_some_and(|of| field(value) == Some(of))
+    };
     let loans = |expr| Loans::record_uses(std::iter::once(expr), 0, aliases, &mut Vec::new());
-    let held = loans(held);
-    if held.len() == 1 && held == loans(value) {
+    let origins = loans(held);
+    if origins.len() == 1 && origins == loans(value) && origins.iter().all(same_vector) {
         return Ok(());
     }
     Err(AMBIGUOUS.into())
