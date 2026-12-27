@@ -19,6 +19,7 @@ verifying "t.c";
 
 int32 f(int32* p, int32* q, int32* a) {
     requires q == p + 8;
+    views q[0..2];
     consumes p[0..6];
     consumes allocation(p, 24);
     ensures 0 == 0;
