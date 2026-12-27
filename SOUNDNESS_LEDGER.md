@@ -3483,3 +3483,4 @@ generated in resource bodies. Speed not measured.
 - 03:06 (real, 12-27): USER's #8081 (generic split loans) in queue; lane 14 merges 398 with it; attack later (lanes 23/26).
 - 03:07 (real, 12-27): 372 da86d11876 cJSON PASS (31/33 = same as its base). 322 head 5e2385ad at lane 1.
 - 03:09 (real, 12-27): lane 19's rebased repair 27/28; the 28th (in += n) comes from #8077, not #8073 -> lane 21. Open in repair: fold then proof if with folds in each arm at function exit. Wide corpus run going.
+- 03:10 (real, 12-27): lane 23 comparison follow-up (399 remainder) on 9b0dd23131, gate running: 38 false forms refused, no new losses beyond 391's; 'a == p + n' stays open. 398 d07113d1b0 clean on its forms; rerun on f89bd93bb9.
