@@ -46,10 +46,10 @@ fn allowance(path: &str, function: &str, name: &str) -> usize {
             "prepare_entry_resources",
             "prepare_entry_resources" | "with_prepared_resource_addresses" | "admit_memory_input",
         )
-        | ("src/kernel/proof/execution.rs", "open", "prepare_entry_resources")
+        | ("src/kernel/proof/execution.rs", "open_with_surface", "prepare_entry_resources")
         | (
             "src/kernel/proof/execution.rs",
-            "open" | "into_execution_core_with_environment",
+            "open_with_surface" | "into_execution_core_with_environment",
             "admit_memory_input",
         )
         | (
@@ -65,7 +65,12 @@ fn allowance(path: &str, function: &str, name: &str) -> usize {
         | (
             "src/surface/proof.rs",
             "initial_claim_context_with_caller_owner",
-            "admit_memory_input",
+            "register_surface_entry",
+        )
+        | (
+            "src/kernel/api/contract_certification.rs",
+            "register_surface_entry",
+            "register_surface_entry" | "admit_memory_input",
         )
         | (
             "src/surface/proof/proof_object/execution_entry.rs",
@@ -926,6 +931,7 @@ impl Boundary<'_> {
                 | "admit_memory_input"
                 | "with_prepared_resource_addresses"
                 | "prepare_entry_resources"
+                | "register_surface_entry"
         ) {
             *self
                 .counts

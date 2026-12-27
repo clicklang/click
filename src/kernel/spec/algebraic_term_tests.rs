@@ -1740,3 +1740,63 @@ fn algebraic_program_call_results_retain_shared_arguments() {
         native[0].value.clone().into_native()
     );
 }
+
+/// A returned pair can assemble opaque handles from separate calls.
+/// Its raised field projection must rebuild the match, not just its value.
+#[test]
+fn projection_of_constructed_parameter_pair_keeps_the_match() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let inner = maybe_type();
+    let field = AlgebraicValueType::Program(ProgramType::Parameter(
+        crate::kernel::TypeParameterName::of(&inner),
+    ));
+    let fields = vec![field; 2];
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Pair".into(), fields.clone()),
+        vec![AlgebraicVariantType {
+            name: "Pair".into(),
+            fields: fields.clone(),
+        }]
+        .into(),
+    );
+    let pair = SpecAlgebraicExpression {
+        algebraic_type: ty,
+        node: SpecAlgebraicExpressionNode::Constructor {
+            variant: "Pair".into(),
+            fields: [999_810, 999_811]
+                .map(|id| {
+                    SpecAlgebraicValue::Program(SpecExpression::value(ProgramValue::Parameter(
+                        Box::new(AlgebraicTerm {
+                            algebraic_type: inner.clone(),
+                            node: AlgebraicTermNode::Variable(Variable(id)),
+                        }),
+                    )))
+                })
+                .into(),
+        },
+    };
+    for name in ["left", "right"] {
+        let expression = SpecExpression::AlgebraicMatch {
+            scrutinee: Box::new(pair.clone()),
+            arms: vec![SpecAlgebraicMatchArm {
+                variant: "Pair".into(),
+                bindings: vec!["left".into(), "right".into()],
+                binding_types: fields.clone(),
+                body: SpecExpression::ProgramExpression(ProgramExpression::Variable(name.into())),
+            }],
+        };
+        let paths = evaluate_spec_expression_paths_with_loop_entry_in(
+            &ExecutionState::new(),
+            &expression,
+            None,
+            &PureFactContext::new(),
+            &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        let ProgramValue::Parameter(term) = paths[0].value.clone().into_native() else {
+            panic!("parameter projection");
+        };
+        assert!(matches!(term.node, AlgebraicTermNode::Match { .. }));
+    }
+}
