@@ -445,6 +445,17 @@ fn implicit_tail_budget_errors_check_boundaries_without_exploring_paths() {
     assert!(root.certificate().steps().is_empty());
 }
 
+fn indexed_resource_entry(
+    size: u32,
+    state: ExecutionState,
+    inputs: impl IntoIterator<Item = crate::kernel::ResourceFact>,
+) -> (ExecutionState, PureFactStore) {
+    let facts = PureFactStore::from_ordered(&(0..size).map(indexed_fact).collect::<Vec<_>>());
+    let resources =
+        ResourceContext::new_with_equalities(facts.assumptions()).unchecked_with_facts(inputs);
+    (state.with_resource_context(resources), facts)
+}
+
 fn indexed_fact(index: u32) -> Proposition {
     Proposition::condition_is(
         raw_root_comparison(
@@ -10227,10 +10238,9 @@ fn execution_resource_observation_is_retained_transactional_and_logarithmic() {
         empty_state.memory(),
     )
     .expect("the required marker view should lower");
-    let state =
-        empty_state.with_resource_context(ResourceContext::new().unchecked_with_fact(lowered));
 
     for size in [16_u32, 64, 256, 1024, 4096] {
+        let (state, facts) = indexed_resource_entry(size, empty_state.clone(), [lowered.clone()]);
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("persistent resource observation"),
             0,
@@ -10241,7 +10251,7 @@ fn execution_resource_observation_is_retained_transactional_and_logarithmic() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants::default(),
             function_block,
             &function,
@@ -10341,14 +10351,17 @@ fn observe_composite_keeps_the_defined_read_at_the_selected_point() {
         &memory,
     )
     .unwrap();
+    let facts = PureFactStore::default();
     let state = ExecutionState::new()
         .with_memory(memory)
-        .with_resource_context(ResourceContext::new().unchecked_with_fact(held));
+        .with_resource_context(
+            ResourceContext::new_with_equalities(facts.assumptions()).unchecked_with_fact(held),
+        );
     let state = crate::kernel::execution_state_with_borrowed_contract_inputs(
         state,
         &function,
         &arguments,
-        &PureFactContext::new(),
+        facts.assumptions(),
     )
     .unwrap();
     assert!(matches!(
@@ -10366,7 +10379,7 @@ fn observe_composite_keeps_the_defined_read_at_the_selected_point() {
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         ),
-        vec![],
+        facts,
         ExecutionProofConstants::default(),
         function_block,
         &function,
@@ -10454,10 +10467,9 @@ fn execution_resource_unfold_is_retained_transactional_and_logarithmic() {
         empty_state.memory(),
     )
     .expect("the owned marker resource should lower");
-    let state =
-        empty_state.with_resource_context(ResourceContext::new().unchecked_with_fact(lowered));
 
     for size in [16_u32, 64, 256, 1024, 4096] {
+        let (state, facts) = indexed_resource_entry(size, empty_state.clone(), [lowered.clone()]);
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("persistent resource unfold"),
             0,
@@ -10468,7 +10480,7 @@ fn execution_resource_unfold_is_retained_transactional_and_logarithmic() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants::default(),
             function_block,
             &function,
@@ -10570,10 +10582,9 @@ fn execution_resource_fold_is_retained_transactional_and_logarithmic() {
         empty_state.memory(),
     )
     .expect("the owned marker resource should lower");
-    let state =
-        empty_state.with_resource_context(ResourceContext::new().unchecked_with_fact(lowered));
 
     for size in [16_u32, 64, 256, 1024, 4096] {
+        let (state, facts) = indexed_resource_entry(size, empty_state.clone(), [lowered.clone()]);
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("persistent resource fold"),
             0,
@@ -10584,7 +10595,7 @@ fn execution_resource_fold_is_retained_transactional_and_logarithmic() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants::default(),
             function_block,
             &function,
@@ -10699,8 +10710,6 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
         empty_state.memory(),
     )
     .expect("the owned marker resource should lower");
-    let state =
-        empty_state.with_resource_context(ResourceContext::new().unchecked_with_fact(lowered));
     let reflexive = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramBinding("x".to_string()),
         operator: ComparisonOperator::Equal,
@@ -10713,6 +10722,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
     };
 
     for size in [16_u32, 64, 256, 1024, 4096] {
+        let (state, facts) = indexed_resource_entry(size, empty_state.clone(), [lowered.clone()]);
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("persistent open scope"),
             0,
@@ -10723,7 +10733,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()
@@ -12206,10 +12216,15 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
     .expect("test C branch should parse");
     let function = parsed_function.to_kernel_function();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let facts = PureFactStore::default();
     let state = ExecutionState::new().with_resource_context(
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
-        )),
+        ResourceContext::new_with_equalities(facts.assumptions()).unchecked_with_fact(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                pointer.clone(),
+                0,
+                1,
+            )),
+        ),
     );
     let arguments = vec![
         ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_001)),
@@ -12234,7 +12249,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         ),
-        Vec::new(),
+        facts,
         ExecutionProofConstants {
             source_layout: SourceExecutionLayout::new(parsed_function.body()),
             ..ExecutionProofConstants::default()
@@ -12929,7 +12944,8 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
         operator: ComparisonOperator::LessThan,
         right: value(0),
     };
-    let make_root = |size: u32, state: ExecutionState| {
+    let make_root = |size: u32, inputs: Vec<ResourceFact>| {
+        let (state, facts) = indexed_resource_entry(size, ExecutionState::new(), inputs);
         let frontier = ExecutionFrontier {
             next_statement_index: 0,
             ..ExecutionFrontier::default()
@@ -12944,7 +12960,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()
@@ -12962,7 +12978,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
 
     let mut samples = Vec::new();
     for size in LOCAL_PROOF_FACT_SIZES {
-        let root = make_root(size, ExecutionState::new());
+        let root = make_root(size, vec![]);
         let (split, record) = root
             .split_focused_execution_branch()
             .expect("symbolic condition should open both interface arms");
@@ -13028,7 +13044,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
         );
     }
 
-    let root = make_root(16, ExecutionState::new());
+    let root = make_root(16, vec![]);
     let retained = root.clone();
     let (split, record) = root
         .split_focused_execution_branch()
@@ -13059,7 +13075,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
     // frontier goals in one state, each advancing by focus on one
     // lineage, with `introduced_since` recovering each arm's fact delta
     // from its recorded split-time base even after interleaved steps.
-    let root = make_root(16, ExecutionState::new());
+    let root = make_root(16, vec![]);
     let (split_proof, record) = root
         .split_focused_execution_branch()
         .expect("the symbolic condition should split in-proof");
@@ -13181,12 +13197,13 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
     let marker_fact = ResourceFact::own_token("marker".to_string(), Vec::new());
     let mut ownership_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
-        let resources = ResourceContext::new()
-            .unchecked_with_facts((0..size).map(|index| {
+        let resources = (0..size)
+            .map(|index| {
                 ResourceFact::own_token(format!("unrelated_{index}"), vec![int32_value(index)])
-            }))
-            .unchecked_with_fact(marker_fact.clone());
-        let (split, record) = make_root(16, ExecutionState::new().with_resource_context(resources))
+            })
+            .chain([marker_fact.clone()])
+            .collect();
+        let (split, record) = make_root(16, resources)
             .split_focused_execution_branch()
             .expect("the owned-interface condition should expose both arms");
         let branches = split
@@ -13244,12 +13261,13 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
     let permit_fact = ResourceFact::own_token("permit".to_string(), Vec::new());
     let mut changed_state_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
-        let resources = ResourceContext::new()
-            .unchecked_with_facts((0..size).map(|index| {
+        let resources = (0..size)
+            .map(|index| {
                 ResourceFact::own_token(format!("unrelated_{index}"), vec![int32_value(index)])
-            }))
-            .unchecked_with_fact(permit_fact.clone());
-        let (split, record) = make_root(16, ExecutionState::new().with_resource_context(resources))
+            })
+            .chain([permit_fact.clone()])
+            .collect();
+        let (split, record) = make_root(16, resources)
             .split_focused_execution_branch()
             .expect("the transformed-interface condition should expose both arms");
         assert!(
@@ -13387,12 +13405,11 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
     );
     let mut normalized_quantity_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
-        let resources = ResourceContext::new()
-            .unchecked_with_facts((0..size).map(|index| {
-                ResourceFact::own_token(format!("quantity_unrelated_{index}"), Vec::new())
-            }))
-            .unchecked_with_fact(represented_quantity.clone());
-        let (split, record) = make_root(16, ExecutionState::new().with_resource_context(resources))
+        let resources = (0..size)
+            .map(|index| ResourceFact::own_token(format!("quantity_unrelated_{index}"), Vec::new()))
+            .chain([represented_quantity.clone()])
+            .collect();
+        let (split, record) = make_root(16, resources)
             .split_focused_execution_branch()
             .expect("the normalized-ownership probe should expose both arms");
         let branches = split
@@ -13438,12 +13455,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
         );
     }
 
-    let invalid_root = make_root(
-        16,
-        ExecutionState::new().with_resource_context(
-            ResourceContext::new().unchecked_with_fact(represented_quantity),
-        ),
-    );
+    let invalid_root = make_root(16, vec![represented_quantity]);
     let (invalid_split, invalid_record) = invalid_root
         .split_focused_execution_branch()
         .expect("the rejected quantity probe should expose both arms");
@@ -14677,10 +14689,9 @@ fn outcome_haves_and_folds_share_facts_and_keep_sibling_resources_isolated() {
         empty_state.memory(),
     )
     .expect("the owned marker resource should lower");
-    let state =
-        empty_state.with_resource_context(ResourceContext::new().unchecked_with_fact(lowered));
 
     for size in [8_u32, 16, 32, 64] {
+        let (state, facts) = indexed_resource_entry(size, empty_state.clone(), [lowered.clone()]);
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("persistent resource fold"),
             0,
@@ -14691,7 +14702,7 @@ fn outcome_haves_and_folds_share_facts_and_keep_sibling_resources_isolated() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()
@@ -14923,16 +14934,22 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
     );
     let source = crate::kernel::intern_memory_ref(&memory);
     let memory = memory.with_seeded_cells(argument.clone(), 4, interface_type, 0, 2, source);
+    let facts = PureFactStore::from_ordered(&[Proposition::condition_is(
+        StoredConditionTerm::address_equal(&argument, &table),
+        true,
+    )]);
     let state = ExecutionState::new()
         .with_memory(memory)
-        .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::view_memory(int32_width_range(
-                argument.clone(),
-                int32_literal(0),
-                int32_literal(1),
-                8,
-            )),
-        ));
+        .with_resource_context(
+            ResourceContext::new_with_equalities(facts.assumptions()).unchecked_with_fact(
+                ResourceFact::view_memory(int32_width_range(
+                    argument.clone(),
+                    int32_literal(0),
+                    int32_literal(1),
+                    8,
+                )),
+            ),
+        );
     let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
         argument.clone(),
         ProgramType::struct_type("callbacks").ptr(),
@@ -14953,10 +14970,7 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         ),
-        vec![Proposition::condition_is(
-            StoredConditionTerm::address_equal(&argument, &table),
-            true,
-        )],
+        facts,
         ExecutionProofConstants {
             source_layout: SourceExecutionLayout::new(parsed_function.body()),
             ..ExecutionProofConstants::default()

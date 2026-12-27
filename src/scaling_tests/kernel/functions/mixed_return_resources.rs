@@ -1196,8 +1196,12 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new_with_equalities(&facts)
-                    .unchecked_with_fact(owner(pointer.clone(), 4));
+                let mut frame = if axis == "cold" {
+                    ResourceContext::new()
+                } else {
+                    ResourceContext::new_with_equalities(&facts)
+                }
+                .unchecked_with_fact(owner(pointer.clone(), 4));
                 for index in 0..count {
                     let other = Address::symbolic(Variable(8_839_600 + u64::from(index)));
                     match axis {
@@ -1228,6 +1232,7 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                     ));
                 }
                 if axis != "cold" {
+                    frame.advance_prepared_memory_equalities(&facts);
                     frame.admit_memory_input(&facts);
                 }
                 let (evaluated, bodies) =
@@ -1618,7 +1623,12 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new_with_equalities(&facts);
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -1849,6 +1859,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                         crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
                     ));
                 }
+                frame.advance_prepared_memory_equalities(&facts);
                 frame.admit_memory_input(&facts);
                 let state = ExecutionState::new().with_resource_context(frame.clone());
                 let evaluated = recursive_output(
@@ -2752,7 +2763,12 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new_with_equalities(&facts);
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -3213,6 +3229,7 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             }
             let whole = memory(pointer.clone(), 0, 4);
             let context = context.with_cached_supported_expansion(&head, vec![whole.clone()]);
+            context.advance_prepared_memory_equalities(&facts);
             context.admit_memory_input(&facts);
             let at = ExecutionState::new().program_point();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
