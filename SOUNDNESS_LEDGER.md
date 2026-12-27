@@ -3651,3 +3651,4 @@ generated in resource bodies. Speed not measured.
 - 09:08 (real, 12-27): 381 R_may correction: 5 of 17 correct lost (4 fixable by a clause, 1 pool no way round), 1 mdtest lost.
 - 09:09 (real, 12-27): 403 a69c7303b5 READY: lane 26 4 of 2,528 lost, 0 of 675 false (530 newly refused). BATCH B ready: 403, loop-in-with fcac6ca99d, three fixes 38509a0d0a; pending 380, 19, lane 7 d745653983.
 - 09:09 (real, 12-27): lane 12: d745653983 attacked with 581 two-level programs: 0 of 101 false, nothing lost vs master, 15 more verify. Defects on master (correct programs refused): inner pointer read from outer resource = internal error (lane 12 tracing), merged spare cells a[2..4] (lane 20).
+- 09:12 (real, 12-27): lane 7 d745653983 gated 11,341, 264/283, 0/372; cost: failing close() +71-86% with aliases -> asked to restrict lookup to the goal as written; pr-covering-owner.md. After six rows only.
