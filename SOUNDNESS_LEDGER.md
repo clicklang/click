@@ -3797,3 +3797,4 @@ generated in resource bodies. Speed not measured.
 - 15:48 (real, 12-27): #8093 expansion repair 05db288d67 pushed (gate queued; six files pass); lane 19 reviews. Lane 16 second tree hashes sent.
 - 15:49 (real, 12-27): text pr-8093-expansion.md saved; f2ecaffa9c conflicts with #8092 -> lane 20's merged head needed.
 - 15:54 (real, 12-27): lane 17: 328ded0686 0 loops lost, 43 more false refused, 4 correct lost (380 abstract), 380 only narrows (20 of 69 still, 63 master). 403 same verdict on 2,172. 8103 in queue.
+- 15:55 (real, 12-27): second group REAL commits (first set + 00941c3e38 + ed7b712dba + 24147cb608) cJSON 33/33, 16/16.
