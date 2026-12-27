@@ -7685,11 +7685,25 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
         }
         addresses
     });
+    // The integer of a block this function made and freed again still tells its
+    // storage from the one a pointer was kept from.
+    let made_here_and_freed = |pointer: &Address| {
+        matches!(pointer.base, AddressBase::Heap(_))
+            && state
+                .memory()
+                .is_deallocated_heap_address(pointer, assumptions)
+    };
+    let unshown = |pointer: &Address| {
+        !made_here_and_freed(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
     integer
         && left.iter().any(|left| {
-            right
-                .iter()
-                .any(|right| compares_with_possibly_stale_pointer(state, left, right, assumptions))
+            right.iter().any(|right| {
+                compares_with_possibly_stale_pointer(state, left, right, assumptions)
+                    || (made_here_and_freed(left) && unshown(right)
+                        || made_here_and_freed(right) && unshown(left))
+                        && !answer_does_not_use_equality(left, right, assumptions)
+            })
         })
 }
 
