@@ -3895,3 +3895,4 @@ generated in resource bodies. Speed not measured.
 - 19:32 (real, 12-27): on d072f3b1b0: 377 = ce14c2b812, 412 = ec029762bb (on top; ~230 lines; 0 of 300 false, 276/276 correct kept), gates running (~1 h each). Order 377, 412, 380, stored+381. Texts saved.
 - 19:32 (real, 12-27): on 48d9f78f1d: A+B 6e7ea25faa, arrays draft 11c152f9a6; all checks running (lane 21).
 - 19:35 (real, 12-27): 412: `if(err) free(p); if(!err) use(p);` UNCHANGED by 377/412 (rejoined: refused on master too; split or early return: verifies on all). NEW CRASH on master: DoubleFree panic at eval/statements.rs:4089 (rejoined free then free of a get() local); lane 29 makes a small separate commit -> user's list.
+- 19:36 (real, 12-27): ITEM 1 on 48d9f78f1d: gate 11,386/11,386; named scaling + strict-lookup corpus running. Clippy let_and_return in src/kernel/tests/resource_tests.rs:742 comes from #8107 (user's).
