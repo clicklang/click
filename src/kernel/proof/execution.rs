@@ -4819,6 +4819,7 @@ fn construct_interface_abstraction(
     constructed_state.keep_maybe_freed_of(&abstract_then.state);
     constructed_state.keep_maybe_freed_of(&abstract_else.state);
     constructed_state.note_joined_arms(
+        split_state,
         marked_states,
         [0, 1].map(|index| arm_facts[index].assumptions()),
     );

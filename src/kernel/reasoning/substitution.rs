@@ -1446,6 +1446,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         held_since: None,
         kept_since: Default::default(),
         joined_since: Default::default(),
+        once_stale_cells: Default::default(),
         maybe_freed_arguments: state.maybe_freed_arguments.iter().fold(
             Default::default(),
             |mut freed, (offset, _)| {

@@ -55,6 +55,9 @@ fn mark_pointers_equal_to_freed_since(
         })
         .collect::<Vec<_>>();
     let mut seen = open.iter().cloned().collect::<BTreeSet<_>>();
+    for block in &open {
+        exit.note_stale_cell_of(block);
+    }
     while let Some(pointer) = open.pop() {
         let aliases = context
             .aliased_pointers_on_line_of(&pointer)
@@ -93,6 +96,7 @@ impl ExecutionState {
     /// Mark `pointer` as one into a freed block. The caller's pointers share a
     /// block, so one of them is marked by its offset.
     pub(in crate::kernel) fn mark_freed(&mut self, pointer: &Address) {
+        self.note_stale_cell_of(pointer);
         if pointer.base == AddressBase::ExternalArgument {
             self.maybe_freed_arguments
                 .insert(pointer.offset.clone(), ());
@@ -119,6 +123,14 @@ impl ExecutionState {
         }
     }
 
+    /// Note the cell that the stale `pointer` was read from, if it was.
+    fn note_stale_cell_of(&mut self, pointer: &Address) {
+        if let Some(read) = pointer.as_loaded_value() {
+            self.once_stale_cells
+                .insert(read.defining_address.clone(), ());
+        }
+    }
+
     /// Whether an equality placed `pointer`, or the caller's pointer it is an
     /// offset from, in a block this path freed.
     pub(super) fn is_freed_argument(&self, pointer: &Address) -> bool {
@@ -138,14 +150,37 @@ impl ExecutionState {
     }
 
     /// Record the arms that this state joins, for later uses of what they
-    /// left in memory.
+    /// left in memory. Of the cells, it visits those either arm changed since
+    /// `split`.
     pub(in crate::kernel) fn note_joined_arms(
         &mut self,
+        split: &Self,
         arms: [&Self; 2],
         facts: [&PureFactContext; 2],
     ) {
         if arms.iter().all(|arm| arm.has_no_stale_pointers()) {
             return;
+        }
+        let before = &split.memory().cells;
+        for changed in arms {
+            let after = &changed.memory().cells;
+            // The second walk finds the cells whose value the arm forgot.
+            let cells = after
+                .changed_concrete_cells(Some(before))
+                .into_iter()
+                .chain(before.changed_concrete_cells(Some(after)));
+            for (cell, _) in cells {
+                crate::instrumentation::record_deterministic_work(1);
+                let stale = arms.iter().zip(facts).any(|(arm, facts)| {
+                    let held = arm.memory().known_value(cell);
+                    held.is_some_and(|held| {
+                        expression::freed_pointer_use(arm, &held, facts).is_some()
+                    })
+                });
+                if stale {
+                    self.once_stale_cells.insert(cell.clone(), ());
+                }
+            }
         }
         if let Some(point) = self.program_point().id() {
             let arms = [0, 1].map(|index| {
@@ -248,7 +283,9 @@ fn stale_or_joined<'a>(
             return Some(mark);
         }
         let read = place.as_loaded_value()?;
-        if let Some(joined) = read.point.id().and_then(|id| state.joined_since.get(&id)) {
+        if let Some(joined) = read.point.id().and_then(|id| state.joined_since.get(&id))
+            && state.once_stale_cells.contains_key(&read.defining_address)
+        {
             open.push((joined, read.defining_address.clone()));
         }
         place = at.read_before_kept(&place, &mut member, assumptions)?;

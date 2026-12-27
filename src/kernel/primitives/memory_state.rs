@@ -14155,6 +14155,7 @@ impl ExecutionState {
         self.maybe_freed = from.maybe_freed.clone();
         self.maybe_freed_arguments = from.maybe_freed_arguments.clone();
         self.joined_since = from.joined_since.clone();
+        self.once_stale_cells = from.once_stale_cells.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14203,6 +14204,7 @@ impl ExecutionState {
         self.maybe_freed = from.maybe_freed.clone();
         self.maybe_freed_arguments = from.maybe_freed_arguments.clone();
         self.joined_since = from.joined_since.clone();
+        self.once_stale_cells = from.once_stale_cells.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14282,6 +14284,12 @@ impl ExecutionState {
         for (offset, ours, _) in own.changed_entries(&other.maybe_freed_arguments) {
             if ours.is_none() {
                 self.maybe_freed_arguments.insert(offset.clone(), ());
+            }
+        }
+        let own = self.once_stale_cells.clone();
+        for (cell, ours, _) in own.changed_entries(&other.once_stale_cells) {
+            if ours.is_none() {
+                self.once_stale_cells.insert(cell.clone(), ());
             }
         }
         let own = self.joined_since.clone();

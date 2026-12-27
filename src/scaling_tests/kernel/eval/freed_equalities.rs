@@ -149,6 +149,7 @@ fn asking_what_joined_arms_left_in_a_cell_visits_each_join_once() {
         let memory = free_first(&state_after_frees(1)).memory().clone();
         let start = ExecutionState::new().with_memory(memory.with_block(cell.base.clone(), 8));
         let mut current = start;
+        current.once_stale_cells.insert(cell.clone(), ());
         let ask = |state: &ExecutionState| {
             let read = state
                 .program_point()
@@ -171,7 +172,7 @@ fn asking_what_joined_arms_left_in_a_cell_visits_each_join_once() {
             );
             let mut joined = current.clone();
             joined.join_program_points(&kept, &set, current.path_link());
-            joined.note_joined_arms([&kept, &set], [&facts, &facts]);
+            joined.note_joined_arms(&current, [&kept, &set], [&facts, &facts]);
             assert_eq!(joined.joined_since.len() as u64, join + 1);
             if use_each {
                 most = most.max(ask(&joined));
@@ -194,5 +195,53 @@ fn asking_what_joined_arms_left_in_a_cell_visits_each_join_once() {
     assert!(
         last.iter().all(|&(_, _, again)| again <= last[0].2 + 16),
         "{last:?}"
+    );
+}
+
+/// Writes that may reach every cell make each join a possible change of each.
+/// The joins are asked only about cells that held a stale pointer.
+#[test]
+fn reading_many_cells_after_many_joins_asks_no_join_about_a_cell_never_stale() {
+    let measure = |size: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let cells = (0..size)
+            .map(|index| {
+                Address::new(
+                    AddressBase::Symbolic(Variable(500)),
+                    AddressOffset::constant(8 * index as i64),
+                )
+            })
+            .collect::<Vec<_>>();
+        let memory = free_first(&state_after_frees(1)).memory().clone();
+        let mut current = ExecutionState::new().with_memory(memory);
+        let ((), joining) = crate::instrumentation::measure_deterministic_work(|| {
+            for join in 0..size {
+                let kept = current.clone();
+                let value = ProgramValue::pointer(named(1000 + join));
+                let memory = current.memory().clone().store(named(3000 + join), value);
+                let set = current.clone().with_memory(memory);
+                let mut joined = current.clone();
+                joined.join_program_points(&kept, &set, current.path_link());
+                joined.note_joined_arms(&current, [&kept, &set], [&facts, &facts]);
+                current = joined;
+            }
+        });
+        let ((), reading) = crate::instrumentation::measure_deterministic_work(|| {
+            for cell in &cells {
+                let read = current
+                    .program_point()
+                    .symbolic_pointer_version_load(cell, ProgramType::Void.ptr());
+                let address = read.pointer().unwrap().address().clone();
+                assert!(joined_stale_mark(&current, &address, &facts).is_none());
+            }
+        });
+        (joining, reading)
+    };
+    let work = [8u64, 32, 128].map(|size| measure(size));
+    assert!(
+        work.windows(2)
+            .all(|pair| pair[1].0 <= 6 * pair[0].0 && pair[1].1 <= 6 * pair[0].1),
+        "{work:?}"
     );
 }

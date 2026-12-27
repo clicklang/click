@@ -12108,6 +12108,9 @@ pub struct ExecutionState {
     /// `kept_since`, it selects nothing but a refusal.
     pub(super) joined_since:
         PersistentMap<program_point::ProgramPointId, Arc<super::eval::JoinedArms>>,
+    /// The memory cells that held a stale pointer at some time on a path here.
+    /// `joined_since` is asked about these alone.
+    pub(super) once_stale_cells: PersistentMap<Address, ()>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12238,6 +12241,7 @@ impl ExecutionState {
             maybe_freed: _,
             maybe_freed_arguments: _,
             joined_since: _,
+            once_stale_cells: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
