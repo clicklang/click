@@ -3488,3 +3488,4 @@ generated in resource bodies. Speed not measured.
 - 03:18 (real, 12-27): STORE BESIDE FOLDED ready as proposal: bc46c9d804 (claude/soundness-07-store-beside-folded, +80/-38 verifier) on lend repair; gate OK, 15 of 245 more verify, 0 lost; after six rows -> USER optional.
 - 03:19 (real, 12-27): 401(d) cast rule c9c54bbd58 (claude/soundness-03-stale-casts) gate OK; edits marked_linked_list list_prepend (+test copy); loses harmless cast after unrelated free; lane 26 attacks; rebase after #8079 -> USER.
 - 03:21 (real, 12-27): 398 f89bd93bb9 passes lane 20; waits gate + lane 23 + merge with #8081. #8079 enqueued with 1bab60e5d8.
+- 03:23 (real, 12-27): lane 16: 322 head 5e2385ad52 gate+Clippy OK (11,307), merging newest master; all-9,121-proof audit found 11 nightly mdtests broken by #8073 on d545e94b95 (each cured by #8076 or 852f5a1859) -> lane 19; audit to be rerun on lane 19's hash. 322 new loss: old(b.n) for by-value struct postcondition.
