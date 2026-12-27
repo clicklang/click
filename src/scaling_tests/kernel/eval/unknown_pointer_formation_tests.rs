@@ -244,14 +244,32 @@ fn coverage_through_an_equal_pointer_ignores_aliases_of_the_address() {
 /// closing equalities do not walk the related facts.
 #[test]
 fn coverage_of_equal_pointers_is_selected_by_place() {
+    // Arguments, each with its own fact, before the equalities.
+    check_coverage_is_selected_by_place(&[4, 16, 64], &[(true, true)], &[true], &[false]);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: more sizes and shapes of the test above"]
+fn coverage_of_equal_pointers_is_selected_by_place_in_every_shape() {
+    let names = &[(true, false), (false, false), (true, true), (false, true)];
+    let both = &[true, false];
+    check_coverage_is_selected_by_place(&[4, 16, 64, 256], names, both, both);
+}
+
+fn check_coverage_is_selected_by_place(
+    sizes: &[u64],
+    names: &[(bool, bool)],
+    constant_lengths: &[bool],
+    equality_orders: &[bool],
+) {
     use crate::kernel::test_terms::{int32_literal, int32_variable};
-    let sizes = [4u64, 16, 64, 256];
-    for (many_names, argument) in [(true, false), (false, false), (true, true), (false, true)] {
-        for constant_length in [true, false] {
-            for equalities_first in [true, false] {
+    for &(many_names, argument) in names {
+        for &constant_length in constant_lengths {
+            for &equalities_first in equality_orders {
                 let mut builds = Vec::new();
                 let mut lookups = Vec::new();
-                for size in sizes {
+                for &size in sizes {
                     let _session = crate::kernel::VerificationSession::enter();
                     let used = named(argument, 938_000)
                         .with_bounds_owner(Some(Address::symbolic(Variable(938_001))));
