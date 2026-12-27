@@ -6863,6 +6863,21 @@ impl ResourceContext {
         if string_literal_blocks_may_alias(&range.base().base, &pointer.base) {
             return false;
         }
+        // Every candidate below is an owned member of the operand's own
+        // block, and the two operands need distinct members. Most small
+        // compositions a cell is asked against cannot supply them.
+        crate::instrumentation::record_deterministic_work(1);
+        let (range_block, pointer_block) = (&range.base().base, &pointer.base);
+        let index = &self.storage.index;
+        let may_hold_both = if range_block == pointer_block {
+            index.shared_owned_memory_blocks.contains_key(range_block)
+        } else {
+            index.owned_memory_by_block.contains_key(range_block)
+                && index.owned_memory_by_block.contains_key(pointer_block)
+        };
+        if !may_hold_both {
+            return false;
+        }
         let mut range_answers = BTreeMap::<ResourceEntryId, bool>::new();
         let mut holds_range = |entry: &ResourceEntryId| {
             *range_answers.entry(*entry).or_insert_with(|| {

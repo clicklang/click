@@ -1573,6 +1573,22 @@ fn a_range_missing_a_cell_reads_only_the_members_at_their_roots() {
                 }
             }));
         assert!(!ask(&viewed, last - 1, last).0, "a view separates nothing");
+        let alone = ResourceContext::new().unchecked_with_facts(
+            frame
+                .facts()
+                .iter()
+                .filter(|fact| {
+                    fact.memory_own_range()
+                        .is_some_and(|range| *range.base() == parameter_base(last))
+                })
+                .cloned(),
+        );
+        assert_eq!(alone.facts().len(), 1);
+        assert_eq!(
+            ask(&alone, last - 1, last),
+            (false, 1),
+            "one owner in the block separates nothing in it"
+        );
         (proved, refused)
     };
     let members = PARAMETER_SIZES.map(|size| (size, run(size, 0)));
