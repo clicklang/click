@@ -7570,6 +7570,20 @@ fn live_object_differs_from_null(
         })
 }
 
+/// Whether `pointer` is known to be null or shown to be formed in a live
+/// object: a byte at it, or at the start it is formed from, is enough, so the
+/// end of a held array is shown too.
+pub(super) fn is_shown_live_or_null(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    state.memory().is_unfreed_own_allocation(pointer)
+        || object_is_live(state, pointer, assumptions)
+        || object_is_live(state, &pointer.object_base(), assumptions)
+        || is_known_null(pointer, assumptions)
+}
+
 fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
     assumptions.decide_boolean_operand(
         StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),

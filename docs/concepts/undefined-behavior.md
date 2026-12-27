@@ -228,6 +228,17 @@ known; `q != n` does not say that. Knowing that the two addresses are equal
 does not allow the comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
+Once the function has freed a block, made one, or had one returned to it, a
+conversion to an integer needs the same evidence, whatever the integer is then
+used for: `(uintptr_t)q` is refused with `conversion to an integer of a pointer
+that is not shown to point to a live object` unless the function holds the
+object, or the array it is in or at the end of, or `q` is known to be null
+(`mdtests/a_pointer_kept_from_a_free_is_not_converted_to_an_integer.md`,
+`mdtests/a_field_is_not_converted_to_an_integer_beside_a_new_block.md`,
+`mdtests/a_pointer_to_a_live_object_is_converted_to_an_integer_after_a_free.md`).
+Convert it before the free or allocation otherwise
+(`mdtests/a_pointer_converted_before_the_free_keeps_its_integer.md`).
+
 Known unsound gaps remain, where the verifier does not see that one side is a
 new allocation or does not check the comparison:
 
@@ -237,7 +248,8 @@ new allocation or does not check the comparison:
   own;
 - with a pointer known to have only the same address as the new one, by
   `(uintptr_t)k == (uintptr_t)n`;
-- in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may
+- of integers converted from the pointers, when the older one was converted
+  before the function freed or made a block, or in a called function: GCC may
   still take the pointers to differ;
 - of a new local's address with a pointer to a local that has ended.
 

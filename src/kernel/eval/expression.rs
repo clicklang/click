@@ -1253,6 +1253,27 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     Some(UndefinedBehavior::FreedPointerUse)
 }
 
+/// Whether the program converts to an integer a pointer nothing shows to be to a
+/// live object, after this function freed or made a block. The pointer may have
+/// been kept from a block since freed, whose address a new one can have. Its
+/// value is then indeterminate (C11 6.2.4p2), and GCC takes the two integers to
+/// differ whatever the addresses are, in a comparison or in arithmetic. The
+/// integer of a pointer converted while its block was live is an ordinary value,
+/// which is why this asks at the conversion and not where the integer is used.
+/// Facts only allow the conversion; they do not choose its term.
+fn converts_possibly_stale_pointer(
+    state: &ExecutionState,
+    value: &ProgramValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    let ProgramValue::Pointer(pointer) = value else {
+        return false;
+    };
+    !SpecificationAccessScope::is_active()
+        && state.memory().heap_may_have_reused_a_block()
+        && !super::operators::is_shown_live_or_null(state, pointer.address(), assumptions)
+}
+
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.
 pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
@@ -2242,7 +2263,11 @@ pub(super) fn evaluate_cast_value_paths(
         // a store. See `freed_pointer_use`.
         let outcome = match outcome {
             ExpressionOutcome::Value(value) if !target_type.is_thin_pointer() => {
-                match freed_pointer_use(state, &value, assumptions) {
+                match freed_pointer_use(state, &value, assumptions).or_else(|| {
+                    (target_type != ProgramType::Bool
+                        && converts_possibly_stale_pointer(state, &value, assumptions))
+                    .then_some(UndefinedBehavior::PossiblyStaleConversion)
+                }) {
                     Some(undefined_behavior) => {
                         ExpressionOutcome::UndefinedBehavior(undefined_behavior)
                     }

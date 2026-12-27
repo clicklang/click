@@ -8207,6 +8207,9 @@ pub enum UndefinedBehavior {
     /// a pointer to no object shown live. Were they equal, the pointer would be
     /// one kept from a block since freed.
     PossiblyStaleComparison,
+    /// A pointer not shown to be to a live object is converted to an integer
+    /// after the function freed or made a block.
+    PossiblyStaleConversion,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8275,6 +8278,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleConversion => "conversion to an integer of a pointer that is not \
+                 shown to point to a live object: it may have been kept from a freed block, and its \
+                 value is then indeterminate; own or view its object, show it null, or convert it \
+                 before the `free` or `malloc`"
                 .to_string(),
             Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
                  is not shown to point to a live object: if they are equal, it may have been kept \

@@ -39,6 +39,15 @@ struct node* list_prepend(int32 value, struct node* tail) {
     if node == 0 {
         step_until(function.exit);
     } else {
+        // The list is null or held, so its pointer has an integer value.
+        step_until(statement(3).entry);
+        if tail == 0 {
+            step();
+        } else {
+            let { next: rest } = unfold(marked_list(tail));
+            step();
+            fold(marked_list(tail));
+        }
         step_until(function.exit);
         have aligned(tail, 8) by close();
         have result->word == address(tail) by close();

@@ -6445,6 +6445,23 @@ impl SymbolicMemory {
                 && self.heap.live_allocations.contains_key(&start)
     }
 
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
+    }
+
     /// Records that each of `starts` may be the start of a block a call
     /// returned. No byte changes.
     pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {

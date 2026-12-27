@@ -178,3 +178,98 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
         }
     }
 }
+
+/// Whether a conversion to an integer may meet a stale pointer is a question
+/// about its operand and one entry of each heap record, however many blocks
+/// were freed, are live or were returned, and whatever is held.
+#[test]
+fn possibly_stale_conversions_ignore_unrelated_blocks_and_resources() {
+    for grow in [
+        "freed",
+        "live",
+        "returned",
+        "claimed",
+        "resources",
+        "aliases",
+    ] {
+        for shown in [true, false] {
+            let samples = [8u64, 32, 128].map(|size| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let heap = |id: u64| {
+                    Address::new(AddressBase::Heap(996_000 + id), AddressOffset::constant(0))
+                };
+                let own = |base: Address| {
+                    ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                        base,
+                        &int32_literal(0),
+                        &int32_literal(1),
+                        4,
+                    ))
+                };
+                let word = || AllocationSize::int32(4);
+                let old = Address::symbolic(Variable(997_000));
+                let mut facts = PureFactContext::new();
+                let mut resources = ResourceContext::new();
+                let mut memory = crate::kernel::SymbolicMemory::new();
+                if shown {
+                    resources = resources.unchecked_with_fact(own(old.clone()));
+                }
+                for index in 1..=size {
+                    let other = Address::symbolic(Variable(997_000 + index));
+                    match grow {
+                        "resources" => resources = resources.unchecked_with_fact(own(other)),
+                        "aliases" => {
+                            facts = facts.assume_condition_field(
+                                StoredConditionTerm::address_equal(&old, &other),
+                                true,
+                            );
+                        }
+                        "returned" => {
+                            memory = memory
+                                .with_returned_heap_allocation_claim(other, word())
+                                .expect("a new allocation");
+                        }
+                        "claimed" => {
+                            memory = memory
+                                .with_heap_allocation_claim(other, word())
+                                .expect("an entry allocation");
+                        }
+                        _ => {
+                            memory = memory
+                                .with_heap_allocation_claim(heap(index), word())
+                                .expect("a new allocation");
+                            if grow == "freed" {
+                                memory = memory
+                                    .free_heap_block(&heap(index), &facts)
+                                    .expect("a live block");
+                            }
+                        }
+                    }
+                }
+                // Allocations the function was given are not new to it.
+                assert_eq!(
+                    memory.heap_may_have_reused_a_block(),
+                    !matches!(grow, "claimed" | "resources" | "aliases"),
+                    "{grow}, size={size}"
+                );
+                let memory = memory
+                    .with_heap_allocation_claim(heap(0), word())
+                    .expect("a new allocation");
+                resources.synchronize_memory_equalities(&facts);
+                let state = ExecutionState::new()
+                    .with_memory(memory)
+                    .with_resource_context(resources);
+                let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    state.memory().heap_may_have_reused_a_block()
+                        && !is_shown_live_or_null(&state, &old, &facts)
+                });
+                assert_eq!(stale, !shown, "{grow}, size={size}");
+                work
+            });
+            assert!(
+                samples.iter().all(|work| *work <= samples[0] + 64),
+                "{grow}, shown={shown}: {samples:?}"
+            );
+        }
+    }
+}
