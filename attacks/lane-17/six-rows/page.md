@@ -56,7 +56,7 @@ Two other sessions attacked the change with their own programs:
 - **Gate:** the full gate passes (11,335 tests and 5 more), and so does Clippy.
 - **Whole repository:** 9,242 mdtests and 195 example and integration files give the same verdicts as master.
 - **Cost:** proof work goes down by 0.36% on cJSON. In a loop that refolds a resource and restates 8, 32 or 64 separations of it, work goes up by 4%, 6% and 3%.
-- **Slow examples the gate skips:** `rbtree-augmented` verifies on both. `arena`, `string-get-size`, `rbtree-insert` and `rbtree-erase` already fail on master, with the same messages here. A separate fix for master is under way, so what this change does to the rest of those four proofs isn't known yet.
+- **Slow examples the gate skips:** nothing is lost. `rbtree-augmented` verifies on both. `arena`, `string-get-size`, `rbtree-insert` and `rbtree-erase` fail on master today; with the pending repair for #8073 they all verify, with and without this change. So do the 13 proofs of the Linux red-black tree.
 - **Size:** about 1,800 lines of code added and 290 removed in `src`, without tests, comments or blank lines. It adds 78 mdtests and edits nine Rust test files; no check in them was relaxed.
 
 This compares `78b56884ce` with master `7d4cbb6d1c`, which it includes. I rebuilt both in empty folders and got the same results on my test set and the examples above. The example programs are in `ways-round/` and `../closed-scope-set/lost-ways-round/`.
