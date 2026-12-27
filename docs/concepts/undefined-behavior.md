@@ -267,6 +267,9 @@ replace a block in it: after lending a list, `h->next == q` needs `q` to be
 owned or viewed at its first byte, as by `views q->next`. Memory unchanged
 since entry, or that the function kept across the call, still holds older
 pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
+After a loop, an invariant that a local equals a pointer passed in, `z == p`,
+says the same
+(`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
 
 This also refuses some correct code: a new node compared with a pointer the
 function does not own, although nothing was freed. So is a block a pool hands

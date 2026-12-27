@@ -7607,6 +7607,11 @@ fn compares_with_possibly_stale_pointer(
         if is_new(pointer)
             || state.memory().may_be_an_unnamed_new_block(pointer)
                 && !read_predates_unnamed_blocks(pointer, assumptions)
+                // Stated to be one pointer with one passed in, as by a loop's
+                // `invariant z == p`.
+                && assumptions
+                    .pointer_in_block(pointer, &AddressBase::ExternalArgument)
+                    .is_none()
         {
             return Some(pointer.clone());
         }
