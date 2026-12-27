@@ -1,0 +1,309 @@
+From bf0c9567cd4d9d9a748ef5e81b24c15e88437b61 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 02:42:03 +0000
+Subject: [PATCH] Find a separation a refold keeps before planning it
+
+A loop that refolds a resource restates its separations of a new state. Each
+follows from the stated one and what the fold says it covers, but only the
+search found that, so every one was planned beside all earlier invariants.
+`close()` and the invariant bundle now look the stated one up by its key.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...te_a_separation_after_moving_the_buffer.md | 66 +++++++++++++++++++
+ ...es_a_separation_after_moving_the_buffer.md | 64 ++++++++++++++++++
+ src/kernel/proof/facts.rs                     | 28 ++++++++
+ src/kernel/reasoning/path_facts.rs            | 15 +++++
+ .../surface/tests/scaling_tests.rs            | 27 ++++++--
+ .../proof/proof_object/step_application.rs    |  1 +
+ 6 files changed, 196 insertions(+), 5 deletions(-)
+ create mode 100644 mdtests/a_loop_does_not_restate_a_separation_after_moving_the_buffer.md
+ create mode 100644 mdtests/a_loop_owes_a_separation_after_moving_the_buffer.md
+
+diff --git a/mdtests/a_loop_does_not_restate_a_separation_after_moving_the_buffer.md b/mdtests/a_loop_does_not_restate_a_separation_after_moving_the_buffer.md
+new file mode 100644
+index 0000000000..15a9b2c8a5
+--- /dev/null
++++ b/mdtests/a_loop_does_not_restate_a_separation_after_moving_the_buffer.md
+@@ -0,0 +1,66 @@
++# A loop does not restate a separation after moving the buffer
++
++The body gives `n` the buffer `*b` points to, which may be where `z` points. The
++fold says nothing about the old buffer holding the new one, so `close()` does not
++take the old separation for the restated invariant.
++
++```c filename=a_loop_does_not_restate_a_separation_after_moving_the_buffer.c
++struct vec { int *data; int len; };
++void take(struct vec *n, int **b, int *z) {
++    int i = 0;
++    while (i < 1) {
++        int *t = n->data;
++        n->data = *b;
++        *b = t;
++        i = i + 1;
++    }
++}
++```
++
++```click
++verifying "a_loop_does_not_restate_a_separation_after_moving_the_buffer.c";
++resource vec(p: struct vec*) {
++    field len: int32;
++    owns *p;
++    owns p->data[0..1];
++    fact p->len == len;
++}
++resource spare(b: int32**) {
++    owns *b;
++    owns (*b)[0..1];
++}
++void take(struct vec* n, int32** b, int32* z) {
++    owns l: vec(n);
++    owns spare(b);
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        owns l;
++        owns spare(b);
++        invariant 0 <= i;
++        invariant i <= 1;
++        invariant separate(l, memory(*z));
++        decreases 1 - i;
++        maintain by {
++            unfold(l);
++            unfold(spare(b));
++            step();
++            step();
++            step();
++            step();
++            fold(l);
++            fold(spare(b));
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: remained open
++```
+diff --git a/mdtests/a_loop_owes_a_separation_after_moving_the_buffer.md b/mdtests/a_loop_owes_a_separation_after_moving_the_buffer.md
+new file mode 100644
+index 0000000000..5f802b9002
+--- /dev/null
++++ b/mdtests/a_loop_owes_a_separation_after_moving_the_buffer.md
+@@ -0,0 +1,64 @@
++# A loop owes a separation after moving the buffer
++
++The body ends without `close()`. The restated separation is still owed: the
++resource now covers the buffer `*b` pointed to, which may be where `z` points.
++
++```c filename=a_loop_owes_a_separation_after_moving_the_buffer.c
++struct vec { int *data; int len; };
++void take(struct vec *n, int **b, int *z) {
++    int i = 0;
++    while (i < 1) {
++        int *t = n->data;
++        n->data = *b;
++        *b = t;
++        i = i + 1;
++    }
++}
++```
++
++```click
++verifying "a_loop_owes_a_separation_after_moving_the_buffer.c";
++resource vec(p: struct vec*) {
++    field len: int32;
++    owns *p;
++    owns p->data[0..1];
++    fact p->len == len;
++}
++resource spare(b: int32**) {
++    owns *b;
++    owns (*b)[0..1];
++}
++void take(struct vec* n, int32** b, int32* z) {
++    owns l: vec(n);
++    owns spare(b);
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    step_until(loop(0).entry);
++    loop {
++        owns l;
++        owns spare(b);
++        invariant 0 <= i;
++        invariant i <= 1;
++        invariant separate(l, memory(*z));
++        decreases 1 - i;
++        maintain by {
++            unfold(l);
++            unfold(spare(b));
++            step();
++            step();
++            step();
++            step();
++            fold(l);
++            fold(spare(b));
++            step();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: remained open
++```
+diff --git a/src/kernel/proof/facts.rs b/src/kernel/proof/facts.rs
+index d12a7be375..49013f78eb 100644
+--- a/src/kernel/proof/facts.rs
++++ b/src/kernel/proof/facts.rs
+@@ -1507,6 +1507,34 @@ impl PureFactStore {
+         facts
+     }
+ 
++    /// Carry a stated separation to a resource `goal` names that the stated one
++    /// is known to contain, as after a fold said it covers what it did.
++    ///
++    /// Each leaf costs one lookup of the exact fact per container of its
++    /// resources. What else a container is separate from is not read.
++    pub fn with_separations_of_containers(&self, goal: &Proposition) -> Self {
++        let mut facts = self.clone();
++        let mut pending = vec![goal];
++        while let Some(part) = pending.pop() {
++            match part {
++                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
++                // A conclusion that holds needs none of its guards.
++                Proposition::Implies(_, conclusion) => pending.push(conclusion.as_ref()),
++                Proposition::ResourceSeparate { left, right }
++                    if !facts.contains(part)
++                        && self
++                            .assumptions
++                            .stated_separation_premises(left, right)
++                            .is_some() =>
++                {
++                    facts = facts.with_fact(part.clone());
++                }
++                _ => {}
++            }
++        }
++        facts
++    }
++
+     /// Observes only the separation explicitly requested at this checked C
+     /// state. Unfolding independent instances exposes members of the same
+     /// live partition, even when their retained body compositions are separate.
+diff --git a/src/kernel/reasoning/path_facts.rs b/src/kernel/reasoning/path_facts.rs
+index 800458fe73..65c3adb851 100644
+--- a/src/kernel/reasoning/path_facts.rs
++++ b/src/kernel/reasoning/path_facts.rs
+@@ -1955,6 +1955,21 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
+             crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, source);
+             true
+         }
++        // A resource folded again is separate from what it was separate from
++        // while it covers the same memory. The fold stated what it covers, so
++        // each container costs one lookup of the exact fact.
++        Proposition::ResourceSeparate { left, right } => {
++            let Some(premises) = assumptions.stated_separation_premises(left, right) else {
++                return false;
++            };
++            for premise in &premises {
++                crate::kernel::assumptions::record_implicit_consulted_premises(
++                    assumptions,
++                    premise,
++                );
++            }
++            true
++        }
+         Proposition::And(left, right) => {
+             selected_obligation_is_stated(assumptions, left)
+                 && selected_obligation_is_stated(assumptions, right)
+diff --git a/src/scaling_tests/surface/tests/scaling_tests.rs b/src/scaling_tests/surface/tests/scaling_tests.rs
+index d3eec0a815..26f1bbd928 100644
+--- a/src/scaling_tests/surface/tests/scaling_tests.rs
++++ b/src/scaling_tests/surface/tests/scaling_tests.rs
+@@ -14070,13 +14070,22 @@ resource cell(p: int32*) { owns *p; }
+ 
+ /// The work of every tactic of a program that verifies.
+ fn verified_tactic_work(c: &str, click: &str) -> usize {
++    verified_work_of(c, click, |_| true)
++}
++
++/// The work of the tactics named so in a program that verifies.
++fn verified_work_of(c: &str, click: &str, named: impl Fn(&str) -> bool) -> usize {
+     use crate::instrumentation::{VerificationEvent, collect};
+     let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
+     verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+     events
+         .iter()
+         .map(|event| match event {
+-            VerificationEvent::TacticFinished { work, .. } => *work,
++            VerificationEvent::TacticFinished { tactic, work, .. }
++                if named(&tactic.tactic_name) =>
++            {
++                *work
++            }
+             _ => 0,
+         })
+         .sum()
+@@ -14120,8 +14129,8 @@ void probe(struct vec* n, int32* z{}) {{
+ }
+ 
+ /// The work of a loop whose body refolds a resource, keeping `count` stated
+-/// separations of it.
+-fn refolding_loop_work(count: usize) -> usize {
++/// separations of it, in the tactics named so.
++fn refolding_loop_work(count: usize, named: impl Fn(&str) -> bool) -> usize {
+     let c = format!(
+         "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
+         pointers(count, "", |i| format!(", int *u{i}"))
+@@ -14157,7 +14166,7 @@ void probe(struct vec* n, int32 k{}) {{
+         each("requires"),
+         each("invariant"),
+     );
+-    verified_tactic_work(&c, &click)
++    verified_work_of(&c, &click, named)
+ }
+ 
+ /// Each separation a loop keeps across a refold is proved from the few facts
+@@ -14165,6 +14174,14 @@ void probe(struct vec* n, int32 k{}) {{
+ /// trying every other separation for each one adds more than three times it.
+ #[test]
+ fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
+-    let [none, eight] = [0, 8].map(refolding_loop_work);
++    let [none, eight] = [0, 8].map(|count| refolding_loop_work(count, |_| true));
+     assert!(eight <= 2 * none, "{eight} against {none}");
+ }
++
++/// The closer finds a separation kept across a refold by its own key, before
++/// it plans the invariant beside every earlier one.
++#[test]
++fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
++    let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
++    assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
++}
+diff --git a/src/surface/proof/proof_object/step_application.rs b/src/surface/proof/proof_object/step_application.rs
+index 8f249e4903..e80ab60c29 100644
+--- a/src/surface/proof/proof_object/step_application.rs
++++ b/src/surface/proof/proof_object/step_application.rs
+@@ -863,6 +863,7 @@ impl<'a> Proof<'a> {
+             let facts = self.facts().with_exact_partition_separation(goal, held);
+             let facts = self.with_separations_of_recorded_owners(facts, goal);
+             let facts = facts.with_containments_in_held_owners(goal, held);
++            let facts = facts.with_separations_of_containers(goal);
+             self.state
+                 .replace_focused_obligation_and_facts(
+                     self.focused_obligation()
+-- 
+2.43.0
+
