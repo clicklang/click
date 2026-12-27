@@ -27,6 +27,11 @@ pub(super) fn pointers_overwritten_before_read(
     effect_checks: &[LoopEffectCheck],
 ) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
+    // A pass that ends no object leaves no local freed. If one did all the
+    // same, it could not return to the head.
+    if entry.has_no_stale_pointers() && !may_end_an_object(body) {
+        return names;
+    }
     collect_loop_modified_locals(body, &mut names);
     let is_pointer = |name: &BindingName| {
         let value = entry.locals.get(name);
@@ -63,6 +68,35 @@ pub(super) fn pointers_overwritten_before_read(
     names.retain(|name| !read.contains(name));
     names.extend(freed_last);
     names
+}
+
+/// Whether `statement` may end the lifetime of a block or a local.
+fn may_end_an_object(statement: &ProgramStatement) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::LoopTest { .. } => false,
+        ProgramStatement::Seq(items) => items.iter().any(|item| may_end_an_object(item)),
+        ProgramStatement::If {
+            then_branch,
+            else_branch,
+            ..
+        } => may_end_an_object(then_branch) || may_end_an_object(else_branch),
+        _ => true,
+    }
 }
 
 /// Add to `freed` the locals in `open` that some path through `statement`
