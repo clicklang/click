@@ -3939,3 +3939,4 @@ generated in resource bodies. Speed not measured.
 - 21:39 (real, 12-27): plain d072f3b1b0 nightly scaling: only 4 fail (10 of 11 kernel ones already fixed by the user's merges): 1 setup, 2 stale counts (user's yes needed), 1 unsettled (joining_a_named_invocation..., 135 vs 118 at 256). Lane 21: test-only commit = setup + Clippy line.
 - 21:39 (real, 12-27): 46/95 new head 7224573f02 (commit only; on d072f3b1b0 + 6619ef600e): suite 11,410, Clippy ok (contains the Clippy line). NOT FINAL: lanes 17, 20, 26 attack; twins, loops, audits, page to come.
 - 21:40 (real, 12-27): #8107 attacked (lane 20): 0 differences in ~79,000 programs. New crash: undeclared name in a named child resource's argument (contracts.rs:3496) -> lane 19 fixes at the declaration (needs user's yes).
+- 21:42 (real, 12-27): lock fix NEW HEAD 41bc1f1838 (d072f3b1b0; gate 11,359+5; 252/102 lines; edits one scaling test); texts replaced; waits lane 17 + cJSON.
