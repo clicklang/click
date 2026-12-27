@@ -3608,3 +3608,4 @@ generated in resource bodies. Speed not measured.
 - 07:50 (real, 12-27): 377 READY 90b21cd4ff (gate 11,317+5, Clippy OK, on 01aaeb6bb9); 240/2,729 lost, 0/1,088 false (was 695); cJSON 33/33. 380 on d5098900f2: call c962109207 (gating), loop 6b72d677cb.
 - 07:51 (real, 12-27): pr377.md refreshed from lane 29's branch (soundness-29/p32); 380 page read (283 lines, 1 of 28 lost).
 - 07:52 (real, 12-27): lane 26 on 403 49f4e6f254: 4 of 2,528 lost, 0 of 360 false; own set: 12 of 45 lent-list comparisons lost (fair: contract lets call replace node); loss to repair if small: a[i]==q loop over unchanged array after a call (lane 3). Seven-fix combination: no new false kind.
+- 07:52 (real, 12-27): lane 20 attacked 2b9306d5de: 0 of 1,114 false, none lost.
