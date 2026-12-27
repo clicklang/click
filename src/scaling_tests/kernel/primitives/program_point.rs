@@ -1258,6 +1258,76 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
     );
 }
 
+/// The exit of a call that ends blocks its named ranges cover costs the same
+/// for each range and block, and leaves a read of a cell the call wrote named
+/// at the call's effect.
+#[test]
+fn a_call_exit_looks_up_each_block_it_ends_once() {
+    use crate::kernel::test_terms::{int32_allocation_size, int32_literal_range};
+
+    let mut samples = Vec::new();
+    for count in [8u64, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let context = PureFactContext::new();
+        let cell = slot();
+        let size = || int32_allocation_size(int32_literal(4));
+        let freed = |index: u64| {
+            Address::new(
+                AddressBase::Heap(990_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let mut memory = SymbolicMemory::new().with_block(cell.base.clone(), 8);
+        for index in 0..count {
+            memory = memory
+                .with_heap_allocation_claim(freed(index), size())
+                .unwrap();
+        }
+        let before = stored(&ExecutionState::new().with_memory(memory), 7);
+        let ranges = std::iter::once(cell.clone())
+            .chain((0..count).map(freed))
+            .map(|base| int32_literal_range(base, 0, 1))
+            .collect::<Vec<_>>();
+        let mut memory = before.memory().clone().with_call_memory_havoc(
+            Variable(990_900),
+            &ranges,
+            &context,
+            None,
+        );
+        let steps = memory.pending_steps.take();
+        let effect = before.program_point().path_link().after_call_effect(
+            intern_memory_ref(&memory),
+            steps,
+            None,
+            &[],
+        );
+        for index in 0..count {
+            memory = if index % 2 == 0 {
+                memory.free_heap_block(&freed(index), &context).unwrap()
+            } else {
+                memory.retire_contract_heap_allocation_claim(&freed(index), &size(), &context)
+            };
+        }
+        let steps = memory.pending_steps.take();
+        let shared = intern_memory_ref(&memory);
+        let (exit, work) = crate::instrumentation::measure_deterministic_work(|| {
+            effect.at_new_point(shared, steps)
+        });
+        let touched = |link: &PathLink| {
+            let node = link.node().unwrap();
+            node.touch_index.last_change(&cell, 4).node().unwrap().id
+        };
+        assert_eq!(touched(&exit), touched(&effect));
+        samples.push((count as usize, work));
+    }
+    assert!(
+        samples
+            .windows(2)
+            .all(|pair| pair[1].1 <= 5 * pair[0].1.max(1)),
+        "ending blocks at a call's exit grows faster than their number: {samples:?}"
+    );
+}
+
 /// A read of memory the caller kept finds its version before the call in
 /// constant work, however many blocks that call freed: both when the frees
 /// are recorded with the call's effect and when they are a later point.

@@ -859,7 +859,7 @@ fn retired_allocation_inside_call_havoc(
         .is_some_and(|havoc| call_havoc_covers_allocation(&havoc, allocation_base, bytes))
 }
 
-fn range_structurally_covers_allocation(
+pub(in crate::kernel) fn range_structurally_covers_allocation(
     range: &MemoryRange,
     allocation_base: &Address,
     bytes: MachineOperandView<'_>,
