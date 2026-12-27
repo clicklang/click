@@ -32,8 +32,8 @@ body shows that `q` is live or null.
   refused in both orders, and so it is when many programs run together.
   Importing two modules that share a name is already an error.
 - Still accepted, and documented: the cast happens inside a called function; the
-  integer goes through a call that returns it; a loop reassigns it with no
-  invariant about it; it is kept in memory across a call.
+  integer goes through a call that returns it; it is made or
+  reassigned in a loop and compared after it, with no invariant about it; it is kept in memory across a call.
 
 **Choice B: change nothing and document the hole.** No correct program is
 refused. The docs would say that Click does not check casts of pointers that may

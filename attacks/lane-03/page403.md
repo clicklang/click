@@ -39,6 +39,11 @@ Measured on programs written to stress this rule, not typical code:
 | 3 | 83 | 584 | 0 |
 | 4 | 83 | 584 to 588 | 0 |
 
+On another tester's broader sets, not aimed at this rule, all four parts together
+lose 4 of 2,528 correct programs, 0 of 1,569 about lists, and 0 of 659 others. In
+those 4, a loop frees its own `malloc` block and a pointer passed in is then
+compared with a local.
+
 Part 4 shows little there, because most loops in those sets are written in a way
 it doesn't help. In programs about loops alone it raises the correct ones
 accepted from 51 to 81; master accepts 165, but also 251 of 252 false ones,
