@@ -3786,3 +3786,4 @@ generated in resource bodies. Speed not measured.
 - 15:32 (real, 12-27): 405 91c1fd780b: 0 of 74 + 0 of 188 false; loses 28 of 110 mixed, 20 from any loop with a call between store and compare: lane 3 repairs (moves a check), new hash to come.
 - 15:32 (real, 12-27): doc link 3db064b836 (on master, via claude/soundness-19-floating-point; docs check to rerun); 8 scaling tests running on c37ee2ef86+d256+c8a9.
 - 15:37 (real, 12-27): ITEM 3 NOW TWO FIXES f2ecaffa9c (third ee2603bfb3 also reaches the with-hole: 10 programs; it + fourth wait for e7c06e09af). Lane 20 gates f2ecaffa9c + master. 87e379eb7b APPROVED by lane 20 (0 of 191+300+12).
+- 15:38 (real, 12-27): READY next list: expand 46e527bda7 (gate, Clippy), loop-in-with ed7b712dba (= 87e379eb7b, approved). Equal pointer on six rows 00941c3e38 (gate running). Six rows lose 24 of ~730 correct (separate(buf(p), a[2]) at exit; one have line) -> page.
