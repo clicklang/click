@@ -57,6 +57,20 @@ pub fn implication_candidates(
     facts.implication_sources_for_search(goal, SearchPermission::new())
 }
 
+/// Whether a separation stated of `left` and `right`, or of what contains one
+/// of them, proves theirs. A resource folded again is separate from what it was
+/// stated to be before, and planning need not relate the goal to other
+/// separations.
+pub fn separation_follows_from_stated(
+    context: &crate::kernel::PureFactContext,
+    left: &crate::kernel::Resource,
+    right: &crate::kernel::Resource,
+) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    record_discovery("separation_follows_from_stated");
+    context.stated_separation_premises(left, right).is_some()
+}
+
 /// Assumed `contains` facts leading from `parent` to `child`, for planning to
 /// cite one link at a time.
 pub fn resource_contains_chain(

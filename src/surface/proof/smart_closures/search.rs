@@ -10135,6 +10135,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(target @ SyntaxProposition::Separate { .. }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
+        // The atomic closer cites the stated separation this goal follows from.
+        // Relating the goal to each other one costs an equality proof apiece.
+        let mut stated = search_input.goal();
+        while let Some(Proposition::And(first, _)) = stated {
+            stated = Some(first);
+        }
+        if let Some(Proposition::ResourceSeparate { left, right }) = stated
+            && crate::kernel::search::separation_follows_from_stated(
+                search_input.facts().assumptions(),
+                left,
+                right,
+            )
+        {
+            return Ok(None);
+        }
         let Some(surfaces) = search_input.context_surface_propositions() else {
             return Ok(None);
         };
