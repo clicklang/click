@@ -3943,3 +3943,4 @@ generated in resource bodies. Speed not measured.
 - 21:42 (real, 12-27): lock fix NEW HEAD 41bc1f1838 (d072f3b1b0; gate 11,359+5; 252/102 lines; edits one scaling test); texts replaced; waits lane 17 + cJSON.
 - 21:42 (real, 12-27): 57f097b433 (lane 17): 0 of 20, 0 of 6; nothing lost vs 6619ef600e; vs master 24 correct SAVED programs lost (incl. 15 of 283 closed-scope). **MY 21:10 TABLE SAID ITEM 1 COST 'none known': WRONG, corrected to the user** (15 of 283 aimed; a have earlier is the way round).
 - 21:43 (real, 12-27): ROW 415 (serious, wrong value): undeclared name in a resource body resolves to the function's local inside loops. Lane 19 fixes; standing approval if <150 lines and nothing lost. 412 holes, 353 fixed.
+- 21:47 (real, 12-27): 388 b57ba92e7a hand sets pass (4 false at documented limit; 0 of 34 correct lost), 3,200 random running. 414 also at C++ try/catch (any join). 412 refuses 6 try/catch programs.
