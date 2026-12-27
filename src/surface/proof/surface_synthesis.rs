@@ -10917,6 +10917,10 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         base => base,
     };
+    let mut surface_base = surface_base;
+    let stepped = (!base_names_object && !range.carrier_has_known_bounds())
+        .then(|| keep_view_of_byte_steps(&mut surface_base, parameter_binding, state))
+        .flatten();
     let cast = |base: SyntaxTerm, to: ProgramType| {
         let cast = synthesize_observation_operand(base, to);
         if cast.is_none() {
@@ -11090,6 +11094,37 @@ pub(super) fn synthesize_surface_resource_subject(
         });
     };
     let width = range.element_width();
+    // Bytes stepped from `struct p *a` to a whole element, `a[i]` at a wide
+    // index, are a range of `struct p` again.
+    if !matches!(width, 1 | 2 | 4 | 8)
+        && let Some(name) = &stepped
+        && let Some(record) = name.struct_name()
+        && let Some(layout) = with_named_pointee_layout(name, parameter_binding, Clone::clone)
+        && layout.size().bytes() == Some(width)
+    {
+        let shape = CastShape::new(
+            ProgramType::struct_type(record).ptr(),
+            crate::kernel::IntegerCastMode::Standard,
+        );
+        let base = SyntaxTerm::CUnary {
+            operand: Box::new(surface_base),
+            op: CUnaryOp::Cast(shape),
+        };
+        return Some(ResourceSubject::Memory(ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: contract_expression_to_program_expression(&base)?,
+            start,
+            end,
+            surface: ContractSegmentSurface::RecordRange {
+                base,
+                start: surface_start,
+                end: surface_end,
+                layout: std::sync::Arc::new(RecordRangeLayout { layout }),
+            },
+        }));
+    }
     // A non-scalar stride needs the declaration used by the range. In
     // particular, naming the address of a cast parameter alone (a worker's
     // void * argument, for example) would drop the record type and stride.
@@ -11174,6 +11209,76 @@ pub(super) fn synthesize_surface_resource_subject(
             },
         },
     }))
+}
+
+/// Where `base` steps the bytes of a named object pointer,
+/// `(a as (uint8 *)) + k`, steps them through Click's untyped pointer
+/// instead, `((a as Pointer) as (uint8 *)) + k`: the first is the byte view
+/// of `a`'s whole allocation, and the second keeps the array object `a`
+/// points into. Returns the name stepped. This follows the written spine to
+/// that one name.
+fn keep_view_of_byte_steps(
+    base: &mut SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<crate::kernel::BindingName> {
+    let byte_pointer = ProgramType::UInt8.ptr();
+    let kept_name = |source: &ProgramExpression| {
+        let ProgramExpression::Variable(name) = source else {
+            return None;
+        };
+        let source = SyntaxTerm::ProgramExpression(source.clone());
+        spelled_pointer_type(&source, parameter_binding, state)
+            .ty
+            .filter(|ty| {
+                ty.is_thin_pointer()
+                    && !ty.is_character_pointer()
+                    && *ty != ProgramType::Opaque.ptr()
+            })
+            .map(|_| name.clone())
+    };
+    let mut term = base;
+    let mut expression = loop {
+        crate::instrumentation::record_deterministic_work(1);
+        term = match term {
+            SyntaxTerm::Add(pointer, _) => pointer,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::PointerOffsetBytes(_),
+            } => operand,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::Cast(shape),
+            } if shape.target_type == byte_pointer => {
+                let name = kept_name(&contract_expression_to_program_expression(operand)?)?;
+                **operand =
+                    synthesize_observation_operand((**operand).clone(), ProgramType::Opaque.ptr())?;
+                return Some(name);
+            }
+            SyntaxTerm::ProgramExpression(expression) => break expression,
+            _ => return None,
+        };
+    };
+    loop {
+        crate::instrumentation::record_deterministic_work(1);
+        expression = match expression {
+            ProgramExpression::Add(pointer, _)
+            | ProgramExpression::PointerOffsetBytes { pointer, .. } => pointer,
+            ProgramExpression::Cast {
+                expression: source,
+                target_type,
+                ..
+            } if *target_type == byte_pointer => {
+                let name = kept_name(source)?;
+                **source = crate::kernel::program_expression::cast(
+                    (**source).clone(),
+                    ProgramType::Opaque.ptr(),
+                );
+                return Some(name);
+            }
+            _ => return None,
+        };
+    }
 }
 
 fn with_named_pointee_layout<T>(
