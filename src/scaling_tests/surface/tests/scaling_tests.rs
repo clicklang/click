@@ -14155,13 +14155,22 @@ resource cell(p: int32*) { owns *p; }
 
 /// The work of every tactic of a program that verifies.
 fn verified_tactic_work(c: &str, click: &str) -> usize {
+    verified_work_of(c, click, |_| true)
+}
+
+/// The work of the tactics named so in a program that verifies.
+fn verified_work_of(c: &str, click: &str, named: impl Fn(&str) -> bool) -> usize {
     use crate::instrumentation::{VerificationEvent, collect};
     let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
     verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
     events
         .iter()
         .map(|event| match event {
-            VerificationEvent::TacticFinished { work, .. } => *work,
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if named(&tactic.tactic_name) =>
+            {
+                *work
+            }
             _ => 0,
         })
         .sum()
@@ -14205,8 +14214,8 @@ void probe(struct vec* n, int32* z{}) {{
 }
 
 /// The work of a loop whose body refolds a resource, keeping `count` stated
-/// separations of it.
-fn refolding_loop_work(count: usize) -> usize {
+/// separations of it, in the tactics named so.
+fn refolding_loop_work(count: usize, named: impl Fn(&str) -> bool) -> usize {
     let c = format!(
         "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
         pointers(count, "", |i| format!(", int *u{i}"))
@@ -14242,7 +14251,7 @@ void probe(struct vec* n, int32 k{}) {{
         each("requires"),
         each("invariant"),
     );
-    verified_tactic_work(&c, &click)
+    verified_work_of(&c, &click, named)
 }
 
 /// Each separation a loop keeps across a refold is proved from the few facts
@@ -14250,6 +14259,14 @@ void probe(struct vec* n, int32 k{}) {{
 /// trying every other separation for each one adds more than three times it.
 #[test]
 fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
-    let [none, eight] = [0, 8].map(refolding_loop_work);
+    let [none, eight] = [0, 8].map(|count| refolding_loop_work(count, |_| true));
     assert!(eight <= 2 * none, "{eight} against {none}");
+}
+
+/// The closer finds a separation kept across a refold by its own key, before
+/// it plans the invariant beside every earlier one.
+#[test]
+fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
+    let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
+    assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
 }
