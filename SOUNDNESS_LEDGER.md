@@ -3713,3 +3713,4 @@ generated in resource bodies. Speed not measured.
 - 11:56 (real, 12-27): HOLD 380 (5691322547) in combination: its own scaling test a_call_that_gives_up_lists_costs_what_it_is_given underflows when merged with the rest (alone OK); lane 21 finding whether test assumption or lost record. Else list tree: kernel 7 failures all master's (2 cured), surface only master's 2.
 - 11:57 (real, 12-27): #7710 merge f042125336 (403 b04f1e4728) gating; must take 0617583581; page being written; extra loss owns 2 of ra(0).
 - 11:59 (real, 12-27): 408+409 da04d06b6f: cJSON 33/33, json-c 16/16. Full list build ~12:20. Merge conflict to keep both sides: cell_tests.rs (d256e8314c vs 8cb32e374b).
+- 11:59 (real, 12-27): da04d06b6f FAILED gate (refused 4 correct mdtests, split ranges); repaired cc75516239, final commit + gate + scaling to come; lanes 1, 17 rerun on final.
