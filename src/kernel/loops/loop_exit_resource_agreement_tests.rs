@@ -120,7 +120,7 @@ fn exits_agree_on_an_open_heads_view_of_a_cell_they_both_own() {
         agree
     };
     assert!(agree(&[head.clone(), own("a")], "a"));
-    assert!(!agree(&[head.clone()], "a"));
+    assert!(!agree(std::slice::from_ref(&head), "a"));
     assert!(!agree(&[head.clone(), own("b")], "a"));
     assert!(!agree(&[head.clone(), view("b")], "a"));
 }
