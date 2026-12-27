@@ -1,33 +1,20 @@
-Title: Check a loop written directly in a `with` block
+# Check a loop written directly in a `with` block
 
-`with(cell(p)) { loop { ... } }` always ended in "internal error: no checked proof driver accepts this proof script's shape". The same loop inside a `branch` inside the block worked. The step for `with` blocks had no case for `loop`. It now checks the loop on the opened resource and joins its exit back to the block, as it already does for a proved step.
+A `with (r) { ... }` block whose body reaches a `loop` stopped with an internal error: "no checked proof driver accepts this proof script's shape". The same proof written with `unfold` and `fold` verified. The loop is now checked in the block as one operation, the way it is outside.
 
-**Can a `break` or `return` skip restoring the resource?** I found no way. 14 hand-written false programs are all refused, among them:
-- a loop that breaks out with the resource's fact false: refused where the block restores it (`fold(two(p))` requires an exact body fact);
-- a loop that returns on some or all paths with the fact false: refused with "an opened resource body must be restored with fold before completing the proof";
-- the same inside an `if` arm, in the second of two loops, and in a nested loop.
-
-**Still refused though correct:** a loop inside `with` that returns on one path and continues past the loop on another. The message is the "must be restored with fold" one. Master already refuses the same thing when the loop is in a `branch` in the block. Writing `unfold(R(p)); loop { ... } fold(R(p));` in place of the `with` block often works (8 of 13 random programs refused this way).
+A loop that leaves by `break` after writing a cell of the open resource was refused for a second reason. Opening a resource publishes a view of each cell, and a write drops that view, so the two ways out of the loop held different resources. The exits now agree when one only has an extra view of a range that both own: the owner allows the same reads. A view with no owner, a view beside an owner of other bytes, and a borrow-bound view still count as different.
 
 ```text
 Design check
-- Part: the proof driver for `with` blocks (fast)
-- Why this part: it decides how each written tactic in the block is checked; it adds no reasoning
-- Fast: calls the existing loop check once and the existing join once. No new lookup or scan, so no new scaling test
-- Slow: not touched. `click expand` works on such a loop and the result verifies (a_loop_in_a_with_body_expands_in_its_written_scope)
-- Fact-stable: lowering is not touched
-- Failure: the loop's own refusal, or the restore's refusal naming the missing fact
+- Part: loop exit comparison and statement execution (fast)
+- Why this part: every loop join needs one resource context for the code after it; no search is added.
+- Fast: for each supported fact that the comparison already visits, one lookup of the owner by its exact range. No new collection is visited. There is no new scaling test.
+- Slow: unchanged. Expansion of a proof with a loop in a `with` block replays (new expansion test).
+- Fact-stable: lowering is not touched.
+- Failure: exits that differ in what they own are refused as before, and a `return` from inside the block still needs a `fold` first.
 ```
 
-**Checks:**
-- `scripts/check.sh` with Charon: 11,238 tests passed, and the 5 separate fixture tests.
-- The 350 expansion tests: pass.
-- Both audits: the same recorded entries as master 1a66d52592.
-- 618 checked-in `.click` files: the same result as that master, 385 accepted by both.
-- Clippy: only the error already in master (`claims.rs:4001`), which stops it before the targets that build on the `click-verifier` library.
-- Not run: the nightly suite, cJSON, and random programs for this change.
-
-Size: +25 in the verifier, +169 in tests. No existing test or expected output changes.
+Tests: five mdtests (two accepted; three refused: the loop breaks the resource, one exit gives the cell away, a `return` leaves the resource open), a unit test of the exit comparison, and an expansion test. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

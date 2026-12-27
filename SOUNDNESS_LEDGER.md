@@ -3622,3 +3622,4 @@ generated in resource bodies. Speed not measured.
 - 08:17 (real, 12-27): BATCH A ASKED to user: docs, 401 document, 402, 377, six rows, lend (edits one test). Text pr-lend.md saved.
 - 08:18 (real, 12-27): lane 1: 377 adds no cJSON work; old 403 head cJSON OK; 403 new ~08:34, 380 ~08:48, 377 90b21cd4ff ~09:02, reference ~09:32.
 - 08:19 (real, 12-27): lane 26 SEVEN-FIX COMBINATION ok: ~11,000 programs; 320 false newly refused, 94 still accepted all known (77 row 380, 14 46/95, 3 mislabelled); 127 of 4,407 correct lost (377: 60, 322: 36, six rows: 30, only combined: 1), 110 gained.
+- 08:24 (real, 12-27): LOOP IN WITH ready fcac6ca99d (gate on e0d2c68929 + 1 test line; 0 of 80 false) -> USER batch B, pr-loop-in-with.md rewritten. Lane 12 attacks 403 1b3339e846.
