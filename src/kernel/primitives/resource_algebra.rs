@@ -412,7 +412,7 @@ fn extend_related_memory_base_roots(
 /// A constant translation of exactly one unregistered int32 scalar atom.
 /// Loads, sums of atoms, and native/wide expressions stay open. In particular
 /// a registered load variable is not an independent address parameter.
-fn memory_base_variable(base: &Address) -> Option<Variable> {
+pub(in crate::kernel) fn memory_base_variable(base: &Address) -> Option<Variable> {
     let mut variable = None;
     let mut pending = vec![&base.offset];
     while let Some(offset) = pending.pop() {

@@ -7029,6 +7029,32 @@ mod shallow_composition_separation_tests {
         )
     }
 
+    /// Only a comparison of plain values says no more than that they differ.
+    /// `(if p == q { 1 } else { 0 }) != 0` means `p == q`.
+    #[test]
+    fn a_difference_that_hides_an_equality_relates_its_pointers() {
+        use crate::kernel::test_terms as t;
+        let (left, right) = (parameter(9_300), parameter(9_301));
+        let relates = |condition: StoredConditionTerm, value: bool| {
+            [9_300, 9_301].map(|variable| {
+                PureFactContext::new()
+                    .assume_condition_field(condition.clone(), value)
+                    .may_relate_scalar_address(Variable(variable))
+            })
+        };
+        let same = StoredConditionTerm::address_equal(&left, &right);
+        let null = StoredConditionTerm::address_equal(&left, &Address::null());
+        assert_eq!(relates(null.clone(), false), [false, false]);
+        assert_eq!(relates(null, true), [true, false]);
+        assert_eq!(relates(same.clone(), false), [false, false]);
+        assert_eq!(relates(same.clone(), true), [true, true]);
+        let hidden = t::root_condition::int32_equal(
+            t::int32_if(&same, t::int32_literal(1), t::int32_literal(0)),
+            t::int32_literal(0),
+        );
+        assert_eq!(relates(hidden, false), [true, true]);
+    }
+
     /// A write misses a cell when one stated composition owns both apart.
     /// Compositions that own other parameters are not asked, though all
     /// parameters share a block, and a fact that each cell is defined does

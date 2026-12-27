@@ -9790,15 +9790,38 @@ fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i128, 
     false
 }
 
-/// Whether a condition held at `value` says only that two pointers or two
-/// machine integers differ.
+/// Whether a condition held at `value` says only that two values differ, as a
+/// null check does. Each side must be a plain variable, displaced by a
+/// constant if it is an address, or a constant: a computed operand may carry
+/// an equality of its own, as in `(if p == q { 1 } else { 0 }) != 0`.
 fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
-    let view = condition.operand_view();
-    !value
-        && (condition.is_pointer_equality()
-            || view
-                .comparison_roots()
-                .is_some_and(|(_, relation, _)| relation == CompareRelation::Equal))
+    if value {
+        return false;
+    }
+    let plain_address = |address: &SharedAddress| {
+        address.written().is_ok_and(|address| {
+            matches!(address.offset.view(), OffsetView::Constant(_))
+                || crate::kernel::primitives::memory_base_variable(address).is_some()
+        })
+    };
+    match condition.pointer_equality() {
+        Some(PointerEquality::Address(sides)) => sides.iter().all(plain_address),
+        Some(PointerEquality::Pointer(sides)) => {
+            sides.iter().all(|side| plain_address(&side.node().address))
+        }
+        Some(PointerEquality::Offset(_)) => false,
+        None => condition
+            .operand_view()
+            .comparison()
+            .is_some_and(|(_, relation, sides)| {
+                relation == CompareRelation::Equal
+                    && sides.iter().all(|side| {
+                        side.variable().is_some()
+                            || side.word32_constant().is_some()
+                            || side.uint64_constant().is_some()
+                    })
+            }),
+    }
 }
 
 /// Whether `proposition` may let a proof equate two scalar addresses.
