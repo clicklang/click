@@ -3427,3 +3427,4 @@ generated in resource bodies. Speed not measured.
 - 00:45 (real, 12-27): USER MERGED #8073 (d545e94b95), #8075; opened #8076 (removes fact graph rebuilds). All five ready heads + 322, 391, six rows merge textually.
 - 00:45 (real, 12-27): six-row head ccee8989 cJSON 33/33.
 - 00:51 (real, 12-27): SIX-ROW HEAD 282a6ad18c (observe + master d545e94b95), gate+Clippy running; ccee gate: 2 mdtest messages changed. Sent to 1 7 13 19 20 26. Lane 7: lend merge on it, store proposal after (no gate yet).
+- 00:53 (real, 12-27): 322 cost cause: whole-goal retry per call link x master's select_memory_load_cell scan (~580/cell/read); repair written (close once at end; direct lookup first). #8073 combination: scaling tests all pass.
