@@ -3470,7 +3470,11 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        let Some(old_bytes) = state.memory().live_heap_block_size(&old_pointer).cloned() else {
+        let Some(old_bytes) = state
+            .memory()
+            .releasable_heap_block_size(&old_pointer)
+            .cloned()
+        else {
             let error = if state
                 .memory()
                 .is_deallocated_heap_address(&old_pointer, assumptions)
@@ -3928,7 +3932,9 @@ fn execute_program_heap_free_paths(
 
         let element_width = pointer.program_type().pointee_width().unwrap_or(1);
         let mut working_memory = state.memory().clone();
-        let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
+        let bytes = if let Some(bytes) =
+            working_memory.releasable_heap_block_size(pointer.address())
+        {
             bytes.clone()
         } else if working_memory
             .is_deallocated_heap_address(pointer.address(), &effective_assumptions)

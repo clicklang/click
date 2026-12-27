@@ -6390,6 +6390,17 @@ impl SymbolicMemory {
         self.heap.live_allocations.get(pointer)
     }
 
+    /// The size of the block at `pointer` if a release may end it. A join of
+    /// one arm that freed the block with one that kept it holds the block both
+    /// live and freed, and such a block can't be released.
+    pub(in crate::kernel) fn releasable_heap_block_size(
+        &self,
+        pointer: &Address,
+    ) -> Option<&AllocationSize> {
+        self.live_heap_block_size(pointer)
+            .filter(|_| !self.heap.deallocated_allocations.contains_key(pointer))
+    }
+
     pub(crate) fn is_live_heap_address(
         &self,
         pointer: &Address,
