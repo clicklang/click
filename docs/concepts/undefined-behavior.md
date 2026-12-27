@@ -299,6 +299,8 @@ helper left freed is refused in the next pass
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
+- a cell some pass of a loop left freed, read after five or more later frees,
+  calls and stores;
 - a cell that a call reads, or leaves pointing into a freed block, unless its
   contract says so.
 
