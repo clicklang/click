@@ -3610,3 +3610,4 @@ generated in resource bodies. Speed not measured.
 - 07:52 (real, 12-27): lane 26 on 403 49f4e6f254: 4 of 2,528 lost, 0 of 360 false; own set: 12 of 45 lent-list comparisons lost (fair: contract lets call replace node); loss to repair if small: a[i]==q loop over unchanged array after a call (lane 3). Seven-fix combination: no new false kind.
 - 07:52 (real, 12-27): lane 20 attacked 2b9306d5de: 0 of 1,114 false, none lost.
 - 07:54 (real, 12-27): 402 head d3da015e36 (gate 11,317+5, Clippy OK; clean on master); own sets running, then READY.
+- 07:54 (real, 12-27): 402 d3da015e36 vs 377 90b21cd4ff: one-closure conflict in eval/expression.rs (keep both). Order: 402 first, lane 29 then merges master into 377.
