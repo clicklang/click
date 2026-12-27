@@ -4663,6 +4663,52 @@ fn charon_returned_splits_reject_unknown_midpoints() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a returned pair is lowered with no single half before it"]
+fn charon_a_returned_pair_needs_no_earlier_half() {
+    for (reference, split, offset) in [
+        ("&", "split_at", "offset"),
+        ("&mut ", "split_at_mut", "offset_mut"),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        let signature = format!(
+            "pair<T>(v: {reference}Vec<T>, start: usize, cut: usize) -> ({reference}[T], {reference}[T])"
+        );
+        fs::write(
+            p.root.join("ranges.rs"),
+            format!("pub fn {signature} {{ v.{split}(start).1.{split}(cut) }}"),
+        )
+        .unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!(["ranges::pair"]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let proof = |first: &str| {
+            format!(
+                "import click::rust::vec;\nverifying \"ranges.rs\";\nfn ranges::{signature} {{
+                    requires start <= v.len();
+                    requires cut <= v.len() - start;
+                    ensures vec::{offset}<T>(result.0) == {first};
+                }} by {{ step_until(function.exit); }}"
+            )
+        };
+        fs::write(p.root.join("borrow.click"), proof("start")).unwrap();
+        p.refresh().unwrap();
+        let prepared = p.prepared().unwrap();
+        ProgramVerificationSession::new_program_prepared(&proof("start"), &prepared)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let error = ProgramVerificationSession::new_program_prepared(&proof("cut"), &prepared)
+            .map(|_| ())
+            .expect_err("the first half starts at the outer midpoint");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: nested split bounds, siblings and writeback"]
 fn charon_nested_split_loans_follow_the_original_vector() {
     check_split_claims(
