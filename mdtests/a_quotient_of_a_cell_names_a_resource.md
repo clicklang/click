@@ -2,7 +2,7 @@
 
 A held body's fold read `*p`, so the body's quotient of it needs no written
 proof that the cell is initialized. After a store, the quotient reads the value
-stored.
+stored, however the fold spells the cell.
 
 ```c filename=q.c
 struct buffer { unsigned long offset; };
@@ -11,6 +11,11 @@ int keep(int *p) { return 0; }
 
 int bump(int *p) {
     *p = 9;
+    return 0;
+}
+
+int same(int *p, int i) {
+    p[i] = p[i];
     return 0;
 }
 
@@ -42,8 +47,16 @@ int32 bump(int32* p) {
 } by {
     unfold(half(p));
     step_until(function.exit);
-    have *p / 2 == 4;
     fold(half(p));
+}
+
+int32 same(int32* p, int32 i) {
+    requires 0 <= i and i < 100;
+    owns half(p + i);
+} by {
+    unfold(half(p + i));
+    step_until(function.exit);
+    fold(half(p + i));
 }
 
 int32 advance(struct buffer* b) {

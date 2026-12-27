@@ -104,6 +104,29 @@ fn rewrite_byte_count<'a>(
     rewrite_stored_word(bytes, format, from, to)
 }
 
+/// `word` with each occurrence of `read` replaced by the value its own state
+/// records in the cell, if it records one. The read's version selects the
+/// value ([`with_read_over_write_operand`]); no fact does.
+///
+/// [`with_read_over_write_operand`]: crate::kernel::eval::with_read_over_write_operand
+pub(in crate::kernel) fn read_replaced_by_stored_value(
+    word: &KernelTerm,
+    read: &KernelTerm,
+) -> Option<KernelTerm> {
+    let KernelType::Program(ty) = read.ty() else {
+        return None;
+    };
+    let format = MachineIntegerType::from_program_type(*ty)?;
+    let stored = crate::kernel::eval::with_read_over_write_operand(read, |value| {
+        StoredMachineTerm::from_operand(value)
+    })?;
+    shared::rewrite(
+        word,
+        read,
+        &shared::replacement_word(stored.operand_root(), format),
+    )
+}
+
 /// A stored machine word rewritten from its root, kept at `format`.
 fn rewrite_stored_word(
     bytes: &StoredMachineTerm,
