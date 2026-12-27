@@ -11431,10 +11431,16 @@ fn recorded_completion_results_survive_replacement_and_branching() {
     for size in [1usize, 16, 256, 1024] {
         let mut points = RecordedStates::new();
         for i in 0..size {
-            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+            points.record_call_transition_result(
+                i,
+                Some(status()),
+                Some([Some(pointer(i).into())].into()),
+            );
         }
-        let expected =
-            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let expected = CodeRegionRef::Path(vec![
+            SourcePathStep::Region(0),
+            SourcePathStep::Completion(None),
+        ]);
         let branch = points.clone();
         let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -11452,14 +11458,18 @@ fn recorded_completion_results_survive_replacement_and_branching() {
                 );
                 // A second worker returned the same address. Only this
                 // occurrence still names it after a new pass replaces #0.
-                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_transition_result(
+                    size,
+                    Some(status()),
+                    Some([Some(pointer(0).into())].into()),
+                );
                 points.record_call_result(0, Some(t::int32_literal_value(0)));
                 assert!(points.region_result_value(&named).is_err());
                 assert_eq!(
                     points.call_result_naming_pointer(&address),
                     Some(CodeRegionRef::Path(vec![
                         SourcePathStep::Region(size),
-                        SourcePathStep::Completion
+                        SourcePathStep::Completion(None)
                     ]))
                 );
                 points.record_call_result(size, None);
@@ -11477,9 +11487,12 @@ fn recorded_completion_results_survive_replacement_and_branching() {
             branch.call_results.intersection(&points.call_results)
         });
         assert_eq!(common.get(&0), Some(&status()));
-        assert!(common.completion(0).is_none());
+        assert!(common.completion(0, None).is_none());
         if size > 1 {
-            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+            assert_eq!(
+                common.completion(size - 1, None),
+                Some(&pointer(size - 1).into())
+            );
         }
         assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
     }

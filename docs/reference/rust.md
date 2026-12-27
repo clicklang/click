@@ -3027,8 +3027,11 @@ cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
 `std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
 reference and swaps of the yielded elements are supported, and so is
 swapping two `Iter` cursors.
-The same rule covers the halves of `split_at_mut`. The two halves of one
-split share a loan and may be exchanged; halves of two vectors may not.
+The same rule covers the halves of `split_at_mut`. The import accepts
+exchanging the two halves of one split, which share a loan, and refuses
+halves of two vectors or of different splits. After `*q = r` through a
+reference to `l`, `l` is the right half. After `mem::swap(&mut l, &mut r)`
+no proof can use either half yet.
 The body of a generic function shows no loan in its `T`. A call that gives
 `T` an `IterMut` through a mutable reference is therefore refused if the
 type of another argument names `T` too, even if the body exchanges nothing.

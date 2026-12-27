@@ -1236,9 +1236,9 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
-    let known_apart = |place: &Address| {
+    let known_apart = |place: &Address, freed| {
         let null = super::operators::pointer_is_null_condition(place.clone());
-        super::points_into_live_object(state, place, assumptions)
+        super::points_into_live_object(state, place, freed, assumptions)
             || decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
     };
     // A pointer read from a cell the last few steps kept is the one the cell
@@ -1252,10 +1252,10 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
             .deallocated_heap_allocation_holding(&earlier, assumptions)
             .is_some()
             || memory
-                .deallocated_heap_allocation_equal_to(&earlier, assumptions)
+                .deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
+                    known_apart(&address, freed) || known_apart(&earlier, freed)
+                })
                 .is_some()
-                && !known_apart(&address)
-                && !known_apart(&earlier)
         {
             return Some(UndefinedBehavior::FreedPointerUse);
         }

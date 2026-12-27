@@ -179,6 +179,67 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
     }
 }
 
+#[test]
+fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
+    for grow in ["returned", "live", "resources"] {
+        for hidden in [true, false] {
+            let samples = [8u64, 32, 128].map(|size| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let old = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+                let read = Address::symbolic(Variable(995_000));
+                let mut facts = PureFactContext::new();
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(&read, &Address::null()),
+                    false,
+                );
+                let mut resources = ResourceContext::new();
+                let mut memory = crate::kernel::SymbolicMemory::new();
+                for index in 1..=size {
+                    let other = Address::symbolic(Variable(995_000 + index));
+                    if grow == "resources" {
+                        resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                            MemoryRange::new_with_element_width(
+                                other,
+                                &int32_literal(0),
+                                &int32_literal(1),
+                                4,
+                            ),
+                        ));
+                    } else if grow == "returned" {
+                        memory = memory
+                            .with_returned_heap_allocation_claim(other, AllocationSize::int32(4))
+                            .expect("a new allocation");
+                    } else {
+                        let start = Address::new(
+                            AddressBase::Heap(995_000 + index),
+                            AddressOffset::constant(0),
+                        );
+                        memory = memory
+                            .with_heap_allocation_claim(start, AllocationSize::int32(4))
+                            .expect("a new allocation");
+                    }
+                }
+                if hidden {
+                    memory = memory.with_unnamed_new_block();
+                }
+                resources.admit_memory_input(&facts);
+                let state = ExecutionState::new()
+                    .with_memory(memory)
+                    .with_resource_context(resources);
+                let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    compares_with_possibly_stale_pointer(&state, &old, &read, &facts)
+                });
+                assert_eq!(stale, hidden, "{grow}, size={size}");
+                work
+            });
+            assert!(
+                samples.iter().all(|work| *work <= samples[0] + 64),
+                "{grow}, hidden={hidden}: {samples:?}"
+            );
+        }
+    }
+}
+
 /// Whether an operation combines a new block's integer with a stale pointer's is
 /// a question about its operands and one entry of each heap record, however many
 /// blocks were freed, are live or were returned, and whatever is held.

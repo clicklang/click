@@ -2990,10 +2990,14 @@ fn apply_pointer_object_nonnull_guard(
 /// Whether `pointer` points into an object that no free ended: static storage,
 /// or an object the held resources own or view a nonempty part of. The two
 /// must be one object by pointer equality: a comparison that found equal
-/// addresses does not count. A fixed number of keyed lookups.
+/// addresses does not count. `freed` is the pointer's place in a freed block.
+/// The object reaches from the pointer to the held part, so a part after the
+/// pointer leaves only the block's end for it, and one before it the block's
+/// start. A fixed number of keyed lookups.
 pub(in crate::kernel) fn points_into_live_object(
     state: &ExecutionState,
     pointer: &Address,
+    freed: FreedPlace,
     assumptions: &PureFactContext,
 ) -> bool {
     let storage = assumptions.equality_graph.storage_address(pointer);
@@ -3019,6 +3023,7 @@ pub(in crate::kernel) fn points_into_live_object(
                     .pointer_in_block(pointer, &range.base().base)
                     .is_some_and(|pointer| {
                         range.base().object_identity() == pointer.object_identity()
+                            && lies_clear_of_freed(range, &pointer, freed, assumptions)
                     })
                     && nonempty(range)
             }) && (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
@@ -3043,6 +3048,46 @@ pub(in crate::kernel) fn points_into_live_object(
                 .passed_place_terms(pointer)
                 .iter()
                 .any(holds)
+}
+
+/// Whether an object that holds `range` and `pointer` avoids the block that
+/// was freed at the pointer's place.
+fn lies_clear_of_freed(
+    range: &MemoryRange,
+    pointer: &Address,
+    freed: FreedPlace,
+    assumptions: &PureFactContext,
+) -> bool {
+    let decide = |condition: StoredConditionTerm| {
+        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition) == Some(true)
+    };
+    let by = || {
+        let by = range.base().offset_from_base(pointer)?;
+        assumptions.indexed_byte_displacement(&by)
+    };
+    let (start, end) = range.constant_byte_ends();
+    let begins_after = || {
+        by().is_some_and(|(low, _)| match start {
+            Some(start) => i128::from(low) + start >= 0,
+            None => {
+                low >= 0
+                    && (range.has_wide_bounds()
+                        || decide(StoredConditionTerm::word32_compare_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessEqual,
+                            [
+                                MachineOperandView::Shared(&int32_literal(0)),
+                                range.start_operand(),
+                            ],
+                        )))
+            }
+        })
+    };
+    let ends_before = || {
+        end.zip(by())
+            .is_some_and(|(end, (_, high))| i128::from(high) + end <= 0)
+    };
+    freed.end && begins_after() || freed.start && ends_before()
 }
 
 fn range_is_nonempty(
@@ -7737,7 +7782,15 @@ fn compares_with_possibly_stale_pointer(
     // A resource may own the block under another name than the compared value.
     let as_new = |pointer: &Address| {
         let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
-        if is_new(pointer) {
+        if is_new(pointer)
+            || state.memory().may_be_an_unnamed_new_block(pointer)
+                && !read_predates_unnamed_blocks(pointer, assumptions)
+                // Stated to be one pointer with one passed in, as by a loop's
+                // `invariant z == p`.
+                && assumptions
+                    .pointer_in_block(pointer, &AddressBase::ExternalArgument)
+                    .is_none()
+        {
             return Some(pointer.clone());
         }
         state
