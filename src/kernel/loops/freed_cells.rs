@@ -319,6 +319,9 @@ pub(in crate::kernel) struct CellsAcrossLoop {
     /// Where the loop was entered, when a pointer could be stale there.
     pub(in crate::kernel) entry: Option<ProgramPoint>,
     pub(in crate::kernel) left: Arc<BTreeSet<LeftCell>>,
+    /// The cells that every pass that frees a block also wrote: what one holds
+    /// after the loop is not what it held at the entry once a block is freed.
+    pub(super) rewritten: Arc<BTreeSet<Address>>,
     /// While a pass runs: what it is held to.
     pub(super) expected: Option<Arc<ExpectedCells>>,
 }
@@ -328,6 +331,12 @@ impl CellsAcrossLoop {
         Arc::new(Self {
             entry: self.entry.clone().or_else(|| other.entry.clone()),
             left: Arc::new(bounded(self.left.union(&other.left).cloned().collect())),
+            rewritten: Arc::new(
+                self.rewritten
+                    .intersection(&other.rewritten)
+                    .cloned()
+                    .collect(),
+            ),
             expected: self.expected.clone().or_else(|| other.expected.clone()),
         })
     }
@@ -397,7 +406,11 @@ fn touched_cells(since: &ExecutionState, state: &ExecutionState) -> Option<Touch
     })
 }
 
-fn holds_freed(state: &ExecutionState, cell: &Address, assumptions: &PureFactContext) -> bool {
+pub(super) fn holds_freed(
+    state: &ExecutionState,
+    cell: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     // The marks of `LocalsLeftFreed` stand for a local that holds a pointer.
     if let AddressBase::AutomaticLocal { binding, .. } = &cell.base {
@@ -447,6 +460,21 @@ pub(super) fn cells_left_freed(
         .iter()
         .filter_map(|left| left.in_enclosing(entry, &touched.created, state, assumptions));
     bounded(written.chain(inner).collect())
+}
+
+/// The cells a pass from `head` to `state` wrote that are the same in every
+/// pass, if it freed a block. `None` when it freed none.
+pub(super) fn cells_rewritten(
+    head: &LoopHead,
+    state: &ExecutionState,
+) -> Option<BTreeSet<Address>> {
+    if state.memory().heap_has_no_stale_pointers() {
+        return None;
+    }
+    let entry = &head.entered_at;
+    let mut cells = touched_cells(&head.body, state).map_or_else(BTreeSet::new, |it| it.cells);
+    cells.retain(|cell| entry.knows_base(&cell.base) && entry.knows_offset(&cell.offset));
+    Some(cells)
 }
 
 /// File at `joined` the cells that some exit it stands for holds freed.
@@ -513,6 +541,8 @@ pub(super) fn note_joined_cells(
 pub(in crate::kernel) struct ExpectedCells {
     read: BTreeSet<Address>,
     left: BTreeSet<LeftCell>,
+    /// Whether the body, or a call by its contract, frees anything.
+    pub(super) frees: bool,
 }
 
 /// What a pass has written on the way to a statement of the body.
@@ -1036,6 +1066,7 @@ impl ExpectedCells {
         if !written.frees {
             return expected;
         }
+        expected.frees = true;
         for expression in std::mem::take(&mut written.left) {
             let cell = at(expression);
             let same = cell.as_ref().is_some_and(|cell| {
@@ -1137,6 +1168,8 @@ fn is_member(pointer: &ProgramExpression) -> bool {
     }
 }
 
+const READ_NEXT_PASS: &str = "the next pass of the loop may read a pointer cell that this pass leaves pointing into a freed allocation";
+
 /// Why a pass ending in `state` may not return to `head`: the next pass may
 /// use a pointer cell this one leaves freed.
 pub(super) fn freed_cell_read_next_pass(
@@ -1144,6 +1177,16 @@ pub(super) fn freed_cell_read_next_pass(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    if head.expected.frees
+        && !state.has_no_stale_pointers()
+        && head
+            .expected
+            .read
+            .iter()
+            .any(|cell| holds_freed(state, cell, assumptions))
+    {
+        return Some(READ_NEXT_PASS.to_owned());
+    }
     let left = cells_left_freed(head, state, assumptions);
     let refused = left.iter().find(|cell| {
         head.expected
@@ -1156,10 +1199,7 @@ pub(super) fn freed_cell_read_next_pass(
                 .iter()
                 .any(|expected| expected.covers(cell))
     });
-    refused.map(|_| {
-        "the next pass of the loop may read a pointer cell that this pass leaves pointing into a freed allocation"
-            .to_owned()
-    })
+    refused.map(|_| READ_NEXT_PASS.to_owned())
 }
 
 impl ExecutionState {
@@ -1221,6 +1261,10 @@ impl ExecutionState {
             .is_some_and(|expected| expected.refuses(cell, self, assumptions));
         let earlier = across.entry.as_ref().and_then(|entry| {
             let held = pointer_held_at(entry, cell)?;
+            // What the cell held is freed only in a pass that wrote it.
+            if across.rewritten.contains(cell) {
+                return None;
+            }
             Some(held.with_offset(AddressOffset::raw_add(
                 held.offset.clone(),
                 read.displacement.clone(),

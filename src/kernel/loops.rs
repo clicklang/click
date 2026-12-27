@@ -6447,6 +6447,19 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     ));
+    // A cell the passes don't write may hold a block they free.
+    if let Some(step) = step
+        && expected.frees
+        && entry_state.has_no_stale_pointers()
+    {
+        let across = std::sync::Arc::new(CellsAcrossLoop {
+            entry: Some(entry_state.program_point()),
+            ..Default::default()
+        });
+        for state in [&mut top_state, &mut body_state, &mut guard_state] {
+            state.cells_across_loops.insert(step, across.clone());
+        }
+    }
     if let Some(step) = step
         && !expected.is_empty()
     {
@@ -6455,8 +6468,8 @@ pub(super) fn prepare_loop_top_state(
                 .cells_across_loops
                 .get(&step)
                 .and_then(|across| across.entry.clone()),
-            left: Default::default(),
             expected: Some(expected.clone()),
+            ..Default::default()
         };
         body_state.cells_across_loops.insert(step, across.into());
     }

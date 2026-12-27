@@ -287,6 +287,9 @@ considered: `if (i == 0)` around the free does not help. A cell that every
 pass ends with a constant, or with a pointer the body does not free, is not left
 freed (`mdtests/a_loop_may_read_a_field_after_a_call_and_set_it_last.md`,
 `mdtests/a_loop_may_copy_fields_while_it_frees_another_block.md`).
+A cell the loop does not write still holds what it held
+before the loop, which is unusable once a pass frees that block
+(`mdtests/a_field_whose_block_a_loop_frees_is_not_usable_after_it.md`).
 
 A call frees the allocations that its contract consumes and does not produce,
 directly or inside a resource, also when it goes through a function pointer. So
