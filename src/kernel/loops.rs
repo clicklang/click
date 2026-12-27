@@ -229,17 +229,24 @@ pub(super) fn execute_program_call_paths(
     }
     let environment = execution_context.environment;
     if let Some(runtime) = environment.thread_runtime.as_ref() {
-        // A checked forwarding body has the same effect as the selected
-        // declaration, with its own public binders and call arguments.
+        // A suspended output defers application of the selected worker to
+        // this caller. Existing completions go through ordinary summaries.
         let declaration = runtime
             .thread_operation(function_name)
             .map(|op| (op, runtime.interface(function_name)))
             .or_else(|| {
-                let function = &environment
+                let interface = environment
                     .get_verified_function_rule(function_name)?
-                    .function;
-                let forward = function.forwarded_invocation.as_ref()?;
-                Some((forward.operation, Some(function.contract_interface())))
+                    .function
+                    .contract_interface();
+                interface
+                    .dependent_transfers()
+                    .iter()
+                    .any(|t| t.source.is_invocation())
+                    .then_some((
+                        super::thread_runtime::ThreadOperation::Create,
+                        Some(interface),
+                    ))
             });
         if let Some((operation, interface)) = declaration {
             return super::pthread::execute_paths(
@@ -418,9 +425,12 @@ fn call_statement_paths(
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone().into())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -449,9 +459,12 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone().into())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -678,6 +691,7 @@ fn execute_program_indirect_call_paths(
                 call_path.facts = merged_facts;
                 call_path.obligations = merged_obligations;
                 paths.push(FunctionPath {
+                    completions: call_path.completions,
                     outcome: call_path.outcome,
                     facts: call_path.facts,
                     obligations: call_path.obligations,
@@ -1200,7 +1214,7 @@ fn loop_state_components_match_at_back_edge_inner(
     }
     // Joining a thread consumes its completion right, so a pass that joins
     // one the head still holds would let the next pass join it again.
-    if !super::threads::ThreadLedger::same_live_rights(
+    if !super::threads::ThreadLedger::same_pending_invocations(
         top_state.thread_ledger.as_ref(),
         next_state.thread_ledger.as_ref(),
     ) {
@@ -7351,6 +7365,7 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
