@@ -72,6 +72,9 @@ correct:
 50 of the correct ones copy a freed pointer without using it.
 The set has no program that tests the same condition twice, so it doesn't show that loss.
 
+Lane 26 measured that loss on an earlier version of the fix (ec029762bb): of 1,338 correct random programs that verify
+with row 377, 24 are refused (1.8%). All 24 are among the 631 that test one condition twice.
+
 **What it costs in time.** A join visits only what its arms changed. Reading a pointer cell afterwards asks the
 earlier joins about it only if that cell held a freed pointer at some time on a path. Measured in Click's work units:
 
@@ -91,5 +94,7 @@ answer is kept, so reading a cell again costs one lookup. An earlier version (d1
 - `d = keep(&t);` where `t` has ended and only the contract of `keep` says
 that `d` is `&t`. It needs no join; it is row 297.
 
-**Not known:** joins of C++ `try`/`catch` and Rust `match` weren't tried. Proofs can't rejoin after `&&` with
-`branch`, and I found no proof that rejoins after `?:`.
+**C++ `try`/`catch`:** covered. Lane 26 tried six false programs on ec029762bb, and all are refused; master accepts all
+six. Rust `match` doesn't apply, since the Rust that Click verifies has no freed pointers.
+
+**Not known:** proofs can't rejoin after `&&` with `branch`, and I found no proof that rejoins after `?:`.
