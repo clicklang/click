@@ -5520,6 +5520,27 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         facts.extend(allocation_effects);
+        // A fold the call takes and gives nothing back for may have been freed
+        // with it, whichever arm it was in.
+        for given_up in blocks_of_given_up_folds(
+            transfer
+                .consumed_inputs
+                .iter()
+                .filter_map(|input| given_up_folds::owned_instance(&input.fact)),
+            interface.composite_resource_definitions(),
+            &entry_state,
+            &effective_assumptions,
+        ) {
+            if !could_own_block(
+                output_resources.facts(),
+                &given_up,
+                interface.composite_resource_definitions(),
+                &post_state,
+                &effective_assumptions,
+            ) {
+                memory = memory.with_possibly_freed_allocation(given_up);
+            }
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
@@ -12123,6 +12144,8 @@ fn allocation_continuity(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod given_up_folds;
+use given_up_folds::{blocks_of_given_up_folds, could_own_block};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
