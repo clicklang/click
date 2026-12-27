@@ -2196,6 +2196,28 @@ impl RaisingSite<'_> {
         let _scope = SurfaceSynthesisScope::enter();
         raise_written_word(operand, self.parameter_binding, self.state, self.names)
     }
+
+    /// `old(cell)` for an operand that is the read of a cell at entry, by the
+    /// cell rather than by a local that holds the value it read.
+    pub(in crate::surface) fn entry_read(
+        &self,
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+    ) -> Option<SyntaxTerm> {
+        let entry = self.entry?;
+        let _scope = SurfaceSynthesisScope::enter();
+        let read = crate::kernel::written_read_operand(operand)?;
+        let (point, cell, _) = read.written_read_parts();
+        synthesize_point_read(
+            point,
+            cell,
+            format.program_type(),
+            self.parameter_binding,
+            entry,
+            self.names,
+        )
+        .map(|cell| SyntaxTerm::Old(Box::new(cell)))
+    }
 }
 
 /// Re-lower a spelling through the ordinary fixed-state path and require
@@ -10357,6 +10379,22 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
+    if let Resource::Completion(handle) = resource {
+        return Some(ResourceSubject::Declared {
+            kind: crate::surface::ResourceKind::Completion,
+            name: "completion".into(),
+            arguments: vec![raise_written_word(
+                handle.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?],
+            parameter_types: vec![crate::languages::interface::InterfaceType::UInt64(
+                crate::languages::c::target::LongRank::Long,
+            )],
+            whole_iterated: false,
+        });
+    }
     use crate::kernel::SpecMutexResourceKind;
     if let Some((kind, identity)) = match resource {
         Resource::MutexGuard(identity) => Some((SpecMutexResourceKind::Guard, identity)),
@@ -12919,12 +12957,12 @@ fn qualify_recorded_load_pointer(
         let points = points.as_ref()?;
         let parent = region.completion_call();
         let index = points
-            .result_region_index(parent.as_ref().unwrap_or(region))
+            .result_region_index(parent.as_ref().map_or(region, |(call, _)| call))
             .ok()?;
         let held = match &parent {
-            Some(_) if points.records_call_snapshots() => points
+            Some((_, slot)) if points.records_call_snapshots() => points
                 .call_results_at(selector)
-                .and_then(|calls| calls.completion(index)),
+                .and_then(|calls| calls.completion(index, *slot)),
             None if points.result_uses_snapshot(index) => points
                 .call_results_at(selector)
                 .and_then(|calls| calls.get(&index)),
@@ -12939,7 +12977,7 @@ fn qualify_recorded_load_pointer(
         // The point is the collecting call's exit. Only the value inside
         // `at` includes the projection onto the suspended invocation.
         Some(match parent {
-            Some(call) => (points.source_call_region(call), region.clone()),
+            Some((call, _)) => (points.source_call_region(call), region.clone()),
             None => {
                 let call = points.source_call_region(region.clone());
                 (call.clone(), call)
@@ -14866,6 +14904,32 @@ fn parameter_element_pointer(
                     bytes: crate::kernel::LayoutOffset::Field(layout, field),
                 })
             });
+        }
+    };
+    // `(*d)[i]` through a pointer to an array steps by the array's element,
+    // which a pointer to that element spells.
+    let array_element = base
+        .program_type()
+        .pointee_type()
+        .and_then(|pointee| pointee.array_element_type())
+        .filter(|element| {
+            matches!(pointer.offset.view(), OffsetView::Add(start, step)
+                if start == &base.offset
+                    && matches!(step.view(),
+                        OffsetView::Int32Scaled { byte_width, .. }
+                        | OffsetView::Int64Scaled { byte_width, .. }
+                            if byte_width == i64::from(element.byte_width())
+                                && byte_width != i64::from(element_width)))
+        });
+    let (name, element_width) = match array_element {
+        None => (name, element_width),
+        Some(element) => {
+            let first =
+                synthesize_observation_operand(SyntaxTerm::ProgramExpression(name), element.ptr())?;
+            (
+                contract_expression_to_program_expression(&first)?,
+                element.byte_width(),
+            )
         }
     };
     let expression = named_element_pointer(

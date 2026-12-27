@@ -198,6 +198,9 @@ impl TouchObject {
 
 #[derive(Clone, Debug)]
 pub(super) struct TouchIndex {
+    /// Where the path began. A constant of static storage, which nothing
+    /// writes, has been unchanged since, whatever the index cannot place.
+    start: Touch,
     /// The newest point at which an effect the index cannot place happened.
     /// Every entry below is at or after it.
     barrier: Touch,
@@ -260,24 +263,42 @@ fn local_only_bucket(block: &AddressBase) -> bool {
 }
 
 fn is_function_entry_load(base: &AddressBase) -> bool {
-    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = base else {
-        return false;
-    };
-    load.point()
-        .memory_node()
-        .is_some_and(|node| node.function_entry)
+    base.is_function_entry_load()
+}
+
+impl AddressBase {
+    /// Whether this is a pointer read from memory as it was at function entry.
+    pub(in crate::kernel) fn is_function_entry_load(&self) -> bool {
+        let (Self::Load(load) | Self::SliceData(load)) = self else {
+            return false;
+        };
+        load.point()
+            .memory_node()
+            .is_some_and(|node| node.function_entry)
+    }
 }
 
 impl TouchIndex {
     /// An index whose history starts at `touch`.
     pub(super) fn starting(touch: &Touch) -> Self {
         Self {
+            start: touch.clone(),
             barrier: touch.clone(),
             latest: touch.clone(),
             nonlocal_latest: touch.clone(),
             visible_latest: touch.clone(),
             blocks: PersistentMap::default(),
         }
+    }
+
+    fn with_start(mut self, start: Touch) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// Where the path began ([`Self::start`]).
+    pub(super) fn path_start(&self) -> &Touch {
+        &self.start
     }
 
     /// The newest point at or before this index's point after which nothing
@@ -399,7 +420,7 @@ impl TouchIndex {
     }
 
     fn reset(&mut self, touch: &Touch) {
-        *self = Self::starting(touch);
+        *self = Self::starting(touch).with_start(self.start.clone());
     }
 
     /// Apply one step made at `touch`.
@@ -565,10 +586,15 @@ impl TouchIndex {
         let Some((first, rest)) = arms.split_first() else {
             return Self::starting(touch);
         };
-        let mut result = (*first).clone();
+        let start = if rest.iter().all(|other| other.start.same(&first.start)) {
+            first.start.clone()
+        } else {
+            touch.clone()
+        };
+        let mut result = (*first).clone().with_start(start.clone());
         for other in rest {
             if !other.barrier.same(&first.barrier) {
-                return Self::starting(touch);
+                return Self::starting(touch).with_start(start);
             }
             if !other.latest.same(&first.latest) {
                 result.latest = touch.clone();
@@ -617,7 +643,27 @@ pub(super) fn after_steps(
     };
     let effects =
         std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
+    // A call that may write memory no clause names changed everything a read
+    // could name at its effect. The blocks its exit then retires are ones the
+    // callee held, so retiring them changes no byte the caller can read.
+    let mut finishing = before.call_effect
+        && before
+            .steps
+            .as_deref()
+            .and_then(|steps| steps.call_tail.as_ref()?.call.as_ref())
+            .is_some_and(|(call, _)| {
+                matches!(&**call, MemoryDerivation::CallHavoc { mutable_ranges, .. }
+                    if mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint))
+            });
     for effect in effects.into_iter().rev() {
+        match &*effect.step {
+            MemoryDerivation::ContractAllocationRetired { .. } if finishing => {
+                crate::instrumentation::record_deterministic_work(1);
+                continue;
+            }
+            MemoryDerivation::ContractAllocationClaimsChanged { .. } => {}
+            _ => finishing = false,
+        }
         index.apply(&effect.step, touch);
     }
     index

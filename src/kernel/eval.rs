@@ -253,9 +253,13 @@ pub(super) use statements::{
 };
 pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
-pub(in crate::kernel) use memory_loads::call_kept_read_source_point;
 pub use memory_loads::pointer_read_over_immediate_store;
-pub(crate) use memory_loads::{pointer_read_over_write_program_value, stored_slice_of_load};
+pub(crate) use memory_loads::{
+    call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
+};
+pub(in crate::kernel) use memory_loads::{
+    call_kept_read_source_point, read_predates_unnamed_blocks,
+};
 
 #[cfg(test)]
 pub(crate) use memory_loads::slice_read_over_write_value;

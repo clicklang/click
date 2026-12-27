@@ -3347,10 +3347,29 @@ impl OpenedContractEntry {
         source_facts: &(impl super::PropositionSource + ?Sized),
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<Self, RuntimeError> {
+        Self::open_with_surface(
+            caller_state,
+            function,
+            arguments,
+            source_facts,
+            environment,
+            None,
+        )
+    }
+
+    pub fn open_with_surface(
+        caller_state: &ExecutionState,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        source_facts: &(impl super::PropositionSource + ?Sized),
+        environment: &crate::kernel::ExecutionEnvironment,
+        surface: Option<&crate::kernel::SurfaceEntryRoot>,
+    ) -> Result<Self, RuntimeError> {
         let (contract, root) = crate::kernel::program_function_contract_entry_with_refusal(
             caller_state,
             function,
             arguments,
+            surface,
         )
         .map_err(crate::kernel::ContractEntryRefusal::into_runtime_error)?;
         let mut propositions = Vec::new();
@@ -9905,12 +9924,10 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
-        // Resolving a pending allocation changes the resources in the
-        // selected condition arm, before its first statement runs.
+        // A pending allocation or launch can change the resources in the
+        // selected condition arm before its first statement runs.
         if let Some(path) = &self.path_context {
-            reached
-                .resources()
-                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+            reached.publish_condition_resources_from(self.reached_state(), &path.facts);
         }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
@@ -11408,6 +11425,12 @@ impl ExecutionProofCore {
                 facts.with_kernel_checked_fact(fact)
             });
         let facts = rewrite.after_facts.clone();
+        // The body proof can extend a different equality graph from the
+        // preparation. Commit the checked resource delta on its successor.
+        rewrite
+            .after_state
+            .resources()
+            .publish_memory_changes_from(rewrite.before_state.resources(), facts.assumptions());
         for trace in self.execution_evidence.iter_mut() {
             crate::instrumentation::record_deterministic_work(1);
             trace.push(CheckedExecutionEvent::ResourceRewrite(Box::new(
@@ -11884,6 +11907,12 @@ impl ExecutionProofCore {
             .fold(before_facts.clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
+        // The next exchange starts from these facts. Without this change in
+        // their graph, it would walk every earlier exchange to find it.
+        result
+            .state
+            .resources()
+            .publish_memory_changes_from(before.resources(), facts.assumptions());
         self.record_return_resource_rewrite_with_children(
             function,
             path_index,

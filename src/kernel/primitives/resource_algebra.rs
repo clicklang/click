@@ -816,6 +816,7 @@ impl ResourceContextIndex {
         if matches!(
             fact.resource(),
             Resource::PopulationAuthority(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -1222,6 +1223,7 @@ impl ResourceContextIndex {
         if matches!(
             fact.resource(),
             Resource::PopulationAuthority(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -1944,6 +1946,7 @@ impl ResourceContext {
         fact: &ResourceFact,
     ) -> Option<ResourceContextValidityError> {
         if let Resource::PopulationAuthority(_)
+        | Resource::Completion(_)
         | Resource::MutexGuard(_)
         | Resource::MutexLive(_)
         | Resource::MutexUse(_) = fact.resource()
@@ -2230,22 +2233,66 @@ impl ResourceContext {
         {
             return false;
         }
-        let direct = |fact: ResourceFact| {
-            let entry = if let Some(key) = spatial_memory_fact_key(&fact) {
-                self.storage.index.spatial_memory.get(&key)
-            } else {
-                self.storage.index.exact.get(&fact)
-            };
-            entry
-                .and_then(|entries| entries.iter().next())
-                .is_some_and(|entry| self.is_direct_entry(entry))
-        };
+        let direct = |fact: ResourceFact| self.holds_direct_entry(&fact);
         let left_owned = direct(ResourceFact::own(left.clone()));
         let right_owned = direct(ResourceFact::own(right.clone()));
         let (left_literal, right_literal) = (left.is_string_literal(), right.is_string_literal());
         (left_owned && right_owned && !(left_literal && right_literal))
             || (left_owned && !left_literal && direct(ResourceFact::View(right.clone())))
             || (right_owned && !right_literal && direct(ResourceFact::View(left.clone())))
+    }
+
+    /// Whether `resource` is held here as a view and never also owned, so that
+    /// the partition separates it from every [`Self::holds_as_member`] owner:
+    /// [`Self::proves_exact_partition_separation`] with one side given.
+    pub(crate) fn holds_only_as_view(&self, resource: &Resource) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.holds_direct_entry(&ResourceFact::View(resource.clone()))
+            && !self.holds_direct_entry(&ResourceFact::own(resource.clone()))
+    }
+
+    /// Whether all memory that `earlier` held only as a view is still held so.
+    /// The answer for a range is read from its bucket and from whether the
+    /// bucket's entry has a support, so only changes to those are visited.
+    pub(crate) fn keeps_sole_views_of(&self, earlier: &Self) -> bool {
+        let (now, before) = (&self.storage, &earlier.storage);
+        let kept = |resource: &Resource| {
+            !earlier.holds_only_as_view(resource) || self.holds_only_as_view(resource)
+        };
+        let entry_kept = |entry: &ResourceEntryId| {
+            now.facts
+                .get(entry)
+                .is_none_or(|fact| fact.memory_range().is_none() || kept(fact.resource()))
+        };
+        now.index
+            .spatial_memory
+            .diff(&before.index.spatial_memory)
+            .all(|(key, _, _)| kept(key.resource()))
+            && now
+                .supported_by
+                .diff(&before.supported_by)
+                .all(|(entry, _, _)| entry_kept(entry))
+            && now
+                .support_occurrence_by_projection
+                .diff(&before.support_occurrence_by_projection)
+                .all(|(entry, _, _)| entry_kept(entry))
+    }
+
+    /// Whether `owner` is a member of this partition in its own right, and
+    /// not the shared storage of a string literal.
+    pub(crate) fn holds_as_member(&self, owner: &Resource) -> bool {
+        !owner.is_string_literal() && self.holds_direct_entry(&ResourceFact::own(owner.clone()))
+    }
+
+    fn holds_direct_entry(&self, fact: &ResourceFact) -> bool {
+        let entry = if let Some(key) = spatial_memory_fact_key(fact) {
+            self.storage.index.spatial_memory.get(&key)
+        } else {
+            self.storage.index.exact.get(fact)
+        };
+        entry
+            .and_then(|entries| entries.iter().next())
+            .is_some_and(|entry| self.is_direct_entry(entry))
     }
 
     /// Whether this state contains the exact named representation.
@@ -2824,6 +2871,12 @@ impl ResourceContext {
         Some(common)
     }
 
+    /// Whether both contexts come from one input, so either one's changes
+    /// can be read against the other.
+    pub(in crate::kernel) fn shares_lineage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.storage.origin, &other.storage.origin)
+    }
+
     /// Apply a body's direct resource exchange into its enclosing frame.
     /// Only changed keys are visited. Derived projections are not independent
     /// authority: remove affected cached projections and let later reads derive
@@ -2833,6 +2886,28 @@ impl ResourceContext {
         &self,
         body: &Self,
         frame: &Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        self.apply_exchange_to_frame(body, frame, false, assumptions)
+    }
+
+    /// The same exchange when the body held every fact of its frame. The
+    /// body's own checks already placed what it holds beside all the rest,
+    /// so nothing is left for the additions to be separate from.
+    pub(in crate::kernel) fn restore_whole_frame_after_exchange(
+        &self,
+        body: &Self,
+        frame: &Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        self.apply_exchange_to_frame(body, frame, true, assumptions)
+    }
+
+    fn apply_exchange_to_frame(
+        &self,
+        body: &Self,
+        frame: &Self,
+        nothing_withheld: bool,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         let changed = self.changed_facts_since(body)?;
@@ -2905,10 +2980,11 @@ impl ResourceContext {
             })
             .collect::<Vec<_>>();
         for (fact, occurrence) in additions {
-            if self
-                .framed_origins
-                .get(&occurrence)
-                .is_some_and(|root| body.owned_fact_for_occurrence(*root).is_some())
+            if nothing_withheld
+                || self
+                    .framed_origins
+                    .get(&occurrence)
+                    .is_some_and(|root| body.owned_fact_for_occurrence(*root).is_some())
             {
                 restored = restored
                     .install_established_partition_occurrences(
@@ -3420,6 +3496,16 @@ impl ResourceContext {
     }
 
     fn remove_entry(&mut self, entry: ResourceEntryId) -> ResourceFact {
+        self.remove_entry_preparing_footprint(entry, true)
+    }
+
+    /// Without `prepare_footprint`, a caller removing several entries must
+    /// call `prepare_boundary_footprints` once after the last change.
+    fn remove_entry_preparing_footprint(
+        &mut self,
+        entry: ResourceEntryId,
+        prepare_footprint: bool,
+    ) -> ResourceFact {
         // Remove the complete support-descendant closure. An explicit stack
         // keeps work proportional to affected output, and the visited set
         // makes malformed cyclic evidence harmless.
@@ -3433,7 +3519,7 @@ impl ResourceContext {
             if leaving {
                 if self.storage.facts.contains_key(&current) {
                     removed_occurrences.push(self.occurrence(current));
-                    self.remove_entry_only(current);
+                    self.remove_entry_only_preparing_footprint(current, prepare_footprint);
                 }
                 continue;
             }
@@ -3470,10 +3556,6 @@ impl ResourceContext {
             self.borrow_dependencies = self.borrow_dependencies.updated(map, removed_occurrences);
         }
         fact
-    }
-
-    fn remove_entry_only(&mut self, entry: ResourceEntryId) -> ResourceFact {
-        self.remove_entry_only_preparing_footprint(entry, true)
     }
 
     fn remove_entry_only_preparing_footprint(
@@ -7953,6 +8035,39 @@ impl ResourceContext {
             .filter(|fact| fact.is_own())
     }
 
+    /// The families of the folded resources here, instances left out, in name
+    /// order: one visit for each family, not for each member.
+    pub(in crate::kernel) fn owned_composite_families(&self) -> impl Iterator<Item = &str> {
+        let mut last = None;
+        self.storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .map(|((_, name, _), _)| name.as_ref())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(move |name: &&str| last.replace(*name) != Some(*name))
+    }
+
+    /// Whether an owned resource, folded or abstract, may own a block that only
+    /// its body names, or that a call moved into it. `folded`
+    /// answers for a defined family; each family costs one question.
+    pub(in crate::kernel) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool + Copy) -> bool {
+        self.owned_folded_of_families(folded).next().is_some()
+            || self
+                .storage
+                .index
+                .exact_shapes
+                .iter()
+                .skip_while(|((family, _, _), _)| *family < ResourceFamily::Token)
+                .take_while(|((family, _, _), _)| *family == ResourceFamily::Token)
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .filter(|((_, name, _), _)| super::token_may_hold_memory(name))
+                .flat_map(|(_, entries)| entries.iter())
+                .any(|entry| self.fact(*entry).is_own())
+    }
+
     /// The rights to receive a published payload, each with the payload's
     /// family.
     pub(in crate::kernel) fn owned_subscribers(
@@ -9508,6 +9623,50 @@ impl ResourceContext {
             })
     }
 
+    /// The entry, owned or viewed, that holds all of an access and is not the
+    /// owner of the bytes at `written`. A view is apart from that owner only
+    /// with its borrow: an owner's own observation is not. `known` is an
+    /// entry found to hold the access in another context under the same facts;
+    /// where it is held here too, its range is not compared again. A view is
+    /// asked for before an owner, whose range costs more to compare.
+    pub(in crate::kernel) fn member_keeping_access(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+        written: Option<(&Address, u32)>,
+        known: Option<&ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let writer = match written {
+            Some((written, bytes)) => Some(
+                self.owned_memory_member_covering_access(written, bytes, assumptions)?
+                    .0,
+            ),
+            None => None,
+        };
+        let view = |entry| match writer {
+            Some(_) => self.borrowed_memory_member(entry),
+            None => self.fact(entry).memory_view_range(),
+        };
+        let known = known
+            .and_then(|fact| self.storage.index.exact.get(fact)?.iter().next().copied())
+            .filter(|entry| self.fact(*entry).is_own() || view(*entry).is_some());
+        let viewed = || {
+            let bytes = extent.bytes()?;
+            let entries = self.read_access(pointer, bytes, assumptions)?;
+            crate::instrumentation::record_deterministic_work(1);
+            let (address, range) = entries.address().zip(view(entries.entry()))?;
+            assumptions
+                .kept_range_holds_access(range, &address, bytes)
+                .then(|| entries.entry())
+        };
+        let entry = known.or_else(viewed).or_else(|| {
+            self.owned_memory_member_covering_extent(pointer, extent, assumptions)
+                .map(|(entry, _)| entry)
+        })?;
+        (Some(entry) != writer).then(|| self.fact(entry))
+    }
+
     /// [`Self::owned_memory_member_covering_access`] for an access of any
     /// extent: a whole object of abstract size has no byte span for the
     /// access index, so its member is the one owned at its address.
@@ -10637,6 +10796,14 @@ impl ResourceContext {
         entry: ResourceEntryId,
         support: &ResourceFact,
     ) -> bool {
+        // An abstract owner reads as itself, so its own view repeats it.
+        if let ResourceFact::View(viewed @ Resource::Token { .. }) = self.fact(entry)
+            && support.is_own()
+            && support.resource() == viewed
+            && support.owned_quantity() == Some(1)
+        {
+            return self.borrow_dependency(self.occurrence(entry)).is_none();
+        }
         let ResourceFact::View(Resource::Memory(range)) = self.fact(entry) else {
             return false;
         };
@@ -10947,7 +11114,7 @@ impl ResourceContext {
         }
         if !removed.is_empty() {
             for entry in removed {
-                self.remove_entry(entry);
+                self.remove_entry_preparing_footprint(entry, false);
             }
             // Retain the first position of each coalesced run, but give
             // its final result a fresh occurrence. Intermediate merges
@@ -11328,6 +11495,7 @@ impl ResourceNormalizationIndex {
             }
             Resource::PopulationAuthority(_)
             | Resource::Iterated(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -11509,6 +11677,7 @@ impl ResourceNormalizationIndex {
             }
             Resource::PopulationAuthority(_)
             | Resource::Iterated(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -11823,6 +11992,7 @@ impl OwnedMemberKey {
             Resource::Memory(_) => return None,
             resource @ (Resource::PopulationAuthority(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -11947,6 +12117,7 @@ fn resource_family_algebra(family: ResourceFamily) -> &'static dyn ResourceFamil
         ResourceFamily::Composite => &COMPOSITE_RESOURCE_ALGEBRA,
         ResourceFamily::Token => &TOKEN_RESOURCE_ALGEBRA,
         ResourceFamily::Instance => &INSTANCE_RESOURCE_ALGEBRA,
+        ResourceFamily::Completion => &COMPLETION_RESOURCE_ALGEBRA,
         ResourceFamily::MutexGuard => &MUTEX_GUARD_RESOURCE_ALGEBRA,
         ResourceFamily::MutexLive => &MUTEX_LIVE_RESOURCE_ALGEBRA,
         ResourceFamily::MutexUse => &MUTEX_USE_RESOURCE_ALGEBRA,
@@ -12998,6 +13169,22 @@ impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
     exclusive_resource_operations!();
 }
 
+impl ResourceFamilyAlgebra for CompletionResourceAlgebra {
+    fn family(&self) -> ResourceFamily {
+        ResourceFamily::Completion
+    }
+    fn pair_validity_error(
+        &self,
+        left: &ResourceFact,
+        right: &ResourceFact,
+        _: &PureFactContext,
+    ) -> Option<ResourceContextValidityError> {
+        (left.resource() == right.resource())
+            .then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()))
+    }
+    exclusive_resource_operations!();
+}
+
 impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
     fn family(&self) -> ResourceFamily {
         ResourceFamily::MutexGuard
@@ -13206,6 +13393,7 @@ pub(super) fn resource_fact_read_core_range(resource: &ResourceFact) -> Option<M
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -13274,6 +13462,7 @@ fn memory_resource_fact_permits_write(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -14915,6 +15104,7 @@ fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -14928,6 +15118,7 @@ fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -15900,6 +16091,7 @@ impl Resource {
             Self::Token { .. } => ResourceFamily::Token,
             Self::Instance(_) => ResourceFamily::Instance,
 
+            Self::Completion(_) => ResourceFamily::Completion,
             Self::ConditionalMutexGuard(_) | Self::MutexGuard(_) => ResourceFamily::MutexGuard,
             Self::MutexLive(_) => ResourceFamily::MutexLive,
             Self::MutexUse(_) => ResourceFamily::MutexUse,
@@ -15939,12 +16131,13 @@ impl ResourceFact {
         }
     }
 
-    fn has_valid_exclusive_access(&self) -> bool {
+    pub(in crate::kernel) fn has_valid_exclusive_access(&self) -> bool {
         !matches!(
             self.resource(),
             Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16097,6 +16290,7 @@ impl ResourceFact {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -16171,6 +16365,7 @@ impl ResourceFact {
             Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16199,6 +16394,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16222,6 +16418,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16250,6 +16447,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -16263,6 +16461,7 @@ impl ResourceFact {
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)

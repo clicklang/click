@@ -1233,25 +1233,39 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    state
-        .memory()
-        .deallocated_heap_allocation_holding(&address, assumptions)
-        .or_else(|| {
-            state
-                .memory()
-                .deallocated_heap_allocation_equal_to(&address, assumptions)
-                // A live object, or its end, can have the address of the
-                // freed block's end, or a new block that of its start. A null
-                // pointer is on a path where the two are not equal.
-                .filter(|_| {
-                    let null = super::operators::pointer_is_null_condition(address.clone());
-                    !super::points_into_live_object(state, &address, assumptions)
-                        && decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null)
-                            != Some(true)
+    // A live object, or its end, can have the address of the freed block's
+    // end, or a new block that of its start. A null pointer is on a path where
+    // the two are not equal.
+    let known_apart = |place: &Address, freed| {
+        let null = super::operators::pointer_is_null_condition(place.clone());
+        super::points_into_live_object(state, place, freed, assumptions)
+            || decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
+    };
+    // A pointer read from a cell the last few steps kept is the one the cell
+    // held before them.
+    let mut place = Some(address.clone());
+    let mut member = None;
+    for _ in 0..=KEPT_STEPS {
+        let earlier = place?;
+        let memory = state.memory();
+        if memory
+            .deallocated_heap_allocation_holding(&earlier, assumptions)
+            .is_some()
+            || memory
+                .deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
+                    known_apart(&address, freed) || known_apart(&earlier, freed)
                 })
-        })?;
-    Some(UndefinedBehavior::FreedPointerUse)
+                .is_some()
+        {
+            return Some(UndefinedBehavior::FreedPointerUse);
+        }
+        place = state.read_before_kept(&earlier, &mut member, assumptions);
+    }
+    None
 }
+
+/// How many frees, calls and stores a pointer read is followed back across.
+const KEPT_STEPS: usize = 4;
 
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.

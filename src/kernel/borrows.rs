@@ -1152,6 +1152,26 @@ impl BorrowShareRecord {
     }
 }
 
+/// The footprint and resources [`BorrowLedger::protects_only_views_of`] last
+/// said yes to.
+#[derive(Debug, Default)]
+struct ProtectedViews(
+    std::sync::Mutex<Option<(active_footprint::ActiveFootprint, super::ResourceContext)>>,
+);
+
+impl Clone for ProtectedViews {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.0.lock().unwrap().clone()))
+    }
+}
+
+impl PartialEq for ProtectedViews {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for ProtectedViews {}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct BorrowLedgerData {
     arena: u64,
@@ -1175,6 +1195,8 @@ struct BorrowLedgerData {
     active_nonlocal_indexed_ranges: usize,
     active_memory_borrows: usize,
     active_footprint: active_footprint::ActiveFootprint,
+    /// Not part of the ledger's state: any two are equal.
+    protected_views: ProtectedViews,
     /// Whole automatic objects pinned by live backing, with one diagnostic
     /// range per borrow and object. Bounds cannot release the object's lifetime.
     automatic_storage_borrows: PersistentMap<AddressBase, PersistentMap<BorrowId, MemoryRange>>,
@@ -3767,6 +3789,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -4655,12 +4678,21 @@ impl StableViewTransferPlan {
         partition: Option<super::functions::ReturnedEntryPartition>,
         assumptions: &PureFactContext,
     ) -> Result<StableViewRecovery, StableViewPlanError> {
-        let additions = resources
-            .new_owned_occurrences_from(&self.caller_resources_after_requirements)
-            .ok_or(StableViewPlanError::InvalidResidual)?;
-        let boundary =
-            crate::kernel::functions::EscrowRecoveryBoundary::from_raw_outputs(additions)
-                .with_entry_partition(partition);
+        use crate::kernel::functions::EscrowRecoveryBoundary;
+        let boundary = {
+            let additions = resources
+                .new_owned_occurrences_from(&self.caller_resources_after_requirements)
+                .ok_or(StableViewPlanError::InvalidResidual)?;
+            // A checked frame already accounts for every new owner. Walking
+            // the delta here would revisit every sibling launched since this
+            // worker, even though check_escrow_boundary needs no entries.
+            let boundary = EscrowRecoveryBoundary::default().with_entry_partition(partition);
+            if boundary.is_framed() {
+                boundary
+            } else {
+                EscrowRecoveryBoundary::from_raw_outputs(additions)
+            }
+        };
         self.ledger = ledger;
         self.caller_resources_after_requirements = resources;
         self.parent_view_bindings = bindings;
@@ -5098,6 +5130,7 @@ impl BorrowLedger {
                     active_nonlocal_indexed_ranges: 0,
                     active_memory_borrows: 0,
                     active_footprint: Default::default(),
+                    protected_views: Default::default(),
                     automatic_storage_borrows: PersistentMap::default(),
                     cache_memory_index: PersistentMap::default(),
                     cache_memory_subtree: PersistentMap::default(),
@@ -6627,6 +6660,40 @@ impl BorrowLedger {
             .then(|| Self::separation_requirement(bound.clone(), footprint))
     }
 
+    /// The memory the active borrows protect, each part once.
+    pub(super) fn protected_resources(&self) -> Vec<Resource> {
+        let mut pending = vec![self.storage.data.active_footprint.resource()];
+        let mut parts = Vec::new();
+        while let Some(resource) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match resource {
+                Resource::Star(pair) => pending.extend([pair.1.clone(), pair.0.clone()]),
+                Resource::Emp => {}
+                part => parts.push(part),
+            }
+        }
+        parts
+    }
+
+    /// Whether `resources` holds everything the active borrows protect as a
+    /// view and never as an owner, so that its partition separates it from
+    /// every owner. A yes is remembered with what it was asked of: the next
+    /// ask costs the borrows and held facts changed since.
+    pub(super) fn protects_only_views_of(&self, resources: &super::ResourceContext) -> bool {
+        let data = &self.storage.data;
+        let mut remembered = data.protected_views.0.lock().unwrap();
+        let earlier = remembered
+            .as_ref()
+            .filter(|(_, earlier)| resources.keeps_sole_views_of(earlier))
+            .map(|(footprint, _)| footprint.clone())
+            .unwrap_or_default();
+        let only_views = data
+            .active_footprint
+            .all_added_since(&earlier, |part| resources.holds_only_as_view(part));
+        *remembered = only_views.then(|| (data.active_footprint.clone(), resources.clone()));
+        only_views
+    }
+
     fn separation_requirement(bound: Resource, footprint: Resource) -> super::Proposition {
         super::Proposition::ResourceSeparate {
             left: Box::new(bound),
@@ -6641,16 +6708,20 @@ impl BorrowLedger {
         writes: &[MemoryRange],
         assumptions: &PureFactContext,
     ) -> Option<BorrowRefusalDiagnostic> {
+        let named = writes
+            .iter()
+            .filter(|write| !write.is_unnamed_footprint())
+            .collect::<Vec<_>>();
+        if named.is_empty() {
+            return None;
+        }
         let footprint = self.storage.data.active_footprint.resource();
         let mut pending = vec![&footprint];
         while let Some(resource) = pending.pop() {
             match resource {
                 Resource::Memory(view) => {
-                    if let Some(diagnostic) = writes.iter().find_map(|write| {
+                    if let Some(diagnostic) = named.iter().copied().find_map(|write| {
                         crate::instrumentation::record_deterministic_work(1);
-                        if write.is_unnamed_footprint() {
-                            return None;
-                        }
                         let subject = || {
                             BorrowRefusalSubject::for_write_and_view(write.clone(), view.clone())
                         };
@@ -7057,6 +7128,7 @@ impl BorrowLedger {
                     | Resource::PopulationAuthority(_)
                     | Resource::Instance(_)
                     | Resource::ConditionalMutexGuard(_)
+                    | Resource::Completion(_)
                     | Resource::MutexGuard(_)
                     | Resource::MutexUse(_)
                     | Resource::Publication(_)

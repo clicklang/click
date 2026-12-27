@@ -229,17 +229,24 @@ pub(super) fn execute_program_call_paths(
     }
     let environment = execution_context.environment;
     if let Some(runtime) = environment.thread_runtime.as_ref() {
-        // A checked forwarding body has the same effect as the selected
-        // declaration, with its own public binders and call arguments.
+        // A suspended output defers application of the selected worker to
+        // this caller. Existing completions go through ordinary summaries.
         let declaration = runtime
             .thread_operation(function_name)
             .map(|op| (op, runtime.interface(function_name)))
             .or_else(|| {
-                let function = &environment
+                let interface = environment
                     .get_verified_function_rule(function_name)?
-                    .function;
-                let forward = function.forwarded_invocation.as_ref()?;
-                Some((forward.operation, Some(function.contract_interface())))
+                    .function
+                    .contract_interface();
+                interface
+                    .dependent_transfers()
+                    .iter()
+                    .any(|t| t.source.is_invocation())
+                    .then_some((
+                        super::thread_runtime::ThreadOperation::Create,
+                        Some(interface),
+                    ))
             });
         if let Some((operation, interface)) = declaration {
             return super::pthread::execute_paths(
@@ -418,9 +425,12 @@ fn call_statement_paths(
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone().into())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -449,9 +459,12 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone().into())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -678,6 +691,7 @@ fn execute_program_indirect_call_paths(
                 call_path.facts = merged_facts;
                 call_path.obligations = merged_obligations;
                 paths.push(FunctionPath {
+                    completions: call_path.completions,
                     outcome: call_path.outcome,
                     facts: call_path.facts,
                     obligations: call_path.obligations,
@@ -1095,6 +1109,7 @@ fn loop_state_components_match_at_back_edge_inner(
         // starts from the head's.
         opened_resource_views: _,
         held_since: _,
+        kept_since: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1119,28 +1134,22 @@ fn loop_state_components_match_at_back_edge_inner(
     // that instance, which the head derives again on every visit. Ownership
     // is what a back edge has to return, so the two contexts are compared
     // without it.
-    let top_resources = top_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
-    let next_resources = next_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
     // The next pass starts in the memory this one ends in, so a named resource
     // the head holds covers what its body reads there. Read in the head's own
     // memory, `owns d[0..*n]` would be returned by the old cells after a store
     // to `*n`.
     let back_edge = next_state.program_point();
-    if !crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
-        composite_resource_definitions,
-        &back_edge,
-        &top_resources,
-        &back_edge,
-        &next_resources,
-        assumptions,
-        true,
-    ) {
+    if !top_state.resources_match_beside_open_members(next_state, assumptions, |top, next| {
+        crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
+            composite_resource_definitions,
+            &back_edge,
+            &top.clone().without_owned_instance_read_views(),
+            &back_edge,
+            &next.clone().without_owned_instance_read_views(),
+            assumptions,
+            true,
+        )
+    }) {
         changed.push("resource ownership");
     }
     if !crate::kernel::api::population_observations_equal(top_state, next_state)
@@ -1205,7 +1214,7 @@ fn loop_state_components_match_at_back_edge_inner(
     }
     // Joining a thread consumes its completion right, so a pass that joins
     // one the head still holds would let the next pass join it again.
-    if !super::threads::ThreadLedger::same_live_rights(
+    if !super::threads::ThreadLedger::same_pending_invocations(
         top_state.thread_ledger.as_ref(),
         next_state.thread_ledger.as_ref(),
     ) {
@@ -3775,6 +3784,7 @@ fn loop_exit_state_difference(
         // Provenance, like the mint log below.
         opened_resource_views: _,
         held_since: _,
+        kept_since: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -3960,6 +3970,7 @@ fn execute_program_loop_exit_paths(
             resource_specs,
             &composite_resource_definitions,
             body,
+            Some(environment),
             assumptions,
             budget,
             variables,
@@ -5532,7 +5543,12 @@ impl LoopHead {
         assumptions: &PureFactContext,
     ) -> ExecutionState {
         if !self.narrows_resources() {
-            return state.clone();
+            return restore_loop_exit_lineage(
+                state,
+                self.body.resources(),
+                self.top.resources(),
+                assumptions,
+            );
         }
         restore_loop_exit_state(
             state,
@@ -5540,6 +5556,28 @@ impl LoopHead {
             self.top.resources(),
             assumptions,
         )
+    }
+}
+
+/// A loop that declares every resource its frame holds withholds nothing, but
+/// its body still runs on resources built for the loop. The exit applies the
+/// body's changes to the frame's own resources, so later facts and lookups
+/// continue from the revision the enclosing branch knows.
+pub(crate) fn restore_loop_exit_lineage(
+    state: &ExecutionState,
+    body: &ResourceContext,
+    frame: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if state.resources().shares_lineage(frame) {
+        return state.clone();
+    }
+    match state
+        .resources()
+        .restore_whole_frame_after_exchange(body, frame, assumptions)
+    {
+        Some(resources) => state.clone().with_resource_context(resources),
+        None => state.clone(),
     }
 }
 
@@ -5705,6 +5743,7 @@ pub(super) fn prepare_loop_top_state(
     resource_specs: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
     body: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
@@ -5767,7 +5806,11 @@ pub(super) fn prepare_loop_top_state(
             .is_none()
             .then(|| checked_owned_entry_footprint(entry_state.resources()))
             .flatten();
-        loop_head_borrow_requirements(ledger, loop_havoc_ranges.as_deref().or(fallback.as_deref()))
+        loop_head_borrow_requirements(
+            ledger,
+            loop_havoc_ranges.as_deref().or(fallback.as_deref()),
+            entry_state.resources(),
+        )
     } else {
         Ok(Vec::new())
     };
@@ -5794,6 +5837,14 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
+    let may_leave_a_block = statement_may_make_a_block(body, environment)
+        && loop_may_hold_a_block(entry_state, resource_specs, definitions);
+    let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
+        |kept| match may_leave_a_block {
+            true => kept.opening_folded(definitions),
+            false => kept,
+        },
+    );
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5801,9 +5852,8 @@ pub(super) fn prepare_loop_top_state(
         variables,
         budget,
         loop_havoc_ranges.as_deref(),
-        withheld
-            .as_ref()
-            .map(|frame| CallKeptRanges::new(frame.clone(), Vec::new(), None)),
+        kept,
+        may_leave_a_block,
     )?;
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();
@@ -7353,6 +7403,7 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -8778,6 +8829,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
+    may_leave_a_block: bool,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8809,6 +8861,7 @@ pub(super) fn havoc_loop_modified_locals(
                 mutable_ranges,
                 state.borrow_ledger(),
                 kept_by_function,
+                may_leave_a_block,
             )
     } else {
         state.memory().clone()
@@ -8834,22 +8887,86 @@ fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<Memo
         .collect()
 }
 
+/// The memory the loop's step records as kept: what the function withholds
+/// from the body and, when the body may write memory no range names, what its
+/// live views protect. The loop owes separation from those views
+/// ([`loop_head_borrow_requirements`]).
+fn kept_across_loop(
+    entry_state: &ExecutionState,
+    ranges: Option<&[MemoryRange]>,
+    withheld: Option<&ResourceContext>,
+) -> Option<CallKeptRanges> {
+    let viewed = entry_state
+        .borrow_ledger()
+        .filter(|_| {
+            ranges.is_some_and(|ranges| ranges.iter().any(MemoryRange::is_unnamed_footprint))
+        })
+        .map(super::borrows::BorrowLedger::protected_resources)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|resource| match resource {
+            Resource::Memory(range) => Some(ResourceFact::own_memory(range)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if withheld.is_none() && viewed.is_empty() {
+        return None;
+    }
+    let kept = withheld
+        .cloned()
+        .unwrap_or_default()
+        .unchecked_with_facts(viewed);
+    Some(CallKeptRanges::new(kept, Vec::new(), None))
+}
+
 /// Retain separation from the entry ledger for each checked write range.
+///
+/// A body that may write memory no range names writes only what the function
+/// owns where the loop is entered, so each of those owners is separated from
+/// the borrowed memory instead, as a call's opaque write bound is. An owner
+/// held beside the views, as members of one partition, is separate from them.
 fn loop_head_borrow_requirements(
     ledger: &super::borrows::BorrowLedger,
     ranges: Option<&[MemoryRange]>,
+    owned: &ResourceContext,
 ) -> Result<Vec<ProofObligation>, &'static str> {
-    let Some(ranges) =
-        ranges.filter(|ranges| ranges.iter().all(|range| !range.is_unnamed_footprint()))
-    else {
+    let Some(ranges) = ranges else {
         return Err(
             "loop memory havoc has no checked write set while a stable-view borrow is active",
         );
     };
-    Ok(ranges
+    let context = "loop head write separation";
+    let mut requirements = ranges
         .iter()
-        .filter_map(|range| loop_borrow_separation(ledger, range, "loop head write separation"))
-        .collect())
+        .filter(|range| !range.is_unnamed_footprint())
+        .filter_map(|range| loop_borrow_separation(ledger, range, context))
+        .collect::<Vec<_>>();
+    if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        let partitioned = ledger.protects_only_views_of(owned);
+        for fact in owned.facts().iter().filter(|fact| fact.is_own()) {
+            crate::instrumentation::record_deterministic_work(1);
+            if partitioned && owned.holds_as_member(fact.resource()) {
+                continue;
+            }
+            // The right to free a block, or custody of a population, holds
+            // no bytes.
+            if matches!(fact.resource(), Resource::PopulationAuthority(_))
+                || matches!(fact.resource(), Resource::Token { name, .. }
+                    if name == ResourceFact::ALLOCATION_RESOURCE_NAME)
+            {
+                continue;
+            }
+            requirements.extend(ledger.resource_access_requirement(fact.resource()).map(
+                |requirement| {
+                    ProofObligation::verification_condition(requirement)
+                        .with_live_view_write()
+                        .with_statement_entry_required(true)
+                        .with_context(context)
+                },
+            ));
+        }
+    }
+    Ok(requirements)
 }
 
 fn loop_borrow_separation(
@@ -8862,6 +8979,88 @@ fn loop_borrow_separation(
             .with_statement_entry_required(true)
             .with_context(context)
     })
+}
+
+/// Whether what a loop keeps from one iteration to the next can own a block: a
+/// resource it declares, or without declarations one it is entered with.
+fn loop_may_hold_a_block(
+    entry_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let may_hide = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .is_ok_and(|index| definitions[index].may_hide_a_block())
+    };
+    if resource_specs.is_empty() {
+        let resources = entry_state.resources();
+        return resources.has_owned_allocation_tokens()
+            || resources.may_hide_a_block(may_hide)
+            || resources
+                .owned_subscribers()
+                .any(|(_, payload)| may_hide(payload));
+    }
+    resource_specs.iter().any(|spec| {
+        spec.may_hide_a_block(may_hide)
+            || spec.access() == ResourceAccessMode::Own
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+    })
+}
+
+/// Whether running `statement` can produce an allocation: it allocates, or calls
+/// a function not known to return none.
+fn statement_may_make_a_block(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment.is_some_and(|environment| returns_no_block(environment, function_name)),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_make_a_block(child, environment)
+        }),
+    }
+}
+
+/// Whether a call of `name` can leave no block with its caller: its contract
+/// returns neither an allocation nor a resource that may hold one. A call can
+/// also be checked against a named contract, so none may be declared.
+fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                !interface.resource_ensures().iter().any(|clause| {
+                    clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                        || clause.may_hide_a_block(|family| {
+                            interface
+                                .composite_resource_definition(family)
+                                .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+                        })
+                })
+            })
 }
 
 pub(super) fn statement_may_write_memory(

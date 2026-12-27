@@ -321,8 +321,11 @@ iterated-source buckets and the explicit hole list remain separate axes.
 The other callers need separate transfer derivations. Call recovery in
 `functions.rs` and `borrows.rs` must establish that all outputs coexist with the
 withheld escrow before restoring it. A body-local valid output is insufficient.
-Worker `join` in `threads.rs` composes into today's parent frame, which may
-contain another child's outputs; the entry snapshot alone is not its successor.
+Worker `join` in `threads.rs` takes the indexed completion occurrence
+and composes into the current parent frame, which may contain another
+child’s outputs. A synchronous call that returns a fully transferred
+partition can retain this separation when it preserves the same worker
+ledger. A new ownership description requires a fresh boundary check.
 Loop-frame exchange in `resource_algebra.rs` and interface joins in
 `proof/execution.rs` must likewise retain a derivation against their withheld or
 common frame. Composite child-group validation in `construct_composite_resource_body`

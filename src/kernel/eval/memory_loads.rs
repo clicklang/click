@@ -5765,6 +5765,70 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     cell: &Address,
     bytes: u32,
 ) -> Option<ProgramPoint> {
+    kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
+}
+
+/// The most calls, branch joins and loops a read looks back over for memory the
+/// caller kept.
+const KEPT_CALLS_CHECKED: usize = 16;
+
+/// Whether the pointer read at `load` was already in memory before every call
+/// that may have left a block without a name: on every path to the read,
+/// `assumptions` place the cell in memory the function kept across each call
+/// and loop since then. Looks back over a fixed number of them and of joins.
+pub(in crate::kernel) fn read_predates_unnamed_blocks(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = &pointer.base else {
+        return false;
+    };
+    let cell = load.cell();
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let marked =
+        |point: &ProgramPoint| point.seen_memory().memory().may_have_an_unnamed_new_block();
+    let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
+        kept.range_holding(assumptions, None, cell, bytes).is_some()
+            || kept.folded_clause_holds(assumptions, cell, bytes)
+    };
+    let mut pending = vec![load.point().clone()];
+    let mut seen = Vec::new();
+    for _ in 0..KEPT_CALLS_CHECKED {
+        let Some(point) = pending.pop() else {
+            return true;
+        };
+        let before = point.arms_joined_here().or_else(|| {
+            let source = kept_read_source_point(&point, cell, &holds).or_else(|| {
+                point
+                    .loop_entry_keeping(&holds)
+                    .filter(|_| !cell.base.is_local_block())
+            })?;
+            Some(vec![source])
+        });
+        let Some(before) = before else {
+            return false;
+        };
+        for before in before.iter().filter(|before| marked(before)) {
+            let Some(version) = before.unchanged_since(cell, bytes) else {
+                return false;
+            };
+            let id = version.memory_point_id();
+            if marked(&version) && !seen.contains(&id) {
+                seen.push(id);
+                pending.push(version);
+            }
+        }
+    }
+    pending.is_empty()
+}
+
+/// [`call_kept_read_source_point`], where `holds` says whether a call's kept
+/// ranges hold the cell.
+fn kept_read_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
     // A read registered while a placement is under way (in the kept
     // members' own graph) adds nothing that placement needs and would
     // re-enter that graph's lock.
@@ -5772,8 +5836,10 @@ pub(in crate::kernel) fn call_kept_read_source_point(
         return None;
     }
     let path = point.path_link();
-    let call = path.recorded_call_havoc(&point.seen_memory())?;
-    let mut base = kept_call_edge_base(&call, cell, bytes)?;
+    let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
+        return opening_call_kept_source_point(point, cell, holds);
+    };
+    let mut base = kept_call_edge_base(&call, holds)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
@@ -5792,18 +5858,17 @@ pub(in crate::kernel) fn call_kept_read_source_point(
         base = match &*steps.next()? {
             MemoryDerivation::BlockDeclared { base, .. }
             | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
-            edge => kept_call_edge_base(edge, cell, bytes)?,
+            edge => kept_call_edge_base(edge, holds)?,
         };
     }
     Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
 /// The memory a call's edge starts from, when the edge records a range the
-/// caller kept that holds the `bytes` at `cell`.
+/// caller kept that holds the cell.
 fn kept_call_edge_base(
     edge: &MemoryDerivation,
-    cell: &Address,
-    bytes: u32,
+    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
 ) -> Option<SharedMemory> {
     let MemoryDerivation::CallHavoc {
         base,
@@ -5813,7 +5878,56 @@ fn kept_call_edge_base(
     else {
         return None;
     };
-    kept.holds_cell(cell, bytes).then(|| base.clone())
+    holds(kept).then(|| base.clone())
+}
+
+/// [`call_kept_read_source_point`] for the whole object of a type parameter's
+/// value. Only a call that may open an abstract owner needs this link: every
+/// other call names the memory it may write.
+pub(crate) fn call_kept_object_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    parameter: crate::kernel::TypeParameterName,
+) -> Option<ProgramPoint> {
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    opening_call_kept_source_point(point, cell, |kept| {
+        kept.holds_whole_object(&PureFactContext::new(), cell, parameter)
+    })
+}
+
+/// The point just before the call that versions a read of `cell` at `point`,
+/// past the claims and result storage recorded after that call, when the
+/// call may open an abstract owner and `keeps` finds the read in what the
+/// caller kept.
+fn opening_call_kept_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    keeps: impl FnOnce(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
+    let call = point
+        .path_link()
+        .recorded_call_havoc_past_claims(&point.seen_memory(), cell)?;
+    let MemoryDerivation::CallHavoc {
+        mutable_ranges,
+        kept_by_caller: Some(kept),
+        ..
+    } = call.step.as_ref()
+    else {
+        return None;
+    };
+    let before = &call.before;
+    let same_start = before
+        .memory()
+        .is_some_and(|memory| memory.arena_id() == call.start.arena_id())
+        || before.matches_indexed_view(&call.start);
+    (same_start
+        && mutable_ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        && keeps(kept))
+    .then(|| ProgramPoint::of_fact(call.start.memory(), before))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the

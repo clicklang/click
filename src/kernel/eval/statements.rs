@@ -1338,7 +1338,11 @@ fn write_program_lvalue_paths_for_initialization(
             {
                 next_memory = next_memory.without_uninitialized_object(&written_pointer);
             }
+            let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
+            if let Some(bytes) = extent.bytes() {
+                state.note_kept_by_store(&before, written_pointer.clone(), bytes);
+            }
             if !iterated_plan.is_empty() {
                 match iterated_plan.after_store(
                     state
@@ -2161,6 +2165,13 @@ fn execute_program_aggregate_copy_paths(
                 layout.size().extent(),
                 &copy_assumptions,
             );
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(bytes) = layout.size().extent().bytes()
+            {
+                // Its reads are kept from the point the copy reaches.
+                state.complete_staged_memory();
+                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+            }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
@@ -3893,11 +3904,19 @@ fn execute_program_heap_free_paths(
         // that address to its indexed storage coordinate before asking whether
         // it is the exact live allocation base. Keep provenance and bounds;
         // this address spelling grants no permission and preserves offsets.
-        pointer.replace_pointer(
-            effective_assumptions
-                .equality_graph
-                .storage_address(pointer.address()),
-        );
+        // A call may have ended the allocation under that name and a later one
+        // returned the block, which is then live under the returned name only.
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(pointer.address());
+        if state.memory().live_heap_block_size(&storage).is_some()
+            || state
+                .memory()
+                .live_heap_block_size(pointer.address())
+                .is_none()
+        {
+            pointer.replace_pointer(storage);
+        }
         if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
@@ -3922,9 +3941,22 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         } else if working_memory.is_live_heap_address(pointer.address(), &effective_assumptions) {
-            let error = InvalidFree::InteriorPointer;
+            // The base of a block live under another of its names is not inside
+            // it: what is missing is the right to free it.
+            let error = effective_assumptions
+                .exact_pointer_aliases(pointer.address())
+                .find_map(|alias| working_memory.live_heap_block_size(alias))
+                .map_or(
+                    RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
+                    |bytes| RuntimeError::MissingResource {
+                        resource: Box::new(ResourceFact::own_designated_allocation(
+                            argument.clone(),
+                            bytes,
+                        )),
+                    },
+                );
             paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
+                StatementOutcome::RuntimeError(error),
                 facts,
                 obligations,
             ));
@@ -4061,6 +4093,7 @@ fn execute_program_heap_free_paths(
             .with_memory(memory.clone())
             .with_resource_context(resources);
         let after_point = next.program_point();
+        next.note_kept_since(state, &next.resources().clone());
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {
@@ -4252,7 +4285,7 @@ fn has_live_thread_completion(state: &ExecutionState) -> bool {
         || state
             .thread_ledger
             .as_ref()
-            .is_some_and(|ledger| ledger.has_live_rights())
+            .is_some_and(|ledger| ledger.has_live_workers())
 }
 
 fn live_thread_return_refusal() -> StatementOutcome {
@@ -4284,7 +4317,15 @@ fn live_mutex_return_refusal() -> StatementOutcome {
 pub(in crate::kernel) fn return_authority_refusal(
     state: &ExecutionState,
 ) -> Option<StatementOutcome> {
-    if has_live_thread_completion(state) {
+    if let Some(reason) = state
+        .thread_ledger
+        .as_ref()
+        .and_then(|ledger| ledger.exit_refusal())
+    {
+        Some(StatementOutcome::RuntimeError(
+            RuntimeError::FunctionContract(reason.into()),
+        ))
+    } else if has_live_thread_completion(state) {
         Some(live_thread_return_refusal())
     } else if has_live_mutex(state) {
         Some(live_mutex_return_refusal())
@@ -4407,6 +4448,14 @@ fn execute_program_return_expression_paths(
             ExpressionOutcome::Value(value) => {
                 let outcome = if let Some(refusal) = return_authority_refusal(state) {
                     refusal
+                } else if state
+                    .thread_ledger
+                    .as_ref()
+                    .is_some_and(|ledger| !ledger.returns_launch_status(&value, assumptions))
+                {
+                    StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
+                        "a launch must return the status of the declared invocation".into(),
+                    ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {

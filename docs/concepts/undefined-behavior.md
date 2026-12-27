@@ -160,7 +160,12 @@ live object can start where the freed one ended: static storage, or an object
 the function owns or views part of
 (`mdtests/a_live_object_at_the_end_of_a_freed_block_stays_usable.md`). Pointer
 equality must say which object that is; two addresses a comparison found equal
-do not.
+do not. If the function holds only a part after the pointer, the pointer must
+be the freed block's exact end; if only a part before it, the block's exact
+start, with a constant end of the part. At any other place in the block the use
+is refused
+(`mdtests/a_pointer_inside_a_freed_block_with_held_neighbours_is_not_usable.md`,
+`mdtests/a_pointer_between_a_freed_block_and_held_cells_stays_usable.md`).
 
 A place at a variable index, `r == p + n`, is outside when a constant or a
 constant bound is known for `n`: `n == 4`, `n > 3` or `n < 0` for a block of
@@ -187,8 +192,12 @@ At distances that are not constant, such as `r == p + n`, one step is followed,
 from the pointer that is used itself. At most four such equalities are kept for
 a pointer. With more, every use of it after a `free` is refused unless it is
 known to be live. Two such steps, or one after a constant step, are not
-followed. Neither is a comparison in the program that places a pointer inside
-the block, such as `if (r == p + 1)`: only one with the block's start is.
+followed. Comparisons in the program at constant distances, such as
+`if (r == q + 1)`, are followed like the equalities
+(`mdtests/a_pointer_a_comparison_displaced_from_a_freed_one_is_not_usable.md`),
+also through several pointers
+(`mdtests/pointers_compared_equal_share_their_place_in_a_freed_block.md`). A
+comparison at another distance, such as `if (r == p + n)`, is not.
 
 An object is known to be live when a held resource covers its first byte or
 holds its allocation, under any pointer known to be equal
@@ -205,11 +214,18 @@ read from it afterwards is tied to the block as it was before: under
 later writes to other storage, loops and calls
 (`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
 
+The same holds for a cell at a symbolic index, `a[i]`, and for a global, whether
+this function or one it calls frees the block
+(`mdtests/a_freed_pointer_read_at_a_symbolic_index_is_refused.md`,
+`mdtests/a_freed_pointer_read_from_a_global_after_a_call_is_refused.md`). Up to
+four frees, calls and stores that may have changed the cell are followed between
+the read and the block. A store counts as leaving the cell alone when the function
+holds the cell apart from the bytes written
+(`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
+
 This does not yet cover:
 
-- a cell at a symbolic index (`a[i]`), or a global;
-- a viewed field, when another field of the same object is held too and the
-  function stores through another pointer, such as `a[1] = r`;
+- a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
 
@@ -243,6 +259,36 @@ pointer, and when the older pointer is:
 Otherwise compare before the free
 (`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
 
+A new block may have no name yet: a call returned it inside a folded or
+abstract resource, or a loop whose body calls or allocates replaced one. After
+either, a pointer that a call returned or that is read from memory counts as
+possibly new, whether or not the resource is unfolded
+(`mdtests/a_block_still_folded_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_reads_from_a_folded_resource_may_be_new.md`,
+`mdtests/a_block_in_an_abstract_owner_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md`).
+Lending such a resource to a call has the same effect, since the call may
+replace a block in it: after lending a list, `h->next == q` needs `q` to be
+owned or viewed at its first byte, as by `views q->next`. Memory unchanged
+since entry, or that the function kept across the call, still holds older
+pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
+So does a cell of a resource kept folded across the call, when a clause of the
+body names the cell by the resource's arguments, as `owns b->p` does
+(`mdtests/a_box_kept_folded_across_calls_still_holds_older_pointers.md`). After
+an `if`, every arm must have kept it
+(`mdtests/a_box_both_arms_leave_folded_still_holds_older_pointers.md`). After a
+loop, the loop must not have listed the resource
+(`mdtests/a_box_a_loop_does_not_list_still_holds_older_pointers.md`). Click looks
+back over at most 16 calls, joins and loops; past that, the comparison is refused
+as for a new block. Leaving the resource unfolded across the calls keeps the cell's
+value, so nothing is looked back for. A loop counts as making a block when it
+allocates, or calls a function that returns an allocation or a resource that may
+hold one, such as an abstract one
+(`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
+After a loop, an invariant that a local equals a pointer passed in, `z == p`,
+says the same
+(`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
+
 This also refuses some correct code: a new node compared with a pointer the
 function does not own, although nothing was freed. So is a block a pool hands
 out, compared with a pointer given to it before, unless the contracts say the
@@ -259,9 +305,6 @@ Known unsound gaps remain, where the verifier does not see that one side is a
 new allocation or does not check the comparison:
 
 - in a function given both pointers, or that reads them from memory;
-- with a block inside a resource a call returned that its contract does not
-  show at the call, such as a list's second node, or one a loop's resources
-  own;
 - with a pointer known to have only the same address as the new one, by
   `(uintptr_t)k == (uintptr_t)n`;
 - in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may

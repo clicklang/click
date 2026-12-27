@@ -3022,6 +3022,19 @@ must end before the next pass. The range loan survives until loop exit.
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot.
+A mutable reference to an `IterMut` or to an optional mutable reference
+cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
+`std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
+reference and swaps of the yielded elements are supported, and so is
+swapping two `Iter` cursors.
+The same rule covers the halves of `split_at_mut`. The import accepts
+exchanging the two halves of one split, which share a loan, and refuses
+halves of two vectors or of different splits. After `*q = r` through a
+reference to `l`, `l` is the right half. After `mem::swap(&mut l, &mut r)`
+no proof can use either half yet.
+The body of a generic function shows no loan in its `T`. A call that gives
+`T` an `IterMut` through a mutable reference is therefore refused if the
+type of another argument names `T` too, even if the body exchanges nothing.
 Integer slice loops use the separate slice iterator support.
 
 ### Borrowing from disjoint halves
@@ -3085,6 +3098,32 @@ mutable wrappers.
 
 See the [split contracts](library/index.md#split-vector-loans) and
 [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
+
+### Returning halves from two vectors
+
+A pair of generic slices may borrow from two distinct vector parameters.
+Both fields must have the same element type and mutability. Each field
+keeps its own vector and midpoint, even when the calls run in the
+opposite order.
+
+```rust
+pub fn select_mut<'a, T>(
+    a: &'a mut Vec<T>, b: &'a mut Vec<T>, i: usize, j: usize,
+) -> (&'a mut [T], &'a mut [T]) {
+    let (left, _) = b.split_at_mut(j);
+    let (_, right) = a.split_at_mut(i);
+    (right, left)
+}
+```
+
+The function requires `i <= a.len()` and `j <= b.len()`. If `i < a.len()`
+and `0 < j`, swapping the first elements exchanges `a[i]` and `b[0]`.
+The caller holds both loans until the pair and its borrowed elements
+are finished. Each vector then recovers its own contents and length.
+The two returned halves may not be exchanged, only their elements.
+The shared version uses `split_at` and ties each read to its own backing
+sequence. The [two-vector proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/multi-splits/ranges.click)
+show the contracts and callers for `Vec<Option<Box<T>>>`.
 
 ### Returning an optional vector element
 

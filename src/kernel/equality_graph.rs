@@ -1618,6 +1618,11 @@ impl EqualityGraph {
         // numbers. The class of a number keeps one displaced spelling.
         let displaced = state.terms.numeric_address_spelling(pointer);
         if displaced != *pointer && !displaced.base.proven_distinct(&pointer.base) {
+            if displaced.base == AddressBase::ExternalArgument {
+                complete &= state
+                    .terms
+                    .push_freed_beside(&displaced.offset, &mut spellings);
+            }
             state.push_freed_places(&displaced, &mut spellings);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
@@ -2503,7 +2508,7 @@ impl EqualityGraph {
     }
 
     /// Recover one typed handle witness from the selected word's equality
-    /// class. This is a value identity lookup; the thread ledger grants rights.
+    /// class. Only an owned completion authorizes a join.
     pub(in crate::kernel) fn thread_handle_for_word<'a>(
         &self,
         term: impl Into<MachineOperandView<'a>>,

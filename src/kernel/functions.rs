@@ -2403,6 +2403,7 @@ fn execute_function_paths(
             append_string_literal_loadable_facts(function, &outcome, &mut facts);
 
             paths.push(FunctionPath {
+                completions: None,
                 outcome,
                 facts,
                 obligations,
@@ -2673,6 +2674,7 @@ pub(super) fn execute_program_function_call_paths(
             let mut outcome = outcome;
             refresh_returned_local_bindings_from_stores(&mut outcome, &facts, &return_assumptions);
             paths.push(FunctionPath {
+                completions: None,
                 outcome,
                 facts,
                 obligations,
@@ -2879,11 +2881,6 @@ fn instantiate_dependent_transfers(
         [transfer] => transfer,
         _ => return Err("unsupported dependent transfer combination"),
     };
-    if matches!(transfer.source, super::TransferSource::Completion { .. })
-        && transfer.role == ResourceTransferRole::Borrow
-    {
-        return Ok(None);
-    }
     let super::TransferSource::Payload(input) = transfer.source else {
         return Err(if transfer.source.is_invocation() {
             "a completion transfer requires a checked invocation"
@@ -3413,11 +3410,7 @@ pub(crate) fn function_instance_binders(
             Some((family.to_owned(), arity, identity))
         })
         .collect::<Vec<_>>();
-    crate::kernel::primitives::FunctionInstanceBinders {
-        consumed,
-        produced,
-        forward: function.forwarded_invocation.clone(),
-    }
+    crate::kernel::primitives::FunctionInstanceBinders { consumed, produced }
 }
 
 /// A function exit at which a `produces` binder is held under no name takes
@@ -3879,9 +3872,12 @@ fn execute_verified_function_applications_with_suspension(
                         {
                             return false;
                         }
-                        resource.binding_identity().is_some_and(|identity| {
-                            !bindings.is_some_and(|bindings| bindings.contains(identity))
-                        })
+                        // An owned handle already selects a unique completion.
+                        // Any explicit name is checked against that occurrence.
+                        resource.family() != ResourceFamily::Completion
+                            && resource.binding_identity().is_some_and(|identity| {
+                                !bindings.is_some_and(|bindings| bindings.contains(identity))
+                            })
                     })
                     .map(|resource| (application, resource.binding_name().unwrap_or("<unnamed>")))
             })
@@ -4085,6 +4081,14 @@ fn execute_verified_function_applications_with_suspension(
                 .enumerate()
                 .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
+                    // An abstract owner the caller holds, itself or inside a
+                    // resource as a `Some`'s contents are, is separate from
+                    // the views held beside it.
+                    if matches!(bound, Resource::Token { .. })
+                        && ledger.protects_only_views_of(caller_state.resources())
+                    {
+                        return None;
+                    }
                     let mut requirement = match bound {
                         Resource::Memory(range) => {
                             ledger.call_write_requirement(range, &effective_assumptions)
@@ -4121,7 +4125,6 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.construction_parameter().is_none()
                 })
                 .and_then(|bound| ledger.resource_access_requirement(bound))
-                .map(described)
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -4136,7 +4139,7 @@ fn execute_verified_function_applications_with_suspension(
             };
             written_write_requirements.unwrap_or_else(|| {
                 vec![call_borrow_requirement(
-                    requirement,
+                    described(requirement),
                     &Arc::new(call_site()),
                     first_write_ordinal,
                     CallBorrowEffect::CallWrite,
@@ -4270,22 +4273,45 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = caller_state
-                .owners_kept_outside_open_members(
-                    &transfer.caller_resources_after_requirements,
-                    &effective_assumptions,
-                )
-                .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
+            let caller_frame =
+                caller_frame_during_call(caller_state, &transfer, &effective_assumptions);
             let kept = call_kept_ownership(
                 &caller_frame,
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources());
+            .with_caller_before_transfer(caller_state.resources())
+            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
+                clause.may_hide_a_block(|name| {
+                    interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                })
+            }));
+            // No fact states that unnamed memory misses what the caller
+            // keeps, so what it wrote there stays known by its ownership.
+            let kept = if transfer
+                .memory_effects
+                .iter()
+                .any(MemoryRange::is_unnamed_footprint)
+            {
+                kept.keeping_cells()
+            } else {
+                kept
+            };
             // A call whose writes its consumed and borrowed inputs bound
             // records that bound on its step, unless mutex storage or a
-            // construction also writes outside them.
+            // construction also writes outside them. An abstract owner's
+            // contents change by moves that write nothing, so what it was
+            // once separate from it may hold by now: it bounds no writes.
             let resource_bound = (mutex_storage_effects.is_empty()
+                && (interface.keeps_abstractly_held_memory()
+                    || !transfer
+                        .resource_effect_bound
+                        .as_ref()
+                        .is_some_and(|bound| {
+                            may_hold_moved_memory(bound, &interface.composite_resource_definitions)
+                        }))
                 && interface.aggregate_return_mode() != AggregateReturnMode::Construction
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
@@ -4559,6 +4585,8 @@ fn execute_verified_function_applications_with_suspension(
                     super::mutexes::ProtocolSite::InCall {
                         entry: caller_state,
                     },
+                    // The state in progress holds only what the call was given.
+                    || caller_frame_during_call(caller_state, &transfer, &effective_assumptions),
                 ) {
                     Ok((fresh, ranges)) => {
                         worker_effects.extend(ranges);
@@ -4652,6 +4680,7 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|block| matches!(block, AddressBase::Temporary(_)))
                 .collect::<Vec<_>>();
             post_state.complete_staged_memory_as_call_effect(created, &received);
+            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5415,8 +5444,18 @@ fn execute_verified_function_applications_with_suspension(
         // Only an owned allocation token can continue, retire, or publish
         // an allocation. A folded composite can expose one when opened.
         // Otherwise lower the ensures just once, against the final state.
+        // A call that may open an abstract owner may also free what earlier
+        // calls moved into it.
+        let opens_sealed = !interface.keeps_abstractly_held_memory()
+            && post_state.memory().has_sealed_allocations()
+            && transfer
+                .memory_effects
+                .iter()
+                .any(MemoryRange::is_unnamed_footprint);
         let token_free = |resources: &ResourceContext| {
-            !resources.has_owned_allocation_tokens() && !resources.has_folded_composites()
+            !opens_sealed
+                && !resources.has_owned_allocation_tokens()
+                && !resources.has_folded_composites()
         };
         let allocation_delta =
             if token_free(&transfer.callee_resources) && token_free(&output_resources) {
@@ -5477,11 +5516,20 @@ fn execute_verified_function_applications_with_suspension(
                     &provisional_facts,
                     &obligations,
                 );
+                // The caller still owns what it only lent for the call.
+                let kept_resources = if opens_sealed {
+                    caller_resources_after_requirements
+                        .clone()
+                        .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned())
+                } else {
+                    caller_resources_after_requirements.clone()
+                };
                 apply_verified_heap_allocation_delta(
                     &entry_state,
                     &transfer.callee_resources,
                     &transfer.consumed_inputs,
-                    &caller_resources_after_requirements,
+                    &kept_resources,
+                    opens_sealed,
                     &output_resources,
                     interface,
                     &allocation_assumptions,
@@ -5546,6 +5594,19 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        // What a folded or abstract resource owns may be a block nothing here
+        // names. A call that writes memory recorded this on its own step. One
+        // that takes resources without a write set derived from them, a proof
+        // procedure, runs no C code and makes no block.
+        if (interface.resource_derived_mutable_frame() || interface.resource_requires().is_empty())
+            && output_resources.may_hide_a_block(|name| {
+                interface
+                    .composite_resource_definition(name)
+                    .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+            })
+        {
+            memory = memory.with_unnamed_new_block();
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
@@ -5593,6 +5654,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.complete_staged_memory();
         } else {
             post_state.complete_staged_memory_at_new_point();
+            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
         }
         produced_word_equations(&post_state, &produced_words, &mut facts, budget);
         // A consumed allocation named through a pointer proven equal to it,
@@ -5991,13 +6053,31 @@ fn execute_verified_function_applications_with_suspension(
         // A callee's proof names are scoped to that call. Its checked return
         // restores the caller's names against the recovered occurrences below.
         return_state.named_authorities = caller_state.named_authorities.clone();
+        // A preserving call may omit the selection entirely. Follow the
+        // checked input occurrence in both the implicit and explicit forms.
+        for input in &transfer.borrowed_inputs {
+            if matches!(input.fact.resource(), Resource::Completion(_))
+                && let Some(name) = caller_state.name_of_authority(&input.fact)
+            {
+                return_state = match return_state.rebind_named_authority(name, &input.fact) {
+                    Ok(state) => state,
+                    Err(_) => {
+                        paths.push(resource_call_failure(
+                            "a preserved completion was not returned",
+                        ));
+                        continue 'arguments;
+                    }
+                };
+            }
+        }
         if let Some(bindings) = selected_bindings.as_ref() {
             for resource in interface.resource_ensures() {
                 let Some((formal, binder)) = resource.authority_binding() else {
                     continue;
                 };
-                if resource.family() == ResourceFamily::Memory
-                    && bindings.authority(formal).is_none()
+                if resource.family() == ResourceFamily::Completion
+                    || (resource.family() == ResourceFamily::Memory
+                        && bindings.authority(formal).is_none())
                 {
                     continue;
                 }
@@ -6187,6 +6267,48 @@ fn execute_verified_function_applications_with_suspension(
             Some(&return_state),
             budget,
         )?;
+        if evidence.is_some() {
+            return_state.retain_worker_frame(caller_state, transfer.returned_entry_partition);
+        }
+        // Only a verified collecting body can release the deferred worker
+        // outputs behind a consumed completion. An ordinary preserved input
+        // remains in the return partition, with no access to those outputs.
+        let mut completions = Vec::new();
+        for input in &transfer.consumed_inputs {
+            let Resource::Completion(handle) = input.fact.resource() else {
+                continue;
+            };
+            if evidence.is_none() {
+                paths.push(resource_call_failure(
+                    "a collecting helper requires a verified body",
+                ));
+                continue 'arguments;
+            }
+            if let Some(name) = caller_state.name_of_authority(&input.fact) {
+                return_state.retire_authority_name(name);
+            }
+            match return_state.collect_transferred(
+                handle,
+                return_state.resources.clone(),
+                &effective_assumptions,
+            ) {
+                Ok((next, result)) => {
+                    return_state = next;
+                    completions.push(result.map(|worker| {
+                        facts.extend(worker.facts);
+                        worker.result
+                    }));
+                }
+                Err(error) => {
+                    paths.push(FunctionPath::new(
+                        FunctionOutcome::RuntimeError(error),
+                        facts,
+                        obligations,
+                    ));
+                    continue 'arguments;
+                }
+            }
+        }
         let outcome = FunctionOutcome::Return {
             value: returned_value().into(),
             state: Box::new(return_state),
@@ -6215,6 +6337,10 @@ fn execute_verified_function_applications_with_suspension(
             CallBorrowEffect::CallRetirement,
         ));
         paths.push(FunctionPath {
+            completions: completions
+                .iter()
+                .any(Option::is_some)
+                .then(|| completions.into()),
             outcome,
             facts,
             obligations,
@@ -7124,30 +7250,6 @@ fn prepare_verified_function_call<'a>(
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
-    for transfer in contract_interface.dependent_transfers() {
-        let super::TransferSource::Completion { handle } = transfer.source else {
-            continue;
-        };
-        // No loan leaves the parent at a preserving call. Authenticate the
-        // already evaluated argument and the selected proof name together.
-        let selected = resource_application
-            .and_then(|call| call.bindings.get(transfer.identity))
-            .and_then(ResourceBinder::authority);
-        let invocation = arguments_path
-            .values
-            .get(handle)
-            .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
-        let (ResourceTransferRole::Borrow, Some(handle), Some(ledger)) =
-            (transfer.role, invocation, &caller_state.thread_ledger)
-        else {
-            return Ok(Err(resource_call_failure(
-                "no live completion right for this handle",
-            )));
-        };
-        if let Err(reason) = ledger.selected_right(handle, selected) {
-            return Ok(Err(resource_call_failure(reason)));
-        }
-    }
     if let Some(application) = resource_application {
         entry_state.resource_bindings = Some(application.bindings.clone());
         // The bound instances are clauses of one contract, so they are
@@ -7398,7 +7500,10 @@ fn prepare_verified_function_call<'a>(
                 continue;
             };
             let Some(actual) = selected.bindings.authority(formal) else {
-                if parameter.family() == ResourceFamily::Memory {
+                if matches!(
+                    parameter.family(),
+                    ResourceFamily::Memory | ResourceFamily::Completion
+                ) {
                     continue;
                 }
                 return Ok(Err(resource_call_failure(&format!(
@@ -8184,6 +8289,14 @@ fn prepare_verified_function_call<'a>(
                 {
                     Some((input.clause_position, resource.clone()))
                 }
+                // An abstract owner's memory is unnamed, so the owner
+                // itself bounds what the call writes there.
+                ResourceFact::Own(resource @ Resource::Token { name, .. }, _)
+                    if name != ResourceFact::ALLOCATION_RESOURCE_NAME
+                        && !contract_interface.keeps_abstractly_held_memory() =>
+                {
+                    Some((input.clause_position, resource.clone()))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -8744,8 +8857,16 @@ impl FunctionContractInterface {
         let mut count = 0;
         let mut targets = BTreeSet::new();
         let concrete = self.named_transfers().filter_map(|spec| {
-            spec.binding_identity()
-                .map(|id| (id, spec.role(), spec.family() == ResourceFamily::Memory))
+            spec.binding_identity().map(|id| {
+                (
+                    id,
+                    spec.role(),
+                    matches!(
+                        spec.family(),
+                        ResourceFamily::Memory | ResourceFamily::Completion
+                    ),
+                )
+            })
         });
         let dependent = self.dependent_transfers().iter().map(|t| {
             (
@@ -9786,12 +9907,7 @@ fn forget_produced_memory(
     // neither, and it depends on what the caller holds.
     let kept = std::cell::LazyCell::new(|| {
         // The frame the call's own write set is checked against.
-        let caller_frame = caller_state
-            .owners_kept_outside_open_members(
-                &transfer.caller_resources_after_requirements,
-                assumptions,
-            )
-            .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+        let caller_frame = caller_frame_during_call(caller_state, transfer, assumptions);
         call_kept_ownership(
             &caller_frame,
             &interface.composite_resource_definitions,
@@ -10178,11 +10294,14 @@ pub(in crate::kernel) fn produced_memory_ranges(
         )?
         .ok()
         .and_then(|fact| {
-            let derivation = OwnedFootprintDerivation::new(
+            let mut derivation = OwnedFootprintDerivation::new(
                 interface.composite_resource_definitions(),
                 state,
                 assumptions,
             );
+            // What an abstract owner handed back holds came from the call's
+            // inputs, forgotten with them, or is new to the caller.
+            derivation.keeps_held_memory = true;
             match fact.resource() {
                 Resource::Composite { name, arguments } if instance.is_some() => derivation
                     .derive_instance_with_fields(
@@ -10597,6 +10716,29 @@ pub(in crate::kernel) fn store_opened_instance_composition(
 /// [`MemoryRange::unnamed_footprint`], which is sound for every consumer.
 const OWNED_FOOTPRINT_WORK_LIMIT: usize = 4096;
 
+/// Whether moves can change what `resource` covers without writing memory: it
+/// owns an abstract resource, or may stand for one. `definitions` is sorted by
+/// name; the cost is the parts of `resource`.
+fn may_hold_moved_memory(resource: &Resource, definitions: &[CompositeResourceDefinition]) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let defined = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .map_or(true, |index| definitions[index].owns_an_abstract_resource())
+    };
+    match resource {
+        Resource::Token { name, .. } => super::primitives::token_may_hold_memory(name),
+        Resource::Composite { name, .. } => defined(name),
+        Resource::Instance(instance) => defined(instance.name()),
+        Resource::Parameter(_) => true,
+        Resource::Star(pair) => {
+            may_hold_moved_memory(&pair.0, definitions)
+                || may_hold_moved_memory(&pair.1, definitions)
+        }
+        _ => false,
+    }
+}
+
 /// The owned memory one held resource denotes, derived from its definitions
 /// rather than by opening it as `unfold` would.
 ///
@@ -10639,6 +10781,9 @@ const OWNED_FOOTPRINT_WORK_LIMIT: usize = 4096;
 /// cell it wrote (`mdtests/call_through_deep_instance_chain_footprint_includes_its_memory.md`
 /// and the other `*_footprint_includes_*` fixtures).
 struct OwnedFootprintDerivation<'a> {
+    /// The call's contract moves a resource in or out, which promises to
+    /// leave what the abstract owners it receives already hold unchanged.
+    keeps_held_memory: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -10678,6 +10823,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             definitions,
             state,
             assumptions,
+            keeps_held_memory: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -10805,11 +10951,23 @@ impl<'a> OwnedFootprintDerivation<'a> {
         if self.mutex_storage_bytes.is_some() && !definition.contains_mutex_authority {
             return false;
         }
+        if definition.is_sealed() {
+            self.abstract_owner(definition.name());
+            return false;
+        }
         if definition.owned_footprint_reaches_unnamed_memory() || definition.is_recursive() {
             self.reaches_unnamed = true;
             return false;
         }
         true
+    }
+
+    /// An abstract owner may hold memory a caller moved in, which no clause
+    /// names. An allocation token holds the right to free, not the bytes.
+    fn abstract_owner(&mut self, name: &str) {
+        self.reaches_unnamed |= self.mutex_storage_bytes.is_none()
+            && !self.keeps_held_memory
+            && name != ResourceFact::ALLOCATION_RESOURCE_NAME;
     }
 
     fn owned_fact(&mut self, fact: &ResourceFact) {
@@ -10831,10 +10989,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
                         .push(canonical_memory_range(iterated.spanning_range()));
                 }
             }
-            // A token and a mutex guard own no bytes; a guard's guarded
-            // resources are separate facts that reach here on their own.
+            // A mutex guard owns no bytes; its guarded resources are
+            // separate facts that reach here on their own.
             Resource::PopulationAuthority(_) => {}
-            Resource::Token { .. } => {}
+            Resource::Token { name, .. } => {
+                self.abstract_owner(name);
+            }
             Resource::MutexUse(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::object(
@@ -10843,7 +11003,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                     ));
                 }
             }
-            Resource::ConditionalMutexGuard(_) => {}
+            Resource::Completion(_) | Resource::ConditionalMutexGuard(_) => {}
             Resource::MutexGuard(identity) => {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::object(
@@ -11103,15 +11263,18 @@ impl<'a> OwnedFootprintDerivation<'a> {
             return;
         }
         for spec in contains {
-            // Abstract tokens own no memory, regardless of their quantity.
-            // Footprint discovery need not prove that quantity nonnegative;
-            // the actual resource exchange still checks it. A population
-            // authority is likewise exclusive custody without bytes.
-            if matches!(
-                spec.term(),
-                ResourceTerm::Token { .. } | ResourceTerm::PopulationAuthority { .. }
-            ) {
-                continue;
+            // Footprint discovery need not prove a token's quantity
+            // nonnegative; the actual resource exchange still checks it. A
+            // population authority is exclusive custody without bytes.
+            match spec.term() {
+                ResourceTerm::Token { name, .. } => {
+                    if spec.access() == ResourceAccessMode::Own {
+                        self.abstract_owner(name);
+                    }
+                    continue;
+                }
+                ResourceTerm::PopulationAuthority { .. } => continue,
+                _ => {}
             }
             let Ok(Ok(fact)) = evaluate_function_resource_spec(
                 &evaluation,
@@ -11264,6 +11427,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     let mut evidence_facts = Vec::new();
     let mut range_sources = Vec::new();
     let mut consumed_ranges = Vec::new();
+    let keeps_held_memory = interface.keeps_abstractly_held_memory();
     if let Some(resources) = transition_resources {
         for checked in resources {
             // Borrowing is a boundary role, not an access-mode rewrite:
@@ -11272,12 +11436,13 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
             if !checked.fact.is_own() || checked.moves_intact(interface) {
                 continue;
             }
-            let Some(footprint_ranges) = OwnedFootprintDerivation::new(
+            let mut derivation = OwnedFootprintDerivation::new(
                 interface.composite_resource_definitions(),
                 entry,
                 assumptions,
-            )
-            .derive(&checked.fact) else {
+            );
+            derivation.keeps_held_memory = keeps_held_memory;
+            let Some(footprint_ranges) = derivation.derive(&checked.fact) else {
                 if !interface.resource_derived_mutable_frame() {
                     continue;
                 }
@@ -12223,6 +12388,7 @@ fn apply_verified_heap_allocation_delta(
     input_resources: &ResourceContext,
     consumed_inputs: &[CheckedResourceFact],
     preserved_caller_resources: &ResourceContext,
+    opens_sealed: bool,
     output_resources: &ResourceContext,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
@@ -12270,7 +12436,10 @@ fn apply_verified_heap_allocation_delta(
     // Expansion can fail even when neither side contains an allocation.
     // Only after both inspections succeed can we skip deriving the facts
     // used to compare allocation identities.
-    if !input.has_owned_allocation_tokens() && !output.has_owned_allocation_tokens() {
+    if !opens_sealed
+        && !input.has_owned_allocation_tokens()
+        && !output.has_owned_allocation_tokens()
+    {
         return Ok(VerifiedAllocationDelta::unchanged(output_state));
     }
     let mut memory = output_state.memory().clone();
@@ -12300,6 +12469,54 @@ fn apply_verified_heap_allocation_delta(
     } else {
         None
     };
+    if let Some(moved) = &moved {
+        // The owner that now holds them may be opened by a later call.
+        memory = memory.with_sealed_allocations(
+            input
+                .owned_allocation_tokens()
+                .filter(|fact| moved.contains_exact_representation(fact))
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(pointer, bytes)| (pointer.address().clone(), bytes))
+                .collect(),
+        );
+    }
+    let sealed_allocations = if opens_sealed {
+        let (opened, sealed) = memory.without_sealed_allocations();
+        memory = opened;
+        let caller = if sealed.is_empty() {
+            ResourceContext::new()
+        } else {
+            // Only what can hold one of these blocks' tokens.
+            let frontier = preserved_heap_retirement_frontier(
+                preserved_caller_resources,
+                interface,
+                sealed.iter().map(|(pointer, _)| &pointer.base),
+            );
+            expand_allocations(
+                frontier.as_ref().unwrap_or(preserved_caller_resources),
+                mutex_state,
+                output_state,
+            )
+            .ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect preserved caller allocation effects at call".to_string(),
+                ))
+            })?
+        };
+        // One the caller took back is its own again, and one it passes to
+        // this call is settled below with the call's other inputs.
+        sealed
+            .into_iter()
+            .filter(|(base, bytes)| {
+                let token = ResourceFact::own_heap_allocation(base.clone(), bytes);
+                !caller.satisfies_fact(&token, &allocation_assumptions)
+                    && !input.satisfies_fact(&token, &allocation_assumptions)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    memory = memory.retire_opened_allocations(sealed_allocations, &allocation_assumptions);
     let input_allocations = input
         .owned_allocation_tokens()
         .filter(|fact| {
@@ -12504,11 +12721,13 @@ fn apply_verified_heap_allocation_delta(
             .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
-            memory = memory.retire_contract_heap_allocation_claim(
-                &base,
-                &bytes,
-                &allocation_assumptions,
-            );
+            memory = memory
+                .retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions)
+                .with_unmatched_sealed_allocations_ended(
+                    &base,
+                    &allocation_assumptions,
+                    &preserved,
+                );
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {
@@ -12910,6 +13129,7 @@ fn evaluate_resource_population_body_resources(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -14537,6 +14757,34 @@ fn prepare_contract_resource_transfer_unexplained(
                 };
             canonical_population_owners.push((original, canonical.clone()));
             checked.fact = canonical;
+        }
+    }
+    // An indirect argument may be a checked copy of a handle. Transfer
+    // the original occurrence, keeping the written clause unchanged.
+    if purpose == ResourceTransitionPurpose::CallSite {
+        for checked in &mut checked_required_resources {
+            let Resource::Completion(handle) = checked.fact.resource() else {
+                continue;
+            };
+            let selected = checked
+                .section_index
+                .and_then(|i| interface.resource_requires()[i].authority_binding())
+                .and_then(|(formal, _)| callee_state.resource_bindings.as_ref()?.authority(formal));
+            let source = match caller_state.select_completion(handle, selected, assumptions) {
+                Ok(fact) => fact,
+                Err(reason) => return Ok(Err(RuntimeError::FunctionContract(reason.into()))),
+            };
+            if source != checked.fact {
+                required_resources = required_resources
+                    .without_fact_incrementally(&checked.fact, assumptions)
+                    .expect("checked completion is an entry requirement");
+                required_resources =
+                    match required_resources.insert_checked_exclusive_authority(source.clone()) {
+                        Ok(resources) => resources,
+                        Err(error) => return Ok(Err(resource_context_runtime_error(error))),
+                    };
+                checked.fact = source;
+            }
         }
     }
     // Match authority names to the facts from the complete entry section.
@@ -16479,6 +16727,21 @@ fn escrowed_owners(transfer: &FunctionResourceTransfer) -> &[ResourceFact] {
         .as_ref()
         .map(|plan| plan.escrowed_owners())
         .unwrap_or_default()
+}
+
+/// What the caller keeps owning while the call runs, which nothing the call
+/// may write lies in: its residual, and the backing of the views it lent.
+fn caller_frame_during_call(
+    caller_state: &ExecutionState,
+    transfer: &FunctionResourceTransfer,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    caller_state
+        .owners_kept_outside_open_members(
+            &transfer.caller_resources_after_requirements,
+            assumptions,
+        )
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -19705,10 +19968,21 @@ fn construct_composite_resource_body_with_source(
     let raw_children = if composite.is_own() {
         child_facts.clone()
     } else {
+        // A view projects to the children. Reject an exclusive child here,
+        // before the projection can enter the caller's resource context.
         child_facts
             .iter()
-            .map(|fact| ResourceFact::View(fact.resource().clone()))
-            .collect()
+            .map(|fact| {
+                let view = ResourceFact::View(fact.resource().clone());
+                if !view.has_valid_exclusive_access() {
+                    return Err(ContractEntryRefusal::InvalidResource(format!(
+                        "cannot view `{name}`: {} authority is owned and cannot be viewed or duplicated",
+                        fact.resource().diagnostic_name()
+                    )));
+                }
+                Ok(view)
+            })
+            .collect::<Result<Vec<_>, _>>()?
     };
     let mut transferred = Vec::new();
     if let Some(admission) = return_admission.as_deref_mut() {
@@ -20314,6 +20588,14 @@ pub(super) fn function_return_resources_definitionally_established(
         );
     }
     let mut budget = ExecutionBudget::beside_live_state();
+    if let Err(error) = return_state.check_invocation_return(
+        caller_state,
+        function.contract_interface(),
+        value,
+        &assumptions,
+    ) {
+        return Err(Some(Box::new(error)));
+    }
     if check_mutex_helper_body_return(
         caller_state,
         &claim_return_state,
@@ -22636,6 +22918,7 @@ fn resource_clause_supply_with_fact(
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -23098,11 +23381,15 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 },
                 None => description,
             };
+            let requirement = || format!("Requires owns authority({}(...))", description.family());
+            if resource.role() != ResourceTransferRole::Borrow
+                || resource.access() != ResourceAccessMode::Own
+                || resource.quantity() != &ResourceQuantity::One
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(requirement())));
+            }
             let owned = ResourceFact::own(Resource::PopulationAuthority(description.clone()));
-            if resource.role() == ResourceTransferRole::Borrow
-                && resource.access() == ResourceAccessMode::Own
-                && resource.quantity() == &ResourceQuantity::One
-                && state.recognizes_population_authority(&description)
+            if state.recognizes_population_authority(&description)
                 && state.resources().satisfies_fact(&owned, assumptions)
             {
                 // Evaluation only names an already owned authority. The
@@ -23110,12 +23397,27 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 // standalone proof entry may recognize one opaque input.
                 Ok(Ok(owned))
             } else {
-                Ok(Err(RuntimeError::FunctionContract(format!(
-                    "Requires owns authority({}(...))",
-                    description.family(),
-                ))))
+                // The clause is valid, but the caller cannot supply its input.
+                Ok(Err(RuntimeError::FunctionContract(requirement())))
             }
         }
+        ResourceTerm::Completion {
+            handle,
+            state_source,
+        } => evaluate_function_declared_resource_spec(
+            entry_state,
+            state,
+            resource.access(),
+            resource.family(),
+            "completion",
+            &[SpecExpression::ProgramExpression((**handle).clone())],
+            &[*state_source],
+            &[ProgramType::UInt64],
+            resource.source_arguments(),
+            selected_load_values,
+            assumptions,
+            budget,
+        ),
         ResourceTerm::MutexGuard {
             mutex,
             state_source,
@@ -24080,6 +24382,14 @@ fn evaluate_function_declared_resource_spec(
                 values.into_iter().map(StoredResourceField::from_program),
             ),
         },
+        ResourceFamily::Completion => {
+            let Some(completion) = values.pop().and_then(Resource::completion) else {
+                return Ok(Err(RuntimeError::InvalidContractResource(
+                    "completion requires an unsigned 64-bit thread handle".into(),
+                )));
+            };
+            completion
+        }
         ResourceFamily::PopulationAuthority
         | ResourceFamily::Memory
         | ResourceFamily::Instance
@@ -24169,6 +24479,7 @@ fn resource_fact_transfer_priority(resource: &ResourceFact) -> u8 {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -25940,7 +26251,15 @@ fn contract_exit_outcome_with_boundary_transfer(
         )));
     };
     let outcome = complete_void_fallthrough(function, outcome);
-    if let StatementOutcome::Return { state, .. } = &outcome {
+    if let StatementOutcome::Return { state, value } = &outcome {
+        if let Err(error) = state.check_invocation_return(
+            caller_state,
+            function.contract_interface(),
+            value,
+            assumptions,
+        ) {
+            return Ok(Err(error));
+        }
         let entry = bind_program_function_arguments(caller_state, function, &argument_values)
             .ok_or(RuntimeError::TypeMismatch);
         match entry.and_then(|entry| {

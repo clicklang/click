@@ -792,7 +792,7 @@ impl PureFactStore {
     }
 
     // Only the selected body premises belong in this fork.
-    pub(super) fn from_entry_root(facts: &[Proposition], root: PureFactContext) -> Self {
+    pub(in crate::kernel) fn from_entry_root(facts: &[Proposition], root: PureFactContext) -> Self {
         let assumptions = facts
             .iter()
             .inspect(|_| crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1))

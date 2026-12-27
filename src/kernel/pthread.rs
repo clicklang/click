@@ -61,47 +61,6 @@ pub(super) fn execute_paths(
         };
         bindings.get(item.identity)
     });
-    // The wrapper proves the call once with an arbitrary valid input.
-    // The only continuation is an unchanged return of this exact status.
-    // There is no concrete worker state to observe in its proof. At each
-    // application the caller must supply the actual inputs to the same
-    // checked operation, including all outstanding loans.
-    if let Some(forward) = environment
-        .function_instance_binders()
-        .and_then(|b| b.forward.as_ref())
-    {
-        if forward.callee != function_name
-            || result_call != Some(forward.call)
-            || forward.operation != operation
-            || (operation == ThreadOperation::Join
-                && transfer.is_some_and(|actual| actual != forward.binder))
-        {
-            return reject("completion proof does not select the forwarded call");
-        }
-        let status = if let Some(worker) = &forward.worker {
-            if environment.get_verified_function_rule(worker).is_none()
-                || environment
-                    .get_verified_function_termination_rule(worker)
-                    .is_none()
-            {
-                return reject("a suspended invocation requires a verified terminating worker");
-            }
-            int32(crate::kernel::StoredMachineTerm::variable(
-                MachineIntegerType::Int32,
-                budget.allocate_kernel_variable()?,
-            ))
-        } else {
-            ProgramValue::int32_literal(0)
-        };
-        return Ok(vec![
-            StatementExecutionPath::new(
-                StatementOutcome::Normal(Box::new(state.clone())),
-                Vec::new().into(),
-                Vec::new(),
-            )
-            .with_call_result(Some(status)),
-        ]);
-    }
     // Evaluate the written operands once in their source order. The
     // declaration selects their positions, including at a verified call
     // whose formal parameters are ordered differently from the runtime.
@@ -138,20 +97,14 @@ pub(super) fn execute_paths(
             )
         }
         ThreadOperation::Join => {
-            let [
-                DependentTransfer {
-                    source: TransferSource::Completion { handle },
-                    ..
-                },
-            ] = interface.dependent_transfers()
-            else {
-                return reject("missing checked completion input");
-            };
+            let completion = selected.and_then(|bindings| {
+                let (id, _) = interface.resource_requires().first()?.authority_binding()?;
+                bindings.authority(id)
+            });
             join_paths(
                 state,
-                transfer.and_then(ResourceBinder::authority),
+                completion,
                 arguments,
-                *handle,
                 assumptions,
                 environment,
                 budget,
@@ -230,6 +183,7 @@ fn freshen_shared_mutex_payload(
         assumptions,
         budget,
         super::mutexes::ProtocolSite::Own,
+        || state.owners_kept_outside_open_members(state.resources(), assumptions),
     )
     .map_err(|error| error.into_runtime_error(mutex))
 }
@@ -792,6 +746,43 @@ fn create_paths(
                 continue;
             }
             let termination = environment.get_verified_function_termination_rule(worker_name);
+            if state
+                .thread_ledger
+                .as_ref()
+                .is_some_and(|ledger| ledger.expects_launch())
+            {
+                // A modular launch proof owns no concrete worker inputs. Bind
+                // the exact application and its status on this path. Its
+                // caller supplies the actual worker partition on use.
+                let mut next = state.clone();
+                let status = StoredMachineTerm::variable(
+                    MachineIntegerType::Int32,
+                    budget.allocate_kernel_variable()?,
+                );
+                let outcome = if termination.is_none() {
+                    refusal("a suspended invocation requires a verified terminating worker")
+                } else if let Err(reason) = next
+                    .thread_ledger
+                    .as_mut()
+                    .expect("declared launch")
+                    .suspend(
+                        &path.values[slot],
+                        worker_name,
+                        &path.values[argument],
+                        status.clone(),
+                    )
+                {
+                    refusal(reason)
+                } else {
+                    call_result = Some(int32(status));
+                    StatementOutcome::Normal(Box::new(next))
+                };
+                paths.push(
+                    StatementExecutionPath::new(outcome, path.facts, path.obligations)
+                        .with_call_result(call_result),
+                );
+                continue;
+            }
             let current = super::reasoning::path_facts::assumptions_with_path_context(
                 assumptions,
                 &path.facts,
@@ -821,6 +812,7 @@ fn create_paths(
                             path.obligations.push(obligation);
                         }
                         let failure = prepared.failure();
+                        let reserved_frame = prepared.reserved_frame().clone();
                         let (success, handle) = match prepared.success_as(completion) {
                             Ok(pair) => pair,
                             Err(message) => {
@@ -881,7 +873,9 @@ fn create_paths(
                             failure.set_step_result(call, result);
                             {
                                 let mut neutral = failure.clone();
-                                neutral.resources = success.resources.clone();
+                                // Reserve the worker inputs in either outcome. Only
+                                // resolution to success exposes its completion.
+                                neutral.resources = reserved_frame;
                                 neutral.borrow_ledger = success.borrow_ledger.clone();
                                 neutral.mutex_ledger = success.mutex_ledger.clone();
                                 neutral.carry_mint_log(success.mint_log());
@@ -933,7 +927,6 @@ fn join_paths(
     state: &ExecutionState,
     completion: Option<super::AuthorityId>,
     arguments: &[ProgramExpression],
-    handle: usize,
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
@@ -976,27 +969,23 @@ fn join_paths(
             .is_some_and(|option| !null_option(option))
         {
             refusal("modeled-pthread join requires a null result slot")
-        } else if let Some(handle) =
-            super::threads::ThreadHandle::resolve_value(&path.values[handle], &current)
+        } else if let Some(Resource::Completion(word)) =
+            Resource::completion(path.values[0].clone())
         {
-            let joined = super::threads::ThreadContext::new(state.clone()).and_then(|context| {
-                context
-                    .join_selected(
-                        handle,
-                        completion,
-                        super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
-                        &current,
-                    )
-                    .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
-            });
-            match joined {
-                Ok((joined, returned)) => {
-                    path.facts.extend(returned.facts);
+            match state.join_completion(
+                &word,
+                completion,
+                super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
+                &current,
+            ) {
+                Ok((next, returned)) => {
                     call_result = Some(super::primitives::CallReturn {
                         value: ProgramValue::int32_literal(0).into(),
-                        completion: Some(returned.result),
+                        completions: returned.map(|worker| {
+                            path.facts.extend(worker.facts);
+                            [Some(worker.result)].into()
+                        }),
                     });
-                    let next = joined.parent().clone();
                     StatementOutcome::Normal(Box::new(next))
                 }
                 Err(error) => StatementOutcome::RuntimeError(error),
