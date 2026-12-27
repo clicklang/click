@@ -750,6 +750,22 @@ impl<'a> Proof<'a> {
         self.preserve_from_regions(facts, records, &regions, Some(field))
     }
 
+    /// The frame rule over the regions the goal's own reads name, where a
+    /// footprint separation is stated: indexed lookups only.
+    fn close_across_named_regions(&self) -> Option<KernelProofHandle> {
+        let facts = self.facts().implicit_transport_assumptions();
+        if !facts.has_nonmemory_separations()
+            || !crate::kernel::proof::preservation::compares_observations(self.goal()?)
+        {
+            return None;
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        let regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        self.preserve_from_regions(facts, records, &regions, None)
+    }
+
     /// Replay the frame rule over each region's footprint and the observed
     /// cell or field.
     fn preserve_from_regions(
@@ -789,6 +805,15 @@ impl<'a> Proof<'a> {
 
     /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
+        // Comparing the goal with every earlier fact about the same cell
+        // resolves both reads each time. A stated separation answers at once.
+        if self
+            .goal()
+            .is_some_and(|goal| !self.facts().available(goal))
+            && let Some(closed) = self.close_across_named_regions()
+        {
+            return Ok(closed);
+        }
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
             ProofContext::Execution(_) => PropositionKnownContext::Materialized,

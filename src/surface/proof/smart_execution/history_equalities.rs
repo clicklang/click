@@ -171,6 +171,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .filter(|selector| Some(*selector) != named.as_ref())
                 .cloned(),
         );
+        let close = |proof: &Proof<'a>| {
+            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
+        };
+        let mut chained = false;
         while let Some(selector) = &selectors.pop_front() {
             check_verification_deadline()?;
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
@@ -275,21 +279,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if preserved.focused_discharged() {
                     return Ok(Some(preserved));
                 }
-                if let Some(closed) = attempt::candidate_outcome(
-                    preserved.driver().apply_step(ProofStep::CloseByFact),
-                )? {
-                    return Ok(Some(closed));
-                }
-                proof = preserved;
                 // The read then goes back to the write that produced the
                 // memory this call started from, however many recent points
                 // the calls between record.
-                if footprint.writes_unnamed_across_one_call()
-                    && let Some(writer) =
-                        crate::surface::proof::smart_closures::region_writing_before(
-                            records, &footprint,
-                        )
-                {
+                let writer = if footprint.writes_unnamed_across_one_call() {
+                    crate::surface::proof::smart_closures::region_writing_before(
+                        records, &footprint,
+                    )
+                } else {
+                    None
+                };
+                // Inside a run of such calls, ask only the equality closure.
+                // A full check compares the goal with every earlier link.
+                chained = writer.is_some()
+                    && !preserved
+                        .goal()
+                        .is_some_and(|goal| preserved.facts().available(goal));
+                if !chained && let Some(closed) = close(&preserved)? {
+                    return Ok(Some(closed));
+                }
+                proof = preserved;
+                if let Some(writer) = writer {
                     let writer = ProgramPointSelector::ProgramPoint(ProgramPointRef {
                         region: writer,
                         kind: ProgramPointKind::Exit,
@@ -299,6 +309,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     named = Some(writer);
                 }
             }
+        }
+        // The run ended at a write this search could not step over.
+        if chained {
+            return close(&proof);
         }
         Ok(None)
     }

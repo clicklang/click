@@ -3350,43 +3350,63 @@ fn an_abstract_owner_call_ignores_kept_cells_and_views() {
     }
 }
 
-/// The closing search looks a read up again at each call it steps back over,
-/// and each lookup walks the calls before that point, so its work is quadratic
-/// in the calls. Placing the cell is done once per call: done at every step of
-/// every walk, it exhausts the search after five calls.
-#[test]
-fn a_read_past_a_run_of_calls_places_its_cell_once_per_call() {
-    let work = [4, 8, 16].map(|calls| {
-        let c = format!(
-            "void look(int k, int *x);\nint f(int *p, int *r, int i) {{ {}int z = r[i]; return z; }}",
-            "look(1, p); ".repeat(calls)
-        );
-        let click = format!(
-            "verifying \"hunt.c\";
-abstract resource held(k: int32);
-extern void look(int32 k, int32* x) {{ owns held(k); views x[0..2]; }}
-int32 f(int32* p, int32* r, int32 i) {{
+/// The closing work for `return p[i]` after `calls` calls that may write
+/// memory no clause names, beside `cells` cells the caller also holds.
+fn read_past_calls_work(calls: usize, cells: usize) -> usize {
+    let c_cells = (0..cells)
+        .map(|index| format!(", int *b{index}"))
+        .collect::<String>();
+    let parameters = c_cells.replace("int *", "int32* ");
+    let c = format!(
+        "void look(int *h);\nint f(int *h, int *p, int i{c_cells}) {{ {}return p[i]; }}",
+        "look(h); ".repeat(calls)
+    );
+    let held = lines(cells, |index| format!("    owns *b{index};"));
+    let click = format!(
+        "verifying \"hunt.c\";
+abstract resource held(h: int32*);
+extern void look(int32* h) {{ owns held(h); }}
+int32 f(int32* h, int32* p, int32 i{parameters}) {{
+    owns held(h);
     owns p[0..2];
-    owns r[0..2];
-    owns held(1);
+{held}
     requires 0 <= i and i < 2;
-    ensures result == old(r[i]);
-}} by {{ {}step_until(function.exit); close(); }}",
-            "step(); ".repeat(calls)
-        );
-        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
-            verify_c_sources(&click, &[("hunt.c", c.as_str())])
-        });
-        result.unwrap_or_else(|error| panic!("{calls} calls: {}", error.report()));
-        tactics
-            .iter()
-            .rfind(|sample| sample.tactic.tactic_name == "close")
-            .expect("the closing search is measured")
-            .work
+    ensures result == old(p[i]);
+}} by {{ step_until(function.exit); close(); }}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("hunt.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{calls} calls, {cells} cells: {}", error.report()));
+    tactics
+        .iter()
+        .filter(|sample| sample.tactic.tactic_name != "step_until")
+        .map(|sample| sample.work)
+        .sum()
+}
+
+/// A read after a run of calls that kept its cell goes back over them one
+/// link at a time. Each link is proved from the separation stated for it,
+/// not by comparing it with every earlier link.
+#[test]
+fn a_read_past_a_run_of_calls_costs_the_same_for_each_call() {
+    let work = [8, 16, 32].map(|calls| read_past_calls_work(calls, 0));
+    let added = [work[1] - work[0], work[2] - work[1]];
+    // Indexes over the links add a logarithmic part, below 1% here.
+    assert!(added[1] <= 2 * added[0] + added[0] / 50, "{work:?}");
+}
+
+/// Resolving a read asks about each cell it may alias, so it is not done at
+/// each link.
+#[test]
+fn a_read_past_a_run_of_calls_ignores_other_cells_at_each_call() {
+    let [few, many] = [4, 16].map(|calls| {
+        let work = [0, 16].map(|cells| read_past_calls_work(calls, cells));
+        work[1].saturating_sub(work[0])
     });
     assert!(
-        work.windows(2).all(|pair| pair[1] <= 4 * pair[0]),
-        "work after 4, 8 and 16 calls: {work:?}"
+        many <= few + 12 * 16 * 2,
+        "work 16 cells add to 4 and to 16 calls: {few}, {many}"
     );
 }
 
