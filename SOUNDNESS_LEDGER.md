@@ -3723,3 +3723,4 @@ generated in resource bodies. Speed not measured.
 - 12:17 (real, 12-27): 403 head 68240bc61c (if case fixed; kept through joins, looks back <=16; 467 src lines); checks rerunning; loop with abstract token still lost -> lane 14's condition suggested.
 - 12:23 (real, 12-27): whole user list + 8cb32e374b in one build: cJSON 33/33, json-c 16/16. 408+409 units +83. Next aef7dfb08a alone (~12:42), everything (~13:04).
 - 12:26 (real, 12-27): HOLD 377 (7cd47866d8) AND 380 (5691322547): 377 refuses valid C without free (address-taken local read through pointer then assigned by name in same loop pass). Lane 29 fixes on top of 402. Stored-block fix 3810513aa2 gate 11,332+5 OK, then 17.
+- 12:28 (real, 12-27): #8073 repair READY for next list: a36cf99360 then aef7dfb08a (page-8073-repair.md, pr-8073-repair.md, pr-rbtree-proofs-8046.md). Loses 1 correct (c->w across free, also refused pre-#8073). Waiting lane 1 cJSON on aef7dfb08a.
