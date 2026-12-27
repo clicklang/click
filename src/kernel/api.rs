@@ -686,6 +686,8 @@ pub struct LoopPreservationContext {
     /// Retain the exact frame paired with this persistent body checkpoint.
     /// Rebuilding an equal loop head gives a different mutation history.
     exit_frame: Option<ResourceContext>,
+    /// The enclosing frame's own resources, when it withholds nothing.
+    exit_lineage: ResourceContext,
     loop_entry_state: ExecutionState,
     pure_facts: Vec<Proposition>,
     /// Only an invariant with the same reading on every live path can
@@ -1238,7 +1240,14 @@ impl LoopPreservationContext {
         )
         .unwrap_or_else(|_| state.clone());
         self.exit_frame.as_ref().map_or_else(
-            || rebound.clone(),
+            || {
+                crate::kernel::loops::restore_loop_exit_lineage(
+                    &rebound,
+                    self.state.resources(),
+                    &self.exit_lineage,
+                    assumptions,
+                )
+            },
             |frame| {
                 crate::kernel::loops::restore_loop_exit_state(
                     &rebound,
@@ -1259,7 +1268,14 @@ impl LoopPreservationContext {
         assumptions: &PureFactContext,
     ) -> (ExecutionState, crate::kernel::proof::PureFactStore) {
         let restored = self.exit_frame.as_ref().map_or_else(
-            || state.clone(),
+            || {
+                crate::kernel::loops::restore_loop_exit_lineage(
+                    state,
+                    self.state.resources(),
+                    &self.exit_lineage,
+                    assumptions,
+                )
+            },
             |frame| {
                 crate::kernel::loops::restore_loop_exit_state(
                     state,
@@ -1504,6 +1520,7 @@ pub fn loop_phase_preservation_context(
     let exit_frame = head
         .narrows_resources()
         .then(|| head.top.resources().clone());
+    let exit_lineage = head.top.resources().clone();
     let top_state = head.body;
     let iterations = head.iterations;
     let mut entry = MaintenanceEntry::default();
@@ -1594,6 +1611,7 @@ pub fn loop_phase_preservation_context(
     Ok(Some(LoopPreservationContext {
         state: top_state,
         exit_frame,
+        exit_lineage,
         loop_entry_state: loop_entry_state.clone(),
         pure_facts,
         invariant_propositions,
