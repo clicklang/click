@@ -35,7 +35,7 @@ Each row has a pair of programs in `ways-round/`. All were run on master and on 
 
 **Cost.** @@COST: an open question about functions with many loops and many unrelated claims must be settled first@@
 
-**Size.** About 1,700 lines of code added and 270 removed in `src`, not counting test files, comments or blank lines (2,014 and 285 with them). It adds 70 mdtests. Eight existing Rust test files were edited; no check in them was relaxed.
+**Size.** About 1,700 lines of code added and 270 removed in `src`, not counting test files, comments or blank lines (2,014 and 285 with them). It adds 70 mdtests. Nine existing Rust test files were edited; no check in them was relaxed.
 
 **Tests.** @@GATE: result on the final head@@
 
