@@ -16,7 +16,7 @@ Design check
 - Failure: names only the part still to be proved, e.g. `separate(list(q), memory(p[0..n]))`
 ```
 
-Tests: five mdtests with search disabled. Two are accepted (one and two abstract owners, a C++ `const` object). Three are refused: a list given with an abstract owner, an instance that owns a cell, and a call given the owner of a cell that is lent out.
+Tests: six mdtests with search disabled. Three are accepted (one and two abstract owners, an authority, a C++ `const` object). Three are refused: a list given with an abstract owner, an instance that owns a cell, and a call given the owner of a cell that is lent out.
 
 Not run: the nightly suite. The expansion audit was run on the six files.
 

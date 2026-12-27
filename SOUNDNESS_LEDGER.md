@@ -3799,3 +3799,4 @@ generated in resource bodies. Speed not measured.
 - 15:54 (real, 12-27): lane 17: 328ded0686 0 loops lost, 43 more false refused, 4 correct lost (380 abstract), 380 only narrows (20 of 69 still, 63 master). 403 same verdict on 2,172. 8103 in queue.
 - 15:55 (real, 12-27): second group REAL commits (first set + 00941c3e38 + ed7b712dba + 24147cb608) cJSON 33/33, 16/16.
 - 15:58 (real, 12-27): six rows' 24 losses: one shape, ALL cured by 24147cb608; lane 12 runs false programs on it next. #8087 (user's) in queue.
+- 15:58 (real, 12-27): 8093 expansion repair head now 0244cdceb5 (authority case from lane 19's review).
