@@ -3899,3 +3899,4 @@ generated in resource bodies. Speed not measured.
 - 19:36 (real, 12-27): everything together on abccd0fe0d (items 1,2,3,9 + equal pointer + d5316f45ba): cJSON 33/33, json-c 16/16. Extra landing conflict: src/scaling_tests/surface/tests/scaling_tests.rs keep both sides. Lane 1 reruns on d072f3b1b0.
 - 19:39 (real, 12-27): third+fourth small fixes FINAL f9f0009eea (3 commits on 6619ef600e, scaling test; gate 11,367+5, Clippy; text pr-joined-range.md; 79 src lines). NEXT LIST, after item 1. Lane 20 free.
 - 19:40 (real, 12-27): 388 NEW b786ecad24 (on d5316f45ba): fixes loss of loops with unrelated call; gate running; lane 26 reruns. 407 form 2: caller rule A 0 lost, callee rule 6 mdtests, both needed; B 52+22, C useless. Lane 26 counts A.
+- 19:43 (real, 12-27): ITEM 1 (6619ef600e) CLEARED on 48d9f78f1d: gate 11,386, scaling 341/341 incl. nightly-only, strict lookup corpus, Clippy. Lend repair merged acb40ffa94 (local), gate running.
