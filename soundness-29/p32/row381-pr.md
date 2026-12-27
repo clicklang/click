@@ -29,18 +29,20 @@ that the two pointers differ, in either order. If the fact is there, the consume
 
 ## What is lost
 
-**On hold.** Ordinary correct code is lost: a call that stores the new block in memory, with
-`produces blk(o[0]); ensures o[0] != p`. The free is then definite, which reaches a defect that is already on
-master (`soundness-29/p32/stored-block-lost.md`).
-
-None of the 17 correct programs first written for this is lost, and no mdtest.
+Nothing known. None of the 17 correct programs first written for this is lost, none of 66 in a second worker's
+set, none of 532 loops in a third's, and no mdtest. (Four correct programs in that third set are lost on the version with
+all these rows. All four come from row 380.) An earlier version lost calls that store the new block in memory
+(`produces blk(o[0]); ensures o[0] != p`). The change to stored blocks that goes in with this one fixes that.
 
 ## Still accepted
 
-A contract that takes the block at `x` and returns one, without saying whether `result` is `x`. Click
-can't tell whether `x` was freed, so pointers into it stay usable. In the two examples known where a
-compiler gives a wrong result, master already refuses the comparison with the new block. What is left is
-undefined behavior such as `q == 0`, for which no wrong compiled result is known.
+- The difference stated between addresses instead of pointers: `ensures address(result) != address(x)`, or
+  `address(x) < address(result)`. Only `result != x`, in either order, is looked up.
+- A contract that takes the block at `x` and returns one, without saying whether `result` is `x`. Click can't
+  tell whether `x` was freed, so pointers into it stay usable while the returned block lives. In the two examples
+  known where a compiler gives a wrong result, master already refuses the comparison with the new block. What is
+  left is undefined behavior such as `q == 0`, for which no wrong compiled result is known. A follow-up refuses
+  the old pointer once the returned block is freed, unless the call returned several blocks that it may be.
 
 Refusing those contracts too would lose correct programs, so this change leaves them. Of 17 written to
 test it, 5 would be refused: 4 verify once the contract says what comes back, and 1, a pool that may
@@ -49,12 +51,15 @@ allocation would be refused as well.
 
 ## Checked
 
-On master d5098900f2:
+On d5316f45ba, which is this change with the three before it, over master 524b18f183:
 
-- `scripts/check.sh` passes: 11,328 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,665 checks.
-  Raise-lower lists 9 facts, as before the change.
-- Not run: the nightly suite, cJSON, json-c, rbtree and Bitcoin.
+- `scripts/check.sh`: 11,347 tests passed, then the 5 that run apart.
+- Clippy, all targets, warnings refused: clean.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,290 differ.
+- `raise-lower` audit over the same proofs: 11 of 11,743 facts fail, the same count as on master.
+
+This change's own commit was not gated apart from the others. Not run: the nightly suite, the red-black
+tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

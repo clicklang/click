@@ -2692,6 +2692,21 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
     resource_argument_to_program_expression(argument)
 }
 
+/// A quotient in a resource argument has the total specification semantics
+/// of an ensures clause, even under another operation. Sending it through
+/// the C evaluator would impose a spurious nonzero-divisor obligation.
+pub(in crate::surface) fn resource_argument_has_division(argument: &SyntaxTerm) -> bool {
+    use crate::surface::validation::AnalysisInput;
+    fn has(input: AnalysisInput<'_>) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(
+            input,
+            AnalysisInput::Term(SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..))
+        ) || input.any_child(has)
+    }
+    has(AnalysisInput::Term(argument))
+}
+
 pub(in crate::surface) fn resource_argument_source(
     argument: &SyntaxTerm,
 ) -> (&SyntaxTerm, crate::kernel::ResourceStateSource) {

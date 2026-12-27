@@ -6886,6 +6886,108 @@ fn a_piece_beside_a_symbolic_index_supplies_only_where_its_edge_is_exact() {
     assert!(!supplies(&unknown, 1), "`i + 1` can wrap");
 }
 
+/// Bytes of `a[i]` are held by an array of structs only where `i` is decided
+/// to be in it, for `int32` counts, 64-bit counts and heap blocks counted in
+/// bytes. Taking them out leaves the other elements and the rest of `a[i]`.
+#[test]
+fn a_member_at_a_symbolic_index_splits_out_of_an_array_of_structs() {
+    use crate::kernel::MachineBinaryOp::Multiply;
+    use crate::kernel::primitives::{memory_range_covers, split_memory_range};
+    use crate::kernel::test_terms::root_condition::{
+        signed_less_equal, signed_less_than, uint64_less_equal, uint64_less_than,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::symbolic(Variable(983_470));
+    let assume =
+        |facts: &PureFactContext, condition| facts.clone().assume_condition_field(condition, true);
+    let bytes = |element: &AddressOffset, start: i64, end: i64| {
+        let at = AddressOffset::raw_add(element.clone(), AddressOffset::constant(start));
+        wide_range(
+            base.with_offset(at),
+            uint64_literal(0),
+            uint64_literal((end - start) as u64),
+            1,
+        )
+    };
+    let check = |array: &MemoryRange, element: &AddressOffset, inside: &PureFactContext| {
+        let window = |start, end| bytes(element, start, end);
+        let member = window(4, 20);
+        assert!(memory_range_covers(array, &member, inside));
+        assert!(!memory_range_covers(array, &window(4, 21), inside));
+        assert!(!memory_range_covers(array, &window(-1, 4), inside));
+        let taken = window(8, 12);
+        let left = split_memory_range(array, &taken, inside).expect("a split");
+        assert_eq!(left.len(), 4, "{left:?}");
+        let holders = |range: &MemoryRange| {
+            left.iter()
+                .filter(|piece| memory_range_covers(piece, range, inside))
+                .count()
+        };
+        assert_eq!(holders(&window(0, 8)), 1);
+        assert_eq!(holders(&window(12, 20)), 1);
+        for shared in [taken, window(4, 9), window(11, 16), member] {
+            assert_eq!(holders(&shared), 0, "{shared:?}");
+        }
+    };
+
+    let index = int32_variable(983_471);
+    let count = int32_variable(983_472);
+    let array = int32_width_range(base.clone(), int32_literal(0u32), count.clone(), 20);
+    let element = AddressOffset::int32_scaled(
+        crate::kernel::MachineOperandView::Shared(&index).retain(MachineIntegerType::Int32),
+        20,
+    );
+    let small = assume(
+        &PureFactContext::new(),
+        signed_less_equal(count.clone(), int32_literal(100u32)),
+    );
+    let from_zero = assume(
+        &small,
+        signed_less_equal(int32_literal(0u32), index.clone()),
+    );
+    let below = assume(&small, signed_less_than(index.clone(), count.clone()));
+    let inside = assume(&from_zero, signed_less_than(index.clone(), count.clone()));
+    let at_most = assume(&from_zero, signed_less_equal(index.clone(), count.clone()));
+    check(&array, &element, &inside);
+    for facts in [&small, &from_zero, &below, &at_most] {
+        assert!(!memory_range_covers(&array, &bytes(&element, 4, 20), facts));
+        assert!(split_memory_range(&array, &bytes(&element, 4, 20), facts).is_none());
+    }
+
+    let index = int32_var(Variable(983_473));
+    let count = int32_var(Variable(983_474));
+    let product =
+        |ty, left: &KernelTerm, right| machine_arithmetic(ty, Multiply, left.clone(), right);
+    let element = scaled_int64_root(
+        product(MachineIntegerType::Int64, &index, int64_literal(20)),
+        1,
+        false,
+    );
+    let in_structs = wide_range(base.clone(), uint64_literal(0), count.clone(), 20);
+    let in_bytes = wide_range(
+        base.clone(),
+        uint64_literal(0),
+        product(MachineIntegerType::UInt64, &count, uint64_literal(20)),
+        1,
+    );
+    let unknown = PureFactContext::new();
+    let small = assume(
+        &unknown,
+        uint64_less_equal(count.clone(), uint64_literal(100)),
+    );
+    let below =
+        |facts: &PureFactContext| assume(facts, uint64_less_than(index.clone(), count.clone()));
+    let at_most = assume(&small, uint64_less_equal(index.clone(), count.clone()));
+    for array in [&in_structs, &in_bytes] {
+        check(array, &element, &below(&small));
+        // Without a bound on the count, `i * 20` can wrap.
+        for facts in [&small, &at_most, &below(&unknown)] {
+            assert!(!memory_range_covers(array, &bytes(&element, 4, 20), facts));
+            assert!(split_memory_range(array, &bytes(&element, 4, 20), facts).is_none());
+        }
+    }
+}
+
 /// An owner counted in `int32` elements covers a `uint64` byte window inside
 /// it, at its own base or at a member's, and the pieces left by a split cover
 /// the rest of the member. Nothing past either end is covered.
