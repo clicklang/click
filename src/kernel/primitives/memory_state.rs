@@ -4178,6 +4178,9 @@ pub struct CallKeptRanges {
     /// composite by address, then looks up its definition to open an
     /// argument-direct body ([`Self::range_holding`]).
     direct: Option<std::sync::Arc<[CompositeResourceDefinition]>>,
+    /// The definitions, sorted by name, of what a function keeps folded across
+    /// a loop, which only [`Self::folded_clause_holds`] opens.
+    kept_folded: Option<std::sync::Arc<[CompositeResourceDefinition]>>,
     /// The caller's composition before transferring call inputs. Its flat
     /// owners exclude unchanged composite owners of the same bytes.
     caller_before_transfer: Option<ResourceContext>,
@@ -4371,10 +4374,30 @@ impl CallKeptRanges {
             identity,
             premises,
             direct,
+            kept_folded: None,
             caller_before_transfer: None,
             introduced_composites: ResourceContext::new(),
             held_cells: Default::default(),
         }
+    }
+
+    /// Also records how to open what these ranges' owner keeps folded.
+    pub(in crate::kernel) fn opening_folded(
+        mut self,
+        definitions: &[CompositeResourceDefinition],
+    ) -> Self {
+        let folded = self
+            .ranges
+            .owned_composite_families()
+            .filter_map(|name| {
+                definitions
+                    .binary_search_by(|definition| definition.name().cmp(name))
+                    .ok()
+                    .map(|index| definitions[index].clone())
+            })
+            .collect::<Vec<_>>();
+        self.kept_folded = (!folded.is_empty()).then(|| folded.into());
+        self
     }
 
     fn with_residual(&self, residual: &ResourceContext) -> Self {
@@ -4424,6 +4447,7 @@ impl CallKeptRanges {
             ),
             premises: self.premises.clone(),
             direct: self.direct.clone(),
+            kept_folded: self.kept_folded.clone(),
             caller_before_transfer: self.caller_before_transfer.clone(),
             introduced_composites,
             held_cells: Default::default(),
@@ -4459,9 +4483,10 @@ impl CallKeptRanges {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
-        let (Some(definitions), Some(residual)) = (&self.direct, &self.residual) else {
+        let Some(definitions) = self.direct.as_ref().or(self.kept_folded.as_ref()) else {
             return false;
         };
+        let residual = self.residual.as_ref().unwrap_or(&self.ranges);
         let _placing = PlacingKeptRange::enter();
         let holds = |fact: &ResourceFact| {
             let Resource::Composite { name, .. } = fact.resource() else {

@@ -5768,13 +5768,14 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
 }
 
-/// The most calls a read looks back over for memory the caller kept.
+/// The most calls, branch joins and loops a read looks back over for memory the
+/// caller kept.
 const KEPT_CALLS_CHECKED: usize = 16;
 
 /// Whether the pointer read at `load` was already in memory before every call
-/// that may have left a block without a name: `assumptions` place the cell in
-/// memory the caller kept across each call since then. Looks back over a fixed
-/// number of calls.
+/// that may have left a block without a name: on every path to the read,
+/// `assumptions` place the cell in memory the function kept across each call
+/// and loop since then. Looks back over a fixed number of them and of joins.
 pub(in crate::kernel) fn read_predates_unnamed_blocks(
     pointer: &Address,
     assumptions: &PureFactContext,
@@ -5784,28 +5785,41 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
     };
     let cell = load.cell();
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
-    let mut point = load.point().clone();
+    let marked =
+        |point: &ProgramPoint| point.seen_memory().memory().may_have_an_unnamed_new_block();
+    let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
+        kept.range_holding(assumptions, None, cell, bytes).is_some()
+            || kept.folded_clause_holds(assumptions, cell, bytes)
+    };
+    let mut pending = vec![load.point().clone()];
+    let mut seen = Vec::new();
     for _ in 0..KEPT_CALLS_CHECKED {
-        let Some(before) = kept_read_source_point(&point, cell, &|kept| {
-            kept.range_holding(assumptions, None, cell, bytes).is_some()
-                || kept.folded_clause_holds(assumptions, cell, bytes)
-        }) else {
+        let Some(point) = pending.pop() else {
+            return true;
+        };
+        let before = point.arms_joined_here().or_else(|| {
+            let source = kept_read_source_point(&point, cell, &holds).or_else(|| {
+                point
+                    .loop_entry_keeping(&holds)
+                    .filter(|_| !cell.base.is_local_block())
+            })?;
+            Some(vec![source])
+        });
+        let Some(before) = before else {
             return false;
         };
-        let marked =
-            |point: &ProgramPoint| point.seen_memory().memory().may_have_an_unnamed_new_block();
-        if !marked(&before) {
-            return true;
+        for before in before.iter().filter(|before| marked(before)) {
+            let Some(version) = before.unchanged_since(cell, bytes) else {
+                return false;
+            };
+            let id = version.memory_point_id();
+            if marked(&version) && !seen.contains(&id) {
+                seen.push(id);
+                pending.push(version);
+            }
         }
-        let Some(version) = before.unchanged_since(cell, bytes) else {
-            return false;
-        };
-        if !marked(&version) {
-            return true;
-        }
-        point = version;
     }
-    false
+    pending.is_empty()
 }
 
 /// [`call_kept_read_source_point`], where `holds` says whether a call's kept

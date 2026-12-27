@@ -8305,6 +8305,21 @@ impl ResourceContext {
             .filter(|fact| fact.is_own())
     }
 
+    /// The families of the folded resources here, instances left out, in name
+    /// order: one visit for each family, not for each member.
+    pub(in crate::kernel) fn owned_composite_families(&self) -> impl Iterator<Item = &str> {
+        let mut last = None;
+        self.storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .map(|((_, name, _), _)| name.as_ref())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(move |name: &&str| last.replace(*name) != Some(*name))
+    }
+
     /// Whether an owned resource, folded or abstract, may own a block that only
     /// its body names, or that a call moved into it. `folded`
     /// answers for a defined family; each family costs one question.
