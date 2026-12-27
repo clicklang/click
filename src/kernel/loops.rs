@@ -8956,20 +8956,11 @@ fn loop_may_hold_a_block(
                 .owned_subscribers()
                 .any(|(_, payload)| may_hide(payload));
     }
-    resource_specs
-        .iter()
-        .filter(|spec| spec.access() == ResourceAccessMode::Own)
-        .any(|spec| match spec.term() {
-            ResourceTerm::Publication { payload, .. } => payload
-                .resource
-                .contained_definition_name()
-                .is_none_or(may_hide),
-            ResourceTerm::Token { name, .. } => {
-                name == ResourceFact::ALLOCATION_RESOURCE_NAME
-                    || super::primitives::token_may_hold_memory(name)
-            }
-            _ => spec.contained_definition_name().is_some_and(may_hide),
-        })
+    resource_specs.iter().any(|spec| {
+        spec.may_hide_a_block(may_hide)
+            || spec.access() == ResourceAccessMode::Own
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+    })
 }
 
 /// Whether running `statement` can produce an allocation: it allocates or calls.

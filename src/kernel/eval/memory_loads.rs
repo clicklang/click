@@ -5765,6 +5765,44 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     cell: &Address,
     bytes: u32,
 ) -> Option<ProgramPoint> {
+    kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
+}
+
+/// Whether the pointer read at `load` was already in memory before the call
+/// that versions it, when no block without a name could exist: `assumptions`
+/// place the cell in a range the caller kept across that call.
+pub(in crate::kernel) fn read_predates_unnamed_blocks(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = &pointer.base else {
+        return false;
+    };
+    let cell = load.cell();
+    kept_read_source_point(load.point(), cell, &|kept| {
+        kept.range_holding(
+            assumptions,
+            None,
+            cell,
+            crate::kernel::primitives::C_POINTER_BYTE_WIDTH,
+        )
+        .is_some()
+    })
+    .is_some_and(|before| {
+        !before
+            .seen_memory()
+            .memory()
+            .may_have_an_unnamed_new_block()
+    })
+}
+
+/// [`call_kept_read_source_point`], where `holds` says whether a call's kept
+/// ranges hold the cell.
+fn kept_read_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
     // A read registered while a placement is under way (in the kept
     // members' own graph) adds nothing that placement needs and would
     // re-enter that graph's lock.
@@ -5773,9 +5811,9 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     }
     let path = point.path_link();
     let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
-        return opening_call_kept_source_point(point, cell, |kept| kept.holds_cell(cell, bytes));
+        return opening_call_kept_source_point(point, cell, holds);
     };
-    let mut base = kept_call_edge_base(&call, cell, bytes)?;
+    let mut base = kept_call_edge_base(&call, holds)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
@@ -5794,18 +5832,17 @@ pub(in crate::kernel) fn call_kept_read_source_point(
         base = match &*steps.next()? {
             MemoryDerivation::BlockDeclared { base, .. }
             | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
-            edge => kept_call_edge_base(edge, cell, bytes)?,
+            edge => kept_call_edge_base(edge, holds)?,
         };
     }
     Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
 /// The memory a call's edge starts from, when the edge records a range the
-/// caller kept that holds the `bytes` at `cell`.
+/// caller kept that holds the cell.
 fn kept_call_edge_base(
     edge: &MemoryDerivation,
-    cell: &Address,
-    bytes: u32,
+    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
 ) -> Option<SharedMemory> {
     let MemoryDerivation::CallHavoc {
         base,
@@ -5815,7 +5852,7 @@ fn kept_call_edge_base(
     else {
         return None;
     };
-    kept.holds_cell(cell, bytes).then(|| base.clone())
+    holds(kept).then(|| base.clone())
 }
 
 /// [`call_kept_read_source_point`] for the whole object of a type parameter's

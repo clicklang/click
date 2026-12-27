@@ -15962,6 +15962,21 @@ impl ResourceSpec {
         self.term.declared_name()
     }
 
+    /// Whether an owned resource this clause names may own a block that only
+    /// its body names, or that a call moved into it. `folded` answers for a
+    /// defined family's name.
+    pub(crate) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool) -> bool {
+        self.access() == ResourceAccessMode::Own
+            && match self.term() {
+                ResourceTerm::Token { name, .. } => token_may_hold_memory(name),
+                ResourceTerm::Publication { payload, .. } => payload
+                    .resource
+                    .contained_definition_name()
+                    .is_none_or(folded),
+                _ => self.contained_definition_name().is_some_and(folded),
+            }
+    }
+
     pub(crate) fn contained_definition_name(&self) -> Option<&str> {
         let mut term = &self.term;
         while let ResourceTerm::Instance { resource, .. } = term {

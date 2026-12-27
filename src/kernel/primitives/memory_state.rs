@@ -4161,6 +4161,8 @@ pub(in crate::kernel) struct CallKeptOwnership {
     /// Whether a cell a member holds stays cached, not only readable across
     /// the call's edge.
     keeps_cells: bool,
+    /// Whether the call may hand back a block that nothing in the caller names.
+    may_leave_a_block: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4729,6 +4731,13 @@ impl CallKeptOwnership {
         self
     }
 
+    /// Record that the call may hand back a block nothing in the caller names,
+    /// as part of the call's own step.
+    pub(in crate::kernel) fn with_unnamed_block_if(mut self, may_leave_a_block: bool) -> Self {
+        self.may_leave_a_block = may_leave_a_block;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -4757,6 +4766,7 @@ impl CallKeptOwnership {
             opened,
             placement,
             keeps_cells: false,
+            may_leave_a_block: false,
         }
     }
 
@@ -6653,11 +6663,14 @@ impl SymbolicMemory {
         matches!(
             pointer.base,
             AddressBase::Symbolic(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
-        ) && self
-            .heap
+        ) && self.may_have_an_unnamed_new_block()
+            && !pointer.base.is_function_entry_load()
+    }
+
+    pub(in crate::kernel) fn may_have_an_unnamed_new_block(&self) -> bool {
+        self.heap
             .returned_allocations
             .contains(&Self::some_unnamed_block())
-            && !pointer.base.is_function_entry_load()
     }
 
     /// Whether `pointer` is formed from an allocation this function made and
@@ -8265,6 +8278,11 @@ impl SymbolicMemory {
         }
         for (start, count, padding) in opened {
             self.open_padding(start, *count, padding);
+        }
+        if kept.is_some_and(|kept| kept.may_leave_a_block) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(

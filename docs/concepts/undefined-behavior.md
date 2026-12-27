@@ -254,15 +254,19 @@ pointer, and when the older pointer is:
 Otherwise compare before the free
 (`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
 
-A new block may have no name yet: a call returned it inside a folded resource,
-or a loop whose body calls or allocates replaced one. After either, every
-pointer that a call returned or that is read from memory changed since entry
-counts as possibly new, whether or not the resource is unfolded
+A new block may have no name yet: a call returned it inside a folded or
+abstract resource, or a loop whose body calls or allocates replaced one. After
+either, a pointer that a call returned or that is read from memory counts as
+possibly new, whether or not the resource is unfolded
 (`mdtests/a_block_still_folded_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_pointer_a_call_reads_from_a_folded_resource_may_be_new.md`,
+`mdtests/a_block_in_an_abstract_owner_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md`).
 Lending such a resource to a call has the same effect, since the call may
-replace a block in it.
+replace a block in it: after lending a list, `h->next == q` needs `q` to be
+owned or viewed at its first byte, as by `views q->next`. Memory unchanged
+since entry, or that the function kept across the call, still holds older
+pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
 
 This also refuses some correct code: a new node compared with a pointer the
 function does not own, although nothing was freed. So is a block a pool hands

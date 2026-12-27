@@ -4284,7 +4284,14 @@ fn execute_verified_function_applications_with_suspension(
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources());
+            .with_caller_before_transfer(caller_state.resources())
+            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
+                clause.may_hide_a_block(|name| {
+                    interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                })
+            }));
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -5592,7 +5599,7 @@ fn execute_verified_function_applications_with_suspension(
             .collect();
         memory = memory.with_returned_starts(returned);
         // What a folded or abstract resource owns may be a block nothing here
-        // names.
+        // names. A call that writes memory recorded this on its own step.
         if output_resources.may_hide_a_block(|name| {
             interface
                 .composite_resource_definition(name)
