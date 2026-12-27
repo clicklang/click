@@ -66,11 +66,11 @@ No checked-in proof, example or mdtest changed.
 
 ## Testing
 
-- @@GATE and Clippy on the final head@@
+- The full gate (`scripts/check.sh`) and Clippy pass.
 - @@cJSON on the final head@@
 - Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; 47 of the 48 lost swap or resize buffers.
 - Programs that read, observe or free through an open resource: 0 of 23 false ones accepted, where master accepts all 23. Of 19 correct ones 18 verify; the other repeats `observe`.
-- @@generated sets and audits@@
+- Seven sets of generated programs: no false one accepted. @@two more sets and the audits@@
 
 - Nightly tests were not run.
 

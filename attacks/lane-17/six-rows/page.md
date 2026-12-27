@@ -36,13 +36,13 @@ Another session's random programs give the same picture. On one set, 266 more co
 | Any write, when a resource with a field takes its length from a cell it only views, or from an array element | Make the claim about the resource as it was at entry: `at(function.entry, r)` |
 | `observe` repeated inside a block, after a call gave back part of the contents | Leave out the second `observe`: what the first one stated still holds |
 
-Each row has a pair of programs in `ways-round/`. All were run on master and on this change.
+Each row has a pair of programs in `ways-round/`. All were run on release builds of this change (`78b56884ce`) and of master (`7d4cbb6d1c`), as were the counts from my own test set above.
 
-**Cost.** Proof work on cJSON goes down by 0.36%. @@COST: confirm on the final head@@ It stays within about 7% of master in functions whose loop refolds a resource and restates 32 separations of it.
+**Cost.** Proof work on cJSON goes down by 0.36%. @@COST: confirm on the final head@@ In a loop that refolds a resource and restates 8, 32 or 64 separations of it, work is 4%, 6% and 3% above master.
 
 **Size.** About 1,800 lines of code added and 290 removed in `src`, not counting test files, comments or blank lines (2,141 and 310 with comments and blank lines). It adds 78 mdtests. Nine existing Rust test files were edited; no check in them was relaxed.
 
-**Tests.** @@GATE: result on the final head@@ The gate skips five slow examples (`arena`, `string-get-size` and three red-black trees). @@NIGHTLY: result against current master@@
+**Tests.** The full gate (`scripts/check.sh`) and Clippy pass. The gate skips five slow examples (`arena`, `string-get-size` and three red-black trees). @@NIGHTLY: these five fail on master too, for another reason that is being fixed; rerun with that fix@@ @@AUDIT: an audit of every proof in the repository is still running@@
 
 **The choice.**
 1. **Merge it as one change.** This is what I recommend. Every hole above is a false proof today, and the parts depend on each other: the first commit alone refuses nearly every proof that states a separation across a `with` block.
