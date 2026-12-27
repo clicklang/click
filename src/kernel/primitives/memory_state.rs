@@ -1543,6 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
+            false,
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -7168,6 +7169,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7178,6 +7180,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
+        may_leave_a_block: bool,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7196,6 +7199,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
+            may_leave_a_block,
         )
     }
 
@@ -7215,6 +7219,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7226,6 +7231,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
+        may_leave_a_block: bool,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7245,6 +7251,12 @@ impl SymbolicMemory {
                 self.forget_zero_readings_under(ranges.iter().map(|range| &range.base().base))
             }
             None => self.forget_every_zero_reading(),
+        }
+        // An iteration may leave a new block under a name the head forgets.
+        if may_leave_a_block {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is

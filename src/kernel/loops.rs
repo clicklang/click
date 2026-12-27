@@ -5804,6 +5804,8 @@ pub(super) fn prepare_loop_top_state(
         withheld
             .as_ref()
             .map(|frame| CallKeptRanges::new(frame.clone(), Vec::new(), None)),
+        statement_may_make_a_block(body)
+            && loop_may_hold_a_block(entry_state, resource_specs, definitions),
     )?;
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();
@@ -8778,6 +8780,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
+    may_leave_a_block: bool,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8809,15 +8812,10 @@ pub(super) fn havoc_loop_modified_locals(
                 mutable_ranges,
                 state.borrow_ledger(),
                 kept_by_function,
+                may_leave_a_block,
             )
     } else {
         state.memory().clone()
-    };
-    // An iteration may leave a new block under a name the head forgets.
-    let memory = if statement_may_make_a_block(body) {
-        memory.with_unnamed_new_block()
-    } else {
-        memory
     };
     state.set_loop_head_memory(memory, &booleans);
     Ok(state)
@@ -8870,6 +8868,42 @@ fn loop_borrow_separation(
     })
 }
 
+/// Whether what a loop keeps from one iteration to the next can own an
+/// allocation: a resource it declares, or without declarations one it is
+/// entered with.
+fn loop_may_hold_a_block(
+    entry_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let may_own = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .is_ok_and(|index| definitions[index].may_own_allocation())
+    };
+    if resource_specs.is_empty() {
+        let resources = entry_state.resources();
+        return resources.has_owned_allocation_tokens()
+            || resources.owned_folded_of_families(may_own).next().is_some()
+            || resources
+                .owned_subscribers()
+                .any(|(_, payload)| may_own(payload));
+    }
+    resource_specs
+        .iter()
+        .filter(|spec| spec.access() == ResourceAccessMode::Own)
+        .any(|spec| match spec.term() {
+            ResourceTerm::Publication { payload, .. } => payload
+                .resource
+                .contained_definition_name()
+                .is_none_or(may_own),
+            _ => spec.contained_definition_name().is_some_and(|name| {
+                name == ResourceFact::ALLOCATION_RESOURCE_NAME || may_own(name)
+            }),
+        })
+}
+
+/// Whether running `statement` can produce an allocation: it allocates or calls.
 fn statement_may_make_a_block(statement: &ProgramStatement) -> bool {
     matches!(
         statement,
