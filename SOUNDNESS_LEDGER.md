@@ -3875,3 +3875,4 @@ generated in resource bodies. Speed not measured.
 - 18:42 (real, 12-27): lock fix 410/411 NOT under standing approval (edits a checked-in scaling test, 192 added/93 removed): goes to the user. 0 of 59 false (d5098900f2 37), 1 true claim lost (W_branch), 0 everyday. Gate running at lane 14.
 - 18:42 (real, 12-27): full stack d5316f45ba gate 11,347+5, Clippy; row 412 = 3e989f8804 on 762f8f2cfd, gate running; lane 16 third tree = second + master 5deed95f9e + casts/405 + 377 + 412.
 - 18:43 (real, 12-27): item 1 merged with 5deed95f9e: gate 11,379/11,379, Clippy (lane 7 local). Lane 21 growth table on it: +47 units per step at most. Master abccd0fe0d (#8109); lane 17 attacks it.
+- 18:44 (real, 12-27): 11 raise-lower facts: 1 old, 10 from item 1's commits (goals close() rewrites in REFUSED proofs; report only, no accepted proof). Lane 7 running fact-stability on item 1, then idea for a follow-up.
