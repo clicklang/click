@@ -1452,7 +1452,7 @@ impl PathLink {
         std::iter::from_fn(move || {
             crate::instrumentation::record_deterministic_work(1);
             // A point can record no step of its own. Pass a few of those.
-            for _ in 0..4 {
+            for _ in 0..32 {
                 if log.is_some() {
                     break;
                 }

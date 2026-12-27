@@ -5909,6 +5909,18 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
                 if proven_equal(written, cell) {
                     return false;
                 }
+                // A pointer read from what may be the same place can be the one
+                // it replaces.
+                if let Some(stored) = value.value().pointer()
+                    && let AddressBase::Load(source) = &stored.address().base
+                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                        source.cell(),
+                        written,
+                        assumptions,
+                    )
+                {
+                    continue;
+                }
                 overwritten.push(written.clone());
                 if covered(&overwritten) {
                     return false;
