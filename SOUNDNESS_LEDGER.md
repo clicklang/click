@@ -3859,3 +3859,4 @@ generated in resource bodies. Speed not measured.
 - 18:04 (real, 12-27): 377 762f8f2cfd gate 11,344+5, Clippy; texts page377/pr377; waits lane 26 + cJSON. 412 = own commit after 377, in progress.
 - 18:06 (real, 12-27): lane 26: 377 exit rule on 762f8f2cfd holds (73 of 1,044 accepted, all other rows/master); C++/Rust loops not covered; counts running.
 - 18:07 (real, 12-27): 62-file expansion audit CLEAN on second tree 955e249092 (9,652 sites, 0 failures).
+- 18:08 (real, 12-27): ITEMS 1+3+9 together pass cJSON 33/33, json-c 16/16 (f54377460d + f80334c0ce + 6619ef600e on 752325403e). Lane 3's gates on 180d84a90b/4dbadfe12b pending.
