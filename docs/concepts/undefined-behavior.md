@@ -205,6 +205,14 @@ read from it afterwards is tied to the block as it was before: under
 later writes to other storage, loops and calls
 (`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
 
+A list or other resource defined by a `match` has no definite block, since it
+may be empty. When a call takes one, the block its cases own at the resource's
+own parameter counts as freed afterwards, unless something the call gives back
+could own it (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`).
+Pointers to later nodes are not covered.
+
 This does not yet cover:
 
 - a cell at a symbolic index (`a[i]`), or a global;
