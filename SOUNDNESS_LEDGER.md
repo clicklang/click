@@ -3521,3 +3521,4 @@ generated in resource bodies. Speed not measured.
 - 04:33 (real, 12-27): check-in. Lane 21: #8077 in += n repair 569055355a (claude/soundness-21-stated-index), gate + 132 equality-graph scaling tests passed; HOLD: zlib nightly full_stream/canonical_seed ran 16+ min (normally 4-6), comparing with plain master. 398 9b58aec8e6 checks green, now merging #8083.
 - 04:33 (real, 12-27): 380 call part gate OK on 9b99e3f2de, rebased on a02ccaa159 and gating; 193 src lines, independent of 372/377 -> USER after wider loss count and lane 26.
 - 04:35 (real, 12-27): cJSON: ebd92b35fd + c89ad7700c = 33/33, six rows refuse nothing. Then 377+372, 322 new head, de37e95f6a.
+- 04:36 (real, 12-27): comparison follow-up 20bb55ead7 READY for user (pr399b.md); fmt OK; doc conflict with 372 only (lane 23 has 72133bc0f6 on top). arena failure on master = known #8073.
