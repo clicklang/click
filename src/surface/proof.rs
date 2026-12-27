@@ -1878,6 +1878,10 @@ pub(super) fn initial_claim_context_with_caller_owner(
     claim_label: &str,
     caller_owner: Option<&CallerSourceOwnerId>,
 ) -> Result<InitialClaimContext, ClickError> {
+    let mut registration = parsed_function
+        .program_entry_root()
+        .cloned()
+        .unwrap_or_else(crate::kernel::SurfaceEntryRoot::empty);
     let (mut state, arguments, entry_assumptions) =
         if let Some(startup) = parsed_function.program_entry_state() {
             let state = crate::kernel::initialize_program_function_globals(
@@ -1914,6 +1918,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
                 "function entry setup",
                 || {
                     initial_call_state(
+                        &mut registration,
                         function_block.requires(),
                         parsed_function.parameters(),
                         &parsed_function.global_declarations(),
@@ -2339,6 +2344,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &entry_authority_state.resources().clone(),
         &entry_authority_state,
         &mut entry_separation_sources,
+        &mut registration,
     )?;
     // The entry partition facts are entry assumptions of this contract, on the
     // same footing as the `viewable(..)` fact a clause yields: they are
@@ -2358,9 +2364,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     // From here the entry facts only grow, so every context read of them
     // below extends one built context.
-    let surface_root = Arc::new(crate::kernel::SurfaceEntryRoot::register_surface_entry(
-        state.resources(),
-    ));
+    let surface_root = Arc::new(registration.register_surface_entry(state.resources()));
     let mut requirement_pure_facts =
         PureFactList::from_produced_store(surface_root.surface_facts(&requirement_pure_facts));
     for requirement in function_block.requires() {
@@ -2665,6 +2669,7 @@ fn evaluate_entry_resource_context(
     entry_resources: &ResourceContext,
     entry_memory_state: &ExecutionState,
     separation_sources: &mut EntrySeparationSources,
+    registration: &mut crate::kernel::SurfaceEntryRoot,
 ) -> Result<(ExecutionState, Vec<Proposition>), ClickError> {
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), arguments);
     let mut range_sources = BTreeMap::new();
@@ -2799,8 +2804,8 @@ fn evaluate_entry_resource_context(
     for proposition in &quantity_assumptions {
         assumptions = assumptions.assume_proposition(proposition.clone());
     }
-    let (evaluated, entry_clauses) =
-        crate::kernel::evaluate_function_resource_context_with_metadata(
+    let (evaluated, entry_clauses) = registration
+        .evaluate_surface_resources(
             &evaluation_state,
             &resource_specs,
             definitions,

@@ -3,7 +3,7 @@
 //! returned pointer for the companion, even across reassignment.
 use super::*;
 use crate::languages::rust::{
-    LoanInput,
+    LoanInput, LoanOperator,
     borrow_frontiers::MirPoint,
     charon::{expression_children, statement_expressions, terminator_expressions},
 };
@@ -42,6 +42,33 @@ fn operand(step: u32) -> ProgramExpression {
         step,
         origin: StepOrigin::Value("Rust operand"),
         ends: true,
+    }
+}
+
+/// Build expiry arguments in reverse use order. Only the final read
+/// releases an operand, even when two different expressions share it.
+/// These are pure values of the saved operands. The actual computation
+/// and all its panic checks remain in the verified Rust body.
+fn expiry_input(
+    input: &LoanInput,
+    capture: &mut impl FnMut(usize) -> ProgramExpression,
+) -> Result<ProgramExpression, String> {
+    crate::instrumentation::record_deterministic_work(1);
+    match input {
+        LoanInput::Parameter(position) => Ok(capture(*position)),
+        LoanInput::Usize(value) => Ok(crate::kernel::program_expression::uint64_literal(*value)),
+        LoanInput::Computed(expr) => {
+            let right = expiry_input(&expr.right, capture)?;
+            let left = expiry_input(&expr.left, capture)?;
+            let operator = match expr.operator {
+                LoanOperator::Add => "add",
+                LoanOperator::Subtract => "sub",
+                LoanOperator::Multiply => "mul",
+                LoanOperator::Divide => "div",
+                LoanOperator::Remainder => "rem",
+            };
+            binary_value(operator, &Type::Usize, &Type::Usize, left, right)
+        }
     }
 }
 
@@ -165,25 +192,22 @@ impl Loans {
                 step
             });
             let mut expiry = |source: &returned_loans::ReturnedLoan<'_>,
-                              previous: Option<(usize, u32)>|
+                              previous: Option<(usize, u32)>,
+                              used: &mut BTreeSet<usize>|
              -> Result<Expiry, String> {
                 let mut inputs = Vec::new();
-                let mut used = BTreeSet::new();
-                for &argument in &source.interface.inputs {
-                    inputs.push(match argument {
-                        LoanInput::Parameter(position) => {
-                            if !used.insert(position) {
-                                return Err(
-                                    "unsupported Rust construct: repeated loan argument".into()
-                                );
-                            }
-                            operand(*captures[position].get_or_insert_with(|| cx.result_step()))
+                for argument in source.interface.inputs.iter().rev() {
+                    inputs.push(expiry_input(argument, &mut |position| {
+                        let saved =
+                            operand(*captures[position].get_or_insert_with(|| cx.result_step()));
+                        if used.insert(position) {
+                            saved
+                        } else {
+                            observe_operand(saved)
                         }
-                        LoanInput::Usize(value) => {
-                            crate::kernel::program_expression::uint64_literal(value)
-                        }
-                    });
+                    })?);
                 }
+                inputs.reverse();
                 let before = source.snapshot.map(|index| {
                     previous
                         .filter(|&(p, _)| p == index)
@@ -195,23 +219,18 @@ impl Loans {
                     before,
                 })
             };
-            let mut primary = expiry(loan, None)?;
+            let mut used = BTreeSet::new();
             let second = loan
                 .second
                 .as_ref()
-                .map(|other| expiry(other, None))
+                .map(|other| expiry(other, None, &mut used))
                 .transpose()?;
-            if let Some(other) = &loan.second {
-                // Both fields can share a captured midpoint. Its first use
-                // must leave it available for the second companion.
-                for (input, value) in loan.interface.inputs.iter().zip(&mut primary.inputs) {
-                    if other.interface.inputs.contains(input) {
-                        *value = observe_operand(value.clone());
-                    }
-                }
-            }
+            let primary = expiry(loan, None, &mut used)?;
             let alternative = match guard.zip(loan.alternative.as_ref()) {
-                Some((step, (_, arm))) => Some((step, Box::new(expiry(arm, primary.before)?))),
+                Some((step, (_, arm))) => Some((
+                    step,
+                    Box::new(expiry(arm, primary.before, &mut BTreeSet::new())?),
+                )),
                 None => None,
             };
             plan.opened.insert(

@@ -16,11 +16,11 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
                         4,
                     ))
                 };
-                let mut resources = ResourceContext::new();
+                let mut facts = PureFactContext::new();
+                let mut resources = ResourceContext::new_with_equalities(&facts);
                 if held {
                     resources = resources.unchecked_with_fact(range(pointer.clone(), 0));
                 }
-                let mut facts = PureFactContext::new();
                 for index in 0..size {
                     let other = Address::symbolic(Variable(994_100 + index));
                     match grow {
@@ -118,7 +118,7 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                     let word = || AllocationSize::int32(4);
                     let old = Address::symbolic(Variable(997_000));
                     let mut facts = PureFactContext::new();
-                    let mut resources = ResourceContext::new();
+                    let mut resources = ResourceContext::new_with_equalities(&facts);
                     let mut memory = crate::kernel::SymbolicMemory::new();
                     if shown {
                         resources = resources.unchecked_with_fact(own(old.clone()));
@@ -192,7 +192,7 @@ fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
                     StoredConditionTerm::address_equal(&read, &Address::null()),
                     false,
                 );
-                let mut resources = ResourceContext::new();
+                let mut resources = ResourceContext::new_with_equalities(&facts);
                 let mut memory = crate::kernel::SymbolicMemory::new();
                 for index in 1..=size {
                     let other = Address::symbolic(Variable(995_000 + index));
@@ -222,7 +222,6 @@ fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
                 if hidden {
                     memory = memory.with_unnamed_new_block();
                 }
-                resources.admit_memory_input(&facts);
                 let state = ExecutionState::new()
                     .with_memory(memory)
                     .with_resource_context(resources);
@@ -270,7 +269,7 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
                 let word = || AllocationSize::int32(4);
                 let old = Address::symbolic(Variable(997_000));
                 let mut facts = PureFactContext::new();
-                let mut resources = ResourceContext::new();
+                let mut resources = ResourceContext::new_with_equalities(&facts);
                 let mut memory = crate::kernel::SymbolicMemory::new();
                 if shown {
                     resources = resources.unchecked_with_fact(own(old.clone()));
@@ -316,7 +315,6 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
                 let memory = memory
                     .with_heap_allocation_claim(heap(0), word())
                     .expect("a new allocation");
-                resources.admit_memory_input(&facts);
                 let state = ExecutionState::new()
                     .with_memory(memory)
                     .with_resource_context(resources);
