@@ -66,14 +66,15 @@ No checked-in proof, example or mdtest changed.
 
 ## Testing
 
-- The full gate (`scripts/check.sh`) and Clippy pass.
-- @@cJSON on the final head@@
-- Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; the 283 were picked because an earlier version refused them. In all 48 lost, resources swap buffers, or one is resized or pointed at a new buffer. Each has a tested way round that changes only the proof; for 33 it is one line.
+- The full gate (`scripts/check.sh`, 11,335 tests and 5 more) and Clippy pass.
+- 9,242 mdtests and 195 example and integration files give the same verdicts as master.
+- cJSON (33 of 33) and json-c (16 of 16) verify, with 0.36% less proof work on cJSON.
+- Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; the 283 were picked because an earlier version refused them. In all 48 lost, resources swap buffers, or one is resized or pointed at a new buffer. Each has a tested way round that changes only the proof; for 33 it is one line. 39 of the 48 now reach a proof search that runs out of budget.
 - Programs that read, observe or free through an open resource: 0 of 23 false ones accepted, where master accepts all 23. Of 19 correct ones 18 verify; the other repeats `observe`.
 - Nine sets of generated programs: no false one accepted. On a further 720, master accepts 35 false ones and this accepts none; 200 correct ones verify, against 124 on master, and none is lost.
-
-- Nightly tests were not run.
+- Independent attacks on slightly earlier versions: 0 of 1,543 false loop programs (master accepts 78) and 0 of 109 false claims about calls.
+- Nightly tests were not run. Of the five slow examples the gate skips, `rbtree-augmented` verifies here and on master; `arena`, `string-get-size`, `rbtree-insert` and `rbtree-erase` fail on both, with the same messages.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
-https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
