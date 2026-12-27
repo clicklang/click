@@ -1338,7 +1338,11 @@ fn write_program_lvalue_paths_for_initialization(
             {
                 next_memory = next_memory.without_uninitialized_object(&written_pointer);
             }
+            let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
+            if let Some(bytes) = extent.bytes() {
+                state.note_kept_by_store(&before, written_pointer.clone(), bytes);
+            }
             if !iterated_plan.is_empty() {
                 match iterated_plan.after_store(
                     state
@@ -2161,6 +2165,13 @@ fn execute_program_aggregate_copy_paths(
                 layout.size().extent(),
                 &copy_assumptions,
             );
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(bytes) = layout.size().extent().bytes()
+            {
+                // Its reads are kept from the point the copy reaches.
+                state.complete_staged_memory();
+                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+            }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
@@ -4061,6 +4072,7 @@ fn execute_program_heap_free_paths(
             .with_memory(memory.clone())
             .with_resource_context(resources);
         let after_point = next.program_point();
+        next.note_kept_since(state, &next.resources().clone());
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {

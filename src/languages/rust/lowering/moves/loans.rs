@@ -183,9 +183,6 @@ impl Loans {
         if plan.returned.is_some_and(|block| !plan.opens(block)) {
             return Err("unsupported Rust construct: returned loan has no live origin".into());
         }
-        if plan.opened.is_empty() {
-            return Ok(plan);
-        }
         // Follow reference copies and reborrows by local identity. A read
         // through a reference uses the loan but a scalar read does not carry
         // it forward. Only uses and definitions are visited, never all live
@@ -195,6 +192,12 @@ impl Loans {
             let node = &mir.blocks[block];
             let last = &mut uses[block];
             for (index, statement) in node.statements.iter().enumerate() {
+                if let S::Assign { target, value, .. } = statement
+                    && !matches!(target, E::Local { .. })
+                    && stores_exclusive(cx, value, local_types)
+                {
+                    same_loan(&aliases, target, value)?;
+                }
                 let target = match statement {
                     S::Assign { target, .. } => Some(target),
                     _ => None,
@@ -226,6 +229,14 @@ impl Loans {
                             .insert(name.clone(), (cx.result_step(), None, ty));
                     }
                 }
+            }
+            if let T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                ..
+            } = &node.terminator
+            {
+                exchanges_no_loan(cx, &aliases, function, arguments)?;
             }
             if let T::Call {
                 function: MirCallee::Direct(function),
@@ -349,7 +360,9 @@ impl Loans {
                 bind(&mut aliases, local, &sources)?;
             }
         }
-        plan.place_endings(mir, flow, &uses)?;
+        if !plan.opened.is_empty() {
+            plan.place_endings(mir, flow, &uses)?;
+        }
         Ok(plan)
     }
 
@@ -669,15 +682,164 @@ impl Loans {
     }
 }
 
+/// Whether a value of type `ty` can hold a mutable loan. Shared loans may be
+/// exchanged: Rust freezes every backing until the last of them ends.
+fn holds_exclusive(cx: &Context<'_>, ty: &Type) -> bool {
+    match ty {
+        Type::Reference { mutable, .. } => *mutable,
+        Type::Borrowed { constructor, .. } => !matches!(constructor.as_str(), "Iter" | "SliceRef"),
+        Type::Tuple { components } => components.iter().any(|ty| holds_exclusive(cx, ty)),
+        Type::Enum { name } => {
+            cx.loan_carriers.contains(name.as_str()) && !ty.is_optional_shared_reference()
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` lets its receiver replace a loan the caller holds. An enum
+/// can carry the reference to the holder.
+fn lends_holder(cx: &Context<'_>, ty: &Type) -> bool {
+    match ty {
+        Type::Reference { pointee, .. } => holds_exclusive(cx, pointee),
+        _ => matches!(ty, Type::Enum { .. }),
+    }
+}
+
+/// Refuse a call that could put one argument's loan behind another. A body
+/// refuses the stores it makes through loans its own types show, but a generic
+/// body is analyzed once and shows none in its `T`. There a loan can only
+/// reach a value whose type also names that `T`: no supported bound relates
+/// two type parameters.
+fn exchanges_no_loan(
+    cx: &Context<'_>,
+    aliases: &BTreeMap<&MirLocalId, usize>,
+    function: &str,
+    arguments: &[E],
+) -> Result<(), String> {
+    let callee = cx.callee(function)?;
+    let body = match callee.instance_of.as_deref() {
+        Some(generic) => cx.callee(generic)?,
+        None => callee,
+    };
+    let typed = arguments.iter().zip(&callee.parameters);
+    for (i, (lent, given)) in typed.clone().enumerate() {
+        if !holds_exclusive(cx, &given.value_type) || !lends_holder(cx, &given.value_type) {
+            continue;
+        }
+        let mut hidden = Vec::new();
+        hidden_loans(
+            cx,
+            &body.parameters[i].value_type,
+            &given.value_type,
+            &mut hidden,
+        );
+        for (j, (other, given)) in typed.clone().enumerate() {
+            let reaches = if body.mir.is_some() {
+                let written = &body.parameters[j].value_type;
+                hidden.iter().any(|name| mentions(written, name))
+            } else {
+                holds_exclusive(cx, &given.value_type)
+            };
+            if i != j && reaches {
+                same_loan(aliases, lent, other)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The type parameters of `written` that stand for a mutable loan in its
+/// instance `given`. The empty name, which every generic type mentions, is a
+/// loan behind a type that keeps no parameter name.
+fn hidden_loans<'a>(cx: &Context<'_>, written: &'a Type, given: &Type, names: &mut Vec<&'a str>) {
+    match (written, given) {
+        (Type::Reference { pointee: a, .. }, Type::Reference { pointee: b, .. })
+        | (Type::Box { pointee: a }, Type::Box { pointee: b })
+        | (Type::Slice { element: a }, Type::Slice { element: b })
+        | (Type::Vec { element: a }, Type::Vec { element: b })
+        | (Type::Borrowed { element: a, .. }, Type::Borrowed { element: b, .. }) => {
+            hidden_loans(cx, a, b, names);
+        }
+        (Type::Tuple { components: a }, Type::Tuple { components: b }) => {
+            for (a, b) in a.iter().zip(b) {
+                hidden_loans(cx, a, b, names);
+            }
+        }
+        _ if !holds_exclusive(cx, given) || holds_exclusive(cx, written) => {}
+        (Type::Parameter { name }, _) => names.push(name),
+        _ => names.push(""),
+    }
+}
+
+/// Whether `ty` can hold a value of the type parameter `name`. An enum's or
+/// record's name spells its type arguments, so a match in it may be
+/// accidental, which only refuses more.
+fn mentions(ty: &Type, name: &str) -> bool {
+    match ty {
+        Type::Parameter { name: own } | Type::Enum { name: own } | Type::Record { name: own } => {
+            own.contains(name)
+        }
+        Type::Reference { pointee: inner, .. }
+        | Type::Box { pointee: inner }
+        | Type::Slice { element: inner }
+        | Type::Vec { element: inner }
+        | Type::Borrowed { element: inner, .. } => mentions(inner, name),
+        Type::Tuple { components } => components.iter().any(|ty| mentions(ty, name)),
+        Type::TraitObject => true,
+        _ => false,
+    }
+}
+
+/// Whether storing `value` can put a mutable loan at its target.
+fn stores_exclusive(cx: &Context<'_>, value: &E, locals: &BTreeMap<&MirLocalId, &Type>) -> bool {
+    match value {
+        E::Local { name } => locals.get(name).is_none_or(|ty| holds_exclusive(cx, ty)),
+        E::Borrow { value_type, .. } | E::Deref { value_type, .. } | E::Cast { value_type, .. } => {
+            holds_exclusive(cx, value_type)
+        }
+        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => fields
+            .iter()
+            .any(|field| stores_exclusive(cx, field, locals)),
+        E::EnumField { base, .. } => stores_exclusive(cx, base, locals),
+        E::TupleField {
+            components, index, ..
+        } => holds_exclusive(cx, &components[*index]),
+        E::Field { record, field, .. } => cx
+            .records
+            .get(record.as_str())
+            .and_then(|record| record.fields.iter().find(|place| place.name == *field))
+            .is_none_or(|place| holds_exclusive(cx, &place.value_type)),
+        E::CallResult {
+            function: MirCallee::Direct(function),
+            ..
+        } => cx
+            .callee(function)
+            .is_ok_and(|callee| holds_exclusive(cx, &callee.return_type)),
+        _ => false,
+    }
+}
+
+/// The local that held a loan names it afterwards too, so what is put behind
+/// a reference to that local must hold the same one. Two values with no loan
+/// opened here may come from different callers' loans.
+fn same_loan(aliases: &BTreeMap<&MirLocalId, usize>, held: &E, value: &E) -> Result<(), String> {
+    let loans = |expr| Loans::record_uses(std::iter::once(expr), 0, aliases, &mut Vec::new());
+    let held = loans(held);
+    if held.len() == 1 && held == loans(value) {
+        return Ok(());
+    }
+    Err(AMBIGUOUS.into())
+}
+
+const AMBIGUOUS: &str = "unsupported Rust construct: ambiguous loan through a reference assignment";
+
 fn bind<'a>(
     aliases: &mut BTreeMap<&'a MirLocalId, usize>,
     local: &'a MirLocalId,
     sources: &BTreeSet<usize>,
 ) -> Result<(), String> {
     if sources.len() > 1 || aliases.contains_key(local) {
-        return Err(
-            "unsupported Rust construct: ambiguous loan through a reference assignment".into(),
-        );
+        return Err(AMBIGUOUS.into());
     }
     if let Some(&loan) = sources.first() {
         aliases.insert(local, loan);

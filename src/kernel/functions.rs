@@ -4652,6 +4652,7 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|block| matches!(block, AddressBase::Temporary(_)))
                 .collect::<Vec<_>>();
             post_state.complete_staged_memory_as_call_effect(created, &received);
+            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
         }
         // The callee may hand back a resource it closed with other witnesses,
         // unless it was given and returns nothing but memory.
@@ -5616,6 +5617,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.complete_staged_memory();
         } else {
             post_state.complete_staged_memory_at_new_point();
+            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
         }
         produced_word_equations(&post_state, &produced_words, &mut facts, budget);
         // A consumed allocation named through a pointer proven equal to it,
