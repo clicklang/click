@@ -3548,7 +3548,7 @@ resource saved_region(region: struct region*, owner: struct arena*) {
     field end: int32;
     field data: int32*;
     owns *region;
-    owns data[start..end];
+    owns uninitialized(data[start..end]);
     fact region->arena == owner;
     fact region->start == start;
     fact region->end == end;
