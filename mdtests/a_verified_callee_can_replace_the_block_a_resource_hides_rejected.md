@@ -1,7 +1,10 @@
 # A verified callee can replace the block a resource hides
 
 `renew` gives `bb(b)` back around a new block, so a caller cannot take `b->p` to
-be what it was. `f` returns 0 whenever `malloc` succeeds.
+be what it was. `f` returns 0 whenever `malloc` succeeds. The step already
+refuses the comparison: `before` was made from a pointer `renew` may have freed.
+[a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md](a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md)
+is the case where both blocks stay live.
 
 ```c filename=renew.c
 #include <stdint.h>
@@ -62,5 +65,5 @@ int32 f(struct box* b) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: use together of integers made from a new allocation and from a pointer that is not shown to point to a live object
 ```
