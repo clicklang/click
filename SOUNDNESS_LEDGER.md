@@ -3708,3 +3708,4 @@ generated in resource bodies. Speed not measured.
 - 11:37 (real, 12-27): 408 fix 5366558b4a APPROVED by lane 17 (1,279 correct loops kept, 0 of 1,456 false; 9+17 bad refused). 409 stacked as da04d06b6f, attack building.
 - 11:39 (real, 12-27): 403 head now 0617583581 (function-pointer call in a loop judged by name: fixed, found by lane 26); checks restarted.
 - 11:42 (real, 12-27): 408 5366558b4a cJSON 33/33, json-c 16/16, units +0. Lane 1 next: da04d06b6f (408+409), then full user list merge.
+- 11:48 (real, 12-27): combined tree (ten heads) fully clean at lane 16: 0/802 false, none lost, 9,322 mdtests verify (master fails 1: joined_pointer_field_store_rewrites_model_alias, cured by #8073 repair). Now auditing the actual landing tree (list + 408/409 + returned halves, no lane 19).
