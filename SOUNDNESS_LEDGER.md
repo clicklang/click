@@ -506,7 +506,7 @@ local libc++ copy, which is not included.
 | 400 | 20 | after a call takes the body of a resource opened by `with`, `separate(link(r, s), cell(s))` proves `*r` and `*s` separate although r == s; also a freed `s` still counts as live there | the opened resource stays listed as held | a full program proves run() == 0 and returns 1 (no extern, no free) | open, lane 17 with 360 |
 | 401 | 3/19 | the stale-pointer comparison of row 383 moved into a callee given both pointers still proves a wrong result (Click 7, gcc -O2 returns 1) | nothing in the callee shows that `q` may be stale | proved by lane 3; program NOT pushed | open, lane 3 proposal |
 | 402 | 23 | holding cells just beside a pointer makes the pointer itself count as live after its block is freed (`requires x == b + 1; consumes allocation(b, 8); consumes b[0..2]; owns (x + 2)[0..2];` then `free(b); return x == 0;`) | `points_into_live_object` (b1f53454b4) accepts neighbouring held cells | verifies on 9b0dd23131 | open, lane 23 |
-| 403 | 14 | row 383's check is skipped while the resource hiding the new block is folded: `fill(&s); d = q == s.p;` with `unfold(bx(&s))` after the comparison verifies, before it is refused | the returned block is recorded as new only once its name is visible | verifies on b8b8c7999e (after #8079) | open, lane 3 |
+| 403 | 14 | row 383's check is skipped while the resource hiding the new block is folded: `fill(&s); d = q == s.p;` with `unfold(bx(&s))` after the comparison verifies, before it is refused | the returned block is recorded as new only once its name is visible | verifies on b8b8c7999e (after #8079) | CONFIRMED real; fix 452835ca3c, to gate |
 
 ## Large findings
 
@@ -3563,3 +3563,4 @@ generated in resource bodies. Speed not measured.
 - 06:11 (real, 12-27): 398 READY: b6d450d44f (133/133 Rust import, docs), 9760c8005d full gate+Clippy; pr398.md updated. All six decisions wait only on user + GitHub.
 - 06:15 (real, 12-27): SIX ROWS 78b56884ce GATE + Clippy PASS (11,335+5) on 7d4cbb6d1c. Lane 16 audit ~06:55; lane 12 own sets ~06:45, then clear -> 1, 7, 26.
 - 06:17 (real, 12-27): plain master 7d4cbb6d1c cJSON 32/33 (parse-string-tokens:1673 pointer arithmetic), json-c 16/16. Lane 1 tests master + 569055355a alone, ~06:40.
+- 06:23 (real, 12-27): lane 3: 403 REAL (verifies result == 7, gcc -O3 gives 1; program stays local; + read-out call and loop routes); fix 452835ca3c (+67 src) refuses all, to gate, may lose cur->next after lending. Casts: UV variant (refuse combining a stale-possible integer with a new block's) 0 repo files, loss at lane 26. 401: lane 3 leans to DOCUMENT the gap (B costs an extra line on ordinary q == r).
