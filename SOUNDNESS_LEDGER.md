@@ -3606,3 +3606,4 @@ generated in resource bodies. Speed not measured.
 - 07:45 (real, 12-27): lane 21: none of the 7 cured by lane 19's repair. (a) real: checked_attachment, composite_parameter_footprints, owned_parameter_field_store; (b) just over limit: other four.
 - 07:50 (real, 12-27): lane 16: 3b58bfe3d1 audit CLEAN (9,183 mdtests, 195 files, 4 gained, 94/94). Next: combined audit master+six rows+lend+19+402+377.
 - 07:50 (real, 12-27): 377 READY 90b21cd4ff (gate 11,317+5, Clippy OK, on 01aaeb6bb9); 240/2,729 lost, 0/1,088 false (was 695); cJSON 33/33. 380 on d5098900f2: call c962109207 (gating), loop 6b72d677cb.
+- 07:51 (real, 12-27): pr377.md refreshed from lane 29's branch (soundness-29/p32); 380 page read (283 lines, 1 of 28 lost).

@@ -49,6 +49,9 @@ Correct programs where a pass leaves a pointer freed and the next pass never rea
 
 Setting the pointer to 0 after the free keeps the program valid.
 
+Among random loop programs that are correct and accepted before the change, 240 of 2,729 are lost, 189
+of them in programs that take a local's address.
+
 ## Still accepted, and a compiler can give a wrong result
 
 - `z = p` inside the loop, then `free(p)` after it.
@@ -58,15 +61,20 @@ Setting the pointer to 0 after the free keeps the program valid.
 
 ## Checked
 
-On row 372 (e057052852), on master 9b0dd23131:
+On master 01aaeb6bb9:
 
-- `scripts/check.sh` passes: 11,308 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 53,145 checks.
-  Raise-lower lists 8 facts that come back in another form, as many as before.
-- 868 random programs with loops, on the version before the nested-loop fix: 0 of 256 false ones
-  accepted, where 132 were before.
-- rbtree, Bitcoin and json-c had no new failures, also on that earlier version.
-- Not run on this head: the nightly suite, cJSON and those projects.
+- `scripts/check.sh` passes: 11,317 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 53,088 checks.
+  Raise-lower lists 9 facts, as before the change.
+
+On the same change before that master was merged in:
+
+- 4,000 random programs with loops nested up to three deep: 0 of 1,088 false ones accepted, where 695
+  were before.
+- All 33 cJSON and all 16 json-c proofs pass, together with a fix for a break on master at the time.
+
+Not run: the nightly suite, rbtree and Bitcoin on this version. An earlier one had no new failures
+there.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
