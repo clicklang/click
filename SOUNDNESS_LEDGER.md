@@ -3511,3 +3511,4 @@ generated in resource bodies. Speed not measured.
 - 04:11 (real, 12-27): 972ea0e1f1 = fallback; final six-row head will use lane 17's indexed version of the call fix, then gate. Should include master b273d57405 (#8082).
 - 04:14 (real, 12-27): lane 7 audit: on master b273d57405 five checked-in nightly proofs still fail (arena_cells, rbtree_insert, erase_color_flips_red_all, string_get_size, joined_pointer_field_store_rewrites_model_alias) = #8073/#8046, lane 19. TWO fail only on six rows 282a6ad18c: arena_prefix_free_reads_region_arena, entry_alignment_premise_expands -> lane 12 must fix. Store proposal: no speed cost, audits same, no proof lost.
 - 04:16 (real, 12-27): both nightly mdtests PASS on ebd92b35fd (repaired by merging newer master); to be rerun on the final head.
+- 04:19 (real, 12-27): cJSON ebd92b35fd 32/33, same failure as master (parse-string-tokens:1673). Merged run ~04:33; final head needs its own run.
