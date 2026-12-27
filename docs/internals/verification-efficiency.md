@@ -370,6 +370,11 @@ Current instances of the rule:
   discards it. There is no global cache or structural state comparison.
 - A whole-cell memory query first uses its address-class index; an exact
   supplier needs no resolution of the queried pointer's defining read.
+- A window beside one taken at a symbolic index selects its owner by the
+  owner's symbolic edge: `a[i + 1..n]` by its start, `a[0..i]` by its end. The
+  key (`AffineOffset::edge_key`) reads index sums as exact, so it only
+  nominates one owner, in at most two ordered lookups; coverage still decides
+  whether a sum can wrap (`owner_beside_a_symbolic_window_ignores_other_pieces`).
 - A refused separation of fixed fields on independent pointer parameters
   selects candidates through `ResourceContext::owned_memory_candidates_at`,
   which files fixed footprints by their scalar base variable. A query whose

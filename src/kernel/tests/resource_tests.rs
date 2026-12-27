@@ -6845,6 +6845,47 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     assert!(!count.has_cached_native_argument());
 }
 
+/// `a[i + 1..n]` is found for the cell after `a[i]` by an edge that reads
+/// `i + 1` as exact. Whether it holds that cell is still checked: where the
+/// sum can wrap, `a[i + 1..n]` starts far below `a + i` and is refused.
+#[test]
+fn a_piece_beside_a_symbolic_index_supplies_only_where_its_edge_is_exact() {
+    use crate::kernel::test_terms::root_condition::{signed_less_equal, signed_less_than};
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::symbolic(Variable(983_460));
+    let index = int32_variable(983_461);
+    let sum = |count: u32| folded_add(index.clone(), int32_literal(count));
+    let after = ResourceFact::own_memory(int32_width_range(
+        base.clone(),
+        sum(1),
+        int32_literal(4u32),
+        4,
+    ));
+    let at_index = int32_width_range(base.clone(), index.clone(), sum(1), 4).start_pointer();
+    let cell = |start: u32| {
+        ResourceFact::view_memory(int32_width_range(
+            at_index.clone(),
+            int32_literal(start),
+            int32_literal(start + 1),
+            4,
+        ))
+    };
+    let unknown = PureFactContext::new();
+    let bounded = unknown
+        .clone()
+        .assume_condition_field(signed_less_equal(int32_literal(0u32), index.clone()), true)
+        .assume_condition_field(signed_less_than(index.clone(), int32_literal(2u32)), true);
+    let supplies = |facts: &PureFactContext, start| {
+        let held = ResourceContext::new_with_equalities(facts).unchecked_with_fact(after.clone());
+        held.directly_supporting_owned_entry(&cell(start), facts)
+            .is_some()
+    };
+    assert!(supplies(&bounded, 1));
+    assert!(!supplies(&bounded, 0), "the cell taken");
+    assert!(!supplies(&bounded, 3), "past the end when `i` is 1");
+    assert!(!supplies(&unknown, 1), "`i + 1` can wrap");
+}
+
 /// An owner counted in `int32` elements covers a `uint64` byte window inside
 /// it, at its own base or at a member's, and the pieces left by a split cover
 /// the rest of the member. Nothing past either end is covered.

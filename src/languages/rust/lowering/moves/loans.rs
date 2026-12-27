@@ -593,21 +593,54 @@ impl Loans {
         let (call, result) = cx.call_value(function, inputs);
         let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;
         let open = program_seq(prefix, program_seq(call, capture));
-        // A function exporting one field transfers only that permission.
-        // Close its sibling using the same captured inputs as the split.
-        let open = if self.returned == Some(block)
-            && let Some((retire, unused)) = cx
-                .returned_loans
-                .get(cx.function)
-                .and_then(|loan| loan.retired.as_ref())
+        // Close only the permissions outside the exported path. The
+        // caller receives the leaf, with the original vector's expiry.
+        let open = if let Some(retire) = cx
+            .returned_loans
+            .get(cx.function)
+            .and_then(|loan| loan.retired.get(&block))
         {
-            let mut args = loan.expiry.inputs.clone();
-            args.push(ProgramExpression::EnumField {
+            use returned_loans::Retire;
+            let field = |index| ProgramExpression::EnumField {
                 value: Box::new(observe_operand(saved.clone())),
                 variant: crate::program_types::tuples::type_name(2),
-                index: *unused,
-            });
-            program_seq(open, program_call(retire, args))
+                index,
+            };
+            match retire {
+                Retire::Root(name, index) => {
+                    let mut args = loan.expiry.inputs.clone();
+                    if self.returned != Some(block) {
+                        // A descendant still needs the captured vector pointer.
+                        args[0] = observe_operand(args[0].clone());
+                    }
+                    args.push(field(*index));
+                    program_seq(open, program_call(name, args))
+                }
+                Retire::Mutable(name, index) => {
+                    let receiver = if backed {
+                        loan.expiry.inputs.last()
+                    } else {
+                        loan.expiry.inputs.first()
+                    }
+                    .ok_or("missing split backing")?;
+                    program_seq(
+                        open,
+                        program_call(name, vec![observe_operand(receiver.clone()), field(*index)]),
+                    )
+                }
+                Retire::Shared(name, index) => {
+                    let mut open = open;
+                    if let Some(index) = index {
+                        open = program_seq(open, program_call(name, vec![field(*index)]));
+                    }
+                    // Unlike a mutable split, a shared split only views
+                    // its input. Release that view as well as the sibling.
+                    program_seq(
+                        open,
+                        program_call(name, vec![loan.expiry.inputs[0].clone()]),
+                    )
+                }
+            }
         } else {
             open
         };

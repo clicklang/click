@@ -3484,11 +3484,19 @@ id = "library.rust.SliceRef::split_at"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
+id = "library.rust.SliceRef::split_at::end_half"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
 id = "library.rust.SliceRef::split_at::on_expiry"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
 id = "library.rust.SliceMut::split_at_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.SliceMut::split_at_mut::end_half"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
