@@ -54,6 +54,8 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
                         let _ = input.concrete_read_entries(&alias, 4, &initial);
                     }
                     let resources = if raw_input {
+                        // Only a scope's admitted input is registered.
+                        input.admit_memory_input(&facts);
                         input.normalized(&facts)
                     } else {
                         input
@@ -343,6 +345,8 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
+        // The sibling registers the input itself; a lookup does not.
+        resources.admit_memory_input(&sibling);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -1445,7 +1449,9 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let range = t::int32_width_range(base.clone(), 0, &n, 4);
     let owner = ResourceFact::own_memory(range.clone());
     let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
-    resources.admit_memory_input(&empty);
+    for context in [&empty, &bounds, &facts] {
+        resources.admit_memory_input(context);
+    }
     assert_eq!(
         resources.memory_write_range(&captured, 4, &facts),
         Some(&range)

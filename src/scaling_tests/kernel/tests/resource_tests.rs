@@ -4238,12 +4238,23 @@ fn constant_ownership_query_scales_with_selected_pieces(native: bool) {
         samples.push((count, queries));
     }
     eprintln!("constant selected pieces native={native}, count/work/maps: {samples:?}");
+    // Four times the pieces may take at most five times the work and six times
+    // the map visits, whose cost per piece grows with the depth of the maps.
+    // Compare the two largest inputs; setup dominates the smallest.
     assert!(
         samples[3]
             .1
             .iter()
-            .zip(&samples[0].1)
-            .all(|(big, small)| big.0 <= small.0 * 96 + 256 && big.1 <= small.1 * 192 + 1024),
+            .zip(&samples[2].1)
+            .all(|(big, small)| big.0 <= small.0 * 5 && big.1 <= small.1 * 6),
+        "{samples:?}"
+    );
+    // Growth alone would accept a version slower by the same factor everywhere.
+    assert!(
+        samples[2]
+            .1
+            .iter()
+            .all(|(work, maps)| *work <= 8_000 && *maps <= 120_000),
         "{samples:?}"
     );
 }
