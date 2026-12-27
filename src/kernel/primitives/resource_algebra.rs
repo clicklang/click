@@ -14213,21 +14213,22 @@ fn element_window(
         {
             return None;
         }
-        // `(int64)i` of a `uint64` holds the bits of `i`.
-        let index = if let Some((_, MachineIntegerType::UInt64, MachineIntegerType::Int64, index)) =
-            place.index.operand_view().cast()
+        // The bound is the index as the facts that placed it read it: a
+        // `size_t` index inside `(int64)i * 20` keeps its `uint64` facts, and
+        // a `long` one its signed facts.
+        let view = place.index.operand_view();
+        let index = if place.signed
+            && !holds(wide_index_comparison(CompareRelation::LessThan, view, end))
         {
-            index.retain(MachineIntegerType::UInt64)
-        } else if place.signed {
             MachineOperandView::Shared(&KernelTerm::machine_cast_folded(
                 crate::kernel::MachineCastSpelling::UInt64FromInt64,
                 MachineIntegerType::Int64,
                 MachineIntegerType::UInt64,
-                place.index.operand_view(),
+                view,
             ))
             .retain(MachineIntegerType::UInt64)
         } else {
-            place.index
+            view.retain(MachineIntegerType::UInt64)
         };
         let (start, _) = array.retained_bounds();
         let start = start.operand_view();
