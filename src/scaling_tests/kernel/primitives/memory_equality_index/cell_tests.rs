@@ -46,12 +46,13 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
                             Vec::new(),
                         )
                     } else {
-                        (ResourceContext::new(), vec![owner])
+                        (ResourceContext::new_with_equalities(&facts), vec![owner])
                     };
                     if raw_input {
                         // A cold query in an earlier input state must not make
-                        // full-input construction walk the later history.
+                        // admission walk the later history.
                         let _ = input.concrete_read_entries(&alias, 4, &initial);
+                        input.admit_memory_input(&facts);
                     }
                     let resources = if raw_input {
                         input.normalized(&facts)
@@ -338,11 +339,16 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
             StoredConditionTerm::address_offset_equal(&at(0).offset.clone(), &at(1).offset.clone()),
             true,
         );
-        let resources = ResourceContext::new();
-        resources.admit_memory_input(&parent);
-        let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
-        ));
+        // Each branch publishes the occurrence in its own graph.
+        let owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1));
+        let input = ResourceContext::new();
+        let in_parent = input
+            .fork_with_equalities(&parent)
+            .unchecked_with_fact(owner.clone());
+        let resources = input
+            .fork_with_equalities(&sibling)
+            .unchecked_with_fact(owner);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -354,7 +360,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
                 assert!(resources.permits_memory_read(&at(1), 4, &sibling));
             })
         });
-        assert!(!resources.permits_memory_read(&at(1), 4, &parent));
+        assert!(!in_parent.permits_memory_read(&at(1), 4, &parent));
         samples.push((size, work, map_work));
     }
     assert!(
@@ -1425,6 +1431,11 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let captured = Address::symbolic(Variable(972_102));
     let i = t::int32_variable(972_103);
     let n = t::int32_variable(972_104);
+    // The owner is admitted before the facts fork, so every fork holds it.
+    let range = t::int32_width_range(base.clone(), 0, &n, 4);
+    let owner = ResourceFact::own_memory(range.clone());
+    let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
+    resources.admit_memory_input(&empty);
     let bounds = empty
         .clone()
         .assume_condition_field(
@@ -1442,10 +1453,6 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let facts = bounds
         .clone()
         .assume_condition_field(relation.clone(), true);
-    let range = t::int32_width_range(base.clone(), 0, &n, 4);
-    let owner = ResourceFact::own_memory(range.clone());
-    let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
-    resources.admit_memory_input(&empty);
     assert_eq!(
         resources.memory_write_range(&captured, 4, &facts),
         Some(&range)
