@@ -7,7 +7,8 @@ Each CLICK is a built `click` binary; the first is the baseline. The script
 writes small programs to a temporary directory, runs `click profile` on them
 and prints one row per tactic: its work beside 2, 8, 32 and 128 unrelated lists
 for each binary. `GROWS` marks a row that grows by more than 8 units beyond the
-baseline. `plain` lists own no allocation; `allocated` ones do.
+baseline. `plain` lists own no allocation; `allocated` ones do; `cells` runs own
+one int each instead of a list.
 
 Rows below one millisecond are not reported by `click profile` and show `-`.
 """
@@ -61,11 +62,16 @@ PROGRAMS = {
 ROW = re.compile(r"(\d+) units\s+\S*t\.click(?::(\d+):\d+)?.*?(?:t\.click:\d+:\d+|program\.termination)\s+(.*?)\s+statement")
 
 
-def write(directory, program, unrelated, allocated):
+def write(directory, program, unrelated, kind):
+    allocated = kind == "allocated"
     prototypes, externs, body, clauses, proof = PROGRAMS[program]
     c = "".join(f", struct node *p{i}" for i in range(unrelated))
     click = c.replace("struct node *", "struct node* ")
     owns = "".join(f"owns x{i}: list_at(p{i});\n" for i in range(unrelated))
+    if kind == "cells":
+        c = c.replace("struct node *", "int *")
+        click = click.replace("struct node* ", "int32* ")
+        owns = "".join(f"owns *p{i};\n" for i in range(unrelated))
     allocation = "            owns allocation(p, sizeof(struct node));\n" if allocated else ""
     (directory / "t.c").write_text(
         "struct node { struct node *next; int v; };\n" + prototypes
@@ -99,12 +105,12 @@ def main():
     if not clicks:
         sys.exit(__doc__)
     for program in PROGRAMS:
-        for kind in ("plain", "allocated"):
+        for kind in ("plain", "allocated", "cells"):
             table = {}
             for size in SIZES:
                 with tempfile.TemporaryDirectory() as name:
                     directory = pathlib.Path(name)
-                    offset = write(directory, program, size, kind == "allocated")
+                    offset = write(directory, program, size, kind)
                     for click in range(len(clicks)):
                         for key, work in measure(clicks[click], directory, offset).items():
                             table.setdefault(key, {})[click, size] = work
