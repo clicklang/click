@@ -3350,6 +3350,50 @@ fn an_abstract_owner_call_ignores_kept_cells_and_views() {
     }
 }
 
+/// With search disabled such a call has no written bounds, and chooses what it
+/// must separate from the parts of the owners it is given. It too visits none
+/// of what the caller keeps.
+#[test]
+fn a_written_out_abstract_owner_call_ignores_kept_cells_and_views() {
+    let shapes: [(&str, fn(usize) -> usize, fn(usize) -> String); 2] = [
+        ("owned", |n| n, |index| format!("owns *a{index};")),
+        ("viewed", |_| 0, |index| format!("views *a{index};")),
+    ];
+    for (name, returned, held) in shapes {
+        let sizes = [4, 16];
+        let work = sizes.map(|n| {
+            let (c, click) = abstract_owner_calls_beside_kept_cells(n, held);
+            let click = click
+                .replace("    step_until(call(use, 0).entry);\n", "")
+                .replace(
+                    "step_until(function.exit);",
+                    &format!("step();\n    {}", "close(); ".repeat(2 + returned(n))),
+                );
+            let sources = [("hunt.c", c.as_str())];
+            let claim = crate::surface::claim_labels::claim(&click, &sources, "ensures result");
+            let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+                crate::surface::check_audit_claim(&claim, true, || {
+                    verify_c_sources(&click, &sources).map_err(|error| error.report())
+                })
+            });
+            result.unwrap_or_else(|error| panic!("{name} {n}: {error}"));
+            // The third call: the last step is the `return`.
+            tactics
+                .iter()
+                .filter(|sample| sample.tactic.tactic_name == "step")
+                .nth(2)
+                .expect("the last call is measured")
+                .work
+        });
+        for (size, work_at) in sizes.iter().zip(work) {
+            assert!(
+                work_at <= work[0] + 3 * (size - sizes[0]) + 32,
+                "{name}: {work:?}"
+            );
+        }
+    }
+}
+
 /// The closing work for `return p[i]` after `calls` calls that may write
 /// memory no clause names, beside `cells` cells the caller also holds.
 fn read_past_calls_work(calls: usize, cells: usize) -> usize {

@@ -4085,12 +4085,7 @@ fn execute_verified_function_applications_with_suspension(
                 .enumerate()
                 .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
-                    // An abstract owner the caller holds, itself or inside a
-                    // resource as a `Some`'s contents are, is separate from
-                    // the views held beside it.
-                    if matches!(bound, Resource::Token { .. })
-                        && ledger.protects_only_views_of(caller_state.resources())
-                    {
+                    if is_abstract_owner_beside_views(bound, ledger, caller_state.resources()) {
                         return None;
                     }
                     let mut requirement = match bound {
@@ -4120,7 +4115,7 @@ fn execute_verified_function_applications_with_suspension(
                 .iter()
                 .any(MemoryRange::is_unnamed_footprint)
         {
-            let Some(requirement) = transfer
+            let Some(bound) = transfer
                 .resource_effect_bound
                 .as_ref()
                 .filter(|_| {
@@ -4128,7 +4123,7 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.aggregate_return_mode() != AggregateReturnMode::Construction
                         && interface.construction_parameter().is_none()
                 })
-                .and_then(|bound| ledger.resource_access_requirement(bound))
+                .filter(|bound| ledger.resource_access_requirement(bound).is_some())
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -4142,6 +4137,17 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             };
             written_write_requirements.unwrap_or_else(|| {
+                // Ask nothing about an owner the written bounds ask nothing
+                // about, or an expansion owes more than the proof it replaces.
+                let Some(requirement) = bound_to_separate(
+                    bound,
+                    &interface.composite_resource_definitions,
+                    ledger,
+                    caller_state.resources(),
+                )
+                .and_then(|bound| ledger.resource_access_requirement(&bound)) else {
+                    return Vec::new();
+                };
                 vec![call_borrow_requirement(
                     described(requirement),
                     &Arc::new(call_site()),
@@ -8245,23 +8251,7 @@ fn prepare_verified_function_call<'a>(
         let definitions = contract_interface.composite_resource_definitions();
         let mut bounds = Vec::with_capacity(sources.len());
         for (_, resource) in sources {
-            // Field-only instances can carry owned model values without
-            // owning memory. A const C++ reference lends one beside the
-            // view of the object that supplies its values.
-            if let Resource::Instance(instance) = &resource
-                && definitions.iter().any(|definition| {
-                    definition.name() == instance.name()
-                        && definition.instance_schema.as_ref() == Some(instance.schema())
-                        && !definition.is_recursive()
-                        && !definition.owned_footprint_reaches_unnamed_memory()
-                        && definition.matched.is_none()
-                        && definition.children.is_empty()
-                        && definition
-                            .contains()
-                            .iter()
-                            .all(|clause| clause.access() != ResourceAccessMode::Own)
-                })
-            {
+            if is_field_only_instance(&resource, definitions) {
                 continue;
             }
             let guard = written_call_write_guard(
@@ -10669,6 +10659,73 @@ fn may_hold_moved_memory(resource: &Resource, definitions: &[CompositeResourceDe
                 || may_hold_moved_memory(&pair.1, definitions)
         }
         _ => false,
+    }
+}
+
+/// Whether an instance only names field values and owns no memory. A const C++
+/// reference lends one beside the view of the object that supplies its values.
+/// `definitions` is sorted by name.
+fn is_field_only_instance(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let Resource::Instance(instance) = resource else {
+        return false;
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    definitions
+        .binary_search_by(|definition| definition.name().cmp(instance.name()))
+        .is_ok_and(|index| {
+            let definition = &definitions[index];
+            definition.instance_schema.as_ref() == Some(instance.schema())
+                && !definition.is_recursive()
+                && !definition.owned_footprint_reaches_unnamed_memory()
+                && definition.matched.is_none()
+                && definition.children.is_empty()
+                && definition
+                    .contains()
+                    .iter()
+                    .all(|clause| clause.access() != ResourceAccessMode::Own)
+        })
+}
+
+/// Whether the caller's partition alone separates an abstract owner a call is
+/// given from the borrowed memory: the caller holds the owner, itself or
+/// inside a resource as a `Some`'s contents are, and that memory only as views
+/// beside it.
+fn is_abstract_owner_beside_views(
+    resource: &Resource,
+    ledger: &BorrowLedger,
+    held: &ResourceContext,
+) -> bool {
+    matches!(resource, Resource::Token { .. }) && ledger.protects_only_views_of(held)
+}
+
+/// The owners in a call's write bound that still have to be proved separate
+/// from the borrowed memory, or `None` when none is left. The cost is the
+/// parts of `bound`.
+fn bound_to_separate(
+    bound: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    ledger: &BorrowLedger,
+    held: &ResourceContext,
+) -> Option<Resource> {
+    crate::instrumentation::record_deterministic_work(1);
+    match bound {
+        Resource::Star(pair) => {
+            let [left, right] =
+                [&pair.0, &pair.1].map(|part| bound_to_separate(part, definitions, ledger, held));
+            match (left, right) {
+                (Some(left), Some(right)) => Some(Resource::star(left, right)),
+                (left, right) => left.or(right),
+            }
+        }
+        Resource::Emp => None,
+        // The right to free a block holds no bytes.
+        Resource::Token { name, .. } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => None,
+        part => (!is_abstract_owner_beside_views(part, ledger, held)
+            && !is_field_only_instance(part, definitions))
+        .then(|| part.clone()),
     }
 }
 
