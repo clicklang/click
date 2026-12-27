@@ -22,16 +22,23 @@ fn the_owner_supplying_a_view_is_found_without_a_scan() {
             );
         for (curve, (resources, expected)) in curves.iter_mut().zip([
             (
-                unrelated.clone().unchecked_with_fact(owner.clone()),
+                unrelated
+                    .fork_with_equalities(&assumptions)
+                    .unchecked_with_fact(owner.clone()),
                 Some(&owner),
             ),
             (
                 unrelated
-                    .clone()
+                    .fork_with_equalities(&assumptions)
                     .unchecked_with_supported_facts(&observed, [view.clone()]),
                 Some(&observed),
             ),
-            (unrelated.clone().unchecked_with_fact(view.clone()), None),
+            (
+                unrelated
+                    .fork_with_equalities(&assumptions)
+                    .unchecked_with_fact(view.clone()),
+                None,
+            ),
         ]) {
             resources.admit_memory_input(&assumptions);
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -849,12 +856,11 @@ fn lending_the_rest_of_a_symbolic_owner_follows_its_views() {
         let ledger = BorrowLedger::new();
         let caller = ledger.fresh_participant().unwrap();
         let callee = ledger.fresh_participant().unwrap();
-        let mut resources = ResourceContext::new()
+        let mut resources = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_fact(ResourceFact::own_memory(range(&zero(), &end)));
         for index in 0..unrelated {
             resources = resources.unchecked_with_fact(owned(&format!("unrelated-{index:04}")));
         }
-        resources.admit_memory_input(&assumptions);
         let mut requirements = vec![checked(ResourceFact::own_memory(range(&zero(), &split)))];
         requirements
             .extend((0..views).map(|_| checked(ResourceFact::view_memory(range(&split, &end)))));
@@ -938,8 +944,10 @@ fn overlapping_memory_view_clustering_handles_chains_and_equal_starts() {
         let mut equal_requirements = Vec::with_capacity(size * 3);
         for index in 0..size {
             // Keep lexicographic address order stable as the fixture grows.
+            // Each size has its own names: a name an earlier size used costs
+            // less, so shared names would compare warm groups with cold ones.
             let base = Address::new(
-                crate::kernel::AddressBase::Concrete(format!("overlap-{index:02}")),
+                crate::kernel::AddressBase::Concrete(format!("overlap-{size:02}-{index:02}")),
                 AddressOffset::constant(0),
             );
             let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -1191,7 +1199,7 @@ fn joint_fragment_reservation_does_not_scan_ambient_memory_with_scalar_equalitie
     let required = checked(memory(0, 4, true));
     let mut samples = Vec::new();
     for count in [16, 64, 256, 1024] {
-        let mut resources = ResourceContext::new()
+        let mut resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(memory(0, 2, true))
             .unchecked_with_fact(memory(2, 3, true))
             .unchecked_with_fact(memory(3, 4, true));
@@ -1199,7 +1207,6 @@ fn joint_fragment_reservation_does_not_scan_ambient_memory_with_scalar_equalitie
             resources =
                 resources.unchecked_with_fact(memory(8192 + index * 2, 8193 + index * 2, true));
         }
-        resources.admit_memory_input(&facts);
         let ((plan, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 plan_stable_view_transfer(
@@ -1275,14 +1282,13 @@ fn mixed_width_view_backing_joins_only_its_own_pieces() {
     let mut samples = Vec::new();
     for count in [16, 64, 256, 1024] {
         // Bytes 0..8 as bytes, then bytes 8..16 as two int32 cells.
-        let mut resources = ResourceContext::new()
+        let mut resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(piece(0, 8, 1))
             .unchecked_with_fact(piece(2, 4, 4));
         for index in 0..count {
             resources =
                 resources.unchecked_with_fact(memory(8192 + index * 2, 8193 + index * 2, true));
         }
-        resources.admit_memory_input(&facts);
         let ((plan, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 // Explicit owned composition, as a fold/unfold before the call.
@@ -1666,7 +1672,8 @@ fn returned_view_recovery_retains_the_constructed_frame_as_aliases_and_owners_gr
             let mut assumptions = PureFactContext::new();
             let owner = memory(0, 8, true);
             let base = owner.memory_own_range().unwrap().base().clone();
-            let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
+            let mut resources = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_fact(owner.clone());
             for index in 0..count {
                 if aliases {
                     assumptions = assumptions.assume_condition_field(
@@ -1681,7 +1688,6 @@ fn returned_view_recovery_retains_the_constructed_frame_as_aliases_and_owners_gr
                         resources.unchecked_with_fact(memory(32 + index * 8, 36 + index * 8, true));
                 }
             }
-            resources.admit_memory_input(&assumptions);
             let (ledger, caller, callee) = participants();
             let plan = plan_stable_view_transfer(
                 &resources,
