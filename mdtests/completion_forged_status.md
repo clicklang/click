@@ -27,5 +27,5 @@ int launch(pthread_t *out, void *job) {
 ```
 
 ```expect
-fail: a completion helper must directly return the declared invocation and status
+fail: a launch requires an assigned status
 ```

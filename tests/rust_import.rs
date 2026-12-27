@@ -4660,6 +4660,52 @@ fn charon_returned_splits_reject_unknown_midpoints() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a returned pair is lowered with no single half before it"]
+fn charon_a_returned_pair_needs_no_earlier_half() {
+    for (reference, split, offset) in [
+        ("&", "split_at", "offset"),
+        ("&mut ", "split_at_mut", "offset_mut"),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        let signature = format!(
+            "pair<T>(v: {reference}Vec<T>, start: usize, cut: usize) -> ({reference}[T], {reference}[T])"
+        );
+        fs::write(
+            p.root.join("ranges.rs"),
+            format!("pub fn {signature} {{ v.{split}(start).1.{split}(cut) }}"),
+        )
+        .unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!(["ranges::pair"]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let proof = |first: &str| {
+            format!(
+                "import click::rust::vec;\nverifying \"ranges.rs\";\nfn ranges::{signature} {{
+                    requires start <= v.len();
+                    requires cut <= v.len() - start;
+                    ensures vec::{offset}<T>(result.0) == {first};
+                }} by {{ step_until(function.exit); }}"
+            )
+        };
+        fs::write(p.root.join("borrow.click"), proof("start")).unwrap();
+        p.refresh().unwrap();
+        let prepared = p.prepared().unwrap();
+        ProgramVerificationSession::new_program_prepared(&proof("start"), &prepared)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let error = ProgramVerificationSession::new_program_prepared(&proof("cut"), &prepared)
+            .map(|_| ())
+            .expect_err("the first half starts at the outer midpoint");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: nested split bounds, siblings and writeback"]
 fn charon_nested_split_loans_follow_the_original_vector() {
     check_split_claims(
@@ -5247,6 +5293,9 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                  let (_, r) = v.split_at_mut(mid);
                  r
              }}
+             pub fn both<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {{
+                 (v.split_at_mut(1).0, w.split_at_mut(1).1)
+             }}
              pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
                  {body}
              }}"
@@ -5291,6 +5340,10 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
         halves("let mut l = suffix(v, 1); let mut m = suffix(w, 1);
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        // One call returned both halves, each from its own vector.
+        halves("let (mut l, mut r) = both(v, w); std::mem::swap(&mut l, &mut r);"),
+        halves("let (mut l, r) = both(v, w); { let q = &mut l; *q = r; }"),
+        halves("let (l, r) = both(v, w); let mut m = r; let mut n = l; exchange(&mut m, &mut n);"),
         // Only one side's loan is opened here.
         format!(
             "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
@@ -5336,6 +5389,11 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l[0], x);",
         ),
         halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves("let (l, r) = both(v, w); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves(
+            "let (_, r) = both(v, w); let (mut m, mut n) = r.split_at_mut(1);
+                std::mem::swap(&mut m, &mut n);",
+        ),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{

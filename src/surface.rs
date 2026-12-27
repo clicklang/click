@@ -2801,6 +2801,9 @@ pub enum ResourceAccessMode {
 pub enum ResourceKind {
     Composite,
     Token,
+    /// The selected runtime's exclusive deferred call. A user declaration
+    /// of the same spelling remains a composite or token.
+    Completion,
 }
 
 #[derive(Debug, Eq, PartialEq, Hash)]
@@ -3963,33 +3966,51 @@ impl RecordedScalar {
 #[derive(Clone, Default)]
 struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
 
-/// Both values belong to one occurrence. Replacing a result, copying an
-/// arm's points or taking a snapshot carries the pair together.
+/// The C result and the worker results belong to one call occurrence.
+/// Replacements, branch copies and snapshots carry them together.
 #[derive(Clone, Eq, PartialEq)]
 struct RecordedCall {
-    result: RetainedProgramValue,
-    completion: Option<RetainedProgramValue>,
+    result: Option<RetainedProgramValue>,
+    completions: Option<crate::kernel::CollectedResults>,
 }
 
 impl RecordedCall {
-    /// Two arms can both return success while collecting different values.
+    /// Keep each agreed value independently. A collector can return a
+    /// different status in two arms that release the same worker result.
     fn common(&self, other: &Self) -> Option<Self> {
-        if self.result != other.result {
-            return None;
-        }
         let mut call = self.clone();
-        if self.completion != other.completion {
-            call.completion = None;
+        if self.result != other.result {
+            call.result = None;
         }
-        Some(call)
+        if self.completions != other.completions {
+            call.completions = match (&self.completions, &other.completions) {
+                (Some(left), Some(right)) if left.len() == right.len() => {
+                    let values: crate::kernel::CollectedResults = left
+                        .iter()
+                        .zip(right.iter())
+                        .map(|(a, b)| if a == b { a.clone() } else { None })
+                        .collect();
+                    values.iter().any(Option::is_some).then_some(values)
+                }
+                _ => None,
+            };
+        }
+        (call.result.is_some() || call.completions.is_some()).then_some(call)
+    }
+
+    fn collected(&self) -> impl Iterator<Item = (Option<usize>, &RetainedProgramValue)> {
+        let results = self.completions.as_deref().unwrap_or_default();
+        results.iter().enumerate().filter_map(move |(i, value)| {
+            Some(((results.len() != 1).then_some(i), value.as_ref()?))
+        })
     }
 }
 
 impl From<RetainedProgramValue> for RecordedCall {
     fn from(result: RetainedProgramValue) -> Self {
         Self {
-            result,
-            completion: None,
+            result: (result.program_type() != ProgramType::Void).then_some(result),
+            completions: None,
         }
     }
 }
@@ -4001,11 +4022,16 @@ struct RecordedCallResults {
 
 impl RecordedCallResults {
     fn get(&self, index: &usize) -> Option<&RetainedProgramValue> {
-        Some(&self.calls.get(index)?.result)
+        self.calls.get(index)?.result.as_ref()
     }
 
-    fn completion(&self, index: usize) -> Option<&RetainedProgramValue> {
-        self.calls.get(&index)?.completion.as_ref()
+    fn completion(&self, index: usize, slot: Option<usize>) -> Option<&RetainedProgramValue> {
+        let results = self.calls.get(&index)?.completions.as_deref()?;
+        match (slot, results) {
+            (Some(i), _) => results.get(i)?.as_ref(),
+            (None, [only]) => only.as_ref(),
+            _ => None,
+        }
     }
 
     fn intersection(&self, other: &Self) -> Self {
@@ -4327,7 +4353,8 @@ struct RecordedStates {
     pointer_call_results: crate::persistent::PersistentMap<crate::kernel::Address, usize>,
     /// Index each collection separately. Two invocations can return the
     /// same address, and replacing one occurrence must keep the other.
-    pointer_completions: crate::persistent::PersistentMap<(crate::kernel::Address, usize), ()>,
+    pointer_completions:
+        crate::persistent::PersistentMap<(crate::kernel::Address, usize, Option<usize>), ()>,
     /// Each exited loop's pass count, the head's `iterations`, which the
     /// facts past the loop state over: spelled `loop(i).iterations`.
     loop_iterations: crate::persistent::PersistentMap<usize, crate::kernel::KernelTerm>,
@@ -5155,7 +5182,7 @@ impl RecordedStates {
     /// Select the exact collecting call from the named-call index, even
     /// when its statement contains other calls. A body without source
     /// paths records the numbered region directly.
-    fn completion_region(&self, index: usize) -> CodeRegionRef {
+    fn completion_region(&self, index: usize, slot: Option<usize>) -> CodeRegionRef {
         let mut steps = match self
             .source_layout
             .as_ref()
@@ -5164,7 +5191,7 @@ impl RecordedStates {
             Some(CodeRegionRef::Path(steps)) => steps,
             _ => vec![SourcePathStep::Region(index)],
         };
-        steps.push(SourcePathStep::Completion);
+        steps.push(SourcePathStep::Completion(slot));
         CodeRegionRef::Path(steps)
     }
 
@@ -5384,14 +5411,14 @@ impl RecordedStates {
         region: &CodeRegionRef,
         selector: Option<&ProgramPointSelector>,
     ) -> Result<RetainedProgramValue, String> {
-        if let Some(call) = region.completion_call() {
+        if let Some((call, slot)) = region.completion_call() {
             let index = self.result_region_index(&call)?;
             let results = match selector {
                 Some(point) if self.records_call_snapshots() => self.call_results_at(point),
                 _ => Some(&self.call_results),
             };
             return results
-                .and_then(|calls| calls.completion(index))
+                .and_then(|calls| calls.completion(index, slot))
                 .cloned()
                 .ok_or_else(|| {
                     format!(
@@ -5654,10 +5681,16 @@ impl RecordedStates {
     fn record_call_transition_result(
         &mut self,
         index: usize,
-        result: RetainedProgramValue,
-        completion: Option<RetainedProgramValue>,
+        result: Option<RetainedProgramValue>,
+        completions: Option<crate::kernel::CollectedResults>,
     ) {
-        let value = RecordedCall { result, completion };
+        if result.is_none() && completions.is_none() {
+            return;
+        }
+        let value = RecordedCall {
+            result,
+            completions,
+        };
         self.record_result_at_call_point(index, ProgramPointKind::Effect, &value);
         self.record_result_at_call_point(index, ProgramPointKind::Exit, &value);
         self.record_call(index, Some(value));
@@ -5674,53 +5707,59 @@ impl RecordedStates {
     fn record_call(&mut self, index: usize, call: Option<RecordedCall>) {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(old) = self.call_results.calls.get(&index) {
-            if let Some(pointer) = old.completion.as_ref().and_then(|v| v.value().pointer()) {
-                self.pointer_completions
-                    .remove(&(pointer.address().clone(), index));
+            for (slot, value) in old.collected() {
+                if let Some(pointer) = value.value().pointer() {
+                    self.pointer_completions
+                        .remove(&(pointer.address().clone(), index, slot));
+                }
             }
-            let previous = &old.result;
-            if previous.value().written_machine().is_some() {
-                self.machine_call_results
-                    .remove(&(previous.clone().into(), index));
-            }
-            if let Some(key) = Self::call_scalar_key(previous) {
-                self.call_result_points.remove(&(key, index));
-            }
-            if let Some(key) = Self::recorded_algebraic_key(previous)
-                && self.algebraic_call_results.get(&key) == Some(&index)
-            {
-                self.algebraic_call_results.remove(&key);
-            }
-            if let Some(pointer) = previous.value().pointer()
-                && self.pointer_call_results.get(pointer.address()) == Some(&index)
-            {
-                self.pointer_call_results.remove(pointer.address());
+            if let Some(previous) = &old.result {
+                if previous.value().written_machine().is_some() {
+                    self.machine_call_results
+                        .remove(&(previous.clone().into(), index));
+                }
+                if let Some(key) = Self::call_scalar_key(previous) {
+                    self.call_result_points.remove(&(key, index));
+                }
+                if let Some(key) = Self::recorded_algebraic_key(previous)
+                    && self.algebraic_call_results.get(&key) == Some(&index)
+                {
+                    self.algebraic_call_results.remove(&key);
+                }
+                if let Some(pointer) = previous.value().pointer()
+                    && self.pointer_call_results.get(pointer.address()) == Some(&index)
+                {
+                    self.pointer_call_results.remove(pointer.address());
+                }
             }
         }
         self.call_results.calls.remove(&index);
-        if let Some(call) = call.filter(|v| v.result.program_type() != ProgramType::Void) {
-            if let Some(pointer) = call.completion.as_ref().and_then(|v| v.value().pointer()) {
-                self.pointer_completions
-                    .insert((pointer.address().clone(), index), ());
+        if let Some(call) = call.filter(|v| v.result.is_some() || v.completions.is_some()) {
+            for (slot, value) in call.collected() {
+                if let Some(pointer) = value.value().pointer() {
+                    self.pointer_completions
+                        .insert((pointer.address().clone(), index, slot), ());
+                }
             }
-            let value = &call.result;
-            if value.value().written_machine().is_some() {
-                self.machine_call_results
-                    .insert((value.clone().into(), index), ());
-            }
-            if let Some(key) = Self::call_scalar_key(value) {
-                self.call_result_points.insert((key, index), ());
-            }
-            if let Some(key) = Self::recorded_algebraic_key(value)
-                && self.algebraic_call_results.get(&key).is_none()
-            {
-                self.algebraic_call_results.insert(key, index);
-            }
-            if let Some(pointer) = value.value().pointer()
-                && self.pointer_call_results.get(pointer.address()).is_none()
-            {
-                self.pointer_call_results
-                    .insert(pointer.address().clone(), index);
+            if let Some(value) = &call.result {
+                if value.value().written_machine().is_some() {
+                    self.machine_call_results
+                        .insert((value.clone().into(), index), ());
+                }
+                if let Some(key) = Self::call_scalar_key(value) {
+                    self.call_result_points.insert((key, index), ());
+                }
+                if let Some(key) = Self::recorded_algebraic_key(value)
+                    && self.algebraic_call_results.get(&key).is_none()
+                {
+                    self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(pointer) = value.value().pointer()
+                    && self.pointer_call_results.get(pointer.address()).is_none()
+                {
+                    self.pointer_call_results
+                        .insert(pointer.address().clone(), index);
+                }
             }
             self.call_results.calls.insert(index, call);
         }
@@ -5929,12 +5968,15 @@ impl RecordedStates {
         };
         let mut names = Vec::new();
         for (index, call) in self.call_results.calls.iter() {
-            if let Some(steps) = layout.source_path_spelling(*index, ProgramPointKind::Exit) {
+            if let Some(result) = &call.result
+                && let Some(steps) = layout.source_path_spelling(*index, ProgramPointKind::Exit)
+            {
                 let region = diagnostics::describe_code_region_ref(&CodeRegionRef::Path(steps));
-                names.push((format!("{region}.result"), call.result.value()));
+                names.push((format!("{region}.result"), result.value()));
             }
-            if let Some(value) = &call.completion {
-                let region = diagnostics::describe_code_region_ref(&self.completion_region(*index));
+            for (slot, value) in call.collected() {
+                let region =
+                    diagnostics::describe_code_region_ref(&self.completion_region(*index, slot));
                 names.push((format!("{region}.result"), value.value()));
             }
         }
@@ -5974,12 +6016,12 @@ impl RecordedStates {
             return None;
         }
         // An exact address match is sufficient for the worker's thin pointer.
-        let first = (pointer.clone(), 0);
-        let ((held, index), _) = self
+        let first = (pointer.clone(), 0, None);
+        let ((held, index, slot), _) = self
             .pointer_completions
             .get_key_value(&first)
             .or_else(|| self.pointer_completions.get_greater_than(&first))?;
-        (held == pointer).then(|| self.completion_region(*index))
+        (held == pointer).then(|| self.completion_region(*index, *slot))
     }
 
     /// The region whose call returned the slice whose data pointer is
@@ -10083,8 +10125,8 @@ pub enum SourcePathStep {
     Read(usize),
     /// One completed volatile read within an atomic region; only `.result`.
     ReadEvent(usize),
-    /// The suspended call returned at this region. Only `.completion.result`.
-    Completion,
+    /// Worker return at this call. Omit the slot for a single worker.
+    Completion(Option<usize>),
     /// The statement's `j`th `&&`, `||` or ternary operator whose operands
     /// run as steps, in executable order: `and(j)`, `or(j)` or `ternary(j)`;
     /// a chain's end. Its `.result` is the operator's value.
@@ -10094,15 +10136,16 @@ pub enum SourcePathStep {
 impl CodeRegionRef {
     /// The existing source call that collects this result. Collection adds
     /// no statement, call or program point to the caller's source tree.
-    fn completion_call(&self) -> Option<Self> {
+    fn completion_call(&self) -> Option<(Self, Option<usize>)> {
         let Self::Path(steps) = self else { return None };
-        let (SourcePathStep::Completion, parent) = steps.split_last()? else {
+        let (SourcePathStep::Completion(slot), parent) = steps.split_last()? else {
             return None;
         };
-        Some(match parent {
+        let call = match parent {
             [SourcePathStep::Region(index)] => Self::Region(*index),
             _ => Self::Path(parent.to_vec()),
-        })
+        };
+        Some((call, *slot))
     }
 
     /// The C code region this written region names, through the one binding
