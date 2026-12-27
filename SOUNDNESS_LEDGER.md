@@ -3891,3 +3891,4 @@ generated in resource bodies. Speed not measured.
 - 19:20 (real, 12-27): 377 762f8f2cfd vs C++/Rust loops (lane 12): 0 of 406 false C++ (master 212), 0 of 26 Rust; 416/416 and 26/26 correct kept. 377 fully checked except retest on 48d9f78f1d. page-first-lock.md saved.
 - 19:22 (real, 12-27): #8108 DOES NOT break cJSON: 5deed95f9e 33/33 + json-c 16/16 (lane 1). Lane 19's model differs from the real file; asked why. Lane 1 building everything on abccd0fe0d (verdict ~19:38).
 - 19:22 (real, 12-27): #8110 MERGED (master d072f3b1b0). 46/95: lane 13's own random loops found a false program its change accepted (one unwritten byte excused the whole range at the back edge); fixed locally; not in master; head delayed.
+- 19:25 (real, 12-27): ITEM 6 WITHDRAWN (#8110 covers it, all of lane 16's tests pass there). Fourth tree 9165a0c308 on #8107+#8110 with items 1,2,3,4,5,9 + equal pointer + 377 + 412: gate running.
