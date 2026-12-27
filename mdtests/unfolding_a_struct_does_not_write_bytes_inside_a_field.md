@@ -8,7 +8,7 @@ int f(struct s *p, unsigned char *x, unsigned char *z) { return p->b; }
 ```
 
 ```click
-resource whole(q: struct s*) { owns *q; }
+resource whole(q: struct s*) { owns uninitialized(*q); }
 verifying "t.c";
 int32 f(struct s* p, uint8* x, uint8* z) {
     consumes p->a;

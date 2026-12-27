@@ -429,7 +429,6 @@ pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
 mod statement_sequence;
-pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
     BlockRegistriesState, block_is_never_address_taken_local, capture_block_registries,
@@ -437,6 +436,7 @@ pub(crate) use memory_state::{
     never_address_taken_locals_key, register_aggregate_argument_source, registered_block_alignment,
     registered_block_alignment_charged, restore_block_registries,
 };
+pub(in crate::kernel) use memory_state::{CallKeptOwnership, HandedOverBytes};
 pub use memory_state::{
     register_block_alignment, registered_aggregate_argument_source, set_never_address_taken_locals,
     withdraw_never_address_taken_locals,
@@ -6030,6 +6030,26 @@ impl Ord for SegmentValueRuns {
     }
 }
 
+/// The bytes of a held range that a plain memory clause claims are written.
+/// A contract's plain clause claims it at function entry and at a call's
+/// return, a resource body's at its unfold, and a loop's where the state before the
+/// loop shows it; each was checked where the claim was made. Written bytes
+/// stay written while the range holds them, except under a copy of unwritten
+/// bytes, which [`HeapMemory::holds_copied_unwritten`] records. Bytes taken
+/// out of the range may come back unwritten, so a claim ends with the range:
+/// see [`MemoryRange::written_part`].
+#[derive(Clone, Debug, Default)]
+pub(super) enum WrittenPart {
+    #[default]
+    Unknown,
+    /// Every byte, so also every byte of any part of the range.
+    All,
+    /// The elements between two endpoints read as the range's own bounds are.
+    /// They may lie outside the range, and then the claim covers only those
+    /// inside it.
+    Window(StoredMachineTerm, StoredMachineTerm),
+}
+
 #[derive(Clone, Debug)]
 pub struct MemoryRange {
     pub(super) base: Address,
@@ -6059,6 +6079,14 @@ pub struct MemoryRange {
     /// Parent-member bounds established while evaluating this footprint.
     /// Evidence only: it never changes the identity or authority of the range.
     pub(super) formation_coverage: Arc<[Proposition]>,
+    /// The clause that named the range was `uninitialized(...)`: it promises
+    /// nothing about the bytes, so whoever reads, lends or returns them through
+    /// this range needs evidence of a write. Like the coverage, no part of the
+    /// identity.
+    pub(super) promises_no_value: bool,
+    /// Which of the range's bytes a checked claim says are written. Evidence
+    /// only, and no part of the identity: see [`WrittenPart`].
+    pub(super) written: WrittenPart,
     /// For the whole object of a symbolic layout, `[p, p + sizeof(L))`, the
     /// fields of `L` taken out of it, sorted: the range holds the object's
     /// bytes but theirs. Empty for every other range. Only the field rules
@@ -7178,6 +7206,12 @@ pub struct CompositeResourceDefinition {
     /// Whether an instance can own a heap allocation, itself or through a
     /// contained family. Computed when definitions are installed.
     pub(super) may_own_allocation: bool,
+    /// Whether the body has an `uninitialized(...)` clause, itself or through
+    /// a contained family. Computed when definitions are installed.
+    pub(super) may_hold_unwritten: bool,
+    /// Whether some family of the same definition set may hold unwritten
+    /// bytes. Computed when definitions are installed.
+    pub(super) beside_unwritten: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -10204,6 +10238,9 @@ pub(super) struct HeapMemory {
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
+    /// Some byte copy may have replaced written bytes by unwritten ones, so
+    /// no held clause is evidence that its bytes are still written.
+    pub(super) holds_copied_unwritten: bool,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -10313,6 +10350,7 @@ impl HeapMemory {
             returned_allocations: _,
             effective_types: _,
             sealed_allocations,
+            holds_copied_unwritten: _,
         } = self;
         *live_allocations == other.live_allocations
             && *deallocated_allocations == other.deallocated_allocations
@@ -10412,13 +10450,27 @@ impl HeapMemory {
     /// and every `free` needs ownership of the allocation, which the body
     /// consumed, and heap identities are never reused within a proof, so a
     /// head that does not record the tombstone admits no operation the back
-    /// edge refuses. Any other difference is refused as before. Work is the
+    /// edge refuses. A body that unfolds a resource holding
+    /// `uninitialized(...)` memory likewise ends with marks the head lacks,
+    /// which [`super::functions::new_marks_touch_only_folded_memory`] judges
+    /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
     pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
         self.live_allocations == next.live_allocations
             && self.pending_allocations == next.pending_allocations
             && self.uninitialized_allocations == next.uninitialized_allocations
-            && self.uninitialized_objects == next.uninitialized_objects
+            && self
+                .uninitialized_objects
+                .diff(&next.uninitialized_objects)
+                .all(|change| match change {
+                    HashedOrdMapChange::Added(object) => {
+                        !object.base.is_local_block() && !object.base.is_static_storage_block()
+                    }
+                    // Writing bytes the head takes as unwritten returns more
+                    // than it asks.
+                    HashedOrdMapChange::Removed(_) => true,
+                    _ => false,
+                })
             && self.zeroed_allocations == next.zeroed_allocations
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
@@ -11033,7 +11085,8 @@ pub enum MemoryDerivation {
         /// call output whose value is unknown.
         call_output: Option<LoadKind>,
     },
-    /// `base` with some cached cell values forgotten at one program point:
+    /// `base` with some cached cell values, or some of what is known about
+    /// which bytes were written, forgotten at one program point:
     /// the write path narrows the cell map before storing
     /// (`without_possible_aliasing_cells`), which changes the form but
     /// not the state, so every load still reads exactly what it read in
@@ -13607,6 +13660,10 @@ pub(super) struct ResourceContextIndex {
     /// equalities can then find only the facts whose bases they identify,
     /// without scanning every resource in an aliased block.
     pub(super) memory_by_base: PersistentMap<Address, ResourceEntryIds>,
+    /// The same facts keyed by their base and their start bound as written, so
+    /// a clause that claims written bytes is found beside any number of
+    /// others over the same base.
+    pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
@@ -18005,9 +18062,9 @@ pub(super) struct AtomicConnectionFacts {
 }
 
 /// The representation and deferral choices a context reasons under, one bit
-/// each. The bits occupy the top byte of the context's content fingerprint.
+/// each. The bits occupy the top 17 bits of the context's content fingerprint.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(super) struct ReasoningPolicy(u16);
+pub(super) struct ReasoningPolicy(u32);
 
 impl ReasoningPolicy {
     pub(super) const DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS: Self = Self(1 << 0);
@@ -18038,18 +18095,36 @@ impl ReasoningPolicy {
     /// Evaluate the place of any other resource clause, such as one a call or
     /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
     pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
+    /// Evaluate a plain clause as claiming only bytes the state shows written.
+    pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 16);
+    /// The last choice's bit survives the shift in [`Self::fingerprint`].
+    const _FINGERPRINT_HOLDS_EVERY_CHOICE: () =
+        assert!((Self::CHECK_WRITTEN_CLAIMS.0 as u64) << 47 != 0);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
     }
 
     pub(super) fn fingerprint(self) -> u64 {
-        u64::from(self.0) << 48
+        u64::from(self.0) << 47
     }
 
     pub(super) fn toggle(&mut self, choice: Self) {
         self.0 ^= choice.0;
     }
+}
+
+/// The `defined` facts about one typed cell.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DefinedReadFacts {
+    pub(super) by_view: crate::persistent::PersistentMap<
+        Proposition,
+        crate::persistent::PersistentSet<Proposition>,
+    >,
+    /// The address of a fact about each version of the cell: a version names
+    /// bytes no recorded step wrote since, wherever it is read.
+    pub(super) versions:
+        crate::persistent::PersistentMap<crate::kernel::program_point::ProgramPointId, Address>,
 }
 
 /// Each admitted fact's admission ordinal: one lookup per fact, so a
@@ -18319,13 +18394,8 @@ pub struct PureFactContext {
     pub(super) composition_members: composition_member_index::CompositionMemberIndex,
     /// Memory-view keys for validity checking, with the original point-bound
     /// propositions retained as sources for explicit proof construction.
-    pub(super) memory_read_defined_facts: crate::persistent::PersistentMap<
-        (Address, ProgramType),
-        crate::persistent::PersistentMap<
-            Proposition,
-            crate::persistent::PersistentSet<Proposition>,
-        >,
-    >,
+    pub(super) memory_read_defined_facts:
+        crate::persistent::PersistentMap<(Address, ProgramType), DefinedReadFacts>,
     pub(super) memory_loadable_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,

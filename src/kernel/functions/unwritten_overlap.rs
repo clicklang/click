@@ -266,6 +266,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     authority: ReadAuthority<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
+    if authority.promises_no_value() {
+        return true;
+    }
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
         if by_spelling && object.base == pointer.base {
@@ -498,28 +501,25 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
         })
     };
     // `q + 2 == a + 2` places `q + 3` as well.
-    spellings_on_its_line(pointer, assumptions)
-        .iter()
-        .skip(1)
-        .any(|alias| {
-            // An exact lookup: proving a containment here could evaluate a
-            // read, which would ask this question again.
-            let (skipped, length) = memory.part_in_unwritten_parameter_object(alias, width);
-            let part_is_written = |name: &Address| {
-                let at = name.offset_by_bytes(skipped);
-                let cell_covers = |value: ProgramValue| value.byte_width() >= length;
-                written.has_initialized_bytes_under(&at, length, assumptions)
-                    || (length < width && written.known_value(&at).is_some_and(cell_covers))
-            };
-            length != 0
-                && memory.written_storage_may_be_uninitialized(alias, width)
-                && !part_is_written(alias)
-                && !(length < width && part_is_written(pointer))
-                && !holds_a_stored_cell(written, alias, width)
-                && !assumptions
-                    .has_memory_read_defined_evidence(written, read_point, alias, value_type)
-        })
-        && !stored_through_it()
+    let spellings = spellings_on_its_line(pointer, assumptions);
+    spellings.iter().skip(1).any(|alias| {
+        // An exact lookup: proving a containment here could evaluate a
+        // read, which would ask this question again.
+        let (skipped, length) = memory.part_in_unwritten_parameter_object(alias, width);
+        let part_is_written = |name: &Address| {
+            let at = name.offset_by_bytes(skipped);
+            let cell_covers = |value: ProgramValue| value.byte_width() >= length;
+            written.has_initialized_bytes_under(&at, length, assumptions)
+                || (length < width && written.known_value(&at).is_some_and(cell_covers))
+        };
+        length != 0
+            && memory.written_storage_may_be_uninitialized(alias, width)
+            && !part_is_written(alias)
+            && !(length < width && part_is_written(pointer))
+            && !holds_a_stored_cell(written, alias, width)
+            && !assumptions.has_memory_read_defined_evidence(written, read_point, alias, value_type)
+    }) && !stored_through_it()
+        && !bytes_are_written(written, &spellings, width, assumptions)
 }
 
 /// Whether a store left its value at exactly this spelling, which writes the
@@ -609,7 +609,10 @@ pub(super) fn bytes_are_written(
 /// cell are. Each step is an indexed lookup. Each root pointer and each class
 /// is visited once, so facts that contradict each other cannot extend the
 /// chain without end.
-pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+pub(in crate::kernel) fn base_spellings(
+    base: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
     let mut classes = BTreeSet::new();
@@ -694,6 +697,35 @@ pub(super) fn ends_before(
     let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
     same_root(&base_spellings(range.base(), assumptions), at)
         .any(|base| proven_apart(base, range, at, unbounded, assumptions))
+}
+
+/// Whether an access of `width` bytes at `pointer` stays inside `range`, whose
+/// two ends are constants, by the bounds the facts give its index: `z[k]` with
+/// `k <= 7` in the eight bytes at `p`, where `z == p`.
+pub(in crate::kernel) fn constant_range_holds_access(
+    range: &MemoryRange,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let bytes = |index: Option<i64>| index?.checked_mul(i64::from(range.element_width()));
+    let (Some(first), Some(end)) = (
+        bytes(range.signed_constant_start()),
+        bytes(range.signed_constant_end()),
+    ) else {
+        return false;
+    };
+    let base = range.base();
+    same_root(&base_spellings(pointer, assumptions), base).any(|name| {
+        name.offset_from_base(base)
+            .and_then(|at| indexed_byte_bounds(&base.with_offset(at), 0, assumptions))
+            .is_some_and(|(low, high)| {
+                first <= low
+                    && high
+                        .checked_add(i64::from(width))
+                        .is_some_and(|last| last <= end)
+            })
+    })
 }
 
 /// Whether the facts place all of `range` before `object` or after it.

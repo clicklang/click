@@ -1809,6 +1809,10 @@ struct DistinctLoadCase {
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
 ///
+/// A held body's projection owes none: its fold showed that its clauses read
+/// written bytes. The bytes themselves stay as they are marked for every
+/// other read.
+///
 /// The evaluation a `defined` question makes keeps the obligation open: to
 /// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
@@ -1820,6 +1824,9 @@ fn owe_initialized_read(
     pointer: &Address,
     value_type: ProgramType,
 ) {
+    if assumptions.should_assume_held_resource_domains() {
+        return;
+    }
     let context = format!(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
@@ -2003,6 +2010,51 @@ pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<Kerne
     Some(word.clone())
 }
 
+/// What a program read of a cell unchanged since entry owes: the value comes
+/// from the entry point, and whether anything wrote it is asked of the memory
+/// and the clause that permits the read. Costs nothing where neither holds
+/// unwritten bytes.
+pub(in crate::kernel) fn owe_entry_cell_read(
+    state: &ExecutionState,
+    pointer: &Address,
+    value_type: ProgramType,
+    authority: ReadAuthority<'_>,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) {
+    let (memory, width) = (state.memory(), value_type.byte_width());
+    if !authority.promises_no_value() && !memory.has_unwritten_objects() {
+        return;
+    }
+    let point = state.memory_point();
+    if crate::kernel::functions::read_may_meet_unwritten_object(
+        memory,
+        pointer,
+        width,
+        authority,
+        assumptions,
+    ) && !memory.has_initialized_bytes_under(pointer, width, assumptions)
+        && !authority.reads_claimed_bytes(memory, pointer, width, assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, &point, pointer, value_type)
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            memory,
+            pointer,
+            width,
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            LoadPurpose::Program,
+            obligations,
+            assumptions,
+            memory,
+            &point,
+            pointer,
+            value_type,
+        );
+    }
+}
+
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
 /// this memory decides, with the distinct case of an undecided cell left in
 /// `distinct_case` for the caller. `written` is the memory the load was read
@@ -2159,6 +2211,12 @@ fn evaluate_retained_memory_load_case(
     // alone place under it is asked about below, as an obligation.
     let bytes_are_written = || {
         written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+            || read_authority.reads_claimed_bytes(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
@@ -2166,21 +2224,29 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
+    // A clause that claims written bytes opens the route by claiming them, and
+    // a held body's clauses read bytes its fold showed written.
+    // Whether they include these is asked below, as an obligation.
+    let claims_written_bytes = read_authority.claims_written_bytes(memory);
     let allow_symbolic_external_load = read_authority.held
         && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
             || purpose == LoadPurpose::Logical
-            || bytes_are_written());
+            || assumptions.should_assume_held_resource_domains()
+            || claims_written_bytes
+            || written.has_initialized_bytes_at(&pointer, value_type.byte_width()));
     // Storage only the facts place under this address owes its writes here:
     // the route above returns before the checks below.
     if allow_symbolic_external_load
         && purpose != LoadPurpose::Logical
-        && crate::kernel::functions::read_may_meet_unwritten_object(
-            memory,
-            &pointer,
-            value_type.byte_width(),
-            read_authority,
-            assumptions,
-        )
+        && (claims_written_bytes
+            && memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || crate::kernel::functions::read_may_meet_unwritten_object(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                read_authority,
+                assumptions,
+            ))
         && !bytes_are_written()
         && !crate::kernel::functions::bytes_are_written_through_an_alias(
             written,
@@ -2725,6 +2791,12 @@ fn evaluate_retained_memory_load_case(
     let source_memory = memory;
     let may_read_unwritten_heap = || {
         purpose != LoadPurpose::Logical
+            && !read_authority.reads_claimed_bytes(
+                source_memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
@@ -3296,26 +3368,31 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
-/// Whether each byte a scalar read takes was written on its own. Writes at an
-/// offset that is not constant are recorded apart, so a value stored byte by
-/// byte through an equal pointer has no one record covering the whole read.
-fn each_byte_is_initialized(
+/// Whether the bytes a scalar read takes were written through an equal
+/// pointer, by one write or each on its own. Writes at an offset that is not
+/// constant are recorded apart, so a value stored byte by byte has no one
+/// record covering the whole read.
+fn is_initialized_through_equal_pointers(
     written: &SymbolicMemory,
     pointer: &Address,
     width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    width > 1
-        && (0..width).all(|at| {
-            let byte = pointer.offset_by_bytes(at);
-            written.has_initialized_bytes_under(&byte, 1, assumptions)
-                || crate::kernel::functions::bytes_are_written_through_an_alias(
-                    written,
-                    &byte,
-                    1,
-                    assumptions,
-                )
-        })
+    let through_an_alias = |start: &Address, width: u32| {
+        crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            start,
+            width,
+            assumptions,
+        )
+    };
+    through_an_alias(pointer, width)
+        || (width > 1
+            && (0..width).all(|at| {
+                let byte = pointer.offset_by_bytes(at);
+                written.has_initialized_bytes_under(&byte, 1, assumptions)
+                    || through_an_alias(&byte, 1)
+            }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3428,8 +3505,19 @@ fn finish_unresolved_load(
                 assumptions,
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
+        && !read_authority.reads_claimed_bytes(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
-        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
+        && !is_initialized_through_equal_pointers(
+            written,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
     {
         owe_initialized_read(
             purpose,
@@ -9604,6 +9692,63 @@ mod tests {
     #[test]
     fn an_unwritten_static_wide_word_uses_the_same_entry_point() {
         check_unwritten_static_scalar_version(ProgramType::UInt64, 8);
+    }
+
+    /// A fact that unwritten bytes are defined settles what the read owes. It
+    /// does not choose how the read is lowered.
+    #[test]
+    fn a_defined_fact_does_not_change_how_an_unwritten_cell_is_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |variable| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(variable)),
+            )
+        };
+        // The stored cell may be the one read.
+        let (cell, stored) = (at(990_000), at(990_001));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_uninitialized_object(cell.clone(), 16)
+                    .store(
+                        stored,
+                        crate::kernel::test_terms::int32_value(
+                            crate::kernel::test_terms::int32_literal(7),
+                        ),
+                    ),
+            )
+            .begin_function_entry_memory();
+        let read = |assumptions: &PureFactContext| {
+            evaluate_retained_memory_load_paths(
+                &state.program_point(),
+                cell.clone(),
+                ProgramType::Int32,
+                ExecutionFacts::new(),
+                Vec::new(),
+                assumptions,
+                true,
+                false,
+                None,
+                None,
+                false,
+            )
+        };
+        let owed = read(&PureFactContext::new());
+        let obligation = owed
+            .iter()
+            .find_map(|path| path.obligations.first())
+            .expect("the unwritten read owes one fact");
+        let defined = PureFactContext::new().assume_proposition(obligation.proposition().clone());
+        let settled = read(&defined);
+        assert!(settled.iter().all(|path| path.obligations.is_empty()));
+        let outcomes = |paths: &[ExecutionValuePath]| {
+            paths
+                .iter()
+                .map(|path| path.outcome.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outcomes(&settled), outcomes(&owed));
     }
 
     fn check_unwritten_static_scalar_version(ty: ProgramType, offset: u32) {

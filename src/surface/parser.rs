@@ -5030,7 +5030,7 @@ impl Parser {
                 }
                 Some("owns") => {
                     self.position += 1;
-                    let clause = self.parse_owned_resource_binding()?;
+                    let clause = self.parse_function_contract_memory_binding()?;
                     if hidden_record {
                         self.hold_child_fields_in_a_hidden_record(
                             resource_name,
@@ -5143,7 +5143,7 @@ impl Parser {
                 match self.peek_ident() {
                     Some("owns") => {
                         self.position += 1;
-                        elements.push(self.parse_resource_target(ResourceAccessMode::Own)?);
+                        elements.push(self.parse_function_contract_memory_binding()?);
                         self.expect(Token::Semicolon)?;
                     }
                     Some(other) => {
@@ -9054,7 +9054,7 @@ impl Parser {
     ) -> Result<ResourceClause, ClickError> {
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause and in a resource body's `owns` clause",
             ));
         }
         self.position += 2;

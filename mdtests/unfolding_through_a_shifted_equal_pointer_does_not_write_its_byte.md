@@ -8,7 +8,7 @@ int f(unsigned char *p, unsigned char *z) { return z[1]; }
 ```
 
 ```click
-resource one(q: uint8*) { owns q[1..2]; }
+resource one(q: uint8*) { owns uninitialized(q[1..2]); }
 verifying "t.c";
 int32 f(uint8* p, uint8* z) {
     owns uninitialized(p[0..1]);

@@ -14,7 +14,8 @@ int f(struct node *n, unsigned char *p) {
 ```click
 resource list(p: struct node*) {
     if p != 0 {
-        owns *p;
+        owns uninitialized(p->v);
+        owns p->next;
         owns list(p->next);
     }
 }

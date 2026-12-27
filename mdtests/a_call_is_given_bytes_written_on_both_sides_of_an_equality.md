@@ -1,7 +1,7 @@
 # A call is given bytes written on both sides of an equality
 
 One byte came in written under `y`; the other is unwritten until `x[0]` is stored,
-after the fold.
+and the box is folded after that store.
 
 ```c filename=t.c
 void g(short *q);
@@ -27,6 +27,7 @@ int32 f(int16* p, uint8* x, uint8* y) {
     requires y == (p as (uint8 *)) + 1;
     ensures result == 0;
 } by {
+    step();
     fold(box(p));
     unfold(box(p));
     step_until(function.exit);

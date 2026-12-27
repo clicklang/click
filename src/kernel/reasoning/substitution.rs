@@ -991,6 +991,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
+            may_hold_unwritten: definition.may_hold_unwritten,
+            beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
@@ -7625,6 +7627,7 @@ fn substitute_bitvector_variable_in_memory_contents(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -8077,6 +8080,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects

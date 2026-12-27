@@ -38,7 +38,7 @@ resource allocated_cells(owner: struct cell_owner*) {
     owns owner->data;
     fact defined(owner->cap * 4);
     owns allocation(owner->data, owner->cap * 4);
-    owns owner->data[0..owner->cap];
+    owns uninitialized(owner->data[0..owner->cap]);
 }
 
 verifying "reallocation_frees_old_cells_beside_their_owner.c";

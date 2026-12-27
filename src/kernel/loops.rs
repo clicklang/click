@@ -1127,8 +1127,14 @@ fn loop_state_components_match_at_back_edge_inner(
         .memory()
         .heap
         .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
+        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
+    }
+    // The head trusts its clauses' claims of written bytes, which a copy of
+    // possibly unwritten ones ends.
+    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+        changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
     // that instance, which the head derives again on every visit. Ownership
@@ -1773,6 +1779,7 @@ fn join_loop_exits(
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
+        exit_state = exit_state.with_claims_every_arm_makes(&states);
     }
     let source_exits = exits
         .iter()
@@ -4576,6 +4583,98 @@ pub(super) fn collect_loop_entry_goals(
     )
 }
 
+/// The range an invariant `forall (k: int32) { lo <= k and k < hi implies
+/// defined(base[k]) }` states written, with that claim, or `None` for an
+/// invariant of any other form.
+fn invariant_written_range(
+    state: &ExecutionState,
+    check: &LoopInvariantCheck,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<MemoryRange>> {
+    let program = |expression: &SpecExpression| match expression {
+        SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
+        SpecExpression::Value(value) => Some(ProgramExpression::value(value.clone())),
+        _ => None,
+    };
+    let recognized = || {
+        let SpecProposition::ForAllInt32 { variable, body, .. } = check.proposition() else {
+            return None;
+        };
+        let SpecProposition::Implies(guard, conclusion) = &**body else {
+            return None;
+        };
+        let SpecProposition::And(lower, upper) = &**guard else {
+            return None;
+        };
+        let (
+            SpecProposition::Comparison {
+                left: low,
+                operator: ComparisonOperator::LessEqual,
+                right: from,
+            },
+            SpecProposition::Comparison {
+                left: to,
+                operator: ComparisonOperator::LessThan,
+                right: high,
+            },
+            SpecProposition::OperationDefined(SpecExpression::MemoryLoad {
+                point: SpecPoint::Current,
+                pointer,
+                value_type,
+                ..
+            }),
+        ) = (&**lower, &**upper, &**conclusion)
+        else {
+            return None;
+        };
+        let SpecExpression::PointerOffset {
+            pointer,
+            elements,
+            byte_width,
+        } = &**pointer
+        else {
+            return None;
+        };
+        let bound = SpecExpression::value(ProgramType::Int32.symbolic_binding(*variable)?);
+        let whole = (value_type.is_thin_pointer() || value_type.is_bool_or_numeric())
+            && value_type.byte_width() == *byte_width;
+        (whole && *from == bound && *to == bound && **elements == bound)
+            .then(|| {
+                Some(
+                    MemorySegment::new(program(pointer)?, program(low)?, program(high)?)
+                        .with_element_width(*byte_width),
+                )
+            })
+            .flatten()
+    };
+    let Some(segment) = recognized() else {
+        return Ok(None);
+    };
+    Ok(
+        evaluate_loop_effect_segment(state, &segment, assumptions, budget)?
+            .ok()
+            .map(|range| range.claimed_written(true)),
+    )
+}
+
+/// `state` with the bytes its loop's invariants state written claimed by the
+/// clauses that hold them.
+fn with_invariant_written_claims(
+    state: ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    let mut resources = state.resources().clone();
+    for check in invariant_checks {
+        if let Some(range) = invariant_written_range(&state, check, assumptions, budget)? {
+            resources = resources.with_claimed_written(&range);
+        }
+    }
+    Ok(state.with_resource_context(resources))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_invariant_check_obligations_with_mode(
     state: &ExecutionState,
@@ -4635,6 +4734,26 @@ fn collect_invariant_check_obligations_with_mode(
                 "loop invariant bundle",
                 "invariant obligations: lower declaration",
             );
+            // The held clause already claims these bytes written, up to one
+            // element the body wrote itself, so the declaration is owed nothing.
+            if let Some(range) =
+                invariant_written_range(state, check, &effective_assumptions, budget)?
+                && (range.is_empty_under(&effective_assumptions)
+                    || state.resources().memory_ranges_beside(&range).any(|held| {
+                        crate::kernel::primitives::memory_range_covers(
+                            held,
+                            &range,
+                            &effective_assumptions,
+                        )
+                    }) && super::functions::held_range_is_written(
+                        state,
+                        &range,
+                        &effective_assumptions,
+                    ))
+            {
+                next_contexts.push((facts, obligations, guards, prepared_assumptions));
+                continue;
+            }
             let dropped_span_before = budget.dropped_range_span().is_some();
             let paths = lower_spec_proposition_at_state_with_loop_entry(
                 state,
@@ -5588,13 +5707,39 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let mut state = state.clone();
+    // Only its owner can leave a byte unwritten. The frame speaks for what it
+    // kept, and the exit alone for what the body was lent.
+    let lent = body.iter().filter_map(ResourceFact::memory_own_range);
+    let mut frame = std::borrow::Cow::Borrowed(frame);
+    let mut found_all_lent = true;
+    for range in lent {
+        crate::instrumentation::record_deterministic_work(1);
+        if !super::functions::held_range_is_written(&state, range, assumptions) {
+            found_all_lent &= frame.to_mut().drop_claims_beside(range, assumptions);
+        }
+    }
+    if !found_all_lent {
+        state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
+    }
+    // The body may hold what it was lent under another name, as a call of
+    // `p + 2` returns it.
+    if let Some(exchanged) = state.resources().changed_facts_since(body) {
+        let resources = state.resources().clone();
+        let resources = resources
+            .with_pieces_joined_beside(exchanged.iter(), assumptions)
+            .restated_as(body, exchanged.iter(), assumptions)
+            .claiming_where(exchanged.iter(), |range| {
+                crate::kernel::held_range_is_written(&state, range, assumptions)
+            });
+        state = state.with_resource_context(resources);
+    }
     state.leave_loop_held_since();
     if state.resources() == body {
-        return state.with_resource_context(frame.clone());
+        return state.with_resource_context(frame.into_owned());
     }
     let Some(resources) = state
         .resources()
-        .restore_frame_after_exchange(body, frame, assumptions)
+        .restore_frame_after_exchange(body, &frame, assumptions)
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
@@ -6141,6 +6286,15 @@ pub(super) fn prepare_loop_top_state(
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
     }
+    top_state =
+        super::functions::without_hidden_written_records(top_state, definitions, assumptions);
+    let held = top_state.resources().clone();
+    top_state = super::functions::with_folded_body_initialization(
+        top_state,
+        held.facts().iter(),
+        definitions,
+        assumptions,
+    );
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
         &top_state,
@@ -6189,6 +6343,10 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
+    let top_state =
+        with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
+    let body_state =
+        with_invariant_written_claims(body_state, invariant_checks, assumptions, budget)?;
     let guard_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
@@ -6475,16 +6633,13 @@ fn loop_declared_and_withheld_resources(
     budget: &mut ExecutionBudget,
     inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<(ResourceContext, ResourceContext), LoopResourceFailure>> {
-    let evaluated = if inherit_view_bindings {
-        super::functions::evaluate_loop_resource_context(
-            entry_state,
-            resource_specs,
-            assumptions,
-            budget,
-        )
-    } else {
-        evaluate_function_resource_context(entry_state, resource_specs, &[], assumptions, budget)
-    };
+    let evaluated = super::functions::evaluate_loop_resource_context(
+        entry_state,
+        resource_specs,
+        assumptions,
+        budget,
+        inherit_view_bindings,
+    );
     let declared = match evaluated? {
         Ok(declared) => declared,
         Err(error) => {
@@ -7423,6 +7578,40 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
     }
 }
 
+/// Whether a pass that ends in `end` no longer shows some bytes written that a
+/// clause of the loop's `head` claims are. The head stands for every pass, so
+/// the next one would read them on the strength of that claim. Clauses the pass
+/// left alone keep their claims. So do views: viewed bytes do not change, and a
+/// view of a folded resource's body holds what the pass had to show to fold it
+/// again.
+fn loop_body_loses_written_claim(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    // Where the head's clauses are no evidence, nothing can be lost.
+    !head.memory().holds_copied_unwritten()
+        && loses_written_claim_of(head.resources(), end, assumptions)
+}
+
+/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// claims are. Visits the clauses that differ.
+fn loses_written_claim_of(
+    held: &ResourceContext,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    held.claims_missing_from(end.resources())
+        .filter_map(ResourceFact::memory_own_range)
+        .any(|range| {
+            let shown = |written: MemoryRange| {
+                super::functions::held_range_is_written(end, &written, assumptions)
+                    || super::functions::range_is_stated_defined(end, &written, assumptions)
+            };
+            !range.written_part(assumptions).is_some_and(shown)
+        })
+}
+
 /// A write one pass made to storage the loop head keeps at its loop-entry
 /// value, or keeps initialized, described for the refusal. The head stands for every pass, so such
 /// a pass may not return to it.
@@ -7485,6 +7674,12 @@ pub(super) fn unabstracted_loop_write(
     {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    if loop_body_loses_written_claim(&head.body, state, assumptions) {
+        return Some(
+            "the loop body leaves memory uninitialized that a clause held as initialized at the loop head"
                 .to_owned(),
         );
     }
@@ -7921,6 +8116,18 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
     if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
         return Ok(Err(refusal.into()));
     }
+    let mut evaluated = evaluated;
+    evaluated.promises_no_value = segment.is_uninitialized();
+    let claimed = super::functions::segment_claims_whole_cells(state, segment, &evaluated);
+    // Function entry and the opening of a held body were each checked where
+    // their bytes were supplied. A loop's own clause is not, so it claims only
+    // what the state before the loop shows. Any other clause claims nothing.
+    let shown = if assumptions.should_check_written_claims() {
+        super::functions::held_range_is_written(state, &evaluated, assumptions)
+    } else {
+        assumptions.should_assume_entry_clause_spans()
+    };
+    evaluated = evaluated.claimed_written(claimed && shown);
     Ok(Ok((evaluated, facts.into())))
 }
 

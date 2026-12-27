@@ -4547,6 +4547,91 @@ fn calls_borrowing_a_64_bit_block_scale_near_linearly() {
     assert_near_linear_scaling("calls borrowing a 64-bit block", &samples);
 }
 
+/// `calls` calls that each take and return a resource whose body holds spare
+/// capacity `uninitialized(...)`, named through two pointers.
+fn calls_returning_an_unwritten_body(calls: usize) -> (String, String) {
+    let c_source = format!(
+        "struct a {{ int *data; int n; }};\nstruct r {{ struct a *arena; int start; }};\n\
+         void w(struct r *o);\nint f(struct r *o) {{\n{}    return 0;\n}}\n",
+        "    w(o);\n".repeat(calls)
+    );
+    let click_source = String::from(
+        "verifying \"calls.c\";\n\
+         resource st(o: struct r*) {\n    owns *o;\n    owns *(o->arena);\n\
+         \u{20}   owns uninitialized(o->arena->data[0..100]);\n}\n\
+         extern void w(struct r* o) {\n    owns st(o);\n}\n\
+         int32 f(struct r* o) {\n    owns st(o);\n    ensures result == 0;\n}\n",
+    );
+    (c_source, click_source)
+}
+
+/// Each call takes the marks of the body it is given, so a later read or call
+/// does not compare itself with every earlier return.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 15s in the parallel gate"]
+fn calls_returning_an_unwritten_body_scale_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|calls| {
+            let (c_source, click_source) = calls_returning_an_unwritten_body(calls);
+            let (verified, sample) = scaling_sample(calls, || {
+                verify_c_sources(&click_source, &[("calls.c", c_source.as_str())])
+            });
+            verified.unwrap_or_else(|error| panic!("{calls} calls failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("calls returning an unwritten body", &samples);
+}
+
+/// Unfolding a body gives out `children` folded resources, each with spare
+/// capacity `uninitialized(...)`. What each child claims is recorded once.
+fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) {
+    let list =
+        |item: &dyn Fn(usize) -> String| (0..children).map(item).collect::<Vec<_>>().join(", ");
+    let c_source = format!(
+        "struct r {{ int *d; int n; }};\nint f({}) {{\n    return q0->n;\n}}\n",
+        list(&|index| format!("struct r *q{index}"))
+    );
+    let click_source = format!(
+        "verifying \"children.c\";\n\
+         resource reg(q: struct r*) {{\n    owns *q;\n    owns uninitialized(q->d[0..q->n]);\n    fact 0 <= q->n;\n}}\n\
+         resource all({}) {{\n{}}}\n\
+         int32 f({}) {{\n    owns all({arguments});\n    ensures result == result;\n}} by {{\n\
+         \u{20}   unfold(all({arguments}));\n    unfold(reg(q0));\n    step();\n    fold(reg(q0));\n\
+         \u{20}   fold(all({arguments}));\n    close();\n}}\n",
+        list(&|index| format!("q{index}: struct r*")),
+        (0..children)
+            .map(|index| format!("    owns reg(q{index});\n"))
+            .collect::<String>(),
+        list(&|index| format!("struct r* q{index}")),
+        arguments = list(&|index| format!("q{index}")),
+    );
+    (c_source, click_source)
+}
+
+/// The gate runs the kernel step alone, in
+/// `opening_children_that_hold_unwritten_bytes_is_linear_in_them`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 21s"]
+fn unfolding_children_with_unwritten_parts_scales_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|children| {
+            let (c_source, click_source) = unfolding_children_with_unwritten_parts(children);
+            let (verified, sample) = scaling_sample(children, || {
+                verify_c_sources(&click_source, &[("children.c", c_source.as_str())])
+            });
+            verified
+                .unwrap_or_else(|error| panic!("{children} children failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("unfolding children with unwritten parts", &samples);
+}
+
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier
