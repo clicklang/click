@@ -6574,6 +6574,8 @@ impl PureFactContext {
                 self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
                     .advance_memory_equalities(self);
+                self.composition_object_resources
+                    .register_admitted_addresses(self);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
                 self.admit_shared_exact_propagation(shared);
             }
