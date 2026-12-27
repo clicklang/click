@@ -1439,13 +1439,38 @@ impl PathLink {
         })
     }
 
-    /// The last step, when it produced `after`.
-    pub(in crate::kernel) fn last_recorded_step(
+    /// The steps that led to `after`, newest first, through points reached from
+    /// one other point. Ends at a gap, a join, or a point that records writes
+    /// made off its path. Each step costs one node lookup at most.
+    pub(in crate::kernel) fn steps_back_from(
         &self,
         after: &SharedMemory,
-    ) -> Option<Arc<MemoryDerivation>> {
-        let log = self.steps()?;
-        (log.produced == *after).then(|| log.step.clone())
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut point = Some(self.clone());
+        let mut log = self.steps();
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            crate::instrumentation::record_deterministic_work(1);
+            if log.is_none() {
+                let here = point.take()?;
+                if here.node()?.point_writes.is_some() {
+                    return None;
+                }
+                let [before] = &*here.predecessors() else {
+                    return None;
+                };
+                if !before.matches_indexed_view(&after) {
+                    return None;
+                }
+                after = before.memory()?;
+                log = before.steps();
+                point = Some(before.clone());
+            }
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
     }
 
     /// The steps before the last one, newest first, as far as they run

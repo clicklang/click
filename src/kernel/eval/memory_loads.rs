@@ -5768,6 +5768,71 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
 }
 
+/// The most stores a read looks back through for a new block's pointer.
+const STORES_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
+
+/// Whether storing pointers is all that may have hidden a new block, and none
+/// of those stores left one's pointer in `cell`. Looks at a fixed number of the
+/// last steps; a write of any other kind ends the search.
+fn recent_stores_kept_new_blocks_out_of(
+    cell: &Address,
+    point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> bool {
+    let steps = point.path_link().steps_back_from(&point.seen_memory());
+    let mut overwritten: Vec<Address> = Vec::new();
+    for step in steps.take(STORES_CHECKED_FOR_A_NEW_BLOCK) {
+        match &*step {
+            MemoryDerivation::Store {
+                pointer: written,
+                value,
+                ..
+            } => {
+                let memory = step.base().memory();
+                if let ProgramValue::Pointer(stored) = value.native() {
+                    if may_be_a_new_block(stored.address(), memory)
+                        && !overwritten.contains(written)
+                        && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                            written,
+                            cell,
+                            assumptions,
+                        )
+                    {
+                        return false;
+                    }
+                    overwritten.push(written.clone());
+                }
+                if !memory.may_have_an_unnamed_new_block() {
+                    return true;
+                }
+            }
+            MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocated { .. } => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `pointer`, stored in `memory`, may be to a new block. One read while
+/// no new block was hidden is not.
+fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
+    if memory.is_new_heap_object(pointer) {
+        return true;
+    }
+    if let AddressBase::Load(load) | AddressBase::SliceData(load) = &pointer.base
+        && !load
+            .point()
+            .seen_memory()
+            .memory()
+            .may_have_an_unnamed_new_block()
+    {
+        return false;
+    }
+    memory.may_be_an_unnamed_new_block(pointer)
+}
+
 /// Whether the pointer read at `load` was already in memory before the call
 /// that versions it, when no block without a name could exist: `assumptions`
 /// place the cell in a range the caller kept across that call.
@@ -5779,21 +5844,8 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
         return false;
     };
     let cell = load.cell();
-    // The last store put a new block's pointer in another cell.
     let point = load.point();
-    if let Some(step) = point.path_link().last_recorded_step(&point.seen_memory())
-        && let MemoryDerivation::Store {
-            base,
-            pointer: written,
-            ..
-        } = &*step
-        && !base.memory().may_have_an_unnamed_new_block()
-        && crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
-            written,
-            cell,
-            assumptions,
-        )
-    {
+    if recent_stores_kept_new_blocks_out_of(cell, point, assumptions) {
         return true;
     }
     kept_read_source_point(point, cell, &|kept| {

@@ -9882,10 +9882,7 @@ impl SymbolicMemory {
         if let ProgramValue::Pointer(stored) = value.native()
             && self.is_new_heap_object(stored.address())
             && !self.may_have_an_unnamed_new_block()
-            && self
-                .blocks
-                .get(&pointer.base)
-                .is_none_or(|block| block.declared_scalar_type.is_none())
+            && !block_is_never_address_taken_local(&pointer.base)
         {
             Arc::make_mut(&mut self.heap)
                 .returned_allocations
