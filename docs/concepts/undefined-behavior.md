@@ -259,6 +259,36 @@ pointer, and when the older pointer is:
 Otherwise compare before the free
 (`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
 
+A new block may have no name yet: a call returned it inside a folded or
+abstract resource, or a loop whose body calls or allocates replaced one. After
+either, a pointer that a call returned or that is read from memory counts as
+possibly new, whether or not the resource is unfolded
+(`mdtests/a_block_still_folded_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_reads_from_a_folded_resource_may_be_new.md`,
+`mdtests/a_block_in_an_abstract_owner_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md`).
+Lending such a resource to a call has the same effect, since the call may
+replace a block in it: after lending a list, `h->next == q` needs `q` to be
+owned or viewed at its first byte, as by `views q->next`. Memory unchanged
+since entry, or that the function kept across the call, still holds older
+pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
+So does a cell of a resource kept folded across the call, when a clause of the
+body names the cell by the resource's arguments, as `owns b->p` does
+(`mdtests/a_box_kept_folded_across_calls_still_holds_older_pointers.md`). After
+an `if`, every arm must have kept it
+(`mdtests/a_box_both_arms_leave_folded_still_holds_older_pointers.md`). After a
+loop, the loop must not have listed the resource
+(`mdtests/a_box_a_loop_does_not_list_still_holds_older_pointers.md`). Click looks
+back over at most 16 calls, joins and loops; past that, the comparison is refused
+as for a new block. Leaving the resource unfolded across the calls keeps the cell's
+value, so nothing is looked back for. A loop counts as making a block when it
+allocates, or calls a function that returns an allocation or a resource that may
+hold one, such as an abstract one
+(`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
+After a loop, an invariant that a local equals a pointer passed in, `z == p`,
+says the same
+(`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
+
 This also refuses some correct code: a new node compared with a pointer the
 function does not own, although nothing was freed. So is a block a pool hands
 out, compared with a pointer given to it before, unless the contracts say the
@@ -275,9 +305,6 @@ Known unsound gaps remain, where the verifier does not see that one side is a
 new allocation or does not check the comparison:
 
 - in a function given both pointers, or that reads them from memory;
-- with a block inside a resource a call returned that its contract does not
-  show at the call, such as a list's second node, or one a loop's resources
-  own;
 - with a pointer known to have only the same address as the new one, by
   `(uintptr_t)k == (uintptr_t)n`;
 - in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may

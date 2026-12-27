@@ -2078,6 +2078,9 @@ pub(in crate::kernel) fn collect_resource_bitvector_variables(
                 collect_pointer_bitvector_variables(pointer, variables);
             }
         }
+        Resource::Completion(handle) => {
+            collect_expression_value_bitvector_variables(handle.value(), variables)
+        }
         Resource::Publication(right) => {
             right
                 .payload
@@ -2166,7 +2169,9 @@ fn collect_resource_term_bitvector_variables(
         ResourceTerm::PopulationAuthority { protected, .. } => {
             collect_resource_spec_bitvector_variables(&protected.resource, variables)
         }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
+        ResourceTerm::Completion { handle: mutex, .. }
+        | ResourceTerm::MutexGuard { mutex, .. }
+        | ResourceTerm::MutexLive { mutex, .. } => {
             collect_program_expression_bitvector_variables(mutex, variables)
         }
         ResourceTerm::MutexUse {

@@ -93,3 +93,46 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
         "{samples:?}"
     );
 }
+
+/// Two states are compared beside their open members, which costs the open
+/// scopes and not the unrelated owners. A body cell only one of them holds is
+/// left to the comparison, never supplied by the open member.
+#[test]
+fn states_are_compared_beside_their_open_members_without_a_scan() {
+    let head = |index: usize| {
+        ResourceFact::own(Resource::Composite {
+            name: format!("population-{index:08}"),
+            arguments: ResourceArguments::default(),
+        })
+    };
+    let cell = ResourceFact::own_memory(crate::kernel::MemoryRange::object(
+        crate::kernel::Address::symbolic(crate::kernel::Variable(1)),
+        crate::kernel::LayoutSize::Bytes(4),
+    ));
+    let assumptions = PureFactContext::new();
+    let samples = [16, 64, 256, 1024].map(|size| {
+        let owners = ResourceContext::new().unchecked_with_facts((0..size).map(head));
+        let with_cell = ExecutionState::new()
+            .with_resource_context(owners.clone().unchecked_with_fact(cell.clone()))
+            .open_population_body("population-00000001".into(), ResourceArguments::default())
+            .unwrap();
+        let without_cell = with_cell.clone().with_resource_context(owners);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(with_cell.resources_match_beside_open_members(
+                &without_cell,
+                &assumptions,
+                |held, other| {
+                    !held.satisfies_fact(&head(1), &assumptions)
+                        && !other.satisfies_fact(&head(1), &assumptions)
+                        && held.satisfies_fact(&cell, &assumptions)
+                        && !other.satisfies_fact(&cell, &assumptions)
+                }
+            ));
+        });
+        work
+    });
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 16),
+        "{samples:?}"
+    );
+}
