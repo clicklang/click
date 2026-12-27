@@ -20,16 +20,38 @@ straight-line code, the same use is refused.
 
 It uses row 377's marks, so it goes right after 377. It is about 220 source lines.
 
-**What it costs in everyday code.** A pointer that one arm left freed is refused after the join until it is set
-again. That includes a correct program that tests the same condition a second time:
+**What it costs in everyday code.** The usual C pattern is not affected, because this fix changes nothing for it:
+
+```c
+if (err) { free(p); }
+...
+if (!err) { use(p); }
+```
+
+| How it is proved | Today | With row 377 | With this fix |
+|---|---|---|---|
+| The two arms of the first `if` rejoin, with a resource saying who owns `p` | refused | refused | refused |
+| The proof splits on `err` and proves each case to the end | verifies | verifies | verifies |
+| `if (err) { free(p); return -1; } use(p);` | verifies | verifies | verifies |
+| `if (err) { free(p); p = NULL; } if (p) { free(p); }`, split on `err` | verifies | verifies | verifies |
+
+I tried the first row with `p` as a parameter and as a local, and with a read, a write, a comparison, a call and a
+`free` as the later use. After the rejoin, Click takes the block as freed whatever `err` is.
+
+What is newly refused is rarer: both arms free the block, and another pointer is stale on only one of them.
 
 ```c
 if (k) { v = same(d); drop_at(&d); } else { v = 0; drop_at(&d); }
-if (k) { u = 1; } else { u = v == 0; }     /* correct: v is freed only when k isn't 0 */
+if (k) { u = 1; } else { u = v == 0; }     /* correct: v is stale only when k isn't 0 */
 ```
 
-Click accepts this today and refuses it with the fix, if the arms of the first `if` rejoin. The way round is to
-prove each arm of the first `if` to the end instead of joining them. The C stays as it is.
+If the arms of the first `if` rejoin, Click accepts this today and refuses it with the fix. The way round is the same
+split, and the C stays as it is. This verifies on all three:
+
+```click
+if k != 0 { step_until(function.exit); close(); }
+else { step_until(function.exit); close(); }
+```
 
 **Checked against random programs.** 600 random joined `if`s, with a concrete run of each path deciding which are
 correct:
