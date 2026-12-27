@@ -139,7 +139,7 @@ pub(in crate::kernel) use memory_reasoning::{
     AccessExtent, access_extent_of_type, access_extent_of_value,
 };
 pub(in crate::kernel) use memory_reasoning::{
-    frame_composite_definitions, owned_instances_naming_access_base,
+    frame_composite_definitions, owned_heads_naming_access_base,
 };
 pub(crate) mod proposition_reasoning;
 

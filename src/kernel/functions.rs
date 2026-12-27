@@ -10387,24 +10387,26 @@ fn matched_instance_body_ownership(
     )
 }
 
-/// Opens an owned instance one body layer at `state`, exactly as `unfold`
-/// evaluates it: the instance's own fields and arguments bound, the body's
-/// clauses evaluated, and its field-free composites expanded. `None` for
-/// anything but an instance whose definition is unconditional, unmatched,
-/// witness-free and owns something, and for a body that does not evaluate
-/// here. Charges one unit, plus the evaluation's own work.
-fn open_unmatched_instance_body(
+/// Opens an owned instance or composite one body layer at `state`, as
+/// `unfold` evaluates it: an instance's own fields and arguments bound, the
+/// body's clauses evaluated, and its field-free composites expanded. `None`
+/// for anything whose definition is not unconditional, unmatched,
+/// witness-free and owning something, for a composite whose footprint reads
+/// a cell it does not own, and for a body that does not evaluate here. Charges one unit, plus the evaluation's own work.
+fn open_unmatched_body(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     crate::instrumentation::record_deterministic_work(1);
-    let Resource::Instance(instance) = fact.resource() else {
-        return None;
+    let name = match fact.resource() {
+        Resource::Instance(instance) => instance.name(),
+        Resource::Composite { name, .. } => name,
+        _ => return None,
     };
     let index = definitions
-        .binary_search_by(|definition| definition.name().cmp(instance.name()))
+        .binary_search_by(|definition| definition.name().cmp(name))
         .ok()?;
     let definition = &definitions[index];
     if definition.matched.is_some()
@@ -10414,6 +10416,22 @@ fn open_unmatched_instance_body(
     {
         return None;
     }
+    let Resource::Instance(instance) = fact.resource() else {
+        // A cell the body reads but does not own may have changed since the
+        // fold, and the body would then name memory the head does not own.
+        if !definition.footprint_reads_only_owned_cells {
+            return None;
+        }
+        return expand_composites_for_frame(
+            &ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(fact.clone()),
+            definitions,
+            Some(&state.program_point()),
+            &assumptions
+                .clone()
+                .allow_symbolic_contract_loads()
+                .prefer_symbolic_external_loads(),
+        );
+    };
     let evaluation = instance_body_evaluation(state, instance, definition).ok()?;
     let evaluation_assumptions = assumptions
         .clone()
@@ -10452,10 +10470,10 @@ fn open_unmatched_instance_body(
 }
 
 /// The composition a store at `write` of `bytes` adds to the partition law
-/// when the state holds folded instances whose bodies own cached cells: the
-/// owned member of `state`'s context that holds the written bytes, beside the
-/// owned memory one body layer inside each owned instance of that context
-/// whose pointer arguments name the base of a cell the store could drop.
+/// when the state holds folded instances or composites whose bodies own
+/// cached cells: the owned member of `state`'s held partition that holds the
+/// written bytes, beside the owned memory one body layer inside each owned
+/// instance or composite of that partition whose pointer arguments name the base of a cell the store could drop.
 ///
 /// **Why it is true.** `state`'s context is a valid composition held at this
 /// point, and an owned instance owns exactly what its body owns, so the
@@ -10466,7 +10484,11 @@ fn open_unmatched_instance_body(
 /// variables, so like any composition fact the claim is about addresses and
 /// stays true after the store. This is a selected store-side body observation.
 ///
-/// **What it opens.** Only instances this context holds now, never one a
+/// A composite whose body is open stays listed beside that body, so its own
+/// clauses, evaluated here, may name memory the partition does not hold; the
+/// held partition leaves it out.
+///
+/// **What it opens.** Only instances and composites held now, never one a
 /// recorded composition names: a body read at a state where the instance
 /// is no longer held could name memory that is someone else's. Only one
 /// layer: nested instances stay folded, and a view, an iterated clause, a
@@ -10492,11 +10514,11 @@ pub(in crate::kernel) fn store_opened_instance_composition(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
-    let resources = state.resources();
-    if !resources.has_owned_instances_with_pointer_arguments() {
+    if !state.resources().has_owned_heads_with_pointer_arguments() {
         return None;
     }
     let definitions = crate::kernel::assumptions::frame_composite_definitions()?;
+    let resources = &state.held_partition(assumptions);
     let write = write.with_offset(
         crate::kernel::memory_history::normalize_exact_memory_loads_in_pointer_offset(
             &write.offset,
@@ -10510,14 +10532,14 @@ pub(in crate::kernel) fn store_opened_instance_composition(
     let candidates = crate::kernel::primitives::AliasCandidates::of_block(&write.base);
     let mut instances = BTreeMap::new();
     for (pointer, _) in memory.cells.candidate_logical_entries(&candidates) {
-        crate::kernel::assumptions::owned_instances_naming_access_base(
+        crate::kernel::assumptions::owned_heads_naming_access_base(
             resources,
             &pointer,
             &mut instances,
         );
     }
     for ((pointer, _), _) in candidates.entries(&memory.union_cells) {
-        crate::kernel::assumptions::owned_instances_naming_access_base(
+        crate::kernel::assumptions::owned_heads_naming_access_base(
             resources,
             pointer,
             &mut instances,
@@ -10525,7 +10547,7 @@ pub(in crate::kernel) fn store_opened_instance_composition(
     }
     let mut opened = Vec::new();
     for fact in instances.values() {
-        if let Some(body) = open_unmatched_instance_body(fact, &definitions, state, assumptions) {
+        if let Some(body) = open_unmatched_body(fact, &definitions, state, assumptions) {
             opened.extend(owned_memory_ranges_of(&body));
         }
     }

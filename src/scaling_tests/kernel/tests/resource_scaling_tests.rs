@@ -1937,6 +1937,68 @@ fn a_store_forgets_a_folded_instance_cell_it_does_not_open() {
     assert_eq!(survived, 1, "the opened instance keeps its cell");
 }
 
+/// A store opens a folded composite as it opens an instance: only one whose
+/// argument names a cached cell's base, once each, however many others the
+/// state holds.
+#[test]
+fn a_store_opens_only_the_folded_composites_that_name_a_cached_cell() {
+    let mut definitions = vec![CompositeResourceDefinition::new(
+        "cell",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        true,
+        vec![ResourceSpec::owned_memory(MemorySegment {
+            uninitialized: false,
+            value_runs: Default::default(),
+            base: crate::kernel::program_expression::variable("p"),
+            start: crate::kernel::program_expression::int32_literal(0),
+            end: crate::kernel::program_expression::int32_literal(1),
+            element_width: 4,
+            guard: None,
+        })],
+        vec![],
+    )];
+    crate::kernel::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
+    let _armed = crate::kernel::arm_frame_composite_definitions(definitions.into());
+    let cell = |parameter| {
+        ResourceFact::own(Resource::Composite {
+            name: "cell".into(),
+            arguments: vec![
+                crate::kernel::test_terms::int32_pointer(parameter_base(parameter)).into(),
+            ]
+            .into(),
+        })
+    };
+    let measure = |held: usize, cached: usize| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let frame = ResourceContext::new()
+            .unchecked_with_facts((0..held).map(|index| cell(FIRST_PARAMETER + index as u64)))
+            .unchecked_with_fact(parameter_object(STORE_WRITTEN_PARAMETER));
+        let cells = (0..cached)
+            .map(|index| parameter_base(FIRST_PARAMETER + index as u64))
+            .collect::<Vec<_>>();
+        let memory = cells.iter().fold(SymbolicMemory::new(), |memory, cell| {
+            memory.store(cell.clone(), int32(5))
+        });
+        let state = ExecutionState::new()
+            .with_resource_context(frame)
+            .with_memory(memory);
+        let (work, survived) = framed_store_beside_instances(&state, &cells);
+        assert_eq!(survived, cached, "every opened composite keeps its cell");
+        work
+    };
+    let unrelated = [4usize, 16, 64, 256].map(|size| (size, measure(size, 1)));
+    assert_constant_plus_log_growth("a store beside unrelated composites", &unrelated, 8.0);
+    let aliasing = PARAMETER_SIZES.map(|size| (size, measure(size, size)));
+    eprintln!("a store beside aliasing composites (N, units): {aliasing:?}");
+    for [(small, small_work), (large, large_work)] in aliasing.array_windows() {
+        assert!(
+            (*large_work as f64) <= 1.5 * (*large as f64 / *small as f64) * *small_work as f64,
+            "a store beside aliasing composites grew faster than they did: {aliasing:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]

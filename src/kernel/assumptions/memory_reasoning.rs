@@ -6605,19 +6605,22 @@ fn structural_element_index(
     shared_element_index_from_offset_with_facts(right, element_width, assumptions)
 }
 
-/// The owned instances of `resources` whose C pointer arguments name one of
+/// The owned instances and composites of `resources` whose C pointer arguments name one of
 /// the additive base spellings of `pointer` (see [`additive_base_spellings`]),
-/// each once, keyed by entry: the instances whose body a cell at `pointer`
-/// could be owned by one layer down, found through the argument index. Cost
-/// is the access's spellings and the instances they name, never the
-/// context's other instances.
-pub(in crate::kernel) fn owned_instances_naming_access_base<'a>(
+/// each once, keyed by entry: the heads whose body a cell at `pointer`
+/// could be owned by one layer down, found through the argument indexes. Cost
+/// is the access's spellings and the heads they name, never the
+/// context's other resources.
+pub(in crate::kernel) fn owned_heads_naming_access_base<'a>(
     resources: &'a ResourceContext,
     pointer: &Address,
     found: &mut BTreeMap<u64, &'a ResourceFact>,
 ) {
     for base in additive_base_spellings(pointer) {
-        for (entry, fact) in resources.owned_instances_with_pointer_argument(&base) {
+        for (entry, fact) in resources
+            .owned_instances_with_pointer_argument(&base)
+            .chain(resources.owned_composites_with_pointer_argument(&base))
+        {
             found.entry(entry).or_insert(fact);
         }
     }

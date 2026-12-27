@@ -3836,6 +3836,25 @@ impl ResourceContext {
             })
     }
 
+    /// The owned composites with a C pointer argument equal to `base`, read
+    /// and charged as [`Self::owned_instances_with_pointer_argument`].
+    pub(in crate::kernel) fn owned_composites_with_pointer_argument<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = (u64, &'a ResourceFact)> + 'a {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .owned_composites_by_pointer_argument
+            .get(base)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                (*entry, self.fact(*entry))
+            })
+    }
+
     /// Select a sole folded owner naming this exact pointer argument.
     /// An ambiguous bucket needs separate selection evidence.
     pub(in crate::kernel) fn unique_owned_composite_with_pointer_argument(
@@ -3927,14 +3946,12 @@ impl ResourceContext {
         &self.storage.index.owned_composite_facts
     }
 
-    /// Whether this context holds any owned instance with a C pointer
-    /// argument: the constant-time gate before any cell asks the index.
-    pub(in crate::kernel) fn has_owned_instances_with_pointer_arguments(&self) -> bool {
-        !self
-            .storage
-            .index
-            .owned_instances_by_pointer_argument
-            .is_empty()
+    /// Whether this context holds any owned instance or composite with a C
+    /// pointer argument: the constant-time gate before any cell asks the index.
+    pub(in crate::kernel) fn has_owned_heads_with_pointer_arguments(&self) -> bool {
+        let index = &self.storage.index;
+        !index.owned_instances_by_pointer_argument.is_empty()
+            || !index.owned_composites_by_pointer_argument.is_empty()
     }
 
     /// The facts `ResourceFact::may_refer_to_memory_block` selects for

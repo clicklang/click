@@ -1088,7 +1088,15 @@ name someone else's memory. The composition must pass the validity check a
 flat context of the same ranges would, so a path whose facts prove an opened
 range overlaps the written member (`requires s == other` beside a folded
 instance owning `*s` and a flat `*other`, which no caller can
-lend) opens nothing. A matched, guarded or witness-bearing body, a nested
+lend) opens nothing. A folded composite is opened the same way
+(`owned_composites_by_pointer_argument`), when its footprint reads no cell it
+does not own. A composite open in a `with` stays listed beside its body and may
+no longer describe what is held, so members come from the held partition,
+which leaves it out
+(`mdtests/a_store_keeps_a_cell_a_folded_resource_owns.md`; negative
+`mdtests/a_store_does_not_separate_what_an_open_resource_now_names.md`,
+where a pointer the open resource owns is redirected before the store;
+scaling `a_store_opens_only_the_folded_composites_that_name_a_cached_cell`). A matched, guarded or witness-bearing body, a nested
 instance, an iterated clause and a view contribute nothing. The unmatched
 body's cells are named at contract entry, as a selected arm's are, so there
 is a cached cell to keep (`docs/internals/canonicalization.md`). Cost: a
