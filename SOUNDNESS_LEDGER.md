@@ -3473,3 +3473,4 @@ generated in resource bodies. Speed not measured.
 - 02:40 (real, 12-27): lane 20 attack on #8073 repair 852f5a1859 CLEAN; correct set 60/60 (fb810a79b5: 26). Now attacks 6887426c12.
 - 02:41 (real, 12-27): 372 da86d11876 cost cured (0% on frees; worst +59% store rounds), +166 src, gate OK -> USER with shared log. Needs merge with the three landing PRs (heap_tests.rs) + cJSON (lane 1). 377 9b6bec6d38 gate running.
 - 02:41 (real, 12-27): lane 19: 28-check list; current edits pass 23 (all but in += n and 4 cpp_* mdtests at function exit); rebasing on 6887426c12. All broken files are NIGHTLY-only, so gate/queue green says nothing about the #8073 loss.
+- 02:42 (real, 12-27): #8079 dequeued: test used synchronize_memory_equalities removed by #8076; one-line repair + master merge under test here, then push + auto-merge. #8080, #8078 requeued on 6887426c12.
