@@ -181,13 +181,13 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
 }
 
 #[test]
-fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
+fn fact_congruence_keeps_predicate_truth_local_to_the_admitting_fork() {
     let mut base = EqualityGraph::default();
     let condition = root_condition::signed_less_than(var(40), var(41));
     base.add_condition(&condition, true);
-    let mut derived = base.clone();
     let mut child = base.clone();
     child.add_int32_equality(&var(40), &var(42));
+    let derived = child.clone();
     let value_checkpoint = child.input_key();
     child.add_condition(&root_condition::signed_less_than(var(42), var(43)), false);
     assert!(value_checkpoint == child.input_key());
@@ -195,7 +195,7 @@ fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
         root_condition::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
-    assert!(derived.append_inputs_from(&child));
+    assert!(derived.input_key() == child.input_key());
     assert!(!derived.knows_bool_value(
         root_condition::signed_less_than(var(40), var(43)).producer_view(),
         false

@@ -2410,13 +2410,13 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Permission lookup must only advance its checked resource/equality deltas.
     state
         .resources()
-        .synchronize_memory_equalities(&requirement_pure_facts.context());
+        .synchronize_memory_equalities(requirement_pure_facts.store().assumptions());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,
         &state,
         &arguments,
-        &requirement_pure_facts.context(),
+        requirement_pure_facts.store().assumptions(),
     )?;
     Ok(InitialClaimContext {
         opened_entry: SharedOpenedClaimEntry::default(),
@@ -2456,8 +2456,11 @@ fn refuse_overlapping_returned_places(
         if clause.condition().is_some() {
             continue;
         }
-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
-        else {
+        let Ensure::Resource(resource) = clause.ensure() else {
+            continue;
+        };
+        let resource = resource.without_name();
+        let ResourceClause::OwnMemory(segment) = resource else {
             continue;
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]

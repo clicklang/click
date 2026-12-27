@@ -167,13 +167,16 @@ impl Adapter<'_> {
             || root != "core"
             || module != "slice"
             || *d != a::Disambiguator::ZERO
-            || !matches!(method.as_str(), "get" | "get_mut" | "first" | "last")
+            || !matches!(
+                method.as_str(),
+                "get" | "get_mut" | "first" | "last" | "first_mut" | "last_mut"
+            )
         {
             return Ok(None);
         }
         let refused = || unsupported("optional vector element signature");
         let indexed = matches!(method.as_str(), "get" | "get_mut");
-        let mutable = method == "get_mut";
+        let mutable = method.ends_with("_mut");
         let arity = if indexed { 2 } else { 1 };
         if !protocol::safe_rust_call(callee, call)
             || !matches!(callee.src, a::FunSource::Normal)

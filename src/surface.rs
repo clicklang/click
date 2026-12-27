@@ -2183,6 +2183,13 @@ pub(in crate::surface) struct FieldPlace {
     pointee_constant: bool,
 }
 
+impl FieldPlace {
+    /// The member's path from the start of the record, `inner.x`.
+    pub(in crate::surface) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 /// The fields of `layout` a typed read can name: its scalar fields, and
 /// those of a struct nested in it, `inner.x`, at their offset from the
 /// start of `layout`, and its arrays of scalars, each one place whose
@@ -2531,6 +2538,25 @@ pub enum ResourceClause {
     /// base[..]; } }` in a resource body: iterated guarded ownership. Only a
     /// resource body may contain one; see `lowering/iterated_lowering.rs`.
     Iterated(Box<IteratedResourceClause>),
+}
+
+impl ResourceClause {
+    /// The clause a proof name is written on, or the clause itself. A name
+    /// changes how proofs refer to a resource, never what the clause promises.
+    pub(in crate::surface) fn without_name(&self) -> &Self {
+        match self {
+            Self::Named { resource, .. } => resource,
+            _ => self,
+        }
+    }
+
+    /// Whether this clause states memory directly.
+    pub(in crate::surface) fn names_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
+        )
+    }
 }
 
 struct AuthorityAnchor<'a> {

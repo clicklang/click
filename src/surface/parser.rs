@@ -11659,7 +11659,11 @@ impl Parser {
         let scope = self.names.scope();
         let previous_proof_let_names = self.names.take(NameKind::ProofBinder);
         let value_scope = self.loop_proof_value_names.clone();
+        // A function block keeps the literals its clauses name, for its
+        // callers. A clause's proof is not the callers' to read.
+        let clause_literals = self.named_string_literals.clone();
         let result = self.parse_by_clause_body();
+        self.named_string_literals = clause_literals;
         self.names.end(scope);
         self.names
             .replace(NameKind::ProofBinder, previous_proof_let_names);
@@ -16872,8 +16876,9 @@ impl Parser {
     ///
     /// `load<T>(p)` reads the object at `p` as `T`: it lowers to the
     /// kernel's typed load, whose type is `T`. `T` is a scalar, a data
-    /// pointer, or a function pointer `R (*)(A, ...)`; `volatile T` makes
-    /// the access volatile, and `const T*` reads a pointer to `const T`.
+    /// pointer, a function pointer `R (*)(A, ...)`, or an array `T[N]`, which
+    /// decays; `volatile T` makes the access volatile, and `const T*` reads a
+    /// pointer to `const T`.
     fn take_typed_load_head(&mut self) -> Result<Option<TypedLoadHead>, ClickError> {
         if !self.at_typed_load() {
             return Ok(None);
@@ -16918,6 +16923,16 @@ impl Parser {
         if parsed.reference {
             return Err(self.error("`load<T>` reads an object; `T` cannot be a reference"));
         }
+        if self.peek() == Some(&Token::LBracket) {
+            let value_type = self.parse_typed_load_array(parsed.interface_type)?;
+            self.expect(Token::GreaterThan)?;
+            return Ok(Some(TypedLoadHead {
+                value_type,
+                volatile,
+                // C's array qualifiers are its elements'.
+                pointee_constant: parsed.constant || parsed.pointee_constant,
+            }));
+        }
         if parsed.interface_type.struct_name().is_some() {
             return Err(self.error(
                 "`load<T>` reads a scalar, a pointer, or a function pointer; read a struct's fields",
@@ -16944,6 +16959,28 @@ impl Parser {
             volatile,
             pointee_constant,
         }))
+    }
+
+    /// The bounds of `load<T[N]>`, outermost first as C declares them. Like
+    /// an array member, the load designates the array's storage and decays to
+    /// its first element's address; no element is read.
+    fn parse_typed_load_array(
+        &mut self,
+        element: InterfaceType,
+    ) -> Result<ProgramType, ClickError> {
+        if element == InterfaceType::Void {
+            return Err(self.error("`load<T[N]>` cannot name an array of `void`"));
+        }
+        let mut lengths = Vec::new();
+        while self.peek() == Some(&Token::LBracket) {
+            self.position += 1;
+            lengths.push(self.expect_number("array length")?);
+            self.expect(Token::RBracket)?;
+        }
+        Ok(lengths
+            .into_iter()
+            .rev()
+            .fold(element.to_kernel_type(), ProgramType::array))
     }
 
     /// A native cast target. Pointer qualifiers add to the source view;

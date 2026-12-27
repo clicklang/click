@@ -88,10 +88,9 @@ fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
     )?;
     parser.resource_ids = runtime_binder_ids();
     parser.deferred_types = true;
-    let file = validation::expand_declared_resource_clauses_for_project(
-        parser.parse_file_items(&[])?,
-        &BTreeMap::new(),
-    )?;
+    // This built-in interface is a complete library. Its declarations
+    // depend only on the header above and the built-in resource families.
+    let file = validation::expand_library_resource_clauses(parser.parse_file_items(&[])?)?;
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let definitions = SpecDefinitions::without_structs(&predicates, &functions);
@@ -665,8 +664,10 @@ mod tests {
 
     #[test]
     fn declarations_link_resource_types_by_id_and_preserve_the_input_permission() {
+        let setups = validation::library_setup_count();
         let interface = runtime_interface().unwrap();
         let rebuilt = load_interface(runtime::INTERFACE).unwrap();
+        assert_eq!(validation::library_setup_count(), setups);
         assert_eq!(interface.binding, rebuilt.binding);
         let mut ids = BTreeSet::from([runtime::atomic_init_payload().variable()]);
         for (op, roles) in [

@@ -167,4 +167,6 @@ A gap is a missing feature in an interface that follows the principles:
   track the source sequence, cursor position and remaining count.
   Each mutable loan writes back one element at its saved index. A user function can
   [return the cursor](../reference/rust.md#returning-a-borrowed-iterator)
-  when it forwards a single loan. Conditional origins remain unsupported.
+  when it forwards a single loan. For optional elements, a boolean input can
+  [select between two origins](../reference/rust.md#choosing-a-borrowed-element).
+  Shared projections need a common backing vector.

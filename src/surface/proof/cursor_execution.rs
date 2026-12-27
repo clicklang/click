@@ -779,6 +779,10 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // outcomes. Retain that exact checked successor: recomputing from the
         // old state can lose the selected resources or their mutation ancestry.
         let resolved = execution.core.reached_state().clone();
+        resolved.resources().publish_memory_changes_from(
+            current_state.resources(),
+            available_pure_facts.store().assumptions(),
+        );
         execution
             .presentation
             .recorded_states

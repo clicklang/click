@@ -2872,58 +2872,53 @@ fn verify_program_in_context(
         if selected_thread_runtime
             == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
             && !early_thread_termination_published
+            && needs_workers.contains(function_block.signature().name())
         {
-            if needs_workers.contains(function_block.signature().name()) {
-                let partial_rules = function_environment.verified_function_rules();
-                let inline_bodies = function_environment.linked_functions();
-                let declared_diverging = external_and_user_function_blocks
-                    .iter()
-                    .filter(|function| function.signature().diverges())
-                    .map(|function| {
-                        executing_function_name(
-                            &termination_kernel_names,
-                            function.signature().name(),
-                        )
-                    })
-                    .collect::<BTreeSet<_>>();
-                let mut assumed_terminating = external_and_user_function_blocks
-                    .iter()
-                    .filter(|function| function.is_external())
-                    .map(|function| function.signature().name())
-                    .chain(
-                        unselected_function_names
-                            .iter()
-                            .flatten()
-                            .map(String::as_str),
-                    )
-                    .map(|name| executing_function_name(&termination_kernel_names, name))
-                    .filter(|name| !declared_diverging.contains(name))
-                    .collect::<BTreeSet<_>>();
-                assumed_terminating
-                    .extend(admitted_functions.difference(&declared_diverging).cloned());
-                assumed_terminating.extend(modeled_thread_runtime_names());
-                let preliminary = program_contracts
-                    .bootstrap_termination_rules(crate::kernel::ProgramTerminationInputs {
-                        independent: crate::kernel::IndependentTerminationInputs {
-                            rules: &partial_rules,
-                            bodies: &inline_bodies,
-                        },
-                        plans: &termination_plans,
-                        assumed_terminating: &assumed_terminating,
-                        cpp_virtual_terminating: &BTreeSet::new(),
-                        dispatch: &crate::kernel::TerminationDispatch::new(),
-                        diverging_contracts: &diverging_contracts,
-                        has_unselected_functions: false,
-                    })
-                    .map_err(|error| {
-                        ClickError::new(format!(
-                            "could not certify C termination before pthread create: {error}"
-                        ))
-                    })?;
-                function_environment = function_environment
-                    .with_verified_function_termination_rules(preliminary.rules);
-                early_thread_termination_published = true;
-            }
+            let partial_rules = function_environment.verified_function_rules();
+            let inline_bodies = function_environment.linked_functions();
+            let declared_diverging = external_and_user_function_blocks
+                .iter()
+                .filter(|function| function.signature().diverges())
+                .map(|function| {
+                    executing_function_name(&termination_kernel_names, function.signature().name())
+                })
+                .collect::<BTreeSet<_>>();
+            let mut assumed_terminating = external_and_user_function_blocks
+                .iter()
+                .filter(|function| function.is_external())
+                .map(|function| function.signature().name())
+                .chain(
+                    unselected_function_names
+                        .iter()
+                        .flatten()
+                        .map(String::as_str),
+                )
+                .map(|name| executing_function_name(&termination_kernel_names, name))
+                .filter(|name| !declared_diverging.contains(name))
+                .collect::<BTreeSet<_>>();
+            assumed_terminating.extend(admitted_functions.difference(&declared_diverging).cloned());
+            assumed_terminating.extend(modeled_thread_runtime_names());
+            let preliminary = program_contracts
+                .bootstrap_termination_rules(crate::kernel::ProgramTerminationInputs {
+                    independent: crate::kernel::IndependentTerminationInputs {
+                        rules: &partial_rules,
+                        bodies: &inline_bodies,
+                    },
+                    plans: &termination_plans,
+                    assumed_terminating: &assumed_terminating,
+                    cpp_virtual_terminating: &BTreeSet::new(),
+                    dispatch: &crate::kernel::TerminationDispatch::new(),
+                    diverging_contracts: &diverging_contracts,
+                    has_unselected_functions: false,
+                })
+                .map_err(|error| {
+                    ClickError::new(format!(
+                        "could not certify C termination before pthread create: {error}"
+                    ))
+                })?;
+            function_environment =
+                function_environment.with_verified_function_termination_rules(preliminary.rules);
+            early_thread_termination_published = true;
         }
         // This outer span makes otherwise-unclassified proof orchestration
         // visible at an interrupted project deadline. Nested tactic and
@@ -6220,6 +6215,11 @@ pub(in crate::surface) fn build_function_environment(
                 .with_context(format!("could not lower the generic interface `{name}`"))
                 .at_declaration(name)
         })?;
+        if let Some(refusal) = crate::surface::lowering::clause_lowering_refusal(name) {
+            return Err(refusal
+                .with_context(generic_interface_abstract_type_context(name))
+                .at_declaration(name));
+        }
         let argument_values = arguments
             .iter()
             .map(|argument| match argument {
@@ -7210,7 +7210,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             }
         }
         if let Some(ranges) = entry_ranges.as_deref_mut() {
-            match resource {
+            match resource.without_name() {
                 ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
                     ranges.insert(first_spec, segment.clone());
                 }
