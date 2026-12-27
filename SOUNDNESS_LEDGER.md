@@ -3444,3 +3444,4 @@ generated in resource bodies. Speed not measured.
 - 01:35 (real, 12-27): six rows 282a6ad18c lane 20 FINAL ATTACK CLEAN (~4,600 false claims, 0 accepted; loops 173/440 true vs 108). Also blocks: failed proof 'budget exhausted' from 8 separation clauses -> lane 12.
 - 01:38 (real, 12-27): 391 PR text saved (fill CJSONLINE); if 399 lands first, drop first 'still accepted' line (lane 23 merge a2d9343b9e, local).
 - 01:38 (real, 12-27): 398 READY 3fce883b1f (claude/soundness-14-rust-loan-swap, +117/-7), waits for lanes 20+23 attacks; asked USER (5th). PR text pr398.md.
+- 01:38 (real, 12-27): USER SESSION MERGED #8077 (fb810a79b5): zlib, captures, both Charon tests, reveal(old()). Our repair 09a4e9f464 superseded: only shared_log line left (lane 21 checks). 399, 383, 391, 398 heads still merge cleanly.
