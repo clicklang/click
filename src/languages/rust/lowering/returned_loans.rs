@@ -20,6 +20,8 @@ pub(super) enum Retire {
 pub(super) struct ReturnedLoan<'a> {
     /// The main operation runs when this parameter is true, the other
     /// when false. Only the definition has two distinct opening blocks.
+    /// Independent second field of a returned pair. Both expire.
+    pub second: Option<Box<ReturnedLoan<'a>>>,
     pub alternative: Option<(usize, Box<ReturnedLoan<'a>>)>,
     /// Block opening the loan, absent on a library or generic instance.
     pub origin: Option<usize>,
@@ -34,11 +36,13 @@ impl<'a> ReturnedLoan<'a> {
     fn library(f: &'a Function) -> Option<Self> {
         let expiry = standard_library::on_expiry(f)?;
         Some(Self {
+            second: None,
             alternative: None,
             origin: None,
             retired: BTreeMap::new(),
             library: f,
             interface: LoanInterface {
+                second: None,
                 operation: f.name.clone(),
                 inputs: if standard_library::detached_result(f) {
                     Vec::new()
@@ -102,8 +106,8 @@ impl<'a> FunctionIndex<'a> {
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
-            // A split pair shares one origin, as does an option containing
-            // one reference. Other aggregates cannot forward a loan.
+            // Resolve split pairs and optional references below. Other
+            // aggregates cannot forward a loan.
             if f.core_method.is_none()
                 && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut" | "SliceRef" | "SliceMut"))
                     || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
@@ -150,7 +154,7 @@ impl<'a> FunctionIndex<'a> {
                     let message = if e == NO_ORIGIN
                         && (f.return_type.slice_handle().is_some() || f.return_type.split_half().is_some())
                     {
-                        "unsupported Rust construct: a returned split must have one vector origin and a captured midpoint".into()
+                        "unsupported Rust construct: each returned split field must have a vector origin and a captured midpoint".into()
                     } else if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
                         "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
                     } else if e == NO_ORIGIN && f.return_type.optional_loan_element().is_some() {
@@ -225,6 +229,7 @@ impl<'a> FunctionIndex<'a> {
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         let call = Forwarding {
+                            component: false,
                             projection: None,
                             nested: Vec::new(),
                             block,
@@ -271,38 +276,72 @@ impl<'a> FunctionIndex<'a> {
         Ok(())
     }
 
-    fn resolve(&mut self, mut f: &'a Function) -> Result<(), String> {
-        let mut path = Vec::new();
+    /// Resolve dependencies before composing argument maps. A constructed
+    /// pair has two dependencies, which can be the same helper. Memoize
+    /// each completed definition independently of source order.
+    fn resolve(&mut self, f: &'a Function) -> Result<(), String> {
+        enum Task<'a> {
+            Visit(&'a Function),
+            Forward(&'a Function, Option<Forwarding>, &'a str),
+            Pair(&'a Function, (Forwarding, &'a str), (Forwarding, &'a str)),
+        }
+        let mut pending = vec![Task::Visit(f)];
         let mut seen = BTreeSet::new();
-        let root = loop {
+        while let Some(task) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(loan) = self.returns.get(&f.name) {
-                break loan;
-            }
-            if !seen.insert(&f.name) {
-                return Err("unsupported Rust construct: recursive reference loan".into());
-            }
-            let (call, source) = match f.instance_of.as_deref() {
-                Some(generic) => (None, generic),
-                None => {
-                    let (call, callee) = returned_call(f, &self.functions)?;
-                    (Some(call), callee)
+            let (f, forwarding, source) = match task {
+                Task::Visit(f) => {
+                    if self.returns.contains_key(&f.name) {
+                        continue;
+                    }
+                    if !seen.insert(&f.name) {
+                        return Err("unsupported Rust construct: recursive reference loan".into());
+                    }
+                    let (call, source) = match f.instance_of.as_deref() {
+                        Some(generic) => (None, generic),
+                        None => {
+                            let (call, source) = returned_call(f, &self.functions)?;
+                            if call.component {
+                                let (right, other) = trace_result(f, &self.functions, 1)?;
+                                pending.push(Task::Pair(f, (call, source), (right, other)));
+                                pending.push(Task::Visit(
+                                    *self.functions.get(other).ok_or(NO_ORIGIN)?,
+                                ));
+                                pending.push(Task::Visit(
+                                    *self.functions.get(source).ok_or(NO_ORIGIN)?,
+                                ));
+                                continue;
+                            }
+                            (Some(call), source)
+                        }
+                    };
+                    let callee = self.functions.get(source).copied().ok_or(NO_ORIGIN)?;
+                    let compatible = match &call {
+                        Some(call) => call.matches(f, callee),
+                        None => f.parameters.len() == callee.parameters.len(),
+                    };
+                    if !compatible {
+                        return Err(NO_ORIGIN.into());
+                    }
+                    pending.push(Task::Forward(f, call, source));
+                    pending.push(Task::Visit(callee));
+                    continue;
                 }
+                Task::Pair(f, (call, source), (right, other)) => {
+                    let mut left = self.component(f, call, source)?;
+                    let right = self.component(f, right, other)?;
+                    if left.origin == right.origin
+                        || left.interface.inputs.first() == right.interface.inputs.first()
+                    {
+                        return Err("unsupported Rust construct: returned split fields require distinct vector parameters".into());
+                    }
+                    left.second = Some(Box::new(right));
+                    self.returns.insert(f.name.clone(), left);
+                    continue;
+                }
+                Task::Forward(f, call, source) => (f, call, source),
             };
-            let callee = self.functions.get(source).copied().ok_or(NO_ORIGIN)?;
-            let compatible = match &call {
-                Some(call) => call.matches(f, callee),
-                None => f.parameters.len() == callee.parameters.len(),
-            };
-            if !compatible {
-                return Err(NO_ORIGIN.into());
-            }
-            path.push((f, call));
-            f = callee;
-        };
-        let mut loan = root.clone();
-        for (f, forwarding) in path.into_iter().rev() {
-            crate::instrumentation::record_deterministic_work(1);
+            let mut loan = self.returns.get(source).cloned().ok_or(NO_ORIGIN)?;
             if let Some((guard, other)) = &mut loan.alternative {
                 if let Some(call) = &forwarding {
                     let LoanInput::Parameter(index) = call.inputs[*guard] else {
@@ -310,12 +349,42 @@ impl<'a> FunctionIndex<'a> {
                     };
                     *guard = index;
                 }
-                self.forward(f, other, forwarding.as_ref())?;
+                self.forward(f, other, forwarding.as_ref(), false)?;
             }
-            self.forward(f, &mut loan, forwarding.as_ref())?;
-            self.returns.insert(f.name.clone(), loan.clone());
+            let pair = loan.second.is_some();
+            if let Some(other) = &mut loan.second {
+                if f.return_type.split_half().is_none()
+                    || forwarding
+                        .as_ref()
+                        .is_some_and(|c| c.projection.is_some() || !c.nested.is_empty())
+                {
+                    return Err(NO_ORIGIN.into());
+                }
+                self.forward(f, other, forwarding.as_ref(), true)?;
+            }
+            self.forward(f, &mut loan, forwarding.as_ref(), pair)?;
+            self.returns.insert(f.name.clone(), loan);
         }
         Ok(())
+    }
+
+    fn component(
+        &mut self,
+        f: &Function,
+        call: Forwarding,
+        name: &str,
+    ) -> Result<ReturnedLoan<'a>, String> {
+        let callee = *self.functions.get(name).ok_or(NO_ORIGIN)?;
+        let mut source = self.returns.get(name).cloned().ok_or(NO_ORIGIN)?;
+        if !call.matches(f, callee)
+            || source.second.is_some()
+            || source.alternative.is_some()
+            || source.library.return_type.split_half().is_none()
+        {
+            return Err(NO_ORIGIN.into());
+        }
+        self.forward(f, &mut source, Some(&call), true)?;
+        Ok(source)
     }
 
     /// Compose one arm's argument map at this link. Callers never have
@@ -325,6 +394,7 @@ impl<'a> FunctionIndex<'a> {
         f: &Function,
         source: &mut ReturnedLoan<'a>,
         call: Option<&Forwarding>,
+        component: bool,
     ) -> Result<(), String> {
         let library = source.library;
         // A cursor's item also depends on the live range and its saved
@@ -357,7 +427,12 @@ impl<'a> FunctionIndex<'a> {
         let ty = element(f)?;
         let mut operation = generic.clone();
         let mut expiry = expiry_path.clone();
-        let single = f.return_type.slice_handle().is_some();
+        let result = if component {
+            f.return_type.split_half().ok_or(NO_ORIGIN)?
+        } else {
+            &f.return_type
+        };
+        let single = result.slice_handle().is_some();
         if single {
             if library.return_type.split_half().is_none() {
                 return Err(NO_ORIGIN.into());
@@ -396,10 +471,7 @@ impl<'a> FunctionIndex<'a> {
                         ("v", receiver),
                         ("mid", Type::Usize),
                         // A returned pair still ends one half here.
-                        (
-                            "slot",
-                            f.return_type.split_half().unwrap_or(&f.return_type).clone(),
-                        ),
+                        ("slot", result.split_half().unwrap_or(result).clone()),
                     ],
                     format!("{method}::end_half"),
                     f.span.clone(),
@@ -412,7 +484,7 @@ impl<'a> FunctionIndex<'a> {
         if let Some(call) = call
             && !call.nested.is_empty()
         {
-            let half = f.return_type.split_half().unwrap_or(&f.return_type);
+            let half = result.split_half().unwrap_or(result);
             let (_, mutable) = half.slice_handle().ok_or(NO_ORIGIN)?;
             let (owner, method) = if mutable {
                 ("SliceMut", "split_at_mut")
@@ -476,7 +548,7 @@ impl<'a> FunctionIndex<'a> {
         } else {
             self.companions.entry(expiry.clone()).or_insert_with(|| {
                 let mut instance = library.clone();
-                instance.return_type = f.return_type.clone();
+                instance.return_type = result.clone();
                 if single {
                     instance.core_method.as_mut().unwrap().push_str("::half");
                 }
@@ -588,7 +660,7 @@ enum Definition<'a> {
 /// Only a copy or move of the handle or a reborrow of its whole referent
 /// identifies the same slot. Reading through it, or taking a field
 /// address, does not transfer the loan to the result.
-fn local(mut expr: &E) -> Option<&MirLocalId> {
+pub(super) fn local(mut expr: &E) -> Option<&MirLocalId> {
     loop {
         crate::instrumentation::record_deterministic_work(1);
         match expr {
@@ -629,6 +701,7 @@ fn split_source<'a>(
 }
 
 struct Forwarding {
+    component: bool,
     projection: Option<usize>,
     /// Innermost first. Each entry records the block and the selected
     /// child, or neither child when returning the final pair intact.
@@ -652,6 +725,14 @@ impl Forwarding {
 fn returned_call<'a>(
     f: &'a Function,
     functions: &BTreeMap<&str, &Function>,
+) -> Result<(Forwarding, &'a str), String> {
+    trace_result(f, functions, 0)
+}
+
+fn trace_result<'a>(
+    f: &'a Function,
+    functions: &BTreeMap<&str, &Function>,
+    field: usize,
 ) -> Result<(Forwarding, &'a str), String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
@@ -703,6 +784,7 @@ fn returned_call<'a>(
     // vector origin. Only the root arguments survive at the caller.
     let mut nested = Vec::new();
     let mut projected = None;
+    let mut component = false;
     let (block, callee, arguments) = loop {
         crate::instrumentation::record_deterministic_work(1);
         match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
@@ -759,6 +841,15 @@ fn returned_call<'a>(
                 expected = &parameter.value_type;
                 name = local(receiver).ok_or(NO_ORIGIN)?;
             }
+            Definition::Copy(E::TupleConstruct { components, fields })
+                if !component
+                    && fields.len() == 2
+                    && matches!(expected, Type::Tuple {components: types} if types == components) =>
+            {
+                expected = expected.split_half().ok_or(NO_ORIGIN)?;
+                component = true;
+                name = split_source(&fields[field], expected, &mut projected).ok_or(NO_ORIGIN)?;
+            }
             Definition::Copy(value) => {
                 name = split_source(value, expected, &mut projected).ok_or(NO_ORIGIN)?
             }
@@ -802,6 +893,7 @@ fn returned_call<'a>(
         Forwarding {
             block,
             inputs,
+            component,
             projection: projected,
             nested,
             transparent: transparent && calls == 1,

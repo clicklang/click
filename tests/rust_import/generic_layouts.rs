@@ -415,7 +415,8 @@ fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u
 }
 
 /// A vector is three words with the standard allocator alone: this one also
-/// holds its allocator's address, and takes 32 bytes.
+/// holds its allocator's address, and takes 32 bytes. The claim starts after
+/// `v`'s old vector is dropped: that call may write whatever the vector held.
 #[test]
 fn a_rust_vector_with_another_allocator_has_no_assumed_size() {
     let source = |allocator: &str| {
@@ -426,7 +427,11 @@ pub fn put<T>(v: &mut Vec<T, {allocator}>, w: Vec<T, {allocator}>) {{ *v = w; }}
     };
     let sidecar = "verifying \"borrow.rs\";
 fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
-    ensures (v as (uint8 *))[24] == old((v as (uint8 *))[24]);
+} by {
+    step_until(function.exit);
+    have (v as (uint8 *))[24]
+        == at(statement(0).region(5).effect, (v as (uint8 *))[24]) by { close(); }
+    close();
 }
 ";
     let verify = |allocator: &str| {
@@ -439,6 +444,55 @@ fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
     verify("std::alloc::Global").unwrap();
     let error = verify("&'static std::alloc::System").unwrap_err();
     assert!(error.contains("may have written it"), "{error}");
+}
+
+/// A call given a vector may change what the vector holds, never the slice the
+/// caller holds beside it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_slice_keeps_its_values_across_calls_given_a_vector() {
+    let p = project(
+        "pub fn id(x: u32) -> u32 { x }
+pub fn put(v: &mut Vec<u32>, x: u32) { v.push(x); }
+pub fn dropped(v: Vec<u32>, d: &[u32], i: usize) -> u32 { drop(v); d[i] }
+pub fn stored(d: &mut [u32], v: &mut Vec<u32>, i: usize) -> u32 { d[i] = 3; put(v, 1); d[i] }
+pub fn looped(d: &[u32], v: Vec<u32>, n: usize) -> u32 {
+    let mut i = 0;
+    let mut t = 0;
+    while i < n { t = id(d[i]); i = i + 1; }
+    t
+}",
+        &["id", "put", "dropped", "stored", "looped"].map(|name| format!("borrow::{name}")),
+    );
+    let sidecar = "import click::rust::vec;
+verifying \"borrow.rs\";
+fn borrow::id(x: u32) -> u32 { ensures result == x; }
+fn borrow::put(v: &mut Vec<u32>, x: u32) {
+    requires v.len() < 1000u64;
+    ensures v.len() == old(v.len()) + 1;
+}
+fn borrow::dropped(v: Vec<u32>, d: &[u32], i: usize) -> u32 {
+    requires i < d.len();
+    ensures result == d[i];
+}
+fn borrow::stored(d: &mut [u32], v: &mut Vec<u32>, i: usize) -> u32 {
+    requires v.len() < 1000u64;
+    requires i < d.len();
+    ensures result == 3u32;
+}
+fn borrow::looped(d: &[u32], v: Vec<u32>, n: usize) -> u32 {
+    requires n <= d.len();
+} by {
+    step_until(loop(0).entry);
+    loop { decreases n - i; invariant i <= n; }
+    step_until(function.exit);
+    close();
+}
+";
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
+        .unwrap_or_else(|error| panic!("{error:?}"));
 }
 
 /// A capture made before Click recorded field offsets says so, and is not

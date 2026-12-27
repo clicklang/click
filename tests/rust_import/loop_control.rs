@@ -64,6 +64,68 @@ fn charon_continue_loop_verifies_symbolically() {
     );
 }
 
+/// `span(h, b)` keeps its name and arguments across a pass, and covers `*b` only
+/// after the pass has raised `*h`. It does not answer for the `*b` of the loop
+/// head as well as for itself.
+#[test]
+fn charon_loop_pass_cannot_move_a_cell_into_a_span_it_keeps() {
+    let p = Project::new(
+        "pub fn grow(h: &mut i32, b: &mut i32) { *h = 1; *b = 7; }
+pub fn shrink(h: &mut i32, b: &mut i32) { *h = 0; *b = 5; }
+pub fn keeps(h: &mut i32, b: &mut i32) -> i32 {
+    let mut i: i32 = 0;
+    while i < 3 { i = i + 1; grow(h, b); }
+    0
+}
+pub fn returns(h: &mut i32, b: &mut i32) -> i32 {
+    let mut i: i32 = 0;
+    while i < 3 { i = i + 1; grow(h, b); shrink(h, b); }
+    0
+}",
+    );
+    let sidecar = |function: &str| {
+        format!(
+            "verifying \"borrow.rs\";
+resource span(h: *mut i32, b: *mut i32) {{ owns *h; owns b[0..*h]; }}
+extern fn grow(h: &mut i32, b: &mut i32) {{
+    consumes *b;
+    owns span(h, b);
+    ensures *h == 1;
+}}
+extern fn shrink(h: &mut i32, b: &mut i32) {{
+    requires *h == 1;
+    owns span(h, b);
+    produces *b;
+    ensures *h == 0;
+}}
+fn {function}(h: &mut i32, b: &mut i32) -> i32 {{
+    owns span(h, b);
+    owns *b;
+    ensures result == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{ decreases 3 - i; invariant 0 <= i and i <= 3; }}
+    step_until(function.exit);
+    close();
+}}"
+        )
+    };
+    let returns = sidecar("returns");
+    fs::write(p.root.join("borrow.click"), &returns).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&returns, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(&sidecar("keeps"), &prepared)
+        .err()
+        .expect("the pass does not return `*b`");
+    let rendered = format!("{error:?}");
+    assert!(
+        rendered.contains("loop state join changes resource ownership"),
+        "{rendered}"
+    );
+}
+
 fn assert_proof_failure(
     source: &str,
     prepared: &click::languages::rust::PreparedRustImport,
