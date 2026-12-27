@@ -14,9 +14,10 @@ accepts using the pointer to the first node, and can prove results that compiler
 **With the fix** Click refuses using that pointer after the call or loop, unless something the call or
 loop gives back could own the node.
 
-**Why it needs your yes.** It adds 424 net source lines, 270 of them in one new file.
+**Why it needs your yes.** It adds 420 net source lines, 270 of them in one new file. It goes in after rows 402 and 377.
 
-**Correct programs lost:** 1 of the 46 I tried, and 4 of 35 in another worker's set. In all five the list is
+**Correct programs lost:** 1 of the 46 I tried, 4 of 35 in a second worker's set, and none of 5,139 in a
+third's, mostly random programs. In all five the list is
 handed to an abstract resource that doesn't say it holds the block, such as a queue known only by name. Click already
 refuses that when a plain block is handed over.
 
@@ -32,5 +33,7 @@ ones tried.
   list, or `r = reverse(p); drop(r);`. One rule would close 10 of the 15, but it refuses push, append,
   insert and reverse, so it isn't in.
 - The list is inside another object: a call frees `h` and its list, then the old `h->first` is used.
+- The call gives back the list's header as a named resource, such as `owns hbox(h)`. The same contract with
+  the header's parts written out is refused.
 - A pointer to the second or a later node.
 - A use inside the loop, in a pass after the one that freed the node.
