@@ -1924,6 +1924,12 @@ pub(super) fn initial_claim_context_with_caller_owner(
                 },
             )?
         };
+    state = state.with_resource_definitions(
+        crate::surface::verification::prepared_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+    );
     // The entry lowers its requirements one at a time; the index lets each
     // read only the parameters it names.
     let parameter_index = crate::surface::ParameterIndex::new(parsed_function.parameters());

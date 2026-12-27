@@ -7197,6 +7197,10 @@ pub struct CompositeResourceDefinition {
     /// owns, so that nothing can change it while the instance is held folded.
     /// Computed with `footprint_reads_memory`.
     pub(super) footprint_reads_only_owned_cells: bool,
+    /// By argument position, whether owning a folded instance shows that
+    /// pointer argument live or null. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) shown_arguments: Vec<bool>,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -8218,6 +8222,12 @@ pub enum UndefinedBehavior {
     /// a pointer to no object shown live. Were they equal, the pointer would be
     /// one kept from a block since freed.
     PossiblyStaleComparison,
+    /// A pointer to a block a call returned, not shown to be still live, is
+    /// converted to an integer.
+    PossiblyStaleConversion,
+    /// An operation on integers made from a new allocation and from a pointer
+    /// to no object shown live.
+    PossiblyStaleIntegers,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8286,6 +8296,15 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
+                 that is not shown to be still live: its value is indeterminate once the block is \
+                 freed; convert it before, or own or view the block"
+                .to_string(),
+            Self::PossiblyStaleIntegers => "use together of integers made from a new allocation \
+                 and from a pointer that is not shown to point to a live object: if the pointers \
+                 are equal, it may have been kept from a freed block, and its value is then \
+                 indeterminate; own or view its object, or show it null"
                 .to_string(),
             Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
                  is not shown to point to a live object: if they are equal, it may have been kept \
@@ -12081,6 +12100,9 @@ pub struct ExecutionState {
     /// something memory-independent and has never been given a memory.
     pub(super) at: Option<StateAt>,
     pub(super) resources: ResourceContext,
+    /// The definitions, sorted by name, of the function this path runs in:
+    /// what its folded resources mean. `None` tells nothing about them.
+    pub(super) resource_definitions: Option<Arc<[CompositeResourceDefinition]>>,
     /// Active stable-view authority. `None` is the canonical empty ledger so
     /// independently constructed states retain ordinary structural equality.
     pub(super) borrow_ledger: Option<super::borrows::BorrowLedger>,
@@ -12223,6 +12245,8 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // The function's own, the same on all its paths.
+            resource_definitions: _,
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
