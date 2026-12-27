@@ -6877,7 +6877,6 @@ fn a_piece_beside_a_symbolic_index_supplies_only_where_its_edge_is_exact() {
         .assume_condition_field(signed_less_than(index.clone(), int32_literal(2u32)), true);
     let supplies = |facts: &PureFactContext, start| {
         let held = ResourceContext::new_with_equalities(facts).unchecked_with_fact(after.clone());
-        held.synchronize_memory_equalities(facts);
         held.directly_supporting_owned_entry(&cell(start), facts)
             .is_some()
     };

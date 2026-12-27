@@ -668,7 +668,7 @@ struct EntryUpdate<'a> {
 }
 
 enum Registration {
-    Memory(RangeClasses),
+    Memory(RangeClasses, symbolic::EdgeClasses),
     Shape(shape_points::RegisteredShape),
 }
 
@@ -684,7 +684,14 @@ impl<'a> EntryUpdate<'a> {
 
     fn register(&mut self, graph: &EqualityGraph, symbolic: &mut symbolic::RangeSupports) {
         self.registered = if let Some(range) = self.fact.memory_range() {
-            Some(Registration::Memory(symbolic.register(range, graph)))
+            let classes = symbolic.register(range, graph);
+            // A removal finds the edges it was filed under.
+            let edges = if self.insert && self.fact.is_own() {
+                symbolic::EdgeClasses::register(range, graph)
+            } else {
+                Default::default()
+            };
+            Some(Registration::Memory(classes, edges))
         } else {
             shape_points::ShapePoints::register(self.fact, graph).map(Registration::Shape)
         };
@@ -704,7 +711,8 @@ impl<'a> EntryUpdate<'a> {
             registered,
         } = self;
         match registered {
-            Some(Registration::Memory(classes)) => {
+            Some(Registration::Memory(classes, edges)) => {
+                symbolic.update_edges(entry, insert, edges, graph);
                 points.update(entry, insert, fact, graph, &classes);
                 symbolic.update(entry, insert, fact, graph, classes);
             }

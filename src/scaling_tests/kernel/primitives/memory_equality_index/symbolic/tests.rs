@@ -156,7 +156,6 @@ fn owner_beside_a_symbolic_window_ignores_other_pieces() {
                 held = held.unchecked_with_fact(piece);
             }
         }
-        held.synchronize_memory_equalities(&facts);
         let window =
             int32_width_range(base.clone(), index.clone(), at(&index, 1), 4).start_pointer();
         let cell = |start| {

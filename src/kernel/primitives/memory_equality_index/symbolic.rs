@@ -113,6 +113,29 @@ impl RelativeIntervals {
     }
 }
 
+/// The class and distance of each symbolic edge of one owned range. Like its
+/// other endpoints they are registered before any entry is filed, so a class
+/// merge they cause is one the filed entries follow.
+#[derive(Clone, Copy, Default)]
+pub(super) struct EdgeClasses {
+    start: Option<(u64, i128)>,
+    end: Option<(u64, i128)>,
+}
+impl EdgeClasses {
+    pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Self {
+        let class = |edge: Address| {
+            let (root, distance) = AffineOffset::edge_key(&edge)?;
+            Some((graph.address_class(&root)?, distance))
+        };
+        // A constant bound is found by the interval indexes.
+        let [start, end] = range.symbolic_bounds();
+        Self {
+            start: start.then(|| class(range.start_pointer())).flatten(),
+            end: end.then(|| class(range.end_pointer())).flatten(),
+        }
+    }
+}
+
 /// The symbolic edges of owned ranges on one side, starts or ends, by the
 /// address class of [`AffineOffset::edge_key`] and then its constant distance.
 /// Taking a window at a symbolic index out of an owner leaves pieces named
@@ -123,13 +146,7 @@ struct OwnedEdges {
     entries: PersistentMap<ResourceEntryId, (u64, i128)>,
 }
 impl OwnedEdges {
-    fn insert(&mut self, entry: ResourceEntryId, edge: &Address, graph: &EqualityGraph) {
-        let Some((root, distance)) = AffineOffset::edge_key(edge) else {
-            return;
-        };
-        let Some(class) = graph.address_class(&root) else {
-            return;
-        };
+    fn insert(&mut self, entry: ResourceEntryId, class: u64, distance: i128) {
         self.entries.insert(entry, (class, distance));
         let mut edges = self.classes.get(&class).cloned().unwrap_or_default();
         let entries = edges.get(&distance).cloned().unwrap_or_default();
@@ -287,6 +304,24 @@ impl RangeSupports {
         }
         classes
     }
+    pub(super) fn update_edges(
+        &mut self,
+        entry: ResourceEntryId,
+        insert: bool,
+        classes: EdgeClasses,
+        graph: &EqualityGraph,
+    ) {
+        for (edges, class) in [
+            (&mut self.owned_start_edges, classes.start),
+            (&mut self.owned_end_edges, classes.end),
+        ] {
+            if !insert {
+                edges.remove(entry, graph);
+            } else if let Some((class, distance)) = class {
+                edges.insert(entry, graph.address_class_root(class), distance);
+            }
+        }
+    }
     fn symbolic(range: &MemoryRange) -> bool {
         range.has_symbolic_bounds()
     }
@@ -339,21 +374,6 @@ impl RangeSupports {
             self.read_starts.update(entry, insert, class, graph);
             if fact.is_own() {
                 self.owned_starts.update(entry, insert, class, graph);
-            }
-        }
-        if !insert {
-            self.owned_start_edges.remove(entry, graph);
-            self.owned_end_edges.remove(entry, graph);
-        } else if fact.is_own() {
-            // A constant bound is found by the interval indexes.
-            let [start, end] = range.symbolic_bounds();
-            if start {
-                self.owned_start_edges
-                    .insert(entry, &range.start_pointer(), graph);
-            }
-            if end {
-                self.owned_end_edges
-                    .insert(entry, &range.end_pointer(), graph);
             }
         }
         if let Some(class) = classes.footprint {
