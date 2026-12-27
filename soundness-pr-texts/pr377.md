@@ -24,22 +24,27 @@ after the loop. Click then proved results that compilers don't give.
 - At the loop head, a pointer is marked as possibly freed if every pass assigns it before reading
   it, or if its address is taken and some path through the pass ends by freeing it.
 - Any other pointer the loop assigns may not end a pass freed.
-- After the loop, the mark stays only if some pass, or the way in, left the pointer freed.
+- After the loop, the mark stays only if some pass, or the way in, left the pointer freed. A pass
+  that ends with the value it started with doesn't count, also when it went through an inner loop:
+  each mark records which loop heads it depends on.
 - A join of branches keeps the marks of each branch.
 
 A local with no value at the loop head needs no mark: reading it is already refused as a read of
 uninitialized storage, also through its address.
 
-Reads in invariants, `owns` clauses and effect clauses count as reads. 509 lines added and 11
-removed, 327 of the added ones in one new file. In loops with 2, 4 and 8 such locals the work grows
-by less than 0.1%.
+Reads in invariants, `owns` clauses and effect clauses count as reads. 652 lines added and 14
+removed, 455 of the added ones in one new file. The work grows by
+less than 0.2% in most loops tried, and by at most 2.4%, for 32 pointers set in the innermost of
+three nested loops.
 
 ## What is lost
 
 Correct programs where a pass leaves a pointer freed and the next pass never really uses it:
 
 - its address is taken, and the block is freed through another pointer (`*slot = m; ... free(m);`);
-- the next pass reads it only under a flag that makes the read harmless;
+- the next pass reads it only under a flag or in a branch that never runs, or only the last pass
+  frees it;
+- a later loop resets it, since that loop may run no pass;
 - the next pass only copies it.
 
 Setting the pointer to 0 after the free keeps the program valid.
@@ -47,19 +52,21 @@ Setting the pointer to 0 after the free keeps the program valid.
 ## Still accepted, and a compiler can give a wrong result
 
 - `z = p` inside the loop, then `free(p)` after it.
-- A struct field, `y.p`, that a pass leaves freed.
+- A struct field, `y.p`, or a global that a pass leaves freed.
 - A local that a call inside the loop leaves freed, when the call's contract doesn't say so.
 - A pointer to a list's first node, used after a call or loop has freed the list.
 
 ## Checked
 
-On master 38480096d4 with 8f22891d8f and row 372:
+On row 372 (e057052852), on master 9b0dd23131:
 
-- `scripts/check.sh` passes: 11,281 tests, then 5 more, including all mdtests.
-- Clippy finds only the 10 problems that base already had, since fixed on master.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,731 checks.
+- `scripts/check.sh` passes: 11,308 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 53,145 checks.
   Raise-lower lists 8 facts that come back in another form, as many as before.
-- Not run: the nightly suite, cJSON and json-c.
+- 868 random programs with loops, on the version before the nested-loop fix: 0 of 256 false ones
+  accepted, where 132 were before.
+- rbtree, Bitcoin and json-c had no new failures, also on that earlier version.
+- Not run on this head: the nightly suite, cJSON and those projects.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
