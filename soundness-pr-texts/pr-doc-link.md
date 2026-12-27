@@ -1,6 +1,6 @@
-# Link the modeled pthread specification by its published address
+# Link the pthread restrictions by URL
 
-`docs/internals/mutex-resource-contracts.md` linked to a file outside `docs/`, which isn't published, so the nightly test `local_markdown_links_resolve` fails. The link came in with #8038. It now uses the repository address, as `worker-authority-protocol.md` does.
+`docs/internals/mutex-resource-contracts.md` links into `src/` with a relative path. The link checker allows relative links only inside `docs/`, so the nightly test `local_markdown_links_resolve` fails. This uses the GitHub URL instead.
 
 Tested: `scripts/check.sh --docs-only`, and the nightly test `local_markdown_links_resolve`.
 
