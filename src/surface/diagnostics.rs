@@ -8910,8 +8910,11 @@ fn describe_expression_in_context(
         SyntaxTerm::AlgebraicVariable { name, .. } => name.to_string(),
         SyntaxTerm::Binding(name) => name.clone(),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+            // Keep the pattern for retained results. It supplies the arity
+            // before the result's type is available at the proof point.
+            let retained = matches!(scrutinee.as_ref(), SyntaxTerm::RegionResult(_));
             let scrutinee = describe_contract_expression(scrutinee);
-            if let Some(index) = crate::surface::tuples::projected_index(arms) {
+            if !retained && let Some(index) = crate::surface::tuples::projected_index(arms) {
                 return crate::surface::tuples::spell_projection(&scrutinee, index);
             }
             let arms = arms

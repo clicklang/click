@@ -3024,6 +3024,28 @@ an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot.
 Integer slice loops use the separate slice iterator support.
 
+### Borrowing from disjoint halves
+
+For a vector of generic elements, `v.split_at(mid)` and
+`v.split_at_mut(mid)` require `mid <= v.len()`. The left half covers
+`[0, mid)` and the right half covers `[mid, v.len())`. For example,
+
+```rust
+pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
+    let (left, right) = v.split_at_mut(mid);
+    std::mem::swap(&mut left[i], &mut right[j]);
+}
+```
+
+The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
+`i` and `mid + j` without a `Copy` bound. Each half has its own loan,
+so both references may be live during the call. The generic contracts
+cover direct splits of a vector and local indexed borrows. Returning a
+half or splitting it again is outside this support.
+
+See the [split contracts](library/index.md#split-vector-loans) and
+[checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
+
 ### Returning an optional vector element
 
 A function can forward a single optional loan from a borrowed vector.
