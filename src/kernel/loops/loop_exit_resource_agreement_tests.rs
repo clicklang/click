@@ -97,3 +97,30 @@ fn exits_agree_on_a_memory_owner_with_its_own_observation_cache() {
         &assumptions
     ));
 }
+
+/// Opening a resource publishes a view of each cell its body owns, supported
+/// by the open head. An exit that wrote the cell has lost the view and still
+/// owns the cell. A view with no owner, or beside an owner of other bytes, is
+/// a permission only one exit holds.
+#[test]
+fn exits_agree_on_an_open_heads_view_of_a_cell_they_both_own() {
+    let assumptions = PureFactContext::new();
+    let head = token(1);
+    let agree = |facts: &[ResourceFact], viewed: &str| {
+        let written = context(facts.iter().cloned());
+        let opened = written
+            .clone()
+            .unchecked_with_supported_facts(&head, vec![view(viewed)]);
+        assert_ne!(opened, written);
+        let agree = loop_exit_resources_agree(&opened, &written, &assumptions);
+        assert_eq!(
+            agree,
+            loop_exit_resources_agree(&written, &opened, &assumptions)
+        );
+        agree
+    };
+    assert!(agree(&[head.clone(), own("a")], "a"));
+    assert!(!agree(&[head.clone()], "a"));
+    assert!(!agree(&[head.clone(), own("b")], "a"));
+    assert!(!agree(&[head.clone(), view("b")], "a"));
+}
