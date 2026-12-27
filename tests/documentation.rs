@@ -1379,6 +1379,12 @@ fn every_sidecar_library_contract_has_a_cited_use() {
             ("Vec::get_mut::on_expiry", _) => ".get_mut(".to_string(),
             ("Vec::first_mut::on_expiry", _) => ".first_mut(".to_string(),
             ("Vec::last_mut::on_expiry", _) => ".last_mut(".to_string(),
+            ("Vec::split_at::on_expiry", _) => ".split_at(".to_string(),
+            ("Vec::split_at_mut::on_expiry", _) => ".split_at_mut(".to_string(),
+            ("SliceRef::index::on_expiry", _) => "&left[".to_string(),
+            ("SliceMut::index_mut" | "SliceMut::index_mut::on_expiry", _) => {
+                "&mut left[".to_string()
+            }
             ("Vec::first::on_expiry", _) => ".first(".to_string(),
             ("Vec::last::on_expiry", _) => ".last(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
