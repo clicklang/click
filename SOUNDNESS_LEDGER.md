@@ -3433,3 +3433,4 @@ generated in resource bodies. Speed not measured.
 - 01:09 (real, 12-27): six rows ccee8989 cJSON work -0.35%. 282a6ad1 verdict 01:24, work 01:46; 391 02:00/02:22.
 - 01:13 (real, 12-27): 322 REPAIRED on d545e94b95: linear 7,800/call (limit ~250 calls), 8/cell; gate running. first_mut/last_mut (#8075) are new ways into hole 322 on master (prove 5, print 7).
 - 01:14 (real, 12-27): master per-cell cost GONE with #8073 (276 flat). 377 da67dcecdb projects CLEAN: false loops 71->21 (13 only store; 8 real: struct local/global = part 2), 0 true lost, max +1.8%. Six rows interim: 0/452 false; new true loss: named resource that GREW needs ~14 proof lines.
+- 01:15 (real, 12-27): HOLD rbtree repair 330f2fbff9: on master d545e94b95 3 of 13 linux-rbtree files fail even with it (rbtree_insert, rbtree_erase_augmented: fold ownership; rbtree_erase_color step condition). Between 1c95464bd5 and d545e94b95: #8074/#8075/#8073. Lane 19 bisects. Withdrawn from USER's list.
