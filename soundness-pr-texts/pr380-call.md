@@ -1,0 +1,67 @@
+# Refuse a list's first node after a call takes the list
+
+```text
+Design check
+- Part: symbolic execution of a call to a function with a contract, and the freed-pointer check (fast)
+- Why this part: every evaluated pointer use must be checked for undefined behavior
+- Fast: reads the resources the contract takes and gives back, and the clauses of their definitions,
+  found by name. Scaling test `a_call_that_gives_up_lists_costs_what_it_is_given`: work follows the
+  lists given to the call, at 2, 8 and 32, and doesn't change with 2, 8 and 32 others held beside it
+- Slow: none
+- Fact-stable: adds no fact and changes no term; it only selects a refusal
+- Failure: `use of a pointer into a freed allocation`
+```
+
+## Problem
+
+With `void drop(struct node *p)` declared as `consumes x: list_at(p)`, `p` stayed usable after
+`drop(p)`. A list may be empty, so it has no definite allocation, and the call recorded no freed
+block. The same contract written with `consumes allocation(p, ...)` was already handled.
+
+## Change
+
+When a call takes a resource defined by a `match`, the blocks its cases own at the resource's own
+parameters are recorded as possibly freed, unless something the call gives back could own them. A
+block at a pointer known to be null isn't recorded.
+
+A checked function can't lose a list: Click refuses one that takes a list and neither frees it nor
+gives it back. So a block that's given up is a block that was freed.
+
+It is 193 source lines. The work grows by about 50 to 80 units for each list given to a call, and by
+nothing for lists the caller keeps.
+
+## What is lost
+
+- One of 27 correct list programs written for this: the call takes the list and gives back an
+  abstract resource, `produces reg(p)`, whose definition says nothing about the block. The caller
+  can't use `p` after that. Master already refuses the same program when the call takes
+  `allocation(p, ...)` instead of a list. `ensures result == p`, or giving the list or its block back
+  under any name, keeps `p` usable.
+
+The other 26 include reversing, appending, inserting and filtering a list, splitting it in two,
+queues and slots that take it, and giving it back as another resource or inside a larger one.
+
+In this repository, only `examples/cpp-stack` and 9 older mdtests have a contract that consumes such
+a resource, and they all still verify or are refused as they state. No sidecar in `integrations/`
+defines one, and neither does any Rust example.
+
+## Still accepted, and a compiler can give a wrong result
+
+- The same after a loop that frees the list, instead of a call.
+- A pointer to the second or a later node.
+- A pointer to the first node when the call gives back something else that could own the block, even
+  if it doesn't.
+
+## Checked
+
+On master a02ccaa159:
+
+- `scripts/check.sh` passes: 11,308 tests, then 5 more, including all mdtests. Clippy is clean.
+- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 52,144 checks.
+  Raise-lower lists 8 facts that come back in another form, as before, and 1 that doesn't come back,
+  which is on master too.
+- Not run: the nightly suite, cJSON, json-c, rbtree and Bitcoin.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8

@@ -3540,3 +3540,4 @@ generated in resource bodies. Speed not measured.
 - 05:19 (real, 12-27): #8077 in += n repair READY 569055355a (+10/-6 change, 75 total), zlib 16/16 + adler OK, no slowdown; pr8077.md -> USER item 6 (regression repair).
 - 05:19 (real, 12-27): master 7d4cbb6d1c (#8083-#8086). All ready heads merge without text conflicts. Lanes 12/17, 14, 16, 19, 20 told.
 - 05:20 (real, 12-27): lane 20: #8083 CLEAN (0 of 792 false; 248 of 260 true). 6 correct multi-write nested-split proofs not closing, cause unclear. Now #8086, #8085 on 7d4cbb6d1c.
+- 05:23 (real, 12-27): 380 call part ac126079a4 on a02ccaa159: gate 11,308+5 + Clippy OK, 1 of 27 lost (gives back abstract resource that doesn't say it holds the block); Rust untested; waits lane 26 list sets, then USER (pr380-call.md).
