@@ -3650,3 +3650,4 @@ generated in resource bodies. Speed not measured.
 - 09:08 (real, 12-27): 380 repaired head gating: false accepted 47->19->15 of 49, 4 of 35 lost. Rest = row 406. 381: R_ne 26 lines (standing approval if no loss), R_may list for USER.
 - 09:08 (real, 12-27): 381 R_may correction: 5 of 17 correct lost (4 fixable by a clause, 1 pool no way round), 1 mdtest lost.
 - 09:09 (real, 12-27): 403 a69c7303b5 READY: lane 26 4 of 2,528 lost, 0 of 675 false (530 newly refused). BATCH B ready: 403, loop-in-with fcac6ca99d, three fixes 38509a0d0a; pending 380, 19, lane 7 d745653983.
+- 09:09 (real, 12-27): lane 12: d745653983 attacked with 581 two-level programs: 0 of 101 false, nothing lost vs master, 15 more verify. Defects on master (correct programs refused): inner pointer read from outer resource = internal error (lane 12 tracing), merged spare cells a[2..4] (lane 20).
