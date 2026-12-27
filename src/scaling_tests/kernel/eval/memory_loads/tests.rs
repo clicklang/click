@@ -2462,27 +2462,40 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         let name = "bx";
         let parameter = ProgramParameter::new("b", ProgramType::Int32.ptr().ptr());
         let own = |base: ProgramExpression, width: u32| {
-            crate::kernel::ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(base, crate::kernel::program_expression::int32_literal(0), crate::kernel::program_expression::int32_literal(1)).with_element_width(width))
+            crate::kernel::ResourceSpec::owned_memory(
+                crate::kernel::MemorySegment::new(
+                    base,
+                    crate::kernel::program_expression::int32_literal(0),
+                    crate::kernel::program_expression::int32_literal(1),
+                )
+                .with_element_width(width),
+            )
         };
         let argument = || ProgramExpression::Variable("b".into());
-        let definitions: std::sync::Arc<[_]> = vec![crate::kernel::CompositeResourceDefinition::new(
-            name,
-            vec![parameter],
-            None,
-            false,
-            vec![
-                own(argument(), 8),
-                own(ProgramExpression::Load(Box::new(argument())), 4),
-            ],
-            Vec::new(),
-        )]
-        .into();
+        let definitions: std::sync::Arc<[_]> =
+            vec![crate::kernel::CompositeResourceDefinition::new(
+                name,
+                vec![parameter],
+                None,
+                false,
+                vec![
+                    own(argument(), 8),
+                    own(ProgramExpression::Load(Box::new(argument())), 4),
+                ],
+                Vec::new(),
+            )]
+            .into();
         let start = |index: u64| Address::symbolic(Variable(997_000 + index));
         let folded = |index: u64| {
-            ResourceFact::own_composite(name.to_string(), vec![ProgramValue::Pointer(crate::kernel::primitives::Pointer::new(
-                    start(index),
-                    ProgramType::Int32.ptr().ptr(),
-                ))])
+            ResourceFact::own_composite(
+                name.to_string(),
+                vec![ProgramValue::Pointer(
+                    crate::kernel::primitives::Pointer::new(
+                        start(index),
+                        ProgramType::Int32.ptr().ptr(),
+                    ),
+                )],
+            )
         };
         let mut residual = ResourceContext::new();
         for index in 0..boxes {
