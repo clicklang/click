@@ -7626,7 +7626,13 @@ pub(in crate::kernel) fn trial(letter: char) -> bool {
 /// live or null, by its definition.
 fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
     let resources = state.resources();
-    let shows = |fact: &ResourceFact| fact.resource().shows_pointer_live_or_null(pointer);
+    let Some(definitions) = &state.resource_definitions else {
+        return false;
+    };
+    let shows = |fact: &ResourceFact| {
+        fact.resource()
+            .shows_pointer_live_or_null(pointer, definitions)
+    };
     trial('F')
         && (resources
             .owned_instances_with_pointer_argument(pointer)

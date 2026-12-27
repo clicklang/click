@@ -15586,17 +15586,28 @@ impl Resource {
 impl Resource {
     /// Whether owning this folded resource shows `pointer`, one of its
     /// arguments, live or null.
-    pub(in crate::kernel) fn shows_pointer_live_or_null(&self, pointer: &Address) -> bool {
+    pub(in crate::kernel) fn shows_pointer_live_or_null(
+        &self,
+        pointer: &Address,
+        definitions: &[CompositeResourceDefinition],
+    ) -> bool {
         let (name, arguments) = match self {
             Self::Composite { name, arguments } => (name.as_str(), arguments),
             Self::Instance(instance) => (instance.name.as_str(), &instance.arguments),
             _ => return false,
         };
-        arguments.iter().enumerate().any(|(position, argument)| {
-            matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
-                if argument.address() == pointer)
-                && crate::kernel::owned_footprint_reach::shows_argument_live_or_null(name, position)
-        })
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            return false;
+        };
+        arguments
+            .iter()
+            .zip(&definitions[index].shown_arguments)
+            .any(|(argument, shown)| {
+                *shown
+                    && matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
+                        if argument.address() == pointer)
+            })
     }
 
     /// The pointer a folded resource is about: its first pointer argument.

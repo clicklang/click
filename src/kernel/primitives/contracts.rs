@@ -2661,6 +2661,7 @@ impl CompositeResourceDefinition {
             owned_footprint_unnamed: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
+            shown_arguments: Vec::new(),
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -6468,6 +6469,11 @@ pub struct PreparedCompositeResourceDefinitions {
 }
 
 impl PreparedCompositeResourceDefinitions {
+    /// The definitions, sorted by name.
+    pub(in crate::kernel) fn definitions(&self) -> Arc<[CompositeResourceDefinition]> {
+        self.definitions.clone()
+    }
+
     pub fn new(mut definitions: Vec<CompositeResourceDefinition>) -> Self {
         definitions.sort_by(|left, right| left.name().cmp(right.name()));
         super::super::thread_confinement::propagate_thread_confinement(&mut definitions);

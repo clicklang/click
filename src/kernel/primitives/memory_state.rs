@@ -13439,6 +13439,16 @@ impl ExecutionState {
         self
     }
 
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
+        self
+    }
+
     pub(in crate::kernel) fn enclosing_frame_holds_locals(&self) -> bool {
         self.enclosing_frame_holds_locals
     }

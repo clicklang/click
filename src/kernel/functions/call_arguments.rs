@@ -1122,6 +1122,8 @@ fn callee_entry_state(
             caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
         );
     callee_state.returns_record = interface.return_aggregate_layout().is_some();
+    // The resources it takes over are the caller's, with the caller's meaning.
+    callee_state.resource_definitions = caller_state.resource_definitions.clone();
     callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
     callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
     callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();

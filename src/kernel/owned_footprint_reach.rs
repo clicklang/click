@@ -26,7 +26,10 @@ pub(super) fn propagate_footprint_reads(
     dependents: &[Vec<usize>],
 ) {
     propagate_reads_of_owned_cells(definitions, dependents);
-    find_shown_arguments(definitions, dependents);
+    let shown = find_shown_arguments(definitions, dependents);
+    for (definition, shown) in definitions.iter_mut().zip(shown) {
+        definition.shown_arguments = shown;
+    }
     for definition in definitions.iter_mut() {
         definition.footprint_reads_memory = footprint_reads_memory(definition);
     }
@@ -160,23 +163,6 @@ fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a>)
     }
 }
 
-thread_local! {
-    /// For each family, by argument position, whether a held folded instance
-    /// shows that argument live or null. Set when definitions are installed.
-    static SHOWN_ARGUMENTS: std::cell::RefCell<HashMap<String, Vec<bool>>> =
-        std::cell::RefCell::new(HashMap::new());
-}
-
-/// Whether owning a folded `name` shows its argument at `position` live or null.
-pub(super) fn shows_argument_live_or_null(name: &str, position: usize) -> bool {
-    SHOWN_ARGUMENTS.with(|shown| {
-        shown
-            .borrow()
-            .get(name)
-            .is_some_and(|shown| shown.get(position).copied().unwrap_or(false))
-    })
-}
-
 fn is_parameter(expression: &super::SpecExpression, name: &super::BindingName) -> bool {
     use super::SpecExpression as E;
     match expression {
@@ -271,7 +257,10 @@ fn body_shows(
 /// Decide, for each family and pointer parameter, whether a held instance shows
 /// the argument live or null. A family is asked again only when one it names
 /// shows a further parameter.
-fn find_shown_arguments(definitions: &[CompositeResourceDefinition], dependents: &[Vec<usize>]) {
+fn find_shown_arguments(
+    definitions: &[CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) -> Vec<Vec<bool>> {
     let mut shown: HashMap<String, Vec<bool>> = HashMap::new();
     let mut pending: VecDeque<usize> = (0..definitions.len()).collect();
     while let Some(index) = pending.pop_front() {
@@ -307,7 +296,10 @@ fn find_shown_arguments(definitions: &[CompositeResourceDefinition], dependents:
             pending.extend(&dependents[index]);
         }
     }
-    SHOWN_ARGUMENTS.with(|registry| *registry.borrow_mut() = shown);
+    definitions
+        .iter()
+        .map(|definition| shown.remove(definition.name()).unwrap_or_default())
+        .collect()
 }
 
 fn state_free_condition(condition: &super::SpecProposition) -> bool {
