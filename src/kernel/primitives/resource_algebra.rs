@@ -2386,6 +2386,20 @@ impl ResourceContext {
             .collect()
     }
 
+    /// The facts held here at an occurrence `before` does not hold. Persistent
+    /// differences visit only the changed entries.
+    pub(in crate::kernel) fn facts_added_since(&self, before: &Self) -> Vec<&ResourceFact> {
+        before
+            .storage
+            .entry_by_occurrence
+            .diff(&self.storage.entry_by_occurrence)
+            .filter_map(|(_, _, new)| {
+                crate::instrumentation::record_deterministic_work(1);
+                new.map(|entry| self.fact(*entry))
+            })
+            .collect()
+    }
+
     /// Carry the resource delta of a constructed logical exchange onto its
     /// retained execution state. Occurrence identities survive publication;
     /// persistent differences visit only the producer's changed entries.
