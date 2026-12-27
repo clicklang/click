@@ -1507,6 +1507,34 @@ impl PureFactStore {
         facts
     }
 
+    /// Carry a stated separation to a resource `goal` names that the stated one
+    /// is known to contain, as after a fold said it covers what it did.
+    ///
+    /// Each leaf costs one lookup of the exact fact per container of its
+    /// resources. What else a container is separate from is not read.
+    pub fn with_separations_of_containers(&self, goal: &Proposition) -> Self {
+        let mut facts = self.clone();
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                // A conclusion that holds needs none of its guards.
+                Proposition::Implies(_, conclusion) => pending.push(conclusion.as_ref()),
+                Proposition::ResourceSeparate { left, right }
+                    if !facts.contains(part)
+                        && self
+                            .assumptions
+                            .stated_separation_premises(left, right)
+                            .is_some() =>
+                {
+                    facts = facts.with_fact(part.clone());
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
     /// Observes only the separation explicitly requested at this checked C
     /// state. Unfolding independent instances exposes members of the same
     /// live partition, even when their retained body compositions are separate.
