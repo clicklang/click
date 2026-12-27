@@ -5030,6 +5030,23 @@ fn charon_optional_vector_loans_keep_bounds_and_backing() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay the two live mutable iterator items"]
+fn charon_iterator_item_rewrites_keep_the_nested_pointee_type() {
+    let source = include_str!("../design/charon-trial/iterator-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/iterator-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    // The match on the second item rewrites its result to Some(y),
+    // where y points to an Option<Box<T>>. The type alone must reparse.
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, old(v[1u64]));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: borrowed generic iterator values and their element loans"]
 fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
     let source = include_str!("../design/charon-trial/iterator-loans/slots.click");

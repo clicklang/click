@@ -57,7 +57,7 @@ thread_local! {
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
-    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<Variable>> = const { std::cell::Cell::new(None) };
+    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<(Variable, ProgramType)>> = const { std::cell::Cell::new(None) };
     static SYNTHESIS_RESULT_TERM: std::cell::RefCell<Option<crate::kernel::KernelTerm>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
@@ -136,10 +136,10 @@ impl Drop for SynthesisResultPointerScope {
 }
 
 pub(super) fn with_synthesis_result_variable<T>(
-    variable: Option<Variable>,
+    variable: Option<(Variable, ProgramType)>,
     synthesize: impl FnOnce() -> T,
 ) -> T {
-    struct Restore(Option<Variable>);
+    struct Restore(Option<(Variable, ProgramType)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.set(self.0));
@@ -203,7 +203,7 @@ fn synthesis_result_term(term: &crate::kernel::KernelTerm) -> Option<SyntaxTerm>
 
 fn synthesis_result_variable(variable: Variable) -> Option<SyntaxTerm> {
     SYNTHESIS_RESULT_VARIABLE
-        .with(|slot| slot.get() == Some(variable))
+        .with(|slot| slot.get().is_some_and(|(result, _)| result == variable))
         .then(|| {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::CONTRACT_RESULT,
@@ -4187,10 +4187,15 @@ fn synthesize_surface_bool_unaudited(
     .ok()
 }
 
-/// Whether `expression` reads a `bool` local of `state`, or reads one at a
-/// recorded point.
-fn names_bool_local(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
+/// A Boolean result has a byte carrier just like a local. Only the
+/// contract binding gets its type from the returned value. A program
+/// local also named `result` still gets its own type from the state.
+fn names_bool_binding(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
     match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::ContractResult,
+        )) => SYNTHESIS_RESULT_VARIABLE
+            .with(|slot| matches!(slot.get(), Some((_, ProgramType::Bool)))),
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => state
             .locals()
             .get(name)
@@ -4199,7 +4204,7 @@ fn names_bool_local(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
             .locals()
             .get(name)
             .is_some_and(|value| value.program_type() == ProgramType::Bool),
-        SyntaxTerm::At { expression, .. } => names_bool_local(expression, state),
+        SyntaxTerm::At { expression, .. } => names_bool_binding(expression, state),
         _ => false,
     }
 }
@@ -4461,7 +4466,7 @@ fn synthesize_surface_atomic_proposition(
             Some((MachineIntegerType::UInt8, 0))
         )
         && let Some(word) = raise_written_word(left, parameter_binding, state, bound_variables)
-        && names_bool_local(&word, state)
+        && names_bool_binding(&word, state)
     {
         let claim = crate::surface::bool_truth(word);
         return Some(if value {

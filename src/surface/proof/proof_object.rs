@@ -3953,15 +3953,16 @@ impl<'a> Proof<'a> {
                 // Once the callback returns, its retained result value is
                 // the one `result` lowers to. Preserve its binding identity
                 // when a C declaration also has that spelling.
-                let result_variable = view
+                let result = view
                     .fixed_state
                     .result
-                    .map(crate::surface::FixedStateResult::to_stored)
+                    .map(crate::surface::FixedStateResult::to_stored);
+                let result_variable = result
                     .as_ref()
-                    .and_then(|value| diagnostic_result_variable(value))
+                    .and_then(|value| Some((diagnostic_result_variable(value)?, value.program_type())))
                     // A returned parameter value keeps the parameter's own
                     // name, which also carries its declared type.
-                    .filter(|variable| !bound_variable_names.contains_key(variable)
+                    .filter(|(variable, _)| !bound_variable_names.contains_key(variable)
                         && !view.parameter_binding.arguments.iter().any(|argument| {
                             matches!(argument, ProgramExpression::Value(value)
                                 if diagnostic_value_variable(&ProgramValue::from(value.clone())) == Some(*variable))
@@ -3996,9 +3997,7 @@ impl<'a> Proof<'a> {
                 let result_term = if result_variable.is_some() {
                     None
                 } else {
-                    view.fixed_state
-                        .result
-                        .map(crate::surface::FixedStateResult::to_stored)
+                    result
                         .as_ref()
                         .and_then(synthesis_result_root)
                         .cloned()
