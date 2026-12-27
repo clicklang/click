@@ -3420,3 +3420,4 @@ generated in resource bodies. Speed not measured.
 - 00:36 (real, 12-27): REPAIR PR READY 09a4e9f464 (claude/soundness-21-charon-nightly, +29/-2): 2 Charon nightly + shared_log -> asked USER (5th). Lane 21 -> 11 pinned_zlib_* nightly failures + design/adler32. Optional msg: write 'T: Copy'.
 - 00:37 (real, 12-27): observe gap fixed: six-rows/observe-in-pieces.patch 2d00bee660 (tree 0178ea16f6 on ccee8989e9) -> lane 12 gate. Loss: repeated observe after partial give-back.
 - 00:42 (real, 12-27): 383 FINAL HEAD 12e232f07b (docs+mdtest, check.sh OK): FULLY READY. 401: option (a) alone insufficient (struct, second direct comparison); page ~01:40.
+- 00:42 (real, 12-27): 400's 0==1 confirmed on 5825a343fc. 46/95 pushed: claude/soundness-13-folded-initialization 00dfa3785a; waits for six-row head; edits: 3 examples +65/-26, memset contract, 39 mdtests (+55/-53), list in notes/written-memory/details.md on 30c22c1f50.
