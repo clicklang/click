@@ -8275,6 +8275,14 @@ impl ExecutionProofCore {
         }
         self.append_statement_effects(execution_facts);
         self.advance_path_context(&context);
+        // The path proof has its own premise fork. A completed return can
+        // use that fork instead of the visible frontier, so advance the
+        // checked resource occurrences here while both states are present.
+        if let (Some(((before, _), after)), Some(path)) = (before.zip(after), &self.path_context) {
+            after
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
             trace.push(CheckedExecutionEvent::Context(Box::new(context.clone())));
@@ -9897,6 +9905,13 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
+        // Resolving a pending allocation changes the resources in the
+        // selected condition arm, before its first statement runs.
+        if let Some(path) = &self.path_context {
+            reached
+                .resources()
+                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+        }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
         Ok(())
@@ -11565,6 +11580,15 @@ impl ExecutionProofCore {
                 arguments,
             )
             .ok_or("resource rewrite could not bind its successor entry state")?;
+        }
+        // A scoped opening can run a statement before control returns to
+        // the outer tactic. Both the visible goal and its retained path
+        // need the checked resource delta at the opening itself.
+        let before = rewrite.before_state.resources();
+        let after = rewrite.after_state.resources();
+        after.publish_memory_changes_from(before, after_facts.assumptions());
+        if let Some(path) = &self.path_context {
+            after.publish_memory_changes_from(before, &path.facts);
         }
         if self.evidence_state.is_some() {
             self.evidence_state = Some(rewrite.after_state.clone());

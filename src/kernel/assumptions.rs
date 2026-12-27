@@ -6433,11 +6433,10 @@ impl PureFactContext {
             })
         };
         if let (Some(left), Some(right)) = (anchor(&pair.0), anchor(&pair.1)) {
-            self.separated_address_classes.adjust(
+            self.index_separated_addresses(
                 proposition,
                 pair.0.base().with_offset(left),
                 pair.1.base().with_offset(right),
-                &self.equality_graph,
             );
         }
         let key = Self::memory_separation_key(&pair.0.base().base, &pair.1.base().base);
@@ -7696,17 +7695,9 @@ impl PureFactContext {
             return false;
         }
         let source = if synchronize {
-            self.separated_address_classes.exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.separated_exact_spans(left_range, right_range)
         } else {
-            self.separated_address_classes.prepared_exact_spans(
-                left_range,
-                right_range,
-                &self.equality_graph,
-            )
+            self.prepared_separated_exact_spans(left_range, right_range)
         };
         let Some(source) = source else {
             return false;

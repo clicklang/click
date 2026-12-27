@@ -4171,9 +4171,7 @@ impl PureFactContext {
         // The address-class/span index constructs this selected authority;
         // no alias enumeration or unrelated separation bucket is consulted.
         if let (Resource::Memory(left), Resource::Memory(right)) = (left, right)
-            && let Some(fact) =
-                self.separated_address_classes
-                    .exact_spans(left, right, &self.equality_graph)
+            && let Some(fact) = self.separated_exact_spans(left, right)
         {
             record_implicit_consulted_premises(self, &fact);
             return true;

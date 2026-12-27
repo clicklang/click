@@ -4185,6 +4185,20 @@ impl<'a> Proof<'a> {
         self.branch_execution().map(Arc::as_ref)
     }
 
+    /// At function exit the execution core can be the saved caller.
+    /// The selected outcome owns the returned resources.
+    pub(in crate::surface::proof) fn focused_resources(
+        &self,
+    ) -> Option<&crate::kernel::ResourceContext> {
+        match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal.data.core.state.resources()),
+            _ => self
+                .execution()
+                .filter(|execution| !execution.core.frontier.is_at_function_exit())
+                .map(|execution| execution.core.state.resources()),
+        }
+    }
+
     /// This path's proof scope: the focused outcome's own, at a function
     /// outcome, else the frontier's; empty outside an execution proof.
     pub(in crate::surface::proof) fn scope_names(&self) -> crate::surface::ProofScopeNames {

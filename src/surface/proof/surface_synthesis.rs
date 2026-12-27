@@ -10076,6 +10076,9 @@ fn synthesize_surface_resource_argument(
             synthesize_resource_local_address(pointer.address(), state)
                 .or_else(|| raise_whole_pointer(pointer, parameter_binding, state, bound_variables))
         }
+        A::Program(ProgramValue::Bool(word)) => {
+            synthesize_retained_bool(word, parameter_binding, state, bound_variables)
+        }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
         }
