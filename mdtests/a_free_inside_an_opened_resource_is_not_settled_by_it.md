@@ -2,7 +2,7 @@
 
 An open `two(b)` stays listed beside its exposed body. The block `free(b)`
 takes is a piece of that body, so `two(b)` does not show that the memory it
-covers misses the block.
+covers misses the block. The scope cannot close without the piece.
 
 ```c filename=a_free_inside_an_opened_resource_is_not_settled_by_it.c
 #include <stdlib.h>
@@ -27,5 +27,5 @@ void f(int32* b) {
 ```
 
 ```expect
-fail: resource would remain usable after its allocation is freed
+fail: closing `with(two(b))` failed
 ```

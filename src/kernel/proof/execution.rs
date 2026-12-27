@@ -2971,18 +2971,26 @@ impl CheckedResourceObservation {
         };
         let observed_at = after_state.program_point();
         let described = after_state.description();
-        let body_is_held = raw_children
-            .iter()
-            .filter(|fact| fact.is_own())
-            .all(|fact| {
-                before_state
-                    .resources()
-                    .directly_supporting_fact(fact, assumptions)
-                    .is_some()
-            });
+        let mut body = raw_children.iter().filter(|fact| fact.is_own());
+        let mut body_is_held = body.clone().all(|fact| {
+            before_state
+                .resources()
+                .directly_supporting_fact(fact, assumptions)
+                .is_some()
+        });
+        let observes_open_member =
+            !body_is_held && before_state.views_open_member(observed, assumptions);
+        if observes_open_member {
+            // A call can give a range of the body back in pieces.
+            body_is_held = body
+                .try_fold(before_state.resources().clone(), |held, fact| {
+                    held.without_fact_incrementally(fact, assumptions)
+                })
+                .is_some();
+        }
         let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
         // Its facts were stated of a body a call may since have taken.
-        if !body_is_held && before_state.views_open_member(observed, assumptions) {
+        if observes_open_member && !body_is_held {
             return Err(
                 "the observed resource is open and its body is not held here; observe it after its scope closes",
             );

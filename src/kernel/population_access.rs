@@ -350,6 +350,17 @@ impl ExecutionState {
                 .is_some()
     }
 
+    /// `resources` without the owned members whose bodies are open. Such a
+    /// member stays listed beside its exposed body, which alone says what is
+    /// still held of it. One indexed removal per open body.
+    pub(in crate::kernel) fn without_open_members(
+        &self,
+        resources: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> ResourceContext {
+        self.split_owned_open_members(resources, assumptions).1
+    }
+
     /// Whether `view` can only be served by an owned member whose body is
     /// open. The member's facts may not hold until its body is restored.
     pub(in crate::kernel) fn views_open_member(
@@ -359,8 +370,7 @@ impl ExecutionState {
     ) -> bool {
         self.population_access.0.is_some()
             && !self
-                .split_owned_open_members(&self.resources, assumptions)
-                .1
+                .without_open_members(&self.resources, assumptions)
                 .satisfies_fact(view, assumptions)
     }
 
