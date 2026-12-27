@@ -3485,3 +3485,4 @@ generated in resource bodies. Speed not measured.
 - 03:09 (real, 12-27): lane 19's rebased repair 27/28; the 28th (in += n) comes from #8077, not #8073 -> lane 21. Open in repair: fold then proof if with folds in each arm at function exit. Wide corpus run going.
 - 03:10 (real, 12-27): lane 23 comparison follow-up (399 remainder) on 9b0dd23131, gate running: 38 false forms refused, no new losses beyond 391's; 'a == p + n' stays open. 398 d07113d1b0 clean on its forms; rerun on f89bd93bb9.
 - 03:13 (real, 12-27): lane 23 follow-up pushed 20bb55ead7 (claude/soundness-23-compared-places, +54/-16), gate restarted; if gate OK and NO loss vs master 9b0dd23131 -> standing approval applies. #8052/8056/8064/8075 attack: no new hole.
+- 03:18 (real, 12-27): STORE BESIDE FOLDED ready as proposal: bc46c9d804 (claude/soundness-07-store-beside-folded, +80/-38 verifier) on lend repair; gate OK, 15 of 245 more verify, 0 lost; after six rows -> USER optional.
