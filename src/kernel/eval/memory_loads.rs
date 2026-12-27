@@ -5833,6 +5833,9 @@ fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
     memory.may_be_an_unnamed_new_block(pointer)
 }
 
+/// The most copies through other cells a pointer is followed.
+const COPIES_FOLLOWED: usize = 2;
+
 /// Row 413 trial, off unless `N413` is set: whether a recent store may have left
 /// in the cell `pointer` was read from the pointer to a block `memory` shows
 /// freed. Looks at a fixed number of steps before the read.
@@ -5846,7 +5849,7 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
         return false;
     }
     let mut steps = 4 * STORES_CHECKED_FOR_A_NEW_BLOCK;
-    may_have_read_a_freed_block(pointer, memory, 2, &mut steps, assumptions)
+    may_have_read_a_freed_block(pointer, memory, COPIES_FOLLOWED, &mut steps, assumptions)
 }
 
 /// [`trial_413_reads_a_freed_block`], following up to `copies` copies of the
@@ -5858,6 +5861,7 @@ fn may_have_read_a_freed_block(
     remaining: &mut usize,
     assumptions: &PureFactContext,
 ) -> bool {
+    let copied = copies < COPIES_FOLLOWED;
     let AddressBase::Load(load) = &pointer.base else {
         return false;
     };
@@ -5874,6 +5878,16 @@ fn may_have_read_a_freed_block(
             || assumptions.decide_boolean_operand(
                 StoredConditionTerm::address_equal(left, right).producer_view(),
             ) == Some(true)
+    };
+    // The facts where the cell still holds what was stored at `written`.
+    let read_from = |written: &Address, later: &[Address]| {
+        let same = StoredConditionTerm::address_equal(written, cell);
+        later.iter().fold(
+            assumptions.clone().assume_condition_field(same, true),
+            |facts, later| {
+                facts.assume_condition_field(StoredConditionTerm::address_equal(later, cell), false)
+            },
+        )
     };
     // Whether the places written since then are every place the cell can be, by
     // its index's recorded bounds.
@@ -5906,6 +5920,19 @@ fn may_have_read_a_freed_block(
                 value,
                 ..
             } => {
+                // A copied pointer counts only if it surely came from there:
+                // moving an array's last element into a freed slot copies one
+                // that is stale only when nothing moves.
+                if copied
+                    && !proven_equal(written, cell)
+                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                        written,
+                        cell,
+                        assumptions,
+                    )
+                {
+                    return false;
+                }
                 if let Some(stored) = value.value().pointer()
                     && !overwritten.iter().any(|later| proven_equal(later, written))
                     && assumptions.decide_boolean_operand(
@@ -5921,12 +5948,13 @@ fn may_have_read_a_freed_block(
                         .deallocated_heap_allocation_holding(stored.address(), assumptions)
                         .is_some()
                         || copies > 0
+                            && matches!(stored.address().base, AddressBase::Load(_))
                             && may_have_read_a_freed_block(
                                 stored.address(),
                                 memory,
                                 copies - 1,
                                 remaining,
-                                assumptions,
+                                &read_from(written, &overwritten),
                             ))
                 {
                     return true;
