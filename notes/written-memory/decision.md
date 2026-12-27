@@ -42,7 +42,8 @@ after:   consumes uninitialized(destination[0..bytes]);
 `memcpy` keeps its contract. Its destination counts as written when it is named as bytes and
 the caller shows every source byte written.
 
-**Existing proofs.** No C program changes. 3 examples change (+64 / -25 lines), and 39
+**Existing proofs.** No C program changes. 3 examples change (+65 / -26 lines; each edit is
+listed in `details.md`), and 39
 mdtests (+55 / -53):
 
 | mdtests | Change |

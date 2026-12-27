@@ -31,8 +31,8 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 | New mdtests | 94 files, 4,944 lines, of which 86 are tests and the rest C++ captures |
 | Language and library reference | +32 / -6 |
 | Contract of `memset` | +2 / -1 |
-| Example proofs | +59 / -25, in 3 files |
-| Existing mdtests | +53 / -51, in 37 files |
+| Example proofs | +65 / -26, in 3 files |
+| Existing mdtests | +55 / -53, in 39 files |
 
 No C program changes, and the cJSON and json-c proofs need no edits.
 
@@ -208,23 +208,58 @@ term, which breaks the raise-lower principle and can affect `click expand`. It p
 false. Master does it (`programs/raise-lower/u6.click`). The fact is now stated after the
 cell is named, and the audit reports no such fact in arena at c70a1eee00.
 
+## Every edit to the example proofs
+
+Counted at 00dfa3785a against master 31f1eb2458: 3 files, +65 / -26. No C program changes.
+
+`examples/runtime-int32-allocation/allocation.click` (+2 / -2)
+
+- `allocated_int32s` and `maybe_allocated_int32s`: `owns data[0..count]` becomes
+  `owns uninitialized(data[0..count])`. The block is fresh from `malloc`.
+
+`examples/owned-vector/vector.click` (+21 / -16)
+
+- `empty_vector`: `owns uninitialized(owner->data[0..owner->cap])`.
+- `nonempty_vector`, `vector_storage`, `allocated_vector`: the one clause over `0..cap` becomes
+  `owns owner->data[0..owner->len]` and `owns uninitialized(owner->data[owner->len..owner->cap])`.
+- `vector_copy`: takes `dst` as `uninitialized(...)` and gives back `dst[0..length]` written and
+  the rest `uninitialized(...)`. It views `src[0..length]`, not `src[0..src_capacity]`; its
+  separation lines follow. One new loop invariant: `defined(dst[k])` for each `k` copied.
+- `vector_clear`: one `fold` is dropped.
+
+`examples/arena/arena_cells.click` (+42 / -8)
+
+- `uninitialized(...)` around the free cells or the region in `arena_cells`, `arena_region`,
+  `arena_window` (2), `arena_clear_window` (2), `arena_scan`, and `saved_region`. Master added
+  `saved_region` after the last count; it holds a region just allocated and not yet written.
+- `preserved_cell`: `fact defined(*p)`.
+- `arena_init`: a loop invariant that the `occupied` cells passed so far are written.
+- `arena_write`: two `ensures defined(...)` for the cell written, and the proof of one.
+- `arena_read`: `requires defined(...)` for the cell read.
+- `arena_pipeline`: nine added `have` steps that carry `defined(...)` from the writes to the
+  reads.
+
+Library: `memset` in `library/c/string.interface.click` (+2 / -1), shown in `decision.md`.
+
 ## Every checked-in proof that changes
 
 | File | Lines |
 |---|---|
-| `examples/arena/arena_cells.click` | +36 / -7 |
+| `examples/arena/arena_cells.click` | +42 / -8 |
 | `examples/owned-vector/vector.click` | +21 / -16 |
 | `examples/runtime-int32-allocation/allocation.click` | +2 / -2 |
 | `mdtests/a_call_accepts_proved_initialization_of_a_symbolic_byte_range.md` | +1 / -11 |
 | `mdtests/a_call_forgets_a_write_that_spans_an_inner_pointer.md` | +1 / -1 |
 | `mdtests/a_call_is_given_bytes_written_on_both_sides_of_an_equality.md` | +2 / -1 |
-| `mdtests/a_copy_hands_on_only_the_padding_shown_written.md` | +8 / -4 |
 | `mdtests/a_copied_heap_pointer_retains_its_root_bounds.md` | +1 / -1 |
+| `mdtests/a_copy_hands_on_only_the_padding_shown_written.md` | +8 / -4 |
 | `mdtests/a_field_past_the_unwritten_bytes_of_an_equal_pointer_is_read.md` | +3 / -2 |
 | `mdtests/a_function_returns_a_bounded_64_bit_malloc_block.md` | +1 / -1 |
 | `mdtests/a_list_is_not_folded_over_a_link_nobody_wrote.md` | +1 / -1 |
+| `mdtests/a_wide_read_of_bytes_written_through_two_parameters.md` | +1 / -1 |
 | `mdtests/an_allocator_may_split_its_block_into_adjacent_cell_ranges.md` | +2 / -2 |
 | `mdtests/an_unwritten_byte_named_from_one_pointer_is_written_from_another.md` | +1 / -0 |
+| `mdtests/authority_wildcard_private_body_overlap.md` | +1 / -1 |
 | `mdtests/byte_representation_partial_copy_frontier.md` | +1 / -1 |
 | `mdtests/bytes_written_after_unfolding_through_an_equal_pointer_are_passed_whole.md` | +1 / -1 |
 | `mdtests/bytes_written_after_unfolding_through_an_equal_pointer_are_read_whole.md` | +1 / -1 |
