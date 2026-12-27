@@ -5802,6 +5802,14 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
+    let may_leave_a_block = statement_may_make_a_block(body, environment)
+        && loop_may_hold_a_block(entry_state, resource_specs, definitions);
+    let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
+        |kept| match may_leave_a_block {
+            true => kept.opening_folded(definitions),
+            false => kept,
+        },
+    );
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5809,9 +5817,8 @@ pub(super) fn prepare_loop_top_state(
         variables,
         budget,
         loop_havoc_ranges.as_deref(),
-        kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
-        statement_may_make_a_block(body, environment)
-            && loop_may_hold_a_block(entry_state, resource_specs, definitions),
+        kept,
+        may_leave_a_block,
     )?;
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();

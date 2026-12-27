@@ -2501,6 +2501,13 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         for index in 0..boxes {
             residual = residual.unchecked_with_fact(folded(index));
         }
+        // A loop records how to open what it keeps folded, once a family.
+        let kept_across_loop = CallKeptRanges::new(residual.clone(), Vec::new(), None);
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            kept_across_loop.opening_folded(&definitions)
+        });
+        assert!(opened.folded_clause_holds(&facts, &start(0), 8));
+        assert!(work <= 8, "boxes={boxes} work={work}");
         let kept = CallKeptOwnership::new(
             residual,
             CallKeptRanges::new(ResourceContext::new(), Vec::new(), Some(definitions)),

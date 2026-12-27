@@ -2655,6 +2655,33 @@ impl ProgramPoint {
             .collect()
     }
 
+    /// The point where the loop whose head this is was entered, when `holds`
+    /// accepts what the function kept across it. The head's other steps only
+    /// give the locals the body changes new values.
+    pub(in crate::kernel) fn loop_entry_keeping(
+        &self,
+        holds: &dyn Fn(&super::CallKeptRanges) -> bool,
+    ) -> Option<Self> {
+        let [before] = &*self.path.predecessors() else {
+            return None;
+        };
+        let mut log = self.path.steps()?;
+        if !log.contiguous || !before.matches_indexed_view(&log.first_base) {
+            return None;
+        }
+        while let MemoryDerivation::CellObserved { .. } = &*log.step {
+            crate::instrumentation::record_deterministic_work(1);
+            log = log.previous.clone()?;
+        }
+        match &*log.step {
+            MemoryDerivation::LoopHavoc {
+                kept_by_function: Some(kept),
+                ..
+            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), before)),
+            _ => None,
+        }
+    }
+
     /// The point on a path a read through this point was made at: the
     /// point's own path. `None` for a point with no path.
     pub fn read_site(&self) -> Option<PathLink> {
