@@ -12249,7 +12249,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         ),
-        facts,
+        facts.clone(),
         ExecutionProofConstants {
             source_layout: SourceExecutionLayout::new(parsed_function.body()),
             ..ExecutionProofConstants::default()
@@ -12343,7 +12343,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         ),
-        vec![selecting_fact],
+        facts.with_kernel_checked_fact(selecting_fact),
         ExecutionProofConstants {
             source_layout: SourceExecutionLayout::new(parsed_function.body()),
             ..ExecutionProofConstants::default()
