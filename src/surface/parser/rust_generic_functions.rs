@@ -72,84 +72,105 @@ pub(super) fn write_returned_loans(
     }
     let mut output = Vec::with_capacity(source.len());
     let mut next = 0;
-    for (body, open, close, loan) in heads {
+    for (body, open, close, result) in heads {
+        output.extend_from_slice(&source[next..=body]);
+        next = body + 1;
         let position = &source[body].1;
-        let (generic, arguments) = names::split_type_arguments(&loan.operation);
-        let block = library
-            .get(&generic)
-            .ok_or_else(|| error_at(position, "missing returned loan interface"))?;
-        if block.parameters_named.len() != loan.inputs.len() || block.names.len() != arguments.len()
-        {
-            return Err(error_at(
-                position,
-                "returned loan interface has the wrong arity",
-            ));
-        }
         let parameters = parameter_names(&source, open, close)
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| error_at(position, "name the parameters of a returned loan"))?;
         let end = matching(&source, body)
             .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
-        // Explicit authority for this loan takes the place of the default.
-        // Clauses for other arguments are independent of the returned slot.
-        let receiver = match loan.inputs.first() {
-            Some(LoanInput::Parameter(index)) => parameters.get(*index),
-            _ => None,
-        }
-        .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
-        if split_clauses(&source[body + 1..end]).iter().any(|clause| {
-            rust_reference_authority::states_authority(clause, receiver)
-                || rust_reference_authority::states_authority(clause, "result")
-        }) {
-            continue;
-        }
-        let mut bindings = BTreeMap::new();
-        for (name, &input) in block.parameters_named.iter().zip(&loan.inputs) {
-            let name = name
-                .as_deref()
-                .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
-            let value = match input {
-                LoanInput::Parameter(index) => Token::Ident(
-                    parameters
-                        .get(index)
-                        .ok_or_else(|| error_at(position, "missing returned loan parameter"))?
-                        .clone(),
-                ),
-                LoanInput::Usize(value) => Token::UInt64Number(value),
-            };
-            bindings.insert(name, value);
-        }
-        let mut contract = Vec::new();
-        write_specialized_contract(&mut contract, block, &arguments, &[], bindings)?;
-        let clauses = contract
-            .iter()
-            .position(|(t, _)| *t == Token::LBrace)
-            .expect("the library block has a contract");
-        output.extend_from_slice(&source[next..=body]);
-        next = body + 1;
-        for mut clause in split_clauses(&contract[clauses + 1..contract.len() - 1]) {
-            let Some((Token::Ident(access), _)) = clause.first_mut() else {
-                continue;
-            };
-            match access.as_str() {
-                "views" | "owns" | "consumes" | "produces" => {}
-                // Only assumed interfaces can promise an opaque projection
-                // or intact transfer. The definition must prove the returned
-                // resource, including the source of a held view.
-                "projects" => {
-                    *access = "produces".into();
-                    if !matches!(clause.last(), Some((Token::RustLoanSource(_), _))) {
-                        return Err(error_at(position, "missing source of a projected loan"));
-                    }
-                }
-                "moves_out" if loan.transparent => clause[0].0 = Token::RustLoanMove,
-                "moves_out" => *access = "produces".into(),
-                "moves_in" => *access = "consumes".into(),
-                _ => continue,
+        let clauses = split_clauses(&source[body + 1..end]);
+        // A pair of independent loans contributes two single-result
+        // contracts. Qualify both the result and the private view labels.
+        for (field, loan) in std::iter::once(result)
+            .chain(result.second.as_deref())
+            .enumerate()
+        {
+            let (generic, arguments) = names::split_type_arguments(&loan.operation);
+            let block = library
+                .get(&generic)
+                .ok_or_else(|| error_at(position, "missing returned loan interface"))?;
+            if block.parameters_named.len() != loan.inputs.len()
+                || block.names.len() != arguments.len()
+            {
+                return Err(error_at(
+                    position,
+                    "returned loan interface has the wrong arity",
+                ));
             }
-            output.extend(clause.into_iter().map(|(t, _)| (t, position.clone())));
-            output.push((Token::Semicolon, position.clone()));
+            // Explicit authority for this loan takes the place of the default.
+            // Clauses for other arguments are independent of the returned slot.
+            let receiver = match loan.inputs.first() {
+                Some(LoanInput::Parameter(index)) => parameters.get(*index),
+                _ => None,
+            }
+            .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
+            if clauses.iter().any(|clause| {
+                rust_reference_authority::states_authority(clause, receiver)
+                    || rust_reference_authority::states_authority(clause, "result")
+            }) {
+                continue;
+            }
+            let mut bindings = BTreeMap::new();
+            for (name, &input) in block.parameters_named.iter().zip(&loan.inputs) {
+                let name = name
+                    .as_deref()
+                    .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
+                let value = match input {
+                    LoanInput::Parameter(index) => Token::Ident(
+                        parameters
+                            .get(index)
+                            .ok_or_else(|| error_at(position, "missing returned loan parameter"))?
+                            .clone(),
+                    ),
+                    LoanInput::Usize(value) => Token::UInt64Number(value),
+                };
+                bindings.insert(name, value);
+            }
+            let mut contract = Vec::new();
+            write_specialized_contract(&mut contract, block, &arguments, &[], bindings)?;
+            let clauses = contract
+                .iter()
+                .position(|(t, _)| *t == Token::LBrace)
+                .expect("the library block has a contract");
+            for mut clause in split_clauses(&contract[clauses + 1..contract.len() - 1]) {
+                let Some((Token::Ident(access), _)) = clause.first_mut() else {
+                    continue;
+                };
+                match access.as_str() {
+                    "views" | "owns" | "consumes" | "produces" => {}
+                    // Only assumed interfaces can promise an opaque projection
+                    // or intact transfer. The definition must prove the returned
+                    // resource, including the source of a held view.
+                    "projects" => {
+                        *access = "produces".into();
+                        if !matches!(clause.last(), Some((Token::RustLoanSource(_), _))) {
+                            return Err(error_at(position, "missing source of a projected loan"));
+                        }
+                    }
+                    "moves_out" if loan.transparent => clause[0].0 = Token::RustLoanMove,
+                    "moves_out" => *access = "produces".into(),
+                    "moves_in" => *access = "consumes".into(),
+                    _ => continue,
+                }
+                for (mut token, _) in clause {
+                    if result.second.is_some() {
+                        if let Token::RustLoanSource(label) = &mut token {
+                            label.push_str(&field.to_string());
+                        }
+                        if matches!(&token, Token::Ident(name) if name == "result") {
+                            output.push((token, position.clone()));
+                            output.push((Token::Dot, position.clone()));
+                            token = Token::Number(field as u32);
+                        }
+                    }
+                    output.push((token, position.clone()));
+                }
+                output.push((Token::Semicolon, position.clone()));
+            }
         }
     }
     output.extend_from_slice(&source[next..]);
