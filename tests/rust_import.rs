@@ -4644,6 +4644,108 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: split halves need one vector and a recoverable midpoint"]
+fn charon_returned_splits_reject_unrelated_origins() {
+    for (root, source) in [
+        (
+            "ranges::shifted",
+            "pub fn shifted<T>(v: &Vec<T>, n: usize) -> &[T] { v.split_at(n + 1).1 }",
+        ),
+        (
+            "ranges::mixed",
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(1).1)
+        }",
+        ),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        fs::write(p.root.join("ranges.rs"), source).unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!([root]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let error = p.refresh().unwrap_err();
+        assert!(
+            error.contains("a returned split must have one vector origin"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested split bounds, siblings and writeback"]
+fn charon_nested_split_loans_follow_the_original_vector() {
+    check_split_claims(
+        "design/charon-trial/nested-splits",
+        include_str!("../design/charon-trial/nested-splits/ranges.click"),
+        [
+            ("halves", "result.1) == mid;", "result.1) == 0u64;"),
+            ("exchange", "cut < v.len() - mid", "cut < v.len()"),
+            ("exchange", "mid + cut, old(v[mid])", "cut, old(v[mid])"),
+            ("inspect", "cut < v.len() - mid", "cut <= v.len() - mid"),
+            ("take", "result == old(v[mid])", "result == old(v[0u64])"),
+            (
+                "take",
+                "vec::set(old(*v), mid, Option<Box<T>>::None)",
+                "old(*v)",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned descendants preserve the root and every split bound"]
+fn charon_deep_split_returns_preserve_the_selected_range() {
+    check_split_claims(
+        "design/charon-trial/deep-splits",
+        include_str!("../design/charon-trial/deep-splits/ranges.click"),
+        [
+            ("window", "width <= v.len() - start", "width <= v.len()"),
+            ("window_mut", "skip <= width", "skip <= v.len()"),
+            ("pair", "result.0) == start", "result.0) == 0u64"),
+            ("pair_mut", "start + cut", "cut"),
+            ("present", "skip < width", "skip <= width"),
+            (
+                "take",
+                "vec::set(old(*v), start + skip",
+                "vec::set(old(*v), skip",
+            ),
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_split_claims<'a>(
+    fixture: &str,
+    source: &str,
+    mutations: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) {
+    let p = Project::from_fixture(fixture);
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in mutations {
+        let head = format!("fn ranges::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the split must retain its relative bounds and absolute offset");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: replay projections of the saved split result"]
 fn charon_split_loan_tuple_projections_replay() {
     let source = include_str!("../design/charon-trial/split-loans/halves.click");

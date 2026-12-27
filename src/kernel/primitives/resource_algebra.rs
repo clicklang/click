@@ -10294,8 +10294,12 @@ impl ResourceContext {
                         && selected.base() != range.base()
                         && constant_range_span(selected).is_some() =>
                 {
+                    // A byte copy hands its cell back in bytes, `(p + i)[0..4]`,
+                    // whose index counts the request's elements.
+                    let in_elements =
+                        memory_range_in_element_width(selected, range.element_width());
                     ResourceFact::own_memory(memory_range_rebased(
-                        selected,
+                        in_elements.as_ref().unwrap_or(selected),
                         range.base(),
                         assumptions,
                     )?)
@@ -10348,7 +10352,7 @@ impl ResourceContext {
             // The rest of a split keeps the request's elements, where the
             // piece taken from it may count bytes.
             let successor = candidates
-                .sole_owned_start(&combined_range.end_pointer())
+                .sole_owned_start_beside(&combined_range.end_pointer())
                 .or_else(|| {
                     let respelled = wide_memory_range_in_element_width(
                         combined_range,
@@ -10356,7 +10360,7 @@ impl ResourceContext {
                         assumptions,
                     )
                     .filter(|_| combined_range.element_width() != range.element_width())?;
-                    candidates.sole_owned_start(&respelled.end_pointer())
+                    candidates.sole_owned_start_beside(&respelled.end_pointer())
                 })?;
             joined = Some(combined);
             next = successor;
@@ -14991,6 +14995,42 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
         && below(&right_start, &left_end)
 }
 
+/// `required`, a wide window with constant bounds, in the `int32` bounds of
+/// an `Int32` owner whose own bounds are not decided to widen, such as
+/// `a[i + 1..n]`. Constants up to `INT_MAX` are one number in both formats,
+/// so the two spellings name the same elements.
+fn constant_window_in_int32(
+    available: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    if available.has_wide_bounds() || required.has_holes() {
+        return None;
+    }
+    let (start, end) = required.wide_bound_operands()?;
+    let bound = |bound: MachineOperandView<'_>| {
+        let value = i32::try_from(bound.uint64_constant()?).ok()?;
+        Some(StoredMachineTerm::new(
+            MachineIntegerType::Int32,
+            KernelTerm::int32_literal(value as u32),
+        ))
+    };
+    let (start, end) = (bound(start)?, bound(end)?);
+    if shared_wide_range_bounds(available, assumptions).is_some() {
+        return None;
+    }
+    Some(
+        MemoryRange::from_bound_operands(
+            required.base().clone(),
+            start,
+            end,
+            required.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(required),
+    )
+}
+
 /// The positive coverage routes of [`memory_range_covers`], for two
 /// equal-width ranges that are not syntactically equal and not in provably
 /// distinct blocks. The caller applies the explicit-separation veto.
@@ -15000,6 +15040,9 @@ fn memory_range_covered_by_some_route(
     assumptions: &PureFactContext,
 ) -> bool {
     if available.has_wide_bounds() || required.has_wide_bounds() {
+        if let Some(required) = constant_window_in_int32(available, required, assumptions) {
+            return memory_range_covered_by_some_route(available, &required, assumptions);
+        }
         return wide_memory_range_covers(available, required, assumptions);
     }
     if memory_range_covers_with_exact_index(available, required, assumptions) {
@@ -15587,6 +15630,9 @@ pub(in crate::kernel) fn split_memory_range(
                 )?;
                 split_memory_range(&available, required, assumptions)
             });
+        }
+        if let Some(required) = constant_window_in_int32(available, required, assumptions) {
+            return split_memory_range(available, &required, assumptions);
         }
         let (start, end) = shared_wide_range_bounds(available, assumptions)?;
         // A window at another spelling of the base, `(bytes + index)[0..4]`
@@ -16932,9 +16978,9 @@ pub(in crate::kernel) fn int32_range_fits_one_span(
 /// ([`crate::kernel::reasoning::ExactElementDelta`]). A range's
 /// first element is the signed value of its start and its length the
 /// wrapping difference of its bounds, so the restated start must be exact: a
-/// constant that fits `int32`, or the delta's symbolic index itself with no
-/// constant beside it, since `i + k` is `sext(i) + k` only while it does not
-/// wrap. The restated end is the start plus the same length, which the
+/// constant that fits `int32`, the delta's symbolic index itself, or that
+/// index plus a constant where [`exact_shifted_endpoint`] decides the sum does
+/// not wrap, since only then is `i + k` `sext(i) + k`. The restated end is the start plus the same length, which the
 /// wrapping difference preserves.
 fn memory_range_rebased(
     range: &MemoryRange,
@@ -16953,7 +16999,14 @@ fn memory_range_rebased(
     } else if offset == 0 {
         KernelTerm::retained_machine_operand(MachineIntegerType::Int32, delta.index.operand_view())
     } else {
-        return None;
+        let offset = KernelTerm::int32_literal(i32::try_from(offset).ok()? as u32);
+        let offset = MachineOperandView::Shared(&offset);
+        let index = delta.index.operand_view();
+        if !exact_shifted_endpoint(index, offset, assumptions) {
+            return None;
+        }
+        let start = crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, index, offset);
+        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, start.operand_view())
     };
     let count = KernelTerm::int32_literal(i32::try_from(count).ok()? as u32);
     let end = KernelTerm::machine_add_folded32(

@@ -152,6 +152,81 @@ impl Adapter<'_> {
         Ok(Some(function))
     }
 
+    /// A deref temporary denotes the vector receiver, checked separately
+    /// by vector_receivers. Other splits must borrow an existing slice loan.
+    /// Keep the two signatures distinct even at the same element type.
+    pub(super) fn nested_splits(&self, blocks: &mut [out::MirBlock]) -> Result<(), String> {
+        let mut methods = self.core_methods.borrow_mut();
+        let mut conversions = BTreeSet::new();
+        let mut splits = Vec::new();
+        for (id, block) in blocks.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let T::Call {
+                function: MirCallee::Direct(name),
+                destination: Some(dest),
+                ..
+            } = &block.terminator
+            else {
+                continue;
+            };
+            match methods
+                .get(name)
+                .and_then(|method| method.core_method.as_deref())
+            {
+                Some("Vec::deref" | "Vec::deref_mut") => {
+                    conversions.insert(dest.clone());
+                }
+                Some("Vec::split_at" | "Vec::split_at_mut") => splits.push(id),
+                _ => {}
+            }
+        }
+        for id in splits {
+            let T::Call {
+                function: MirCallee::Direct(name),
+                arguments,
+                ..
+            } = &mut blocks[id].terminator
+            else {
+                unreachable!()
+            };
+            if matches!(arguments.first(), Some(E::Local { name }) if conversions.contains(name)) {
+                continue;
+            }
+            let original = &methods[name];
+            let half = original
+                .return_type
+                .split_half()
+                .ok_or_else(|| unsupported("nested split result"))?;
+            let (element, mutable) = half.slice_handle().unwrap();
+            let (owner, method) = if mutable {
+                ("SliceMut", "split_at_mut")
+            } else {
+                ("SliceRef", "split_at")
+            };
+            let mut nested = super::super::names::qualified_name([owner, method]);
+            super::super::names::push_type_argument(
+                &mut nested,
+                &element
+                    .resource_type_name()
+                    .ok_or_else(|| unsupported("slice element resource"))?,
+            );
+            let mut parameters = vec![("s", half.clone()), ("mid", Type::Usize)];
+            if mutable {
+                parameters.push(("v", original.parameters[0].value_type.clone()));
+            }
+            let declaration = core_declaration(
+                &nested,
+                original.return_type.clone(),
+                parameters,
+                format!("{owner}::{method}"),
+                original.span.clone(),
+            );
+            methods.entry(nested.clone()).or_insert(declaration);
+            *name = nested;
+        }
+        Ok(())
+    }
+
     /// A MIR borrow of an indexed handle is a loan with an expiry. Give it
     /// the same call boundary as compiler-selected Index and IndexMut calls.
     pub(super) fn slice_index_calls(

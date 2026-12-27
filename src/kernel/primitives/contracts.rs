@@ -3878,17 +3878,20 @@ impl MemoryRange {
         self.constant_end().map(|bits| i64::from(bits as i32))
     }
 
-    /// Whether either bound is not a constant.
-    pub(crate) fn has_symbolic_bounds(&self) -> bool {
+    /// Whether the start and the end are each not a constant.
+    pub(crate) fn symbolic_bounds(&self) -> [bool; 2] {
         match self.kind {
             RangeIndexKind::Int32 => {
-                self.start_bound.as_const().is_none() || self.end_bound.as_const().is_none()
+                [&self.start_bound, &self.end_bound].map(|bound| bound.as_const().is_none())
             }
-            RangeIndexKind::UInt64 => {
-                self.start_bound.operand_view().uint64_constant().is_none()
-                    || self.end_bound.operand_view().uint64_constant().is_none()
-            }
+            RangeIndexKind::UInt64 => [&self.start_bound, &self.end_bound]
+                .map(|bound| bound.operand_view().uint64_constant().is_none()),
         }
+    }
+
+    /// Whether either bound is not a constant.
+    pub(crate) fn has_symbolic_bounds(&self) -> bool {
+        self.symbolic_bounds().contains(&true)
     }
 
     pub(in crate::kernel) fn ends_at_a_constant(&self) -> bool {

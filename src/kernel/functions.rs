@@ -13213,49 +13213,81 @@ fn candidate_planning_resources(
     bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
-    // The folded resources this call takes whole. Built only for a view that a
-    // folded resource supplies.
-    let taken_whole = std::cell::OnceCell::<BTreeSet<&ResourceFact>>::new();
-    let is_taken_whole = |folded: &ResourceFact| {
-        taken_whole
+    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
+        return caller_resources.clone();
+    }
+    // A closed scope can leave the caller's index a step behind its registered
+    // state. A body opened from that index would miss its symbolic ranges.
+    let mut resources = caller_resources.fork_with_equalities(assumptions);
+    let is_viewed_composite = |requirement: &CheckedResourceFact| {
+        requirement.fact.is_view()
+            && matches!(requirement.fact.resource(), Resource::Composite { .. })
+    };
+    // Heads this call takes or borrows whole. They stay folded: a lent head
+    // backs every view of its body, and a taken one leaves nothing to lend.
+    // Built only for a view that a folded resource publishes.
+    let whole_heads = std::cell::OnceCell::<BTreeSet<ResourceOccurrenceId>>::new();
+    let is_used_whole = |support: ResourceOccurrenceId| {
+        whole_heads
             .get_or_init(|| {
                 requirements
                     .iter()
-                    .map(|requirement| &requirement.fact)
-                    .filter(|fact| {
-                        fact.is_own() && matches!(fact.resource(), Resource::Composite { .. })
+                    .filter(|requirement| {
+                        matches!(requirement.fact.resource(), Resource::Composite { .. })
                     })
+                    .filter_map(|requirement| {
+                        caller_resources
+                            .directly_supporting_owned_entry(&requirement.fact, assumptions)
+                    })
+                    .map(|(support, _)| support)
                     .collect()
             })
-            .contains(folded)
+            .contains(&support)
+    };
+    // A view a folded resource publishes is readable, but its bytes are lent
+    // from the body. That one resource has to be opened, unless the call
+    // uses it whole, the view is already a borrow, or it describes no cells.
+    let publishing_head = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
+        let (support, owner) =
+            resources.directly_supporting_owned_entry(&requirement.fact, assumptions)?;
+        (requirement.fact.is_view()
+            && matches!(owner.resource(), Resource::Composite { .. })
+            && !bindings.holds(support)
+            && bindings
+                .select_bound_view(&requirement.fact, resources, assumptions)
+                .is_none()
+            && !requirement.fact.memory_range().is_some_and(|range| {
+                super::primitives::memory_range_is_proven_empty(range, assumptions)
+            })
+            && !is_used_whole(support))
+        .then(|| owner.clone())
     };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
-        let owner = resources.directly_supporting_owned_entry(&requirement.fact, assumptions);
-        // A folded resource publishes a view of what its body owns. The
-        // planner lends the memory itself, so that view is no backing unless
-        // the resource holds a borrow. One this call also takes stays folded,
-        // and the planner refuses the view.
-        if let Some((owner, folded)) = owner
-            && let Some(viewed) = requirement.fact.memory_view_range()
-            && matches!(folded.resource(), Resource::Composite { .. })
-            && !super::primitives::memory_range_is_proven_empty(viewed, assumptions)
-        {
-            return bindings.holds(owner)
-                || is_taken_whole(folded)
-                || bindings
-                    .select_bound_view(&requirement.fact, resources, assumptions)
-                    .is_some();
-        }
-        owner.is_some()
+        resources
+            .directly_supporting_owned_entry(&requirement.fact, assumptions)
+            .is_some()
             || (requirement.fact.is_view()
                 && !resources
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
                     .is_empty())
     };
-    let mut resources = caller_resources.clone();
-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
-        return resources;
-    }
+    let opens = |resources: &ResourceContext,
+                 composite: &ResourceFact,
+                 requirement: &CheckedResourceFact| {
+        crate::instrumentation::record_deterministic_work(1);
+        expand_composite_resource_fact(resources, composite, definitions, at, assumptions)
+            .filter(|expanded| {
+                supported(expanded, requirement) && publishing_head(expanded, requirement).is_none()
+            })
+            .map(|expanded| (expanded, composite.clone()))
+    };
+    let is_openable = |fact: &ResourceFact| {
+        fact.is_own()
+            && matches!(fact.resource(), Resource::Composite { name, .. }
+            if definitions.iter().any(|definition| {
+                definition.name() == name && !definition.is_recursive()
+            }))
+    };
     for requirement in requirements {
         // A viewed composite requirement is lent folded, through the checked
         // composite backing, so opening it here would destroy the head that
@@ -13263,31 +13295,25 @@ fn candidate_planning_resources(
         // transferred, not lent: a held composite that contains it one level
         // down is opened to supply it, exactly as the definitional route
         // consumes it (the caller keeps the other pieces and refolds).
-        if (requirement.fact.is_view()
-            && matches!(requirement.fact.resource(), Resource::Composite { .. }))
-            || supported(&resources, requirement)
-        {
+        if is_viewed_composite(requirement) {
             continue;
         }
         // Exactly one level, and only the composite that actually answers
         // this requirement: an expansion that does not supply it is not a
         // reason to destroy its packaging.
-        let opened = resources
-            .facts()
-            .iter()
-            .filter(|fact| {
-                fact.is_own()
-                    && matches!(fact.resource(), Resource::Composite { name, .. }
-                    if definitions.iter().any(|definition| {
-                        definition.name() == name && !definition.is_recursive()
-                    }))
-            })
-            .find_map(|composite| {
-                crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
-                    .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite.clone()))
-            });
+        let opened = if let Some(head) = publishing_head(&resources, requirement) {
+            is_openable(&head)
+                .then(|| opens(&resources, &head, requirement))
+                .flatten()
+        } else if supported(&resources, requirement) {
+            continue;
+        } else {
+            resources
+                .facts()
+                .iter()
+                .filter(|fact| is_openable(fact))
+                .find_map(|composite| opens(&resources, composite, requirement))
+        };
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
             resources = opened;

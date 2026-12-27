@@ -131,3 +131,91 @@ fn conditional_origins_follow_each_arm_once() {
         assert!(work >= n && work <= 16 * n, "n={n}, work={work}");
     }
 }
+
+/// Follow each selected child once, including when the innermost
+/// projection is hundreds of splits away from the vector parameter.
+#[test]
+fn returned_split_paths_visit_each_projection_once() {
+    let half = Type::Borrowed {
+        constructor: "SliceRef".into(),
+        element: Box::new(Type::U32),
+    };
+    let components = vec![half.clone(), half.clone()];
+    let split = |owner: &str| {
+        let mut name = names::qualified_name([owner, "split_at"]);
+        names::push_type_argument(&mut name, "u32");
+        let mut method = Function {
+            return_type: Type::Tuple {
+                components: components.clone(),
+            },
+            core_method: Some(format!("{owner}::split_at")),
+            ..wrapper(&name, "")
+        };
+        if owner == "SliceRef" {
+            method.parameters[0].value_type = half.clone();
+        }
+        method
+    };
+    let root = split("Vec");
+    let inner = split("SliceRef");
+    let methods = BTreeMap::from([(root.name.as_str(), &root), (inner.name.as_str(), &inner)]);
+    for n in [8, 64, 512] {
+        let mut f = wrapper("window", &root.name);
+        f.return_type = half.clone();
+        let mir = f.mir.as_mut().unwrap();
+        let mut receiver = f.parameters[0].name.clone();
+        mir.blocks.clear();
+        for i in 0..n {
+            let pair: MirLocalId = format!("pair{i}").into();
+            let method = if i == 0 { &root } else { &inner };
+            mir.blocks.push(MirBlock {
+                statements: vec![],
+                terminator_site: None,
+                terminator: T::Call {
+                    function: method.name.as_str().into(),
+                    arguments: vec![
+                        E::Local { name: receiver },
+                        E::Local {
+                            name: f.parameters[1].name.clone(),
+                        },
+                    ],
+                    owned_arguments: vec![],
+                    destination: Some(pair.clone()),
+                    result: None,
+                    target: 2 * i + 1,
+                },
+            });
+            receiver = if i + 1 == n {
+                mir.return_place.clone()
+            } else {
+                format!("slice{i}").into()
+            };
+            mir.blocks.push(MirBlock {
+                statements: vec![S::Assign {
+                    target: E::Local {
+                        name: receiver.clone(),
+                    },
+                    value: E::TupleField {
+                        base: Box::new(E::Local { name: pair }),
+                        components: components.clone(),
+                        index: i % 2,
+                    },
+                }],
+                terminator_site: None,
+                terminator: if i + 1 == n {
+                    T::Return
+                } else {
+                    T::Goto { target: 2 * i + 2 }
+                },
+            });
+        }
+        let ((path, origin), work) = crate::instrumentation::measure_deterministic_work(|| {
+            returned_call(&f, &methods).unwrap()
+        });
+        assert_eq!(origin, root.name);
+        assert_eq!(path.nested.len(), n - 1);
+        assert_eq!(path.nested[0], (2 * n - 2, Some(1)));
+        assert_eq!(path.projection, Some(0));
+        assert!(work >= n && work <= 12 * n, "n={n}, work={work}");
+    }
+}

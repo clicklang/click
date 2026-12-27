@@ -372,3 +372,100 @@ fn SliceMut::index_mut::on_expiry<T>(s: SliceMut<T>, i: usize, v: &mut Vec<T>, s
     ensures *v == click::rust::vec::set(old(*v), click::rust::vec::offset_mut<T>(s) + i, old(*slot));
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v));
 }
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceRef::split_at<T>(s: SliceRef<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views half_read<T>(s) as backing;
+    requires mid <= click::rust::vec::width<T>(s);
+    projects half_hold<T>(result.0) from backing;
+    projects half_hold<T>(result.1) from backing;
+    ensures click::rust::vec::read_elements<T>(result.0) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::read_elements<T>(result.1) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::offset<T>(result.0) == click::rust::vec::offset<T>(s);
+    ensures click::rust::vec::width<T>(result.0) == mid;
+    ensures click::rust::vec::offset<T>(result.1) == click::rust::vec::offset<T>(s) + mid;
+    ensures click::rust::vec::width<T>(result.1) == click::rust::vec::width<T>(s) - mid;
+}
+
+fn SliceRef::split_at::on_expiry<T>(s: SliceRef<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+    consumes half_hold<T>(slot.0);
+    consumes half_hold<T>(slot.1);
+}
+
+// Only the selected projection crosses the boundary.
+fn Vec::split_at::end_half<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+fn Vec::split_at::half<T>(v: &Vec<T>, mid: usize) -> SliceRef<T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires mid <= click::rust::vec::len(*v);
+    projects half_hold<T>(result) from backing;
+}
+
+fn Vec::split_at::half::on_expiry<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceMut::split_at_mut<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>) -> (SliceMut<T>, SliceMut<T>) {
+    consumes part<T>(v, s);
+    requires mid <= click::rust::vec::width_mut<T>(s);
+    produces part<T>(v, result.0);
+    produces part<T>(v, result.1);
+    ensures click::rust::vec::offset_mut<T>(result.0) == click::rust::vec::offset_mut<T>(s);
+    ensures click::rust::vec::width_mut<T>(result.0) == mid;
+    ensures click::rust::vec::offset_mut<T>(result.1) == click::rust::vec::offset_mut<T>(s) + mid;
+    ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::width_mut<T>(s) - mid;
+}
+
+fn SliceMut::split_at_mut::on_expiry<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>)) {
+    consumes part<T>(v, slot.0);
+    consumes part<T>(v, slot.1);
+    produces part<T>(v, s);
+}
+
+// Account for the discarded permission until the returned half expires.
+abstract resource retired_half<T>(v: *mut Vec<T>, mid: usize);
+
+fn Vec::split_at_mut::end_half<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half<T>(v: &mut Vec<T>, mid: usize) -> SliceMut<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires mid <= click::rust::vec::len(*v);
+    produces part<T>(v, result);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>, before: Vec<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    consumes retired_half<T>(v, mid);
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+// A returning split path leaves one root loan outstanding. End each
+// intermediate shared view and each unused child without restoring a parent.
+fn SliceRef::split_at::end_half<T>(slot: SliceRef<T>) {
+    consumes half_hold<T>(slot);
+}
+
+// The root already accounts for recovery of the vector. Dropping an
+// unused descendant grants no additional right to recover it.
+fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    ensures *v == old(*v);
+}

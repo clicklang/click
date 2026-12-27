@@ -3418,7 +3418,7 @@ impl OpenedContractEntry {
         source_facts: &(impl super::PropositionSource + ?Sized),
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<Self, RuntimeError> {
-        let contract = crate::kernel::program_function_contract_entry_with_refusal(
+        let (contract, root) = crate::kernel::program_function_contract_entry_with_refusal(
             caller_state,
             function,
             arguments,
@@ -3479,7 +3479,7 @@ impl OpenedContractEntry {
             contract,
             environment.byte_order_fact(),
         ));
-        let mut facts = PureFactStore::from_ordered(&propositions);
+        let mut facts = PureFactStore::from_entry_root(&propositions, root.into_context());
         facts.prepare_entry_resources(caller_state.resources());
         // Binding the arguments forked the resource index before the proof's
         // assumptions were established. Prepare that fork for the same graph

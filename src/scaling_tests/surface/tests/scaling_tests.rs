@@ -14270,3 +14270,29 @@ fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
     let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
     assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
 }
+
+/// A call that borrows from a folded resource opens the one that publishes
+/// the view, not each held resource in turn.
+#[test]
+fn a_call_opens_the_folded_resource_it_borrows_from() {
+    let works = [4, 8, 16].map(|count| {
+        let c = format!(
+            "int rd(const int *p);\nint probe({}, int *p) {{ return rd(p); }}\n",
+            pointers(count, ", ", |i| format!("int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(p: int32*) {{ owns p[0..2]; }}
+extern int32 rd(const int32* p) {{ views p[0..1]; ensures result == p[0]; }}
+int32 probe({}, int32* p) {{
+    {}
+    owns buf(p);
+    ensures result == old(p[0]);
+}} by {{ step(); step_until(function.exit); close(); }}"#,
+            pointers(count, ", ", |i| format!("int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns buf(u{i});")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    });
+    assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
+}
