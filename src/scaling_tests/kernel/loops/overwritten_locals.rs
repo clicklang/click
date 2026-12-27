@@ -115,3 +115,39 @@ fn reads_through_pointers_visit_each_local_once() {
         "the walk grows faster than the body: {costs:?}"
     );
 }
+
+/// A loop's exit records the pointers its facts state equal to a freed one,
+/// at a fixed cost for each fact.
+#[test]
+fn recording_equal_freed_pointers_is_linear_in_the_exits_facts() {
+    let mut costs = Vec::new();
+    for size in [16u64, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let place = |base| Address::new(base, AddressOffset::constant(0));
+        let pointer = |index| place(AddressBase::Symbolic(Variable(1_000 + index)));
+        let none = PureFactContext::new();
+        let freed = place(AddressBase::Heap(1));
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(4))
+            .and_then(|memory| memory.free_heap_block(&freed, &none).ok())
+            .unwrap();
+        let state = ExecutionState::new().with_memory(memory);
+        let equal = |left: &Address, right: &Address| {
+            let condition = StoredConditionTerm::address_equal(left, right);
+            ExecutionPureFact::new(Proposition::condition_is(condition, true))
+        };
+        let mut facts = vec![equal(&pointer(0), &freed)];
+        facts.extend((1..size).map(|index| equal(&pointer(2 * index), &pointer(2 * index + 1))));
+        let facts = ExecutionFacts::from(facts);
+        let (state, work) = crate::instrumentation::measure_deterministic_work(|| {
+            with_equal_pointers_freed(state, &facts, None, &none)
+        });
+        assert!(state.maybe_freed.contains_key(&pointer(0).base));
+        assert!(!state.maybe_freed.contains_key(&pointer(2).base));
+        costs.push((size, work));
+    }
+    assert!(
+        costs.windows(2).all(|pair| pair[1].1 <= 5 * pair[0].1),
+        "the walk grows faster than the facts: {costs:?}"
+    );
+}

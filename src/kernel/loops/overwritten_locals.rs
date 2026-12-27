@@ -9,6 +9,7 @@
 //! which of the two refusals applies.
 
 use super::*;
+use crate::kernel::eval::freed_allocation_at;
 use crate::kernel::spec::walk::SpecNode;
 use crate::kernel::termination::collect_spec_program_reads;
 use crate::persistent::PersistentMap;
@@ -617,8 +618,55 @@ pub(in crate::kernel) fn local_freed_mark(
     Some(mark.cloned().unwrap_or(FreedMark::Freed))
 }
 
+/// `state` as the paths after a loop may use it. A loop's exit keeps few of
+/// the facts its body proved. A pointer that one of them states equal to a
+/// freed one is recorded as freed, since later uses can't ask that fact.
+pub(super) fn with_equal_pointers_freed(
+    mut state: ExecutionState,
+    facts: &ExecutionFacts,
+    context: Option<&PureFactContext>,
+    kept: &PureFactContext,
+) -> ExecutionState {
+    if state.memory().heap.deallocated_allocations.is_empty() {
+        return state;
+    }
+    let mut equal = BTreeSet::new();
+    for fact in facts.fact_iter() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Proposition::ConditionIs(condition, true) = fact.proposition() {
+            condition.with_written_pointer_equality(|pair| match pair {
+                WrittenPointerEquality::Address(pair) => equal.extend(pair.map(Address::clone)),
+                WrittenPointerEquality::Pointer(pair) => {
+                    equal.extend(pair.map(|pointer| pointer.address().clone()))
+                }
+                WrittenPointerEquality::Offset(_) => {}
+            });
+        }
+    }
+    if equal.is_empty() {
+        return state;
+    }
+    let built = context
+        .is_none()
+        .then(|| assumptions_with_path_context(kept, facts, &[]));
+    let context = context.or(built.as_ref()).expect("the exit's context");
+    for pointer in equal {
+        // All the caller's pointers share one block, so none is marked.
+        if pointer.base != AddressBase::ExternalArgument
+            && freed_allocation_at(&state, &pointer, context).is_some()
+            && freed_allocation_at(&state, &pointer, kept).is_none()
+        {
+            state
+                .maybe_freed
+                .insert(pointer.base.clone(), FreedMark::Freed);
+        }
+    }
+    state
+}
+
 /// Why a pass ending in `state` may not return to `head`: it leaves freed a
-/// local that a pass may read before assigning it.
+/// local that a pass may read before assigning it. A local whose value at the
+/// head is marked already may end the pass freed for the same reasons.
 pub(super) fn freed_local_read_next_pass(
     head: &LoopHead,
     state: &ExecutionState,
@@ -631,9 +679,18 @@ pub(super) fn freed_local_read_next_pass(
         .find(|name| {
             // A local the head has no value for cannot be read before it is
             // assigned, whatever the last pass left in it.
-            head.body.locals.get(name).is_some()
-                && !head.overwritten.contains_key(*name)
-                && local_freed_mark(state, name, assumptions).is_some()
+            let Some(value) = head.body.locals.get(name) else {
+                return false;
+            };
+            !head.overwritten.contains_key(*name)
+                && local_freed_mark(state, name, assumptions).is_some_and(|mark| {
+                    let at_head = value
+                        .pointer()
+                        .and_then(|pointer| head.body.maybe_freed.get(&pointer.address().base));
+                    at_head.is_none_or(|at_head| {
+                        FreedMark::either(Some(at_head.clone()), mark) != *at_head
+                    })
+                })
         })?;
     Some(format!(
         "the next pass of the loop may read the local `{name}`, which this pass leaves pointing into a freed allocation"
