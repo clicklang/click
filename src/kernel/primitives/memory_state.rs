@@ -6559,6 +6559,45 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from an allocation this function made or a
+    /// call returned to it, still live or not yet tested for null. No pointer
+    /// that existed before it can be to the same object. Three keyed lookups.
+    pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&pointer.object_base())
+            || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether `pointer` is formed from an allocation this function made and
+    /// nothing has freed, or may have. It need not be tested for null yet.
+    pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
+        let start = pointer.object_base();
+        self.heap.pending_allocations.contains_key(&start)
+            || matches!(start.base, AddressBase::Heap(_))
+                && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Records that each of `starts` may be the start of a block a call
+    /// returned. No byte changes.
+    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+        if starts
+            .iter()
+            .all(|start| self.heap.returned_allocations.contains(start))
+        {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .returned_allocations
+            .extend(starts);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
     /// Whether no allocation has been freed in this state, or may have been
     /// by a `realloc` whose outcome is undecided.
     pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
@@ -6606,6 +6645,18 @@ impl SymbolicMemory {
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
+        self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
+    }
+
+    /// [`Self::deallocated_heap_allocation_holding`], where a block named from
+    /// `pointer` also reaches it by ending there, or by a size that is not
+    /// constant, if `at_end` is set. A live object can have that address.
+    fn deallocated_heap_allocation_reaching(
+        &self,
+        pointer: &Address,
+        at_end: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
         if self.heap.deallocated_allocations.is_empty() {
             return None;
         }
@@ -6613,9 +6664,19 @@ impl SymbolicMemory {
         let mut visited = 0usize;
         let found = candidates
             .entries(&self.heap.deallocated_allocations)
-            .find(|(base, _)| {
+            .find(|(base, size)| {
                 visited += 1;
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
+                    // The block may start at a place written from `pointer`.
+                    || base
+                        .offset_from_base(pointer)
+                        .and_then(|start| assumptions.indexed_byte_displacement(&start))
+                        .is_some_and(|(low, high)| {
+                            high <= 0
+                                && size.constant_bytes().map_or(at_end, |size| {
+                                    low >= i64::from(!at_end) - i64::from(size)
+                                })
+                        })
             })
             .map(|(base, _)| base.clone());
         crate::instrumentation::record_deterministic_work(visited);
@@ -6626,18 +6687,20 @@ impl SymbolicMemory {
     /// known equality places in the freed block, such as the result of a call
     /// whose `ensures` gives it. The block's end is a place in it: a pointer
     /// there is as stale as one to an element. A live neighbour's address may
-    /// equal that end, so the caller excludes a pointer known to be live.
+    /// equal that end, so the caller excludes a pointer known to be live. A
+    /// pointer with more equalities than the graph keeps may lie in any block.
     pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
         &self,
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        assumptions
-            .equality_graph
-            .freed_spellings(pointer, &self.heap.deallocated_allocations)
+        let freed = &self.heap.deallocated_allocations;
+        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer, freed);
+        spellings
             .iter()
             .find_map(|spelling| {
-                let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
+                let base =
+                    self.deallocated_heap_allocation_reaching(spelling, true, assumptions)?;
                 let size = self.heap.deallocated_allocations.get(&base)?;
                 let outside = spelling
                     .offset_from_base(&base)
@@ -6650,6 +6713,7 @@ impl SymbolicMemory {
                     });
                 (!outside).then_some(base)
             })
+            .or_else(|| freed.keys().next().filter(|_| !complete).cloned())
     }
 
     /// File this memory's freed allocations in a context that outlives one
@@ -6665,9 +6729,27 @@ impl SymbolicMemory {
     /// existing bytes are uninitialized; access remains governed by the
     /// accompanying memory resources.
     pub(in crate::kernel) fn with_heap_allocation_claim(
+        self,
+        base: Address,
+        bytes: AllocationSize,
+    ) -> Option<Self> {
+        self.with_heap_allocation_claim_from(base, bytes, false)
+    }
+
+    /// [`Self::with_heap_allocation_claim`] for an allocation a call returned.
+    pub(in crate::kernel) fn with_returned_heap_allocation_claim(
+        self,
+        base: Address,
+        bytes: AllocationSize,
+    ) -> Option<Self> {
+        self.with_heap_allocation_claim_from(base, bytes, true)
+    }
+
+    fn with_heap_allocation_claim_from(
         mut self,
         base: Address,
         bytes: AllocationSize,
+        returned: bool,
     ) -> Option<Self> {
         if self.heap.deallocated_allocations.contains_key(&base) {
             return None;
@@ -6682,9 +6764,11 @@ impl SymbolicMemory {
             Some(_) => Some(self),
             None => {
                 let prior = Some(intern_derivation_base(&mut self));
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .live_allocations
-                    .insert(base, bytes);
+                let heap = std::sync::Arc::make_mut(&mut self.heap);
+                if returned {
+                    heap.returned_allocations.insert(base.clone());
+                }
+                heap.live_allocations.insert(base, bytes);
                 if let Some(prior) = prior {
                     record_memory_derivation(
                         &mut self,
@@ -7475,6 +7559,12 @@ impl SymbolicMemory {
         {
             return Err("interface arms disagree on pending heap reallocations".to_string());
         }
+        let returned_allocations = union_of_arm_sets(
+            &first.heap.returned_allocations,
+            others
+                .iter()
+                .map(|memory| &memory.heap.returned_allocations),
+        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -7730,6 +7820,7 @@ impl SymbolicMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks,
+            returned_allocations,
             effective_types,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());

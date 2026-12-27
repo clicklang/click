@@ -3486,7 +3486,7 @@ impl OpenedContractEntry {
         // so the first statement sees its indexed ownership evidence.
         entry_state
             .resources()
-            .synchronize_memory_equalities(facts.assumptions());
+            .admit_memory_input(facts.assumptions());
         let entry = CheckedFunctionEntry::construct(
             caller_state,
             function,
@@ -3570,7 +3570,7 @@ impl OpenedContractEntry {
             self.entry
                 .caller_state
                 .resources()
-                .synchronize_memory_equalities(self.facts.assumptions());
+                .admit_memory_input(self.facts.assumptions());
         }
         let mut core = self.into_execution_core();
         if let Some(resource) = environment
@@ -10793,6 +10793,33 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
+    /// Returning may retire several locals after the last statement.
+    /// The outcome can close under the successor's premises or the retained
+    /// path. Carry only the resulting resource delta into each branch.
+    pub fn publish_outcome_resources(
+        &self,
+        statement: &StatementOutcome,
+        outcome: &FunctionOutcome,
+        successor: &PureFactContext,
+    ) {
+        let Some(before) = statement.state() else {
+            return;
+        };
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            outcome
+        else {
+            return;
+        };
+        state
+            .resources()
+            .publish_memory_changes_from(before.resources(), successor);
+        if let Some(path) = &self.path_context {
+            state
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
+    }
+
     pub fn record_automatic_lifetime_end(
         &mut self,
         state: &ExecutionState,
@@ -10817,6 +10844,11 @@ impl ExecutionProofCore {
             state,
             &after_state,
         ));
+        if let Some(path) = &self.path_context {
+            after_state
+                .resources()
+                .publish_memory_changes_from(state.resources(), &path.facts);
+        }
         let end = CheckedAutomaticLifetimeEnd {
             before_state: state.clone(),
             after_state: after_state.clone(),
@@ -11461,6 +11493,27 @@ impl ExecutionProofCore {
         }
         self.push_return_rewrite(path, rewrite)?;
         Ok(facts)
+    }
+
+    /// Commits this core's resource changes since `previous` to the branch
+    /// that receives it. A step can prepare its result on a separate fork:
+    /// a join in its arms, a loop in its phases, a fold while its obligations
+    /// are proved. The branch's facts and its retained path have their own
+    /// equality graphs, which hold the previous resources but not the change.
+    /// At function exit the core keeps the saved caller, and each outcome
+    /// owns its resources.
+    pub fn publish_memory_changes_from(&self, previous: &Self, facts: &PureFactContext) {
+        if self.frontier.is_at_function_exit() {
+            return;
+        }
+        self.state
+            .resources()
+            .publish_memory_changes_from(previous.state.resources(), facts);
+        if let Some(path) = &self.path_context {
+            self.reached_state()
+                .resources()
+                .publish_memory_changes_from(previous.reached_state().resources(), &path.facts);
+        }
     }
 
     /// The driver has discharged the body obligations at the original
@@ -12489,6 +12542,7 @@ impl ExecutionProofCore {
         parent: usize,
         base: &ExecutionEvidence,
         candidate: &crate::kernel::FunctionExecutionCandidate,
+        receivers: &[&PureFactContext],
     ) -> Result<crate::kernel::FunctionExecutionCandidate, &'static str> {
         let Some(checked) = source.return_resource_rewrites.get(&parent) else {
             return Ok(candidate.clone());
@@ -12527,6 +12581,13 @@ impl ExecutionProofCore {
             let data = Arc::make_mut(&mut next.data);
             match Arc::make_mut(&mut data.outcome) {
                 FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => {
+                    // The outcome reopens from the facts it had before the
+                    // shared steps. They still need the resource change.
+                    for facts in receivers {
+                        presented
+                            .resources()
+                            .publish_memory_changes_from(state.resources(), facts);
+                    }
                     **state = presented.as_ref().clone()
                 }
                 _ => return Err("shared return exchange requires a function outcome"),

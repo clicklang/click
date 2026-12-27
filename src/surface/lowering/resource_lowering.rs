@@ -2759,6 +2759,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
         )),
+        // A tuple projection is a total field read of the one constructor.
+        // Use the same checked field expression as a program tuple read.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+        {
+            Ok(ProgramExpression::EnumField {
+                value: Box::new(resource_argument_to_program_expression(scrutinee)?),
+                variant: arms[0].variant.clone(),
+                index,
+            })
+        }
         SyntaxTerm::Package {..} | SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }
         | SyntaxTerm::AlgebraicMatch { .. } => Err(ClickError::new(

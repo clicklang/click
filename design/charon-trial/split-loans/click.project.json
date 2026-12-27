@@ -1,0 +1,15 @@
+{
+  "units": {
+    "halves": {
+      "language": "rust",
+      "sources": { "halves.rs": {} },
+      "crate": {
+        "name": "halves",
+        "edition": "2021",
+        "features": [],
+        "roots": ["halves::exchange", "halves::swap_ends", "halves::inspect"],
+        "files": ["halves.rs"]
+      }
+    }
+  }
+}

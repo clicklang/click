@@ -341,7 +341,7 @@ fn local_storage_classification_stops_at_a_fixed_ownership_gap() {
                     own(start, start + 1)
                 });
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_memory(with_initialized_cells(
@@ -449,7 +449,7 @@ fn returning_one_borrowed_owner_does_not_rebuild_its_memory_block() {
         for index in 0..count {
             resources = resources.unchecked_with_fact(own(2048 + 2 * index, 2049 + 2 * index));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(with_initialized_cells(
@@ -601,7 +601,7 @@ fn call_borrow_restoration_ignores_ambient_aliases_and_frame() {
                 .clone()
                 .without_fact_incrementally(&returned, &facts)
                 .unwrap();
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let outputs =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_fact(returned.clone());
             let mut runs = Vec::new();
@@ -684,7 +684,7 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
                 ));
             }
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(selected.base.clone(), 8))

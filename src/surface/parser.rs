@@ -11659,7 +11659,11 @@ impl Parser {
         let scope = self.names.scope();
         let previous_proof_let_names = self.names.take(NameKind::ProofBinder);
         let value_scope = self.loop_proof_value_names.clone();
+        // A function block keeps the literals its clauses name, for its
+        // callers. A clause's proof is not the callers' to read.
+        let clause_literals = self.named_string_literals.clone();
         let result = self.parse_by_clause_body();
+        self.named_string_literals = clause_literals;
         self.names.end(scope);
         self.names
             .replace(NameKind::ProofBinder, previous_proof_let_names);

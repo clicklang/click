@@ -3564,7 +3564,20 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<String> {
-        match self.contract_expression_click_type(operand, typing)? {
+        // A contract's lowering context binds a parameter's value, not its
+        // type, which the declaration gives.
+        let ty = self
+            .contract_expression_click_type(operand, typing)
+            .or_else(|| match operand {
+                SyntaxTerm::Binding(name)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) => self
+                    .program_name_type(name.as_str(), typing)
+                    .map(|ty| ClickType::Program(InterfaceType::from(ty))),
+                _ => None,
+            });
+        match ty? {
             ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             })
@@ -6858,17 +6871,26 @@ impl Elaborator<'_> {
         }
         // A state reference's operand is typed where it is read, in that
         // point's scope, or in this one where the point has none here.
-        if let SyntaxTerm::Old(operand)
-        | SyntaxTerm::At {
+        if let SyntaxTerm::Old(operand) = term {
+            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
+        }
+        // The entry needs no recorded state. No call has returned there, so
+        // a call result in the operand is refused.
+        if let SyntaxTerm::At {
             selector:
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                selector @ ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Function,
                     kind: ProgramPointKind::Entry,
                 }),
             expression: operand,
         } = term
         {
-            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
+            return self.state_surface_term(
+                None,
+                *operand,
+                &typing.at_call(&selector),
+                Self::algebraic_surface_term,
+            );
         }
         if let SyntaxTerm::At {
             selector,

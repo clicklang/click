@@ -4169,7 +4169,7 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
         (
             "choice",
             "same_choice(statement(0).call(0).result)",
-            "algebraic values at unresolved program points are not supported",
+            "has no recorded non-void result at `function.entry`",
         ),
     ] {
         verify_rust_function(sidecar, &prepared, function)
@@ -4640,6 +4640,64 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(rendered.contains("remained open"), "{rendered}");
     assert!(rendered.contains("+ 1u32"), "{rendered}");
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay projections of the saved split result"]
+fn charon_split_loan_tuple_projections_replay() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, vec::get(old(*v), old(v.len()) - 1));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: disjoint generic slice bounds and exact writeback"]
+fn charon_split_loans_preserve_both_updates() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("exchange", "i < mid", "i <= mid"),
+        ("exchange", "j < v.len() - mid", "j < v.len()"),
+        ("exchange", "mid + j, old(v[i])", "j, old(v[i])"),
+        (
+            "swap_ends",
+            "vec::set(old(*v), old(v.len()) - 1, old(v[0u64]))",
+            "old(*v)",
+        ),
+        (
+            "swap_ends",
+            "0u64, vec::get(old(*v), old(v.len()) - 1)",
+            "0u64, old(v[0u64])",
+        ),
+        ("inspect", "mid < v.len()", "mid <= v.len()"),
+    ] {
+        let head = format!("fn halves::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("each index needs its own bound and each slot its own writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
 }
 
 #[test]
@@ -6891,7 +6949,7 @@ fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ens
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
 fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
-fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
 }

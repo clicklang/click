@@ -204,7 +204,7 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                     retained.push(owner);
                 }
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_resource_context(resources)

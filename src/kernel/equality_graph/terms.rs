@@ -20,6 +20,7 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
@@ -66,39 +67,22 @@ impl PointerFactSource for crate::kernel::ExecutionPureFact {
     }
 }
 
-/// Retain exact source identity for removal, and admission order for iteration.
-/// Allocation addresses are lookup keys only; proof search never orders by them.
+/// Pointer allocation identity makes repeat admission idempotent.
+/// Search order is assigned by admission, independent of allocation order.
 #[derive(Clone, Default)]
 pub(super) struct PointerFactSources {
-    identities: PersistentMap<usize, usize>,
-    sources: PersistentMap<usize, Arc<dyn PointerFactSource>>,
-    next: usize,
+    identities: PersistentMap<usize, (usize, Arc<dyn PointerFactSource>)>,
 }
 
 impl PointerFactSources {
-    pub(super) fn insert(&mut self, identity: usize, source: Arc<dyn PointerFactSource>) -> usize {
-        if let Some(order) = self.identities.get(&identity) {
+    pub(super) fn insert(&mut self, source: &Arc<dyn PointerFactSource>) -> usize {
+        let identity = Arc::as_ptr(source) as *const () as usize;
+        if let Some((order, _)) = self.identities.get(&identity) {
             return *order;
         }
-        let order = self.next;
-        self.next = self
-            .next
-            .checked_add(1)
-            .expect("pointer fact source identity exhausted");
-        self.identities.insert(identity, order);
-        self.sources.insert(order, source);
+        let order = self.identities.len();
+        self.identities.insert(identity, (order, source.clone()));
         order
-    }
-
-    pub(super) fn remove(&mut self, identity: &usize) -> Option<usize> {
-        let order = self.identities.get(identity).copied()?;
-        self.identities.remove(identity);
-        self.sources.remove(&order);
-        Some(order)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&usize, &Arc<dyn PointerFactSource>)> {
-        self.sources.iter()
     }
 }
 
@@ -576,6 +560,7 @@ pub(super) struct TermClasses {
     // One freed allocation base per address class; see
     // `EqualityGraph::freed_spellings`.
     freed_addresses: PersistentMap<u64, Address>,
+    freed_places: freed_places::FreedPlaces,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -695,13 +680,12 @@ impl TermClasses {
             .unwrap_or_default()
     }
 
-    pub(super) fn adjust_pointer_fact(
+    pub(super) fn admit_pointer_fact(
         &mut self,
         address: u64,
         key: PointerFactKey,
         identity: (bool, usize),
         source: &Arc<dyn PointerFactSource>,
-        insert: bool,
     ) {
         crate::instrumentation::record_deterministic_work(1);
         let root = self.root(address);
@@ -721,31 +705,14 @@ impl TermClasses {
         let bucket = groups.get(&group).cloned().unwrap_or_default();
         // Admission ordinals stay shallow even for facts with large C states.
         // They preserve deterministic search order across allocation layouts.
-        if insert && !bucket.contains_key(&identity) {
+        if !bucket.contains_key(&identity) {
             // Payloads participate in union weighting, so a large class of
             // witnesses cannot be moved repeatedly by fresh singleton terms.
             self.class_links.set_weight(root, self.weight(root) + 1);
         }
-        let bucket = if insert {
-            bucket.with_inserted(identity, source.clone())
-        } else {
-            bucket.without_key(&identity)
-        };
-        if bucket.is_empty() {
-            groups.remove(&group);
-        } else {
-            groups.insert(group, bucket);
-        }
-        if groups.is_empty() {
-            keys.remove(&key);
-        } else {
-            keys.insert(key, groups);
-        }
-        if keys.is_empty() {
-            self.pointer_facts.remove(&root);
-        } else {
-            self.pointer_facts.insert(root, keys);
-        }
+        groups.insert(group, bucket.with_inserted(identity, source.clone()));
+        keys.insert(key, groups);
+        self.pointer_facts.insert(root, keys);
     }
 
     fn merge_pointer_facts(&mut self, moved: u64, kept: u64) {
@@ -1176,27 +1143,53 @@ impl TermClasses {
         }
     }
 
+    fn ends_in_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(),
+            OffsetView::Add(_, right) if matches!(right.view(),
+                OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
+    // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
+    // the complete displacement are stated on `i + j`, which only the second
+    // spelling retains. Prefer it whichever is registered first: translating
+    // an address into its class's base makes the first.
+    fn has_one_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(), OffsetView::Add(left, _)
+            if !Self::ends_in_wide_index(left)
+                && !matches!(left.view(), OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
     // A wide supplier checks the final displacement in its uint64 coordinate.
     // Prefer that producer over a wide prefix followed by a signed displacement;
     // both denote the same checked address, but only the former retains the
     // native index on which the caller stated its window bounds.
     fn prefer_wide_offset(new: &AddressOffset, prior: &AddressOffset) -> bool {
-        let native = |offset: &AddressOffset| {
-            matches!(offset.view(),
-            OffsetView::Add(_, right) if matches!(right.view(),
-                OffsetView::Int64Scaled { unsigned: true, .. }))
-        };
-        native(new) && !native(prior)
+        match (
+            Self::ends_in_wide_index(new),
+            Self::ends_in_wide_index(prior),
+        ) {
+            (true, true) => Self::has_one_wide_index(new) && !Self::has_one_wide_index(prior),
+            (new, prior) => new && !prior,
+        }
     }
 
     // An external-buffer spelling retains the complete caller coordinate.
     // A captured batch cursor's symbolic base can hide a prefix displacement;
     // choose the checked external producer on a tie without searching aliases.
     fn prefer_wide_address(new: &Address, prior: &Address) -> bool {
+        let outranks = |a: &Address, b: &Address| {
+            matches!(a.base, AddressBase::ExternalArgument)
+                && matches!(b.base, AddressBase::Symbolic(_))
+        };
+        if Self::ends_in_wide_index(&new.offset) == Self::ends_in_wide_index(&prior.offset) {
+            if outranks(new, prior) {
+                return true;
+            }
+            if outranks(prior, new) {
+                return false;
+            }
+        }
         Self::prefer_wide_offset(&new.offset, &prior.offset)
-            || !Self::prefer_wide_offset(&prior.offset, &new.offset)
-                && matches!(new.base, AddressBase::ExternalArgument)
-                && matches!(prior.base, AddressBase::Symbolic(_))
     }
 
     fn additive_offset_is_wide(offset: &AddressOffset) -> bool {
@@ -2178,6 +2171,7 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
+        self.relate_places(left, right);
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
@@ -2872,6 +2866,7 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
+            self.freed_places.merge(moved, kept);
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);

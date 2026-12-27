@@ -312,12 +312,13 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        // The difference graph is read first: what it decides follows from
-        // these facts, including a fact it showed implied and so was never
-        // added (`docs/internals/verification-efficiency.md`). Only a graph already built
-        // is read, so a context that withdrew a fact does not rebuild one.
-        if let Some(graph) = self.difference_graph.built()
-            && let Some(value) = graph.decide_stored(&condition.stored_field())
+        // Read the branch's difference graph first. It also decides facts
+        // that were already implied when presented for admission.
+        // See `docs/internals/verification-efficiency.md`.
+        if let Some(value) = self
+            .difference_graph
+            .graph()
+            .decide_stored(&condition.stored_field())
         {
             return Some(value);
         }
@@ -1144,7 +1145,7 @@ impl PureFactContext {
             .or_else(|| self.decide_widened_sum_bound(view))
             .or_else(|| self.decide_indexed_greater_equal(view))
             .or_else(|| super::super::observation_comparisons::constant_observation_value(view))
-            .or_else(|| self.difference_graph.built()?.decide_stored(field))
+            .or_else(|| self.difference_graph.graph().decide_stored(field))
             .or_else(|| self.decide_signed_constant_offset_order(view))
             .or_else(|| self.decide_shared_conditional_comparison(view))
             .or_else(|| self.decide_shared_signed_constant_order(view))
@@ -1282,8 +1283,10 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        if let Some(graph) = self.difference_graph.built()
-            && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
+        if let Some(value) = self
+            .difference_graph
+            .graph()
+            .decide_comparison_operands(format, relation, operands)
         {
             return Some(value);
         }
@@ -3372,11 +3375,7 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     );
     let context = PureFactContext::new();
     assert_eq!(
-        context
-            .difference_graph
-            .built()
-            .unwrap()
-            .decide_stored(&written),
+        context.difference_graph.graph().decide_stored(&written),
         None
     );
     let scope = PureFactContextIdScope::enter(&context);
