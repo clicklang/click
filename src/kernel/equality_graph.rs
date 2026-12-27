@@ -807,7 +807,7 @@ struct EqualityGraphState {
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
-    /// share the prefix; a rebuilt (restricted) graph has a new origin.
+    /// share the prefix. A scope with independent premises has its own origin.
     merge_origin: std::sync::Arc<()>,
     merge_history: Option<std::sync::Arc<PointerMergeHistory>>,
     parent: crate::persistent::PersistentMap<AddressBase, (AddressBase, AffineOffset)>,
@@ -3242,13 +3242,13 @@ impl EqualityGraph {
         // External C pointers share a block. Preserve their raw addresses
         // so a transitive chain can equate two offsets in that original
         // block, independently of the affine representative's coordinates.
-        let address_changed = if left.base != right.base
+        let retains_addresses = left.base != right.base
             && (needs_raw_addresses
                 || matches!(left.base, AddressBase::ExternalArgument)
                 || matches!(right.base, AddressBase::ExternalArgument)
                 || EqualityGraphState::is_storage_block(&left.base)
-                || EqualityGraphState::is_storage_block(&right.base))
-        {
+                || EqualityGraphState::is_storage_block(&right.base));
+        let address_changed = if retains_addresses {
             let left_address = state.register_pointer_address(left);
             let right_address = state.register_pointer_address(right);
             state
@@ -3270,7 +3270,10 @@ impl EqualityGraph {
                 .add_address_equality(left_address, right_address);
         }
         let changed = address_changed || offset_changed || pointer_changed;
-        if changed {
+        // A query can register both addresses before this equality is
+        // stated. Record the input even if their definitions already imply
+        // it. The newly stated spelling can carry bounds on its index.
+        if changed || retains_addresses {
             state.remember_input(inputs::Input::Address(left.clone(), right.clone()));
         }
         changed

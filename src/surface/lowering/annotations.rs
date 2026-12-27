@@ -8843,11 +8843,19 @@ mod quantifier_capture_scaling_tests {
 #[cfg(test)]
 mod old_aggregate_tests;
 
+#[derive(Clone)]
+enum OpaqueContractRefusal {
+    /// The clause has no meaning at the contract's types.
+    DoesNotLower(ClickError),
+    /// The clause means something, in a form a call cannot take.
+    UnusableAtACall(ClickError),
+}
+
 thread_local! {
     /// Why a function's contract could not be lowered for opaque use: the
     /// first clause's lowering error, by function name. A diagnostic only;
     /// the verdict is the contract's own.
-    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, ClickError>> =
+    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, OpaqueContractRefusal>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -8858,29 +8866,45 @@ fn clear_opaque_contract_refusal(function: &str) {
 }
 
 fn note_opaque_contract_refusal(function: &str, error: ClickError) {
+    note_first_refusal(function, OpaqueContractRefusal::DoesNotLower(error));
+}
+
+fn note_first_refusal(function: &str, refusal: OpaqueContractRefusal) {
     OPAQUE_CONTRACT_REFUSALS.with(|refusals| {
         refusals
             .borrow_mut()
             .entry(function.to_string())
-            .or_insert(error);
+            .or_insert(refusal);
     });
+}
+
+/// The error of `function`'s first refused clause, when that clause has no
+/// meaning at the contract's types.
+pub(in crate::surface) fn clause_lowering_refusal(function: &str) -> Option<ClickError> {
+    OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function)? {
+        OpaqueContractRefusal::DoesNotLower(error) => Some(error.clone()),
+        OpaqueContractRefusal::UnusableAtACall(_) => None,
+    })
 }
 
 /// Notes a clause no call can use, such as one
 /// `proposition_supported_in_opaque_contract` refuses.
 fn note_clause_unusable_at_a_call(function: &str) {
-    note_opaque_contract_refusal(
+    note_first_refusal(
         function,
-        ClickError::new(
+        OpaqueContractRefusal::UnusableAtACall(ClickError::new(
             "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
-        ),
+        )),
     );
 }
 
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
     let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
-        Some(reason) => reason.clone().with_context(message),
+        Some(
+            OpaqueContractRefusal::DoesNotLower(reason)
+            | OpaqueContractRefusal::UnusableAtACall(reason),
+        ) => reason.clone().with_context(message),
         None => ClickError::new(message),
     });
     // A clause's own classified error keeps its kind.

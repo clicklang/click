@@ -179,8 +179,8 @@ impl EqualityGraph {
     }
 
     /// Inspect admission inputs only, without asking an equality query.
-    /// Shared ancestry stops the walk before unrelated earlier history. For
-    /// a rebuilt graph, its inputs were admitted anew in the selected step.
+    /// Shared ancestry stops the walk before unrelated earlier history.
+    /// An independent scope reports its own inputs and a change of context.
     pub(in crate::kernel) fn read_equalities_since(
         &self,
         checkpoint: &ReadEqualityCheckpoint,
@@ -306,9 +306,9 @@ mod read_trace_tests {
             sibling_delta.equalities,
             vec![equality(pointer(300_006), pointer(300_007))]
         );
-        let rebuilt = EqualityGraph::default();
-        rebuilt.add_checked_read_equality(&pointer(300_004), &pointer(300_005));
-        let delta = rebuilt.read_equalities_since(&after);
+        let independent = EqualityGraph::default();
+        independent.add_checked_read_equality(&pointer(300_004), &pointer(300_005));
+        let delta = independent.read_equalities_since(&after);
         assert!(delta.context_changed);
         assert_eq!(
             delta.equalities,

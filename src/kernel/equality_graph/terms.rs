@@ -1141,27 +1141,53 @@ impl TermClasses {
         }
     }
 
+    fn ends_in_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(),
+            OffsetView::Add(_, right) if matches!(right.view(),
+                OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
+    // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
+    // the complete displacement are stated on `i + j`, which only the second
+    // spelling retains. Prefer it whichever is registered first: translating
+    // an address into its class's base makes the first.
+    fn has_one_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(), OffsetView::Add(left, _)
+            if !Self::ends_in_wide_index(left)
+                && !matches!(left.view(), OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
     // A wide supplier checks the final displacement in its uint64 coordinate.
     // Prefer that producer over a wide prefix followed by a signed displacement;
     // both denote the same checked address, but only the former retains the
     // native index on which the caller stated its window bounds.
     fn prefer_wide_offset(new: &AddressOffset, prior: &AddressOffset) -> bool {
-        let native = |offset: &AddressOffset| {
-            matches!(offset.view(),
-            OffsetView::Add(_, right) if matches!(right.view(),
-                OffsetView::Int64Scaled { unsigned: true, .. }))
-        };
-        native(new) && !native(prior)
+        match (
+            Self::ends_in_wide_index(new),
+            Self::ends_in_wide_index(prior),
+        ) {
+            (true, true) => Self::has_one_wide_index(new) && !Self::has_one_wide_index(prior),
+            (new, prior) => new && !prior,
+        }
     }
 
     // An external-buffer spelling retains the complete caller coordinate.
     // A captured batch cursor's symbolic base can hide a prefix displacement;
     // choose the checked external producer on a tie without searching aliases.
     fn prefer_wide_address(new: &Address, prior: &Address) -> bool {
+        let outranks = |a: &Address, b: &Address| {
+            matches!(a.base, AddressBase::ExternalArgument)
+                && matches!(b.base, AddressBase::Symbolic(_))
+        };
+        if Self::ends_in_wide_index(&new.offset) == Self::ends_in_wide_index(&prior.offset) {
+            if outranks(new, prior) {
+                return true;
+            }
+            if outranks(prior, new) {
+                return false;
+            }
+        }
         Self::prefer_wide_offset(&new.offset, &prior.offset)
-            || !Self::prefer_wide_offset(&prior.offset, &new.offset)
-                && matches!(new.base, AddressBase::ExternalArgument)
-                && matches!(prior.base, AddressBase::Symbolic(_))
     }
 
     fn additive_offset_is_wide(offset: &AddressOffset) -> bool {
