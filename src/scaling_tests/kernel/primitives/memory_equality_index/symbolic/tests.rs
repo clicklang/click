@@ -227,7 +227,7 @@ fn a_struct_split_at_a_symbolic_index_ignores_other_pieces() {
         let member = bytes(&at(&base, &index), 4, 20);
         let split = || {
             held.clone()
-                .without_fact_delaying_normalization(&member, &facts)
+                .without_fact_incrementally(&member, &facts)
                 .expect("the member is held")
         };
         // Admit the queries' own addresses, then measure steady ones.
@@ -238,7 +238,7 @@ fn a_struct_split_at_a_symbolic_index_ignores_other_pieces() {
         let join = || {
             pieces
                 .clone()
-                .without_fact_delaying_normalization(&array, &facts)
+                .without_fact_incrementally(&array, &facts)
                 .is_some()
         };
         assert!(join(), "{size} other pieces");
