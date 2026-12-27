@@ -14259,7 +14259,7 @@ impl ExecutionState {
 
     /// Take the blocks that `other`, joined with this state, may hold freed.
     /// Visits only what the two do not share.
-    pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
+    pub fn keep_maybe_freed_of(&mut self, other: &Self) {
         use crate::kernel::loops::FreedMark;
         let own = self.maybe_freed.clone();
         for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {

@@ -4175,6 +4175,7 @@ impl CheckedProofCaseJoin {
         for (arm, _) in &arms[1..] {
             resources.meet_structural_witnesses(arm.reached_state().resources());
             resources.join_unwritten_holdings(arm.reached_state().resources());
+            joined_state.keep_maybe_freed_of(arm.reached_state());
         }
         joined_state = joined_state.with_resource_context(resources);
         Ok(Self {
@@ -4738,6 +4739,17 @@ fn construct_interface_abstraction(
     old_reference: Option<&ExecutionState>,
 ) -> Result<CheckedInterfaceAbstraction, &'static str> {
     let sibling_states = [arms[0].reached_state(), arms[1].reached_state()];
+    // The successor keeps few of the arms' facts, so what they say of freed
+    // pointers is recorded first.
+    let marked = [0, 1].map(|index| {
+        let mut state = sibling_states[index].clone();
+        state.mark_equalities_learned_since(
+            root_facts.assumptions(),
+            arm_facts[index].assumptions(),
+        );
+        state
+    });
+    let marked_states = [&marked[0], &marked[1]];
     // Both arms abstract from the same counter, the higher of the two, so
     // the abstraction is the same whichever arm allocated more and neither
     // arm's own identities can be re-issued by the join.
@@ -4745,14 +4757,14 @@ fn construct_interface_abstraction(
         .next_kernel_variable
         .max(arms[1].next_kernel_variable);
     let abstract_then = crate::kernel::abstract_execution_state_for_interface_join_across(
-        arms[0].reached_state(),
-        &sibling_states,
+        marked_states[0],
+        &marked_states,
         join_next_kernel_variable,
     )
     .map_err(|_| "the then interface state could not be abstracted")?;
     let abstract_else = crate::kernel::abstract_execution_state_for_interface_join_across(
-        arms[1].reached_state(),
-        &sibling_states,
+        marked_states[1],
+        &marked_states,
         join_next_kernel_variable,
     )
     .map_err(|_| "the else interface state could not be abstracted")?;
@@ -4801,9 +4813,14 @@ fn construct_interface_abstraction(
     // Construct ownership once from the concrete arms and selected
     // interface. The supplied state describes abstract memory and locals;
     // its resource context cannot grant authority to the successor.
-    let constructed_state = joined_state
+    let mut constructed_state = joined_state
         .clone()
         .with_resource_context(expected_resources);
+    constructed_state.keep_maybe_freed_of(&abstract_then.state);
+    constructed_state.keep_maybe_freed_of(&abstract_else.state);
+    for (arm, facts) in marked_states.into_iter().zip(arm_facts) {
+        constructed_state.keep_stale_cells_of(arm, split_state, facts.assumptions());
+    }
     let joined_state = &constructed_state;
     // `old(...)` in an interface fact names one fixed earlier state. Any
     // state serves, so long as every lowering of the fact below reads the
@@ -5051,6 +5068,11 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
+        for (arm, facts) in arms.iter().zip(arm_facts) {
+            let mut arm = arm.reached_state().clone();
+            arm.mark_equalities_learned_since(root_facts.assumptions(), facts.assumptions());
+            joined_state.keep_maybe_freed_of(&arm);
+        }
         Ok((
             Self {
                 split,

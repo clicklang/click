@@ -4684,6 +4684,16 @@ impl PureFactContext {
             .file_padded_starts(&state.memory().heap.padded_objects);
     }
 
+    /// Each pointer that a fact equates with another, with those others.
+    pub(in crate::kernel) fn pointer_aliases(
+        &self,
+    ) -> &crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentMap<Address, StoredConditionTerm>,
+    > {
+        &self.equality_graph.admitted.address_base_aliases
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }

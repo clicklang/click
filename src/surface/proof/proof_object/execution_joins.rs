@@ -2679,7 +2679,9 @@ impl<'a> Proof<'a> {
             [arms[0].execution, arms[1].execution],
             true,
         )?;
-        execution.core.state = (**then_state).clone().into();
+        let mut joined_state = (**then_state).clone();
+        joined_state.keep_maybe_freed_of(execution.core.reached_state());
+        execution.core.state = joined_state.into();
         execution.core.borrow_evidence = joined_borrow_evidence;
         execution.core.frontier.execution_start_state = Some(execution_start_state);
         // The parent frontier continues around the joined state: its own

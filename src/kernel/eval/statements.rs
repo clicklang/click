@@ -4866,6 +4866,7 @@ pub(in crate::kernel) fn execute_statement_paths(
     for path in &mut paths {
         complete_staged_path(path);
         continue_held_since(state, statement, path);
+        super::freed_equalities::mark_pointers_equal_to_freed(state, statement, path, assumptions);
     }
     #[cfg(test)]
     assert_one_point_per_region(entry, statement, &paths);
