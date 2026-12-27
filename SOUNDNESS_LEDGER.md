@@ -3827,3 +3827,4 @@ generated in resource bodies. Speed not measured.
 - 16:57 (real, 12-27): lane 1 THIRD COMBINATION passes: master 524b18f183 + six rows/equal pointer/loop-in-with/exit repair + 78b2ed9130 + casts 7c76c732b9: cJSON 33/33, json-c 16/16. Units next.
 - 16:59 (real, 12-27): MERGED 8100; lane 19 told. Only 8105 left of the approved set.
 - 16:59 (real, 12-27): NEW rows 410, 411 (lane 14, mutex/publication; older than #8087). Lane 14 writes the fix on d182a9fb62; lane 17 the attack set. Full programs not pushed.
+- 16:59 (real, 12-27): 46/95 rebased on 524b18f183, two commits + fix of lane 20's loss (memcpy(t,s,8); return o[4]); validating, hash later; two of lane 20's losses remain.
