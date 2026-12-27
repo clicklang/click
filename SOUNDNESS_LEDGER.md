@@ -3614,3 +3614,4 @@ generated in resource bodies. Speed not measured.
 - 07:58 (real, 12-27): lane 1 re-confirmed 377 (33bf78a10b) cJSON/json-c; goes to user as 90b21cd4ff (= that + master). Lane 29 branch tip now 5ad93670 with 380 call 4f321e6f / loop 022ddfec: ask which hashes are final when it reports.
 - 07:59 (real, 12-27): WARNING never merge lane 29 branch tip 5ad93670 (old src tree). Use only 377 90b21cd4ff; 380 call c962109207, loop 6b72d677cb (both on d5098900f2, trees checked).
 - 08:02 (real, 12-27): lane 16 five-way audit running (master+402 d3da015e36+six rows+lend+19+377 90b21cd4ff), examples ~08:48, all ~09:43.
+- 08:03 (real, 12-27): 403 now 1b3339e846 on d5098900f2 (a[i] loss repaired, abstract resources included, 226 src lines); corpus/gate/Clippy + lane 26 recount running.
