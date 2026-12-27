@@ -173,13 +173,18 @@ consumer still checks the selected occurrence, its quantity, provenance and
 coverage. A raw resource lookup may nominate a supplier for checking, but
 cannot establish the absence of a conflicting owner from a missing class.
 
-The receiving branch has two graphs: its facts and its retained path. A step
-that forks and commits must update both, through
-`ExecutionProofCore::publish_memory_changes_from`. Joins, loop exits and folds
-with proved obligations are such steps. At function exit the selected outcome
-holds the resources, so a step there commits the outcome's change to every
-fact context the outcome can reopen from. Without the update, memory owned
-under one name is not found under a proven equal name.
+A graph that holds only an earlier revision of an input catches up at the
+next lookup or publication (`ResourceContext::memory_frame`). It applies the
+journal entries since that revision and registers the result, so the work is
+the missed changes and is done once per graph. Joins, folds with proved
+obligations and steps at function exit rely on this. The lookup stops at the
+earliest revision the graph holds, and does not start for an input the graph
+never registered: a query still never admits a whole resource input.
+
+A loop body runs on resources built for the loop, which are another input.
+The exit applies the body's exchange to the enclosing frame's own resources,
+also when the loop declares everything that frame holds. A loop exit that
+kept the body's input would leave the enclosing branch without an index.
 
 The symbolic boundary checker uses producer-published memory indexes: constant
 intervals plus at most one selected symbolic owner, with direct endpoint bounds

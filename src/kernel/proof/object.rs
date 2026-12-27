@@ -2788,11 +2788,14 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         let (_, previous) = self.focused_frontier_execution()?;
         // A loop can close a local scope in its private successor, then
         // export just the checked exit facts. Keep the resource revision
-        // on the branch that will check the following statement, and on
-        // its retained path.
-        execution
-            .core
-            .publish_memory_changes_from(&previous.core, facts.assumptions());
+        // on the branch that will check the following statement.
+        if !execution.core.frontier.is_at_function_exit() {
+            execution
+                .core
+                .state
+                .resources()
+                .publish_memory_changes_from(previous.core.state.resources(), facts.assumptions());
+        }
         let open_branches =
             self.state
                 .open_branches
