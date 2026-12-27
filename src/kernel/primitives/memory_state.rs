@@ -13796,6 +13796,7 @@ impl ExecutionState {
         let mut memory = change(self.state_at().memory.clone());
         memory.pending_steps = None;
         let view = super::intern_memory_ref(&memory);
+        self.keep_held_since_over(&source, &view);
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, true);
         self.with_materialized_memory(memory)

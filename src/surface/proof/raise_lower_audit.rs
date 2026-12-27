@@ -6382,6 +6382,23 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn what_an_opened_resource_contained_round_trips() {
+        // `unfold` records which bytes the body holds written before it
+        // states what the resource contained. That writes nothing, so the
+        // resource is still the one the point before it held.
+        let records = round_trip_records(
+            "a_loop_may_exchange_the_lengths_of_two_resources.md",
+            include_str!("../../../mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md"),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(opened.iter().all(|row| row[0] == "same"), "{opened:#?}");
+    }
+
+    #[test]
     fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
         // The ensure was lowered before the caller's memory marked what the
         // returned resource holds unwritten, so it named a memory that its
