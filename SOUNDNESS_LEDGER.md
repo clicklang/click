@@ -3599,3 +3599,4 @@ generated in resource bodies. Speed not measured.
 - 07:31 (real, 12-27): SIX ROWS stands: 48 losses all have proof-only ways round (33 one line, 6 ten lines, 9 up to ten have lines); budget failures = search reached instead of the unsound shortcut (lane 7 looks at making it fail sooner); 10 unraised facts exist on master too (provenance spelling: DESIGN ITEM later list). Lane 17 finishes page -> USER.
 - 07:35 (real, 12-27): #8093 (row 322) MERGED: 349 fixed.
 - 07:36 (real, 12-27): #8095 MERGED (399 follow-up). All six approved tonight are in. Master d5098900f2 incl. user's #8094 (multi-splits; lane 20 to attack later).
+- 07:37 (real, 12-27): SIX ROWS page c3917a2f47 (attacks/lane-17/six-rows/page.md), PR text saved pr-sixrows.md (cJSON clause to come). ~1,800 source lines added. Two shapes no known way round. Lane 17 runs the four slow examples + linux-rbtree on 78b56884ce + 2b9306d5de: last open point.
