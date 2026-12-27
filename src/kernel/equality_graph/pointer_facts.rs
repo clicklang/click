@@ -175,6 +175,11 @@ impl EqualityGraph {
         for (pointer, _) in &keys {
             self.address_class(pointer);
         }
+        let coverage = Self::coverage_extent(proposition);
+        if let Some((_, start, end)) = &coverage {
+            self.address_class(start);
+            self.address_class(end);
+        }
         let mut state = self.state.lock().expect("equality graph");
         let condition = matches!(proposition, Proposition::ConditionIs(..));
         let inputs = if condition {
@@ -184,8 +189,11 @@ impl EqualityGraph {
         };
         let order = (condition, inputs.insert(source));
         for (pointer, key) in keys {
-            let class = state.pointer_fact_class(&pointer, &key);
-            state.terms.admit_pointer_fact(class, key, order, source);
+            let address = state.register_pointer_address(&pointer);
+            state.terms.admit_pointer_fact(address, key, order, source);
+        }
+        if let Some((origin, start, end)) = coverage {
+            state.admit_coverage_range(&origin, [&start, &end], order.1, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -209,10 +217,14 @@ impl EqualityGraph {
         pointer: &Address,
         key: &terms::PointerFactKey,
     ) -> terms::PointerFactBucket {
-        self.address_class(pointer);
-        let mut state = self.state.lock().expect("equality graph");
-        let class = state.pointer_fact_class(pointer, key);
-        state.terms.pointer_facts(class, key)
+        let address = self
+            .address_class(pointer)
+            .expect("registered pointer address");
+        self.state
+            .lock()
+            .expect("equality graph")
+            .terms
+            .pointer_facts(address, key)
     }
 
     pub(in crate::kernel) fn knows_pointer_predicate(
@@ -290,6 +302,72 @@ impl EqualityGraph {
             .collect()
     }
 
+    /// The bounds owner a coverage fact names, and the ends of its range. An
+    /// empty range covers nothing.
+    fn coverage_extent(proposition: &Proposition) -> Option<(Address, Address, Address)> {
+        use crate::kernel::{MachineOperandView, RangeIndexKind, SubobjectBounds};
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if !name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) {
+            return None;
+        }
+        let origin = arguments.first()?.pointer_value()?.address().clone();
+        if let Some([_, to]) = SubobjectBounds::claimed_position(proposition) {
+            return Some((origin, to.clone(), to.clone()));
+        }
+        let (start, end) = if let Some(range) = SubobjectBounds::covered_wide_range(proposition) {
+            let (start, end) = range.wide_bound_operands()?;
+            let at = |index: MachineOperandView<'_>| {
+                crate::kernel::range_element_address(
+                    range.base(),
+                    index,
+                    range.element_width(),
+                    RangeIndexKind::UInt64,
+                )
+            };
+            (at(start), at(end))
+        } else {
+            let [_, from, to] = arguments.as_slice() else {
+                return None;
+            };
+            (
+                from.pointer_value()?.address().clone(),
+                to.pointer_value()?.address().clone(),
+            )
+        };
+        (start != end).then_some((origin, start, end))
+    }
+
+    /// The few facts that may cover the `bytes` at `position` for the bounds
+    /// `origin` names, whichever equal pointer they were stated of. They are
+    /// selected by place; the caller decides whether one covers.
+    pub(in crate::kernel) fn nearby_coverage_facts(
+        &self,
+        origin: &Address,
+        address: &Address,
+        position: &Address,
+        bytes: u32,
+    ) -> Vec<Proposition> {
+        for pointer in [origin, address, position] {
+            self.address_class(pointer);
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        let (Some(address), Some(position)) = (state.canonical(address), state.canonical(position))
+        else {
+            return Vec::new();
+        };
+        state
+            .terms
+            .coverage_candidates(origin, &address, &position, bytes)
+            .iter()
+            .map(|source| {
+                crate::instrumentation::record_deterministic_work(1);
+                source.proposition().clone()
+            })
+            .collect()
+    }
+
     /// Call consumers use the same class-bucket mechanism as predicates.
     /// The caller still checks the declared contract's exact call signature.
     /// A contract appears once for each distinct list of values its facts
@@ -322,17 +400,25 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
-    /// The class that files a fact about `pointer`. A coverage fact is about
-    /// the opaque bounds `pointer` names: a pointer equality joins the bounds
-    /// of its two sides, but not the addresses of their owners' names.
-    fn pointer_fact_class(&mut self, pointer: &Address, key: &terms::PointerFactKey) -> u64 {
-        match key {
-            terms::PointerFactKey::PredicateShape(name, ..)
-                if name == crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX =>
-            {
-                self.terms.bounds_owner_class(pointer)
-            }
-            _ => self.register_pointer_address(pointer),
+    fn admit_coverage_range(
+        &mut self,
+        origin: &Address,
+        [start, end]: [&Address; 2],
+        order: usize,
+        source: &std::sync::Arc<dyn terms::PointerFactSource>,
+    ) {
+        let start = self.canonical(start);
+        let end = self.canonical(end);
+        let block = start.as_ref().map(|start| start.representative.clone());
+        let order = u64::try_from(order).expect("pointer fact ordinal");
+        if self
+            .terms
+            .admit_coverage_range(origin, [start, end], order, source)
+            && let Some(block) = block
+        {
+            // A block merge moves the lighter block, so its ranges count.
+            let weight = self.weight(&block) + 1;
+            self.weights.insert(block, weight);
         }
     }
 }

@@ -173,6 +173,138 @@ fn coverage_follows_a_pointer_equality_to_a_bounds_name_beside_its_address() {
     }
 }
 
+/// A symbolic index is found from the pointer it is formed from, or from the
+/// position without the index.
+#[test]
+fn coverage_through_an_equal_pointer_reaches_a_symbolic_index() {
+    use crate::kernel::test_terms::{int32_variable, root_condition::signed_less_than};
+    let p = pointer(930_650).with_bounds_owner(Some(Address::symbolic(Variable(930_651))));
+    let q = pointer(930_652);
+    let [index, length] = [930_653, 930_654].map(int32_variable);
+    let position =
+        p.address()
+            .offset_by_typed_elements(MachineOperandView::Shared(&index), 4, false, false);
+    let formed = Pointer::new(position.clone(), ProgramType::Int32.ptr())
+        .with_bounds_owner(p.bounds_owner().cloned());
+    for end in [length, int32_literal(9u32)] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let range = MemoryRange::from_pointer_value(&q, &int32_literal(0u32), &end, 4);
+        let equal = Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
+            true,
+        );
+        let unbounded = PureFactContext::new()
+            .assume_proposition(q.opaque_coverage_fact(&range).unwrap())
+            .assume_proposition(equal)
+            .assume_condition_field(signed_less_than(index.clone(), int32_literal(0u32)), false);
+        assert!(!unbounded.opaque_pointer_covers(&p, &position, 4));
+        let bounded =
+            unbounded.assume_condition_field(signed_less_than(index.clone(), end.clone()), true);
+        assert!(bounded.opaque_pointer_covers(&p, &position, 4));
+        assert!(bounded.opaque_pointer_covers(&formed, &position, 4));
+    }
+}
+
+/// Whatever order coverage and equalities at a distance arrive in, and on
+/// either side of a fork, an access is covered exactly when one stated range
+/// of a pointer known equal contains it.
+#[test]
+fn coverage_through_equal_pointers_matches_an_independent_model() {
+    const NAMES: usize = 6;
+    #[derive(Clone)]
+    struct Model {
+        facts: PureFactContext,
+        /// The group of each pointer, and its place from the group's origin.
+        places: Vec<(usize, i64)>,
+        ranges: Vec<(usize, i64, i64)>,
+    }
+    let mut seed = 23_u64;
+    let mut next = |bound: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 33) % bound
+    };
+    let mut covered = 0;
+    for _ in 0..12 {
+        let _session = crate::kernel::VerificationSession::enter();
+        let names = (0..NAMES as u64)
+            .map(|index| {
+                pointer(930_700 + index)
+                    .with_bounds_owner(Some(Address::symbolic(Variable(930_800 + index))))
+            })
+            .collect::<Vec<_>>();
+        let moved = |index: usize, elements: i64| {
+            Pointer::new(
+                names[index].address().offset_by_bytes(elements as u32 * 4),
+                ProgramType::Int32.ptr(),
+            )
+            .with_bounds_owner(names[index].bounds_owner().cloned())
+        };
+        let mut forks = vec![Model {
+            facts: PureFactContext::new(),
+            places: (0..NAMES).map(|index| (index, 0)).collect(),
+            ranges: Vec::new(),
+        }];
+        for step in 0..14 {
+            if step == 6 {
+                forks.push(forks[0].clone());
+            }
+            for fork in &mut forks {
+                let (a, b) = (next(NAMES as u64) as usize, next(NAMES as u64) as usize);
+                let (group, at) = fork.places[a];
+                if next(3) == 0 && group != fork.places[b].0 {
+                    let distance = next(4) as i64;
+                    let equality = StoredConditionTerm::written_pointer_equal(
+                        &names[a].clone(),
+                        &moved(b, distance),
+                    );
+                    fork.facts = std::mem::take(&mut fork.facts)
+                        .assume_proposition(Proposition::condition_is(equality, true));
+                    let (kept, place) = fork.places[b];
+                    let shift = place + distance - at;
+                    for entry in &mut fork.places {
+                        if entry.0 == group {
+                            *entry = (kept, entry.1 + shift);
+                        }
+                    }
+                } else {
+                    let start = next(6) as i64;
+                    let end = start + next(4) as i64;
+                    let range = MemoryRange::from_pointer_value(
+                        &names[a],
+                        &int32_literal(start as u32),
+                        &int32_literal(end as u32),
+                        4,
+                    );
+                    fork.facts = std::mem::take(&mut fork.facts)
+                        .assume_proposition(names[a].opaque_coverage_fact(&range).unwrap());
+                    fork.ranges.push((a, start, end));
+                }
+                for (index, name) in names.iter().enumerate() {
+                    let (group, place) = fork.places[index];
+                    for at in 0..8i64 {
+                        let count = 1 + next(3) as i64;
+                        let expected = fork.ranges.iter().any(|(owner, start, end)| {
+                            let (other, origin) = fork.places[*owner];
+                            other == group
+                                && origin + start <= place + at
+                                && place + at + count <= origin + end
+                        });
+                        let position = name.address().offset_by_bytes(at as u32 * 4);
+                        assert_eq!(
+                            fork.facts
+                                .opaque_pointer_covers(name, &position, count as u32 * 4),
+                            expected,
+                            "step {step}, pointer {index}, {count} at {at}"
+                        );
+                        covered += usize::from(expected);
+                    }
+                }
+            }
+        }
+    }
+    assert!(covered > 500, "{covered}");
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/eval/unknown_pointer_formation_tests.rs");

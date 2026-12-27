@@ -5347,74 +5347,79 @@ impl PureFactContext {
         position: &Address,
         bytes: u32,
     ) -> bool {
+        let covers = |fact: &Proposition| {
+            let Proposition::Predicate { arguments, .. } = fact else {
+                return false;
+            };
+            let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
+                return false;
+            };
+            let Some(source) = term_source_0.pointer_value() else {
+                return false;
+            };
+            if !self.bounds_owners_equal(origin, source.address()) {
+                return false;
+            }
+            let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
+                bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+            } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
+                // A field of the symbolic object these bounds cover is
+                // inside it, by the layout's rule.
+                if crate::kernel::primitives::symbolic_object_covers_field(
+                    &range,
+                    &MemoryRange::object(position.clone(), crate::kernel::LayoutSize::Bytes(bytes)),
+                ) {
+                    return true;
+                }
+                let contains = |pointer| {
+                    crate::kernel::primitives::pointer_formation_in_range(
+                        pointer, address, &range, self,
+                    )
+                };
+                contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
+            } else {
+                SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
+                    let zero = int32_literal_root(0);
+                    let contains = |position: &Address, bytes| {
+                        self.pointer_access_in_range(
+                            position,
+                            bytes,
+                            &from,
+                            RangeBound::View(MachineOperandView::Shared(&zero)),
+                            RangeBound::View(count.operand_view()),
+                            width,
+                        )
+                    };
+                    contains(position, bytes)
+                        && (bytes > 0
+                            || contains(address, 0)
+                            || contains(position, 1)
+                            || self.decide_boolean_operand(
+                                StoredConditionTerm::word32_compare_views(
+                                    MachineIntegerType::Int32,
+                                    CompareRelation::LessThan,
+                                    [MachineOperandView::Shared(&zero), count.operand_view()],
+                                )
+                                .producer_view(),
+                            ) == Some(true))
+                })
+            };
+            if covered {
+                record_consulted_premises(self, fact);
+            }
+            covered
+        };
+        // Facts under the origin's own name come first. One stated of an equal
+        // pointer is found by where its range lies.
         self.equality_graph
             .subobject_coverage_facts(origin)
             .iter()
-            .any(|fact| {
-                let Proposition::Predicate { arguments, .. } = fact else {
-                    return false;
-                };
-                let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
-                    return false;
-                };
-                let Some(source) = term_source_0.pointer_value() else {
-                    return false;
-                };
-                if !self.bounds_owners_equal(origin, source.address()) {
-                    return false;
-                }
-                let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
-                    bytes == 0 && (position == to || self.pointers_known_equal(position, to))
-                } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
-                    // A field of the symbolic object these bounds cover is
-                    // inside it, by the layout's rule.
-                    if crate::kernel::primitives::symbolic_object_covers_field(
-                        &range,
-                        &MemoryRange::object(
-                            position.clone(),
-                            crate::kernel::LayoutSize::Bytes(bytes),
-                        ),
-                    ) {
-                        return true;
-                    }
-                    let contains = |pointer| {
-                        crate::kernel::primitives::pointer_formation_in_range(
-                            pointer, address, &range, self,
-                        )
-                    };
-                    contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
-                } else {
-                    SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
-                        let zero = int32_literal_root(0);
-                        let contains = |position: &Address, bytes| {
-                            self.pointer_access_in_range(
-                                position,
-                                bytes,
-                                &from,
-                                RangeBound::View(MachineOperandView::Shared(&zero)),
-                                RangeBound::View(count.operand_view()),
-                                width,
-                            )
-                        };
-                        contains(position, bytes)
-                            && (bytes > 0
-                                || contains(address, 0)
-                                || contains(position, 1)
-                                || self.decide_boolean_operand(
-                                    StoredConditionTerm::word32_compare_views(
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::LessThan,
-                                        [MachineOperandView::Shared(&zero), count.operand_view()],
-                                    )
-                                    .producer_view(),
-                                ) == Some(true))
-                    })
-                };
-                if covered {
-                    record_consulted_premises(self, fact);
-                }
-                covered
-            })
+            .any(covers)
+            || self
+                .equality_graph
+                .nearby_coverage_facts(origin, address, position, bytes)
+                .iter()
+                .any(covers)
     }
 
     /// The end `position + length` of an access, where an `int32` holds it.

@@ -20,6 +20,7 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod coverage_ranges;
 mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
@@ -457,6 +458,7 @@ pub(super) struct TermClasses {
     /// Source propositions follow address and condition classes. Only the moved class is
     /// visited on union; queries select one key and never enumerate aliases.
     pointer_facts: PersistentMap<u64, PersistentMap<PointerFactKey, PointerFactBucket>>,
+    coverage_ranges: coverage_ranges::CoverageRanges,
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.
@@ -2889,6 +2891,7 @@ impl TermClasses {
                 self.retain_numeric_address(kept, pointer);
             }
             self.merge_pointer_facts(moved, kept);
+            self.coverage_ranges.merge_classes(moved, kept);
             self.merge_constructor_matches(moved, kept);
             if let Some(constructor) = self.algebraic_constructors.get(&moved).cloned() {
                 crate::instrumentation::record_deterministic_work(1);

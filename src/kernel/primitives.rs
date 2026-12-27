@@ -448,7 +448,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
-pub(in crate::kernel) use memory_equality_index::MemoryFrames;
+pub(in crate::kernel) use memory_equality_index::{AddressCoordinate, MemoryFrames, ReadIntervals};
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;

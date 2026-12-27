@@ -238,3 +238,86 @@ fn coverage_through_an_equal_pointer_ignores_aliases_of_the_address() {
         );
     }
 }
+
+/// Coverage stated of many pointers equal to the used one, or of many ranges
+/// of one of them, is found by the range's place: a hit, a miss and the
+/// closing equalities do not walk the related facts.
+#[test]
+fn coverage_of_equal_pointers_is_selected_by_place() {
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+    let sizes = [4u64, 16, 64, 256];
+    for many_names in [true, false] {
+        for constant_length in [true, false] {
+            for equalities_first in [true, false] {
+                let mut builds = Vec::new();
+                let mut lookups = Vec::new();
+                for size in sizes {
+                    let _session = crate::kernel::VerificationSession::enter();
+                    let used = pointer(938_000)
+                        .with_bounds_owner(Some(Address::symbolic(Variable(938_001))));
+                    let names = if many_names { size } else { 1 };
+                    let name = |index: u64| pointer(939_000 + index % names);
+                    let equalities = (0..names).map(|index| {
+                        Proposition::condition_is(
+                            StoredConditionTerm::written_pointer_equal(&used.clone(), &name(index)),
+                            true,
+                        )
+                    });
+                    let coverage = (0..size).map(|index| {
+                        let end = if constant_length {
+                            int32_literal(2 * index as u32 + 1)
+                        } else {
+                            int32_variable(940_000 + index)
+                        };
+                        name(index)
+                            .opaque_coverage_fact(&MemoryRange::from_pointer_value(
+                                &name(index),
+                                &int32_literal(2 * index as u32),
+                                &end,
+                                4,
+                            ))
+                            .unwrap()
+                    });
+                    let mut order = equalities.collect::<Vec<_>>();
+                    if equalities_first {
+                        order.extend(coverage);
+                    } else {
+                        order.splice(0..0, coverage);
+                    }
+                    let (facts, build) = crate::instrumentation::measure_deterministic_work(|| {
+                        order
+                            .into_iter()
+                            .fold(PureFactContext::new(), PureFactContext::assume_proposition)
+                    });
+                    builds.push(build);
+                    let asked = [0, 2 * (size as u32 - 1), 1, 2 * size as u32 + 5].map(|at| {
+                        let position = used.address().offset_by_bytes(at * 4);
+                        let ask = || facts.opaque_pointer_covers(&used, &position, 4);
+                        assert_eq!(ask(), constant_length && at % 2 == 0, "at {at}");
+                        let ((_, steps), nodes) =
+                            crate::persistent::measure_persistent_work(|| {
+                                crate::instrumentation::measure_deterministic_work(ask)
+                            });
+                        (steps, nodes)
+                    });
+                    lookups.push(asked);
+                }
+                let shape = (many_names, constant_length, equalities_first);
+                for (size, (build, asked)) in sizes.iter().zip(builds.iter().zip(&lookups)) {
+                    assert!(
+                        *build as u64 * sizes[0] <= 2 * builds[0] as u64 * size,
+                        "{shape:?}: admission is not near linear: {builds:?}"
+                    );
+                    // The smallest size has two levels.
+                    let levels = size.ilog2() as usize;
+                    for ((steps, nodes), (least, least_nodes)) in asked.iter().zip(&lookups[0]) {
+                        assert!(
+                            *steps <= least + 64 && *nodes <= least_nodes * levels / 2,
+                            "{shape:?}: a lookup walked related coverage: {lookups:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

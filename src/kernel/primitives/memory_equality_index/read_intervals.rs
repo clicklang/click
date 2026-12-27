@@ -14,7 +14,7 @@ type Value = AddressCoordinate;
 type Root = Option<Arc<Node>>;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct ReadIntervals {
+pub(in crate::kernel) struct ReadIntervals {
     root: Root,
     len: usize,
 }
@@ -53,11 +53,11 @@ impl AvlNode for Node {
 }
 
 impl ReadIntervals {
-    pub(super) fn len(&self) -> usize {
+    pub(in crate::kernel) fn len(&self) -> usize {
         self.len
     }
 
-    pub(super) fn insert(
+    pub(in crate::kernel) fn insert(
         &mut self,
         start: AddressCoordinate,
         end: AddressCoordinate,
@@ -75,7 +75,7 @@ impl ReadIntervals {
         self.len -= usize::from(removed);
     }
 
-    pub(super) fn covering(
+    pub(in crate::kernel) fn covering(
         &self,
         start: &AddressCoordinate,
         end: &AddressCoordinate,
@@ -85,6 +85,26 @@ impl ReadIntervals {
             start: start.clone(),
             end: end.clone(),
         }
+    }
+
+    /// The last interval that starts at or before `at`, along one path.
+    pub(in crate::kernel) fn nearest_start(
+        &self,
+        at: &AddressCoordinate,
+    ) -> Option<(&AddressCoordinate, ResourceEntryId)> {
+        let mut current = self.root.as_deref();
+        let mut nearest = None;
+        while let Some(node) = current {
+            record_persistent_work(1);
+            crate::instrumentation::record_deterministic_work(1);
+            current = if &node.key.0 <= at {
+                nearest = Some((&node.key.0, node.key.1));
+                node.right.as_deref()
+            } else {
+                node.left.as_deref()
+            };
+        }
+        nearest
     }
 
     /// The hull of the complete interval partition, without enumerating it.
@@ -133,7 +153,7 @@ impl ReadIntervals {
     }
 
     /// Used only when a class merge shifts the smaller resource payload.
-    pub(super) fn iter(
+    pub(in crate::kernel) fn iter(
         &self,
     ) -> impl Iterator<Item = (&AddressCoordinate, &AddressCoordinate, ResourceEntryId)> {
         let mut stack = Vec::new();
@@ -153,7 +173,7 @@ impl ReadIntervals {
 
 /// Owns a shared root, so permission checking need not hold the cache lock.
 /// Enumeration stops as soon as the caller accepts a readable occurrence.
-pub(in crate::kernel::primitives) struct CoveringIntervals {
+pub(in crate::kernel) struct CoveringIntervals {
     pending: Vec<Arc<Node>>,
     start: AddressCoordinate,
     end: AddressCoordinate,
@@ -255,6 +275,15 @@ mod tests {
             validate(intervals.root.as_deref());
             let start = i128::from(next() % 512) - 256;
             let end = start + i128::from(next() % 64);
+            assert_eq!(
+                intervals.nearest_start(&coordinate(start)),
+                model
+                    .range(..=(start, u64::MAX))
+                    .next_back()
+                    .map(|((start, entry), _)| (coordinate(*start), *entry))
+                    .as_ref()
+                    .map(|(start, entry)| (start, *entry))
+            );
             let expected = model
                 .iter()
                 .filter_map(|((range_start, entry), range_end)| {

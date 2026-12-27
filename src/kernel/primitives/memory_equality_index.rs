@@ -13,7 +13,7 @@ mod read_intervals;
 mod shape_points;
 pub(super) mod structural;
 pub(super) mod symbolic;
-use read_intervals::ReadIntervals;
+pub(in crate::kernel) use read_intervals::ReadIntervals;
 
 use super::*;
 use crate::kernel::equality_graph::{
@@ -124,7 +124,15 @@ impl ConstantOwnershipIntervals {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct AddressCoordinate(AffineOffset);
+pub(in crate::kernel) struct AddressCoordinate(AffineOffset);
+impl AddressCoordinate {
+    pub(in crate::kernel) fn new(offset: AffineOffset) -> Self {
+        Self(offset)
+    }
+    pub(in crate::kernel) fn offset(&self) -> &AffineOffset {
+        &self.0
+    }
+}
 impl Ord for AddressCoordinate {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.0.address_order(&other.0)

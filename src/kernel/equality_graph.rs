@@ -3975,6 +3975,8 @@ impl EqualityGraphState {
         }
         self.members.remove(&moved);
         self.members.insert(kept.clone(), kept_members);
+        self.terms
+            .merge_coverage_blocks(&moved, &kept, &moved_from_kept);
         self.terms.shift_addresses(&moved, &kept, &moved_from_kept);
         self.merge_history = Some(std::sync::Arc::new(PointerMergeHistory {
             depth: self.merge_history.as_ref().map_or(1, |node| node.depth + 1),
