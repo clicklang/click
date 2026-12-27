@@ -12892,6 +12892,12 @@ pub fn with_static_pointer_read_cached(
 pub fn initialize_program_program_storage(
     functions: impl IntoIterator<Item = ProgramFunction>,
 ) -> Option<ExecutionState> {
+    initialize_registered_program_storage(functions).map(|(state, _)| state)
+}
+
+pub fn initialize_registered_program_storage(
+    functions: impl IntoIterator<Item = ProgramFunction>,
+) -> Option<(ExecutionState, crate::kernel::SurfaceEntryRoot)> {
     let mut state = ExecutionState::new();
     for function in functions {
         state = initialize_program_function_globals_owned(state, &function, true);
@@ -12901,8 +12907,10 @@ pub fn initialize_program_program_storage(
             return None;
         }
     }
-    state.resources = initial_static_resources(state.memory(), || {})?;
-    Some(state)
+    let mut root = crate::kernel::SurfaceEntryRoot::empty();
+    state.resources = static_resources_in(state.memory(), || {}, root.context())?;
+    root.track(state.resources());
+    Some((state, root))
 }
 
 /// The blocks holding an array of structs laid out as the zero runs of
@@ -12979,9 +12987,18 @@ fn periodic_struct_array_blocks(
 ///
 /// Every visit charges one unit and is a checkpoint; `None` means a run
 /// limit stopped the partition.
+#[cfg(test)]
 fn initial_static_resources(
     memory: &SymbolicMemory,
+    count_visit: impl FnMut(),
+) -> Option<ResourceContext> {
+    static_resources_in(memory, count_visit, &PureFactContext::new())
+}
+
+fn static_resources_in(
+    memory: &SymbolicMemory,
     mut count_visit: impl FnMut(),
+    root: &PureFactContext,
 ) -> Option<ResourceContext> {
     let mut visit = || {
         count_visit();
@@ -13044,9 +13061,8 @@ fn initial_static_resources(
     for spans in spans_by_block.values_mut() {
         spans.sort_unstable();
     }
-    // Startup data is built before a proof context exists. This structural
-    // input is published at proof admission, not by a permission query.
-    let mut resources = ResourceContext::default();
+    // Register each static range in the premise-free startup graph.
+    let mut resources = ResourceContext::new_with_equalities(root);
     for (identity, block) in memory.blocks.iter() {
         if visit() {
             return None;
@@ -21340,6 +21356,44 @@ pub fn evaluate_function_resource_context_with_metadata(
     )
 }
 
+impl crate::kernel::SurfaceEntryRoot {
+    /// Ordinary function setup can introduce string literal views even
+    /// when there is no written resource clause.
+    pub fn initialize_globals(
+        &mut self,
+        initial: &ExecutionState,
+        function: &ProgramFunction,
+    ) -> ExecutionState {
+        let state = initialize_program_function_globals(initial, function);
+        state
+            .resources()
+            .publish_memory_changes_from(initial.resources(), self.context());
+        self.track(state.resources());
+        state
+    }
+
+    pub fn evaluate_surface_resources(
+        &mut self,
+        state: &ExecutionState,
+        resources: &[ResourceSpec],
+        definitions: &[CompositeResourceDefinition],
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<Result<(ResourceContext, Vec<CheckedResourceFact>), RuntimeError>> {
+        evaluate_function_resource_context_with_entry_and_normalization(
+            state,
+            state,
+            resources,
+            definitions,
+            assumptions,
+            budget,
+            true,
+            false,
+            Some(self),
+        )
+    }
+}
+
 /// Loop declarations retain the new occurrences and attach inherited borrow
 /// bindings before normalization can combine unbound views.
 pub(crate) fn evaluate_loop_resource_context(
@@ -21357,6 +21411,7 @@ pub(crate) fn evaluate_loop_resource_context(
         budget,
         true,
         true,
+        None,
     )
     .map(|result| result.map(|(context, _)| context))
 }
@@ -21378,6 +21433,7 @@ fn evaluate_function_resource_context_with_normalization(
         budget,
         normalize,
         false,
+        None,
     )
 }
 
@@ -21390,6 +21446,7 @@ fn evaluate_function_resource_context_with_entry_and_normalization(
     budget: &mut ExecutionBudget,
     normalize: bool,
     inherit_view_bindings: bool,
+    mut root: Option<&mut crate::kernel::SurfaceEntryRoot>,
 ) -> ExecutionResult<Result<(ResourceContext, Vec<CheckedResourceFact>), RuntimeError>> {
     // `entry_state` supplies only expressions explicitly marked `old(...)`;
     // `state` supplies current/post expressions and the section's resulting
@@ -21434,8 +21491,11 @@ fn evaluate_function_resource_context_with_entry_and_normalization(
         // This evaluates a written separating clause list, not new caller
         // ownership. The actual fold/entry/transfer operation supplies custody.
         context
-            .install_established_partition(facts, assumptions)
+            .install_partition_with_root(facts, assumptions, root.as_ref().map(|r| r.context()))
             .map(|(context, _)| {
+                if let Some(root) = root.as_mut() {
+                    root.track(&context);
+                }
                 if normalize {
                     context.normalized_without_discovery(assumptions)
                 } else {
@@ -24241,8 +24301,18 @@ fn evaluate_function_declared_resource_spec(
                     "resource `{name}` argument {index} requires a single value"
                 ))));
             };
-            if !path.obligations.is_empty() || !path.facts.is_empty() {
-                return Ok(Err(RuntimeError::FunctionContract(format!(
+            // Checked specification arithmetic retains its requirements
+            // even when the contract states them. Use only the incoming
+            // context, never facts from the value's own evaluation path.
+            if !path.facts.is_empty()
+                || path.obligations.iter().any(|obligation| {
+                    !ProofObligation::evaluation_requirement_is_established(
+                        assumptions,
+                        obligation.proposition(),
+                    )
+                })
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
             }
