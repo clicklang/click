@@ -3442,3 +3442,4 @@ generated in resource bodies. Speed not measured.
 - 01:27 (real, 12-27): HOLD 372: 64 frees 1.22M -> 1.98M, extra x5 per doubling (lane 23) -> lane 29. 391 a5626c8a36 READY except cJSON (lane 1): gate, Clippy, audits, timing OK; losses: >=5 variable equalities, non-constant bounds.
 - 01:31 (real, 12-27): #8076 head e98f5974fd does NOT cure the #8073 loss; wider: any join whose arms changed a resource, and loops keeping a folded resource. Lane 19 fix in resume_parent_after_sibling_join_from_marker. Six rows 282a6ad18c work final: all groups within 0.4%, nothing refused; only loop growth blocks.
 - 01:35 (real, 12-27): six rows 282a6ad18c lane 20 FINAL ATTACK CLEAN (~4,600 false claims, 0 accepted; loops 173/440 true vs 108). Also blocks: failed proof 'budget exhausted' from 8 separation clauses -> lane 12.
+- 01:38 (real, 12-27): 391 PR text saved (fill CJSONLINE); if 399 lands first, drop first 'still accepted' line (lane 23 merge a2d9343b9e, local).
