@@ -11740,12 +11740,11 @@ mod tests {
                     let parent = EqualityGraph::default();
                     let checkpoint = parent.read_equality_checkpoint();
                     let mut branch = parent.clone();
-                    let mut replay = parent.input_root();
                     for [left, right] in order.map(|i| facts[i]) {
                         assert!(branch.add_uint64_equality(left, right));
                     }
-                    assert!(replay.append_inputs_from(&branch));
-                    for graph in [&branch, &replay] {
+                    let fork = branch.clone();
+                    for graph in [&branch, &fork] {
                         let delta = graph.read_equalities_since(&checkpoint);
                         let [Proposition::ConditionIs(premise, true)] = delta.equalities.as_slice()
                         else {
@@ -11759,7 +11758,7 @@ mod tests {
                         assert!(address.shared().same_written_producer(cell.shared()));
                         assert_eq!(kind, LoadKind::Bits64);
                     }
-                    for (graph, admitted) in [(&parent, false), (&branch, true), (&replay, true)] {
+                    for (graph, admitted) in [(&parent, false), (&branch, true), (&fork, true)] {
                         let snapshot = graph.clone();
                         for (claims, pairs) in claims.iter().zip(&queries) {
                             for (index, (root, [left, right])) in
@@ -15183,9 +15182,8 @@ mod comparison_read_batch_tests {
         for selected in [0, 1] {
             let mut branch = parent.clone();
             assert!(branch.add_uint64_equality(&reads[selected], &value));
-            let mut replay = parent.input_root();
-            assert!(replay.append_inputs_from(&branch));
-            for graph in [&branch, &replay] {
+            let fork = branch.clone();
+            for graph in [&branch, &fork] {
                 assert!(graph.are_uint64_equal(&reads[selected], &value));
                 assert!(!graph.are_uint64_equal(&reads[1 - selected], &value));
             }

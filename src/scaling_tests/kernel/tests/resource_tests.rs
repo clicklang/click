@@ -82,6 +82,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
         }
         // Establish the paired state once. Subsequent queries and forks
         // must share its persistent index, rather than enumerate aliases.
+        resources.synchronize_memory_equalities(&assumptions);
         resources = resources
             .without_fact_incrementally(&ResourceFact::view_memory(cell(pointer(0))), &assumptions)
             .unwrap();

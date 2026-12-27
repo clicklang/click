@@ -30,7 +30,18 @@ impl<'a> Proof<'a> {
             .core
             .entry_facts_at_entry()
             .cloned()
-            .unwrap_or_else(|| pure_facts.fact_store());
+            .unwrap_or_else(|| {
+                // A preservation proof checks the loop head in a new
+                // premise scope. Admit its explicit input before forking
+                // branches that will check the body.
+                let facts = pure_facts.fact_store();
+                execution
+                    .core
+                    .state
+                    .resources()
+                    .synchronize_memory_equalities(facts.assumptions());
+                facts
+            });
         // A fresh premise lineage cannot reuse contexts checked under the
         // previous root. Compatible derived roots retain the original base
         // so newly added ambient facts remain visible as a suffix.

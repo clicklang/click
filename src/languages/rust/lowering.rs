@@ -916,7 +916,10 @@ pub(super) fn lower_with_types(
     }
     let mut types = super::ValueTypes::default();
     for (name, loan) in function_index.returns {
-        if loan.origin.is_some() {
+        // A conditional transfer of ownership needs an explicit contract
+        // packaging the selected loan and any untouched owners. A shared
+        // projection still comes from one backing on both paths.
+        if loan.origin.is_some() && (loan.alternative.is_none() || loan.snapshot.is_none()) {
             types.returned_loans.insert(name, loan.interface);
         }
     }
