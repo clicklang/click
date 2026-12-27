@@ -6724,14 +6724,14 @@ fn completion_result_survives_only_on_agreeing_branches() {
     let arm = |completion| {
         let mut records = ancestor.clone();
         records.insert(exit.clone(), state.clone());
-        records.record_call_transition_result(index, status.clone(), completion);
+        records.record_call_transition_result(index, Some(status.clone()), completion);
         records.set_call_result_snapshot(&point, Some(records.call_results.clone()));
         records
     };
     let first = pointer(762021);
-    let left = arm(Some(first.clone()));
+    let left = arm(Some([Some(first.clone())].into()));
     for returned in [Some(first.clone()), Some(pointer(762022)), None] {
-        let right = arm(returned.clone());
+        let right = arm(returned.clone().map(|r| [Some(r)].into()));
         let common = left.common_descendant(&right, &ancestor).unwrap();
         let expected = (returned.as_ref() == Some(&first)).then_some(&first);
         for results in [
@@ -6739,7 +6739,7 @@ fn completion_result_survives_only_on_agreeing_branches() {
             common.call_results_at(&point).unwrap(),
         ] {
             assert_eq!(results.get(&index), Some(&status));
-            assert_eq!(results.completion(index), expected);
+            assert_eq!(results.completion(index, None), expected);
         }
         let address = first.value().pointer().unwrap().address();
         assert_eq!(
@@ -6747,10 +6747,36 @@ fn completion_result_survives_only_on_agreeing_branches() {
             expected.is_some()
         );
     }
+    let both = arm(Some([Some(first.clone()), Some(pointer(762022))].into()));
+    let different = arm(Some([Some(first.clone()), Some(pointer(762023))].into()));
+    let common = both.common_descendant(&different, &ancestor).unwrap();
+    for results in [
+        &common.call_results,
+        common.call_results_at(&point).unwrap(),
+    ] {
+        assert_eq!(results.completion(index, None), None);
+        assert_eq!(results.completion(index, Some(0)), Some(&first));
+        assert_eq!(results.completion(index, Some(1)), None);
+        assert_eq!(results.completion(index, Some(2)), None);
+    }
+    assert_eq!(
+        common.call_result_naming_pointer(first.value().pointer().unwrap().address()),
+        Some(common.completion_region(index, Some(0)))
+    );
+    let mut void = ancestor.clone();
+    void.insert(exit.clone(), state);
+    void.record_call_transition_result(index, None, Some([Some(first.clone())].into()));
+    assert!(
+        void.region_result_value(&CodeRegionRef::Region(index))
+            .is_err()
+    );
+    let shared = left.call_results.intersection(&void.call_results);
+    assert_eq!(shared.get(&index), None);
+    assert_eq!(shared.completion(index, None), Some(&first));
     let only_one = left.common_descendant(&ancestor, &ancestor).unwrap();
     assert!(
         only_one
-            .region_result_value(&left.completion_region(index))
+            .region_result_value(&left.completion_region(index, None))
             .is_err()
     );
 }

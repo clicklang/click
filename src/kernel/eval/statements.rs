@@ -4285,7 +4285,7 @@ fn has_live_thread_completion(state: &ExecutionState) -> bool {
         || state
             .thread_ledger
             .as_ref()
-            .is_some_and(|ledger| ledger.has_live_rights())
+            .is_some_and(|ledger| ledger.has_live_workers())
 }
 
 fn live_thread_return_refusal() -> StatementOutcome {
@@ -4317,7 +4317,15 @@ fn live_mutex_return_refusal() -> StatementOutcome {
 pub(in crate::kernel) fn return_authority_refusal(
     state: &ExecutionState,
 ) -> Option<StatementOutcome> {
-    if has_live_thread_completion(state) {
+    if let Some(reason) = state
+        .thread_ledger
+        .as_ref()
+        .and_then(|ledger| ledger.exit_refusal())
+    {
+        Some(StatementOutcome::RuntimeError(
+            RuntimeError::FunctionContract(reason.into()),
+        ))
+    } else if has_live_thread_completion(state) {
         Some(live_thread_return_refusal())
     } else if has_live_mutex(state) {
         Some(live_mutex_return_refusal())
@@ -4440,6 +4448,14 @@ fn execute_program_return_expression_paths(
             ExpressionOutcome::Value(value) => {
                 let outcome = if let Some(refusal) = return_authority_refusal(state) {
                     refusal
+                } else if state
+                    .thread_ledger
+                    .as_ref()
+                    .is_some_and(|ledger| !ledger.returns_launch_status(&value, assumptions))
+                {
+                    StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
+                        "a launch must return the status of the declared invocation".into(),
+                    ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {
