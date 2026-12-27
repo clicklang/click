@@ -5779,7 +5779,24 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
         return false;
     };
     let cell = load.cell();
-    kept_read_source_point(load.point(), cell, &|kept| {
+    // The last store put a new block's pointer in another cell.
+    let point = load.point();
+    if let Some(step) = point.path_link().last_recorded_step(&point.seen_memory())
+        && let MemoryDerivation::Store {
+            base,
+            pointer: written,
+            ..
+        } = &*step
+        && !base.memory().may_have_an_unnamed_new_block()
+        && crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+            written,
+            cell,
+            assumptions,
+        )
+    {
+        return true;
+    }
+    kept_read_source_point(point, cell, &|kept| {
         kept.range_holding(
             assumptions,
             None,

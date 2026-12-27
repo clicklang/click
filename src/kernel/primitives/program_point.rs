@@ -1439,6 +1439,15 @@ impl PathLink {
         })
     }
 
+    /// The last step, when it produced `after`.
+    pub(in crate::kernel) fn last_recorded_step(
+        &self,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let log = self.steps()?;
+        (log.produced == *after).then(|| log.step.clone())
+    }
+
     /// The steps before the last one, newest first, as far as they run
     /// without a gap back from `after`, the memory the last one starts from.
     pub(in crate::kernel) fn recorded_steps_before(

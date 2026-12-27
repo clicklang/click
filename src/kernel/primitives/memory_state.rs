@@ -9878,6 +9878,19 @@ impl SymbolicMemory {
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
         }
+        // A read at a place not known to be this one may still give the block.
+        if let ProgramValue::Pointer(stored) = value.native()
+            && self.is_new_heap_object(stored.address())
+            && !self.may_have_an_unnamed_new_block()
+            && self
+                .blocks
+                .get(&pointer.base)
+                .is_none_or(|block| block.declared_scalar_type.is_none())
+        {
+            Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
+        }
         record_memory_derivation(
             &mut self,
             MemoryDerivation::Store {
