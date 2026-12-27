@@ -4869,6 +4869,12 @@ impl CallKeptOwnership {
             .into_iter()
             .find(|fact| self.residual.memory_input_facts().contains_key(fact));
         }
+        if let Some((fact, _)) = extent.bytes().and_then(|bytes| {
+            self.residual
+                .memory_covering_constant_access(pointer, bytes)
+        }) {
+            return Some(fact.clone());
+        }
         crate::kernel::assumptions::additive_base_spellings(pointer)
             .iter()
             .filter_map(|base| {
@@ -4913,6 +4919,11 @@ impl CallKeptOwnership {
                 assumptions
                     .readable_member_holding_access(&self.residual, pointer, extent)
                     .cloned()
+            })
+            .or_else(|| {
+                self.residual
+                    .memory_covering_constant_access(pointer, extent.bytes()?)
+                    .map(|(_, range)| range.clone())
             })
     }
 }

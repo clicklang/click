@@ -594,6 +594,11 @@ therefore not decided by what the thread knew: such a payload counts as all
 memory the thread does not own
 (`mdtests/mutex_lock_forgets_every_arm_of_its_payload_rejected.md`,
 `mdtests/mutex_call_forgets_a_swapped_payload_pointer_rejected.md`).
+What the thread owns or views beside the payload keeps its value, every element
+of an array included
+(`mdtests/mutex_call_keeps_every_element_of_an_owned_array.md`,
+`mdtests/mutex_call_keeps_a_viewed_cell_beside_its_payload.md`,
+`mdtests/publication_load_keeps_every_element_of_an_owned_array.md`).
 
 Unfolding the acquired instance names the protected memory again. The protected
 resource may own named children, and its footprint may depend on memory, such

@@ -5884,6 +5884,10 @@ pub(super) fn prepare_loop_top_state(
     let kept_by_function = |pointer: &Address, extent: crate::kernel::AccessExtent| {
         withheld.as_ref().is_some_and(|withheld| {
             assumptions.access_held_by_owned_member(withheld, pointer, extent)
+                || extent
+                    .bytes()
+                    .and_then(|bytes| withheld.memory_covering_constant_access(pointer, bytes))
+                    .is_some_and(|(fact, _)| fact.is_own())
         })
     };
     // A run is reinstalled whole where a summary's mutable ranges are proven

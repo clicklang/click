@@ -119,3 +119,42 @@ fn range_coverage_ignores_related_separations() {
         );
     }
 }
+
+/// An access inside a held array is found by one ordered lookup, however many
+/// arrays and views stand beside it under the same symbolic base, and only by
+/// a range that holds all of its bytes.
+#[test]
+fn an_access_inside_a_constant_range_is_one_lookup() {
+    let root = Address::symbolic(Variable(0));
+    let array = |i: u32| {
+        crate::kernel::test_terms::int32_width_range(root.offset_by_bytes(i * 32), 0, 4, 4)
+    };
+    let mut samples = Vec::new();
+    for size in [16u32, 64, 256] {
+        let held = ResourceContext::new()
+            .unchecked_with_facts((0..size).map(|i| ResourceFact::own_memory(array(2 * i))))
+            .unchecked_with_facts((0..size).map(|i| ResourceFact::view_memory(array(2 * i + 1))));
+        let at = |i: u32, byte: u32| root.offset_by_bytes(i * 32 + byte);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (i, owned) in [(size, true), (size + 1, false)] {
+                for byte in [0, 4, 12] {
+                    let (fact, range) = held
+                        .memory_covering_constant_access(&at(i, byte), 4)
+                        .expect("the array holds its element");
+                    assert_eq!((fact.is_own(), range), (owned, &array(i)));
+                }
+                for byte in [14, 16, 28] {
+                    assert!(
+                        held.memory_covering_constant_access(&at(i, byte), 4)
+                            .is_none()
+                    );
+                }
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples[0] > 0 && samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}

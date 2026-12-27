@@ -4288,12 +4288,18 @@ fn execute_verified_function_applications_with_suspension(
                         .is_some_and(CompositeResourceDefinition::may_hide_a_block)
                 })
             }));
-            // No fact states that unnamed memory misses what the caller
-            // keeps, so what it wrote there stays known by its ownership.
+            // No fact states that unnamed memory, or a payload the caller
+            // does not own, misses what the caller keeps, so what it wrote
+            // there stays known by its ownership.
             let kept = if transfer
                 .memory_effects
                 .iter()
                 .any(MemoryRange::is_unnamed_footprint)
+                || transfer
+                    .borrowed_inputs
+                    .iter()
+                    .chain(&transfer.consumed_inputs)
+                    .any(|input| lends_an_unowned_payload(&input.fact))
             {
                 kept.keeping_cells()
             } else {
@@ -9834,6 +9840,15 @@ pub(super) fn checked_owned_memory_ranges(
     assumptions: &PureFactContext,
 ) -> Option<Vec<MemoryRange>> {
     OwnedFootprintDerivation::new(definitions, state, assumptions).derive(fact)
+}
+
+/// Whether the holder of `fact` may receive a payload it does not own.
+fn lends_an_unowned_payload(fact: &ResourceFact) -> bool {
+    match fact.resource() {
+        Resource::MutexUse(identity) => identity.protected.is_some(),
+        Resource::Publication(right) => right.side() == PublicationSide::Subscriber,
+        _ => false,
+    }
 }
 
 /// The memory a payload covers when a thread that does not own it receives it

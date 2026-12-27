@@ -6061,6 +6061,36 @@ impl ResourceContext {
         Some((entry, fact.memory_own_range()?))
     }
 
+    /// The owned fact, or else the view, that holds all of `bytes` at
+    /// `pointer` by constant offsets from one symbolic base, with its range:
+    /// one keyed predecessor lookup for each. It finds an element inside a
+    /// range, such as `s->items[1]` in `owns s->items[0..4]`, whose address
+    /// extends no base a fact names.
+    pub(in crate::kernel) fn memory_covering_constant_access(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+    ) -> Option<(&ResourceFact, &MemoryRange)> {
+        let (origin, start, end) = translated_byte_coordinates(pointer, 0, i128::from(bytes))?;
+        if start == end {
+            return None;
+        }
+        [true, false].into_iter().find_map(|owned| {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (origin.clone(), owned, start, i128::MAX);
+            let ((block, mode, _, covered), entries) =
+                self.storage.index.concrete_memory.get_less_than(&key)?;
+            if (block, *mode) != (&key.0, owned) || *covered < end || entries.len() != 1 {
+                return None;
+            }
+            let fact = self.fact(*entries.iter().next()?);
+            let range = fact.memory_range()?;
+            (!range.has_holes()
+                && (!owned || fact.has_proven_positive_quantity(&PureFactContext::new())))
+            .then_some((fact, range))
+        })
+    }
+
     /// Use the only member, or, for a concrete store or read with several
     /// field widths under one base, nominate the owner of the first byte.
     /// Borrowed views remain eligible only in singleton buckets. The caller
