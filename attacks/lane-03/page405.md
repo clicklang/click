@@ -32,7 +32,7 @@ The forms, most common first:
 
 | correct code refused after `a[0] = n` | why |
 |---|---|
-| a loop with no `owns` list that calls anything, then `a[1] == q` (20 of the 28) | Click takes such a loop to change all the function owns |
+| a loop that calls anything, before or after the store, then `a[1] == q`, unless the loop's `owns` list leaves `a` out (20 of the 28) | Click takes such a loop to change all the function owns |
 | `a[k] == q` with `k == 1`, after a call, `if` or loop that renews a resource (8 of the 28) | the stores are looked back through only right after them |
 | a loop that writes `a[i]`, or only `a[1]`, even with `0` or `q`; then `a[k] == q` | Click doesn't look back past a loop |
 | the same comparison inside the loop that stores | same |
