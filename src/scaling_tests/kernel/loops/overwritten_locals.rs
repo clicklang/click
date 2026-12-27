@@ -40,7 +40,7 @@ fn finding_overwritten_locals_is_linear_in_the_body() {
         };
         let mut reads = Some(start);
         let environment = ExecutionEnvironment::new();
-        let calls = CallsThatFree::new(&environment, &[]);
+        let calls = CallsThatFree::new(Some(&environment), &[]);
         let mut open = PersistentMap::default();
         for name in &names {
             open.insert(name.clone(), ());
@@ -101,7 +101,7 @@ fn reads_through_pointers_visit_each_local_once() {
         });
         let mut freed = BTreeSet::new();
         let environment = ExecutionEnvironment::new();
-        let calls = CallsThatFree::new(&environment, &[]);
+        let calls = CallsThatFree::new(Some(&environment), &[]);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             reads_before_assignment(&body, &names, &calls, &mut reads, &mut read);
             frees_last(&body, &calls, &mut Some(reachable), &mut freed);
