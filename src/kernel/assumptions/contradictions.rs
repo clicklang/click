@@ -466,19 +466,9 @@ fn with_edge(
     }
 }
 
-/// A fact context's index: extended as the context assumes condition facts,
-/// cleared when the context is rebuilt, and rebuilt from the context's facts
-/// by the next query that finds it cleared. Clones share it, as proof branches share the context.
-#[derive(Clone)]
-pub(crate) struct ContextContradictions(std::sync::Arc<std::sync::OnceLock<Contradictions>>);
-
-impl Default for ContextContradictions {
-    fn default() -> Self {
-        Self(std::sync::Arc::new(std::sync::OnceLock::from(
-            Contradictions::default(),
-        )))
-    }
-}
+/// A branch extends its own persistent index of admitted conditions.
+#[derive(Clone, Default)]
+pub(crate) struct ContextContradictions(std::sync::Arc<Contradictions>);
 
 impl std::fmt::Debug for ContextContradictions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -487,34 +477,12 @@ impl std::fmt::Debug for ContextContradictions {
 }
 
 impl ContextContradictions {
-    /// Follows the context assuming `condition` with `value`; a cleared
-    /// index stays cleared until its rebuild.
     pub(crate) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
-        if let Some(index) = self.0.get() {
-            let mut index = index.clone();
-            index.adjust(condition, value);
-            self.0 = std::sync::Arc::new(std::sync::OnceLock::from(index));
-        }
+        std::sync::Arc::make_mut(&mut self.0).adjust(condition, value);
     }
 
-    /// Restarts from no facts, for a context about to re-assume all of its
-    /// facts.
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    /// The index of the context's `facts`, rebuilt from them when cleared.
-    pub(crate) fn index<'a>(
-        &self,
-        facts: impl FnOnce() -> Vec<(&'a StoredConditionTerm, bool)>,
-    ) -> &Contradictions {
-        self.0.get_or_init(|| {
-            let mut index = Contradictions::default();
-            for (condition, value) in facts() {
-                index.adjust(condition, value);
-            }
-            index
-        })
+    pub(crate) fn is_contradictory(&self) -> bool {
+        self.0.is_contradictory()
     }
 }
 
@@ -616,11 +584,9 @@ mod tests {
         }
     }
 
-    /// The index a context carries after growing, forking and dropping
-    /// facts agrees with the reference scan of the same facts, and with an
-    /// index rebuilt from them.
+    /// The same call in two stored forms conflicts in either admission order.
     #[test]
-    fn opposite_stored_call_facts_conflict_incrementally_and_on_rebuild() {
+    fn opposite_stored_call_facts_conflict_in_either_order() {
         use crate::kernel::{KernelTerm, KernelType, VerificationSession};
         let _session = VerificationSession::enter();
         let call = KernelTerm::fixture_call(KernelType::Bool, "conflict_call".into(), vec![]);
@@ -632,12 +598,10 @@ mod tests {
         assert!(!index.is_contradictory());
         index.adjust(&second, false);
         assert!(index.is_contradictory());
-        let rebuilt = ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()));
-        assert!(
-            rebuilt
-                .index(|| vec![(&second, false), (&stored, true)])
-                .is_contradictory()
-        );
+        let mut reverse = ContextContradictions::default();
+        reverse.adjust(&second, false);
+        reverse.adjust(&stored, true);
+        assert!(reverse.is_contradictory());
     }
 
     #[test]
@@ -693,18 +657,13 @@ mod tests {
                 };
                 let (condition, value) = facts.fact();
                 let context = base.assume_condition_field(condition, value);
-                let facts_of = || {
-                    context
-                        .condition_facts
-                        .iter_stored()
-                        .map(|(condition, value)| (condition, *value))
-                        .collect::<Vec<_>>()
-                };
-                let answer = context.contradictions.index(facts_of).is_contradictory();
-                let rebuilt =
-                    ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()))
-                        .index(facts_of)
-                        .is_contradictory();
+                let answer = context.contradictions.is_contradictory();
+                // Independent test oracle over the retained premises.
+                let mut reference = Contradictions::default();
+                for (condition, value) in context.condition_facts.iter_stored() {
+                    reference.adjust(condition, *value);
+                }
+                let rebuilt = reference.is_contradictory();
                 assert_eq!(
                     answer, rebuilt,
                     "seed {seed}: {:?}",

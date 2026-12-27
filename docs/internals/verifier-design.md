@@ -137,6 +137,17 @@ that result while retaining the inserted occurrence IDs. There is no automatic
 ownership-discovery fallback. The fast operation has a required test-build
 discovery guard.
 
+A reasoning scope owns an equality graph. Extend that graph or fork it
+and admit additional premises. A rule allowed to use checked address
+congruence can fork that graph while requiring explicit resource premises.
+For example, `normalize_using_conditions` checks footprint authority this way.
+
+A scope restricted to named facts (`restricted_to_stored_facts`) starts
+at an independent root with its selected inputs. It can consult typing
+metadata for a selected read. It cannot import the parent's equivalence
+classes, prune its closure, or replay an ambient graph. Read checkpoints
+retain input identity and diagnostics only.
+
 An execution fork copies the equality closure and the registered resource
 indexes under the same lock. Class numbers belong to that graph. Two
 siblings can allocate the same number for different terms. A resource
@@ -144,8 +155,19 @@ revision selects its registered buckets in the current graph, and each
 bucket set has cursors into that graph's typed and affine merge histories.
 Advancing a frame applies the new merges and changed occurrences only.
 
-When a checked operation prepares its result in a temporary branch, commit
-the resource changes from its input revision in the receiving branch.
+Only an explicit scope producer may call `admit_memory_input` on a whole
+resource input. The build checks those entry points. A new empty frame
+starts with no buckets. Resource changes advance a registered revision by
+its journal. Consuming a resource or normalizing a span changes the live
+occurrences in the successor. It leaves the old revision and all facts
+about earlier states intact.
+
+Use `fork_with_equalities` when a producer will edit an inherited frame
+in a fork. A plain resource clone cannot mutate the parent's graph.
+When a checked operation prepares its result in a temporary branch, use
+`publish_memory_changes_from` with the input revision in the receiving
+branch. Publish before the next consumer, including inside an open
+resource body or between clauses that consume consecutive fragments.
 Never transfer the temporary branch's class numbers or premises. Each
 consumer still checks the selected occurrence, its quantity, provenance and
 coverage. A raw resource lookup may nominate a supplier for checking, but

@@ -66,13 +66,20 @@ fn owned_frontier_context(
     })
 }
 
-fn prior_child(context: ResourceContext, head: &ResourceFact) -> ResourceContext {
+fn prior_child(
+    context: ResourceContext,
+    head: &ResourceFact,
+    facts: &PureFactContext,
+) -> ResourceContext {
     let child = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(881_000)),
         0,
         1,
     ));
+    // Observation detached the scratch producer. Continue its edits in
+    // the branch being tested so the queries only select candidates.
     context
+        .fork_with_equalities(facts)
         .without_exact_representation(head)
         .unwrap()
         .unchecked_with_fact(child)
@@ -149,7 +156,7 @@ fn dependent_composite_projection_selects_the_prior_child_by_graph_address() {
     // Logical loads may bypass permission checks, so successful expansion
     // alone cannot establish that its resource index follows the graph.
     let context = projection_context(&head, &definition, &memory, &branch);
-    let children = prior_child(context, &head);
+    let children = prior_child(context, &head, &branch);
     let alias = Address::symbolic(Variable(881_002));
     let entries = children.concrete_read_entries(&alias, 4, &branch);
     assert!(
@@ -163,6 +170,7 @@ fn dependent_composite_projection_selects_the_prior_child_by_graph_address() {
     let sibling_children = prior_child(
         projection_context(&head, &definition, &memory, &sibling),
         &head,
+        &sibling,
     );
     assert!(!sibling_children.permits_memory_read(&alias, 4, &sibling));
     // Querying another fork cannot contaminate either branch's payload.
@@ -200,7 +208,7 @@ fn owned_composite_frontier_selects_the_prior_child_by_graph_address() {
     let head = ResourceFact::own(viewed.resource().clone());
     let state = ExecutionState::new().with_memory(memory);
     let context = owned_frontier_context(&head, &definition, &state, &branch);
-    let children = prior_child(context, &head);
+    let children = prior_child(context, &head, &branch);
     let alias = Address::symbolic(Variable(881_002));
     assert!(
         children
@@ -215,6 +223,7 @@ fn owned_composite_frontier_selects_the_prior_child_by_graph_address() {
     let sibling_children = prior_child(
         owned_frontier_context(&head, &definition, &state, &sibling),
         &head,
+        &sibling,
     );
     assert!(!sibling_children.permits_memory_read(&alias, 4, &sibling));
     assert!(children.permits_memory_read(&alias, 4, &branch));

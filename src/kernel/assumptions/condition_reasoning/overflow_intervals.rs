@@ -352,11 +352,7 @@ impl PureFactContext {
             );
             return self.decide_unrecorded(condition.producer_view());
         }
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide_overflow_query(query))
-        {
+        if let Some(value) = self.difference_graph.graph().decide_overflow_query(query) {
             if let Some(source) = self.stated_overflow_source(query, value) {
                 record_implicit_consulted_premises(self, source);
             }

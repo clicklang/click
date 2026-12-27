@@ -153,7 +153,7 @@ impl ResourceContext {
         include_owners: bool,
     ) -> Option<ResourceEntryIds> {
         let (shape, pointer) = shape_pointer(fact)?;
-        let index = self.pair_memory_equalities(assumptions, false, Some(pointer));
+        let index = self.memory_query(assumptions, pointer);
         if !index.points_initialized {
             return None;
         }
