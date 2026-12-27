@@ -2784,26 +2784,18 @@ mod checking_budget_tests {
     }
 }
 
-/// Why a memory index could not be advanced by resource and class deltas.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum MemoryIndexBuild {
-    Initial,
-    GraphOrigin,
-    ResourceHistory,
-    AddressClasses,
-    PointerClasses,
-    ColdEntries,
-    ColdPointerMerges,
-}
-
-/// Per-verifier-thread accounting. Empty roots and cold lookups with no
-/// merges do no population work. Count merge replay separately from visits
-/// to resource entries, since the two have different scaling variables.
+/// Per-verifier-thread accounting of full resource input admissions.
+/// Query scopes catch any future introduction of a whole-input fallback.
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory_index {
-    use super::MemoryIndexBuild;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    pub enum Site {
+        Input,
+        Query,
+    }
 
     #[derive(Default, Debug, PartialEq, Eq)]
     pub struct Count {
@@ -2811,16 +2803,34 @@ pub mod memory_index {
         pub items: usize,
     }
 
-    pub type Census = BTreeMap<(bool, MemoryIndexBuild), Count>;
+    pub type Census = BTreeMap<Site, Count>;
 
     thread_local! {
         static CENSUS: RefCell<Census> = const { RefCell::new(BTreeMap::new()) };
+        static QUERY: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(crate) fn record(query: bool, reason: MemoryIndexBuild, items: usize) {
+    pub(crate) struct Query(bool);
+
+    pub(crate) fn query() -> Query {
+        Query(QUERY.replace(true))
+    }
+
+    impl Drop for Query {
+        fn drop(&mut self) {
+            QUERY.set(self.0);
+        }
+    }
+
+    pub(crate) fn record_input(items: usize) {
         if items != 0 {
             CENSUS.with_borrow_mut(|census| {
-                let count = census.entry((query, reason)).or_default();
+                let site = if QUERY.get() {
+                    Site::Query
+                } else {
+                    Site::Input
+                };
+                let count = census.entry(site).or_default();
                 count.calls += 1;
                 count.items += items;
             });
@@ -2829,5 +2839,23 @@ pub mod memory_index {
 
     pub fn take() -> Census {
         CENSUS.take()
+    }
+
+    #[test]
+    fn nested_memory_queries_restore_the_enclosing_census_site() {
+        let _ = take();
+        {
+            let _outer = query();
+            {
+                let _inner = query();
+                record_input(2);
+            }
+            record_input(3);
+        }
+        record_input(7);
+        let counts = take();
+        assert_eq!(counts[&Site::Query], Count { calls: 2, items: 5 });
+        assert_eq!(counts[&Site::Input], Count { calls: 1, items: 7 });
+        assert!(take().is_empty());
     }
 }

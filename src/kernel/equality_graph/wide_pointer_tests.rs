@@ -90,6 +90,55 @@ fn assumed_wide_pointer_equality_gives_count_equality() {
     );
 }
 
+/// A stated spelling advances the input checkpoint even if a query
+/// registered both addresses first and the counts already make them equal.
+#[test]
+fn a_stated_address_equality_is_an_input_after_its_addresses_are_queried() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let place = |index: u64| {
+        let index = crate::kernel::test_terms::uint64_var(Variable(index));
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::scale_int64_root(index, 1, true),
+        )
+    };
+    let cursor = Address::symbolic(Variable(950_061));
+    let (first, second) = (place(950_062), place(950_063));
+    let mut graph = EqualityGraph::default();
+    graph.add_equality(&cursor, &first);
+    graph.add_uint64_equality(&count(950_062), &count(950_063));
+    assert_eq!(graph.address_class(&cursor), graph.address_class(&second));
+    let before = graph.input_key();
+    graph.add_equality(&cursor, &second);
+    assert!(graph.input_key() != before);
+}
+
+/// `(p + i) + j` and `p + (i + j)` are one address. The second retains the
+/// index a bound is stated on, so it is the class's wide spelling whichever
+/// equality comes first.
+#[test]
+fn the_wide_spelling_keeps_a_whole_index_in_either_order() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let scaled = |index: KernelTerm| crate::kernel::test_terms::scale_int64_root(index, 1, true);
+    let at = |offset| Address::new(AddressBase::ExternalArgument, offset);
+    let whole = at(AddressOffset::raw_add(
+        AddressOffset::constant(8),
+        scaled(count(950_072)),
+    ));
+    let split = at(AddressOffset::raw_add(
+        AddressOffset::raw_add(AddressOffset::constant(8), scaled(count(950_073))),
+        scaled(count(950_074)),
+    ));
+    for spellings in [[&whole, &split], [&split, &whole]] {
+        let cursor = Address::symbolic(Variable(950_071));
+        let mut graph = EqualityGraph::default();
+        for spelling in spellings {
+            graph.add_equality(&cursor, spelling);
+        }
+        assert_eq!(graph.wide_additive_address(&cursor), Some(whole.clone()));
+    }
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/equality_graph/wide_pointer_tests.rs");

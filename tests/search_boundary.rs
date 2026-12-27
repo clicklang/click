@@ -1742,6 +1742,41 @@ fn migrated_return_partitions_and_boundaries_cannot_restore_legacy_search() {
 }
 
 #[test]
+fn only_scope_producers_can_admit_a_full_memory_input() {
+    let index = "src/kernel/primitives/memory_equality_index.rs";
+    let entry = "src/kernel/api/contract_certification.rs";
+    let call = "frame.admit_memory_input(facts);";
+    for (file, function) in [
+        (index, "memory_query_in_graph"),
+        (index, "constant_owned_overlap"),
+        (index, "apply_memory_updates"),
+        (
+            "src/kernel/primitives/resource_algebra.rs",
+            "normalized_with_byte_endpoints",
+        ),
+        ("src/surface/proof/driver/steps.rs", "observe_step"),
+        (entry, "helper"),
+    ] {
+        let source = format!("fn {function}() {{ {call} }}");
+        assert!(boundary::check_source(file, &source).is_err(), "{source}");
+    }
+    for attempt in [
+        "ResourceContext::admit_memory_input(&frame, facts);",
+        "facts.prepare_entry_resources(frame);",
+        "context.with_prepared_resource_addresses(frame);",
+        "check!(frame.admit_memory_input(facts));",
+    ] {
+        let source = format!("fn memory_query() {{ {attempt} }}");
+        assert!(boundary::check_source(index, &source).is_err(), "{source}");
+    }
+    let two = format!("fn program_function_contract_entry_facts() {{ {call} {call} }}");
+    let three = format!("fn program_function_contract_entry_facts() {{ {call} {call} {call} }}");
+    assert!(boundary::check_source(entry, &two).is_ok());
+    assert!(boundary::check_source(entry, &three).is_err());
+    assert!(boundary::check_source(index, &two).is_err());
+}
+
+#[test]
 fn ownership_endpoint_checks_cannot_reconstruct_order_paths() {
     assert!(
         boundary::check_source(

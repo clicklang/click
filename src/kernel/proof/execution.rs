@@ -3418,7 +3418,7 @@ impl OpenedContractEntry {
         // so the first statement sees its indexed ownership evidence.
         entry_state
             .resources()
-            .synchronize_memory_equalities(facts.assumptions());
+            .admit_memory_input(facts.assumptions());
         let entry = CheckedFunctionEntry::construct(
             caller_state,
             function,
@@ -3502,7 +3502,7 @@ impl OpenedContractEntry {
             self.entry
                 .caller_state
                 .resources()
-                .synchronize_memory_equalities(self.facts.assumptions());
+                .admit_memory_input(self.facts.assumptions());
         }
         let mut core = self.into_execution_core();
         if let Some(resource) = environment
@@ -8284,6 +8284,14 @@ impl ExecutionProofCore {
         }
         self.append_statement_effects(execution_facts);
         self.advance_path_context(&context);
+        // The path proof has its own premise fork. A completed return can
+        // use that fork instead of the visible frontier, so advance the
+        // checked resource occurrences here while both states are present.
+        if let (Some(((before, _), after)), Some(path)) = (before.zip(after), &self.path_context) {
+            after
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
             trace.push(CheckedExecutionEvent::Context(Box::new(context.clone())));
@@ -9906,6 +9914,13 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
+        // Resolving a pending allocation changes the resources in the
+        // selected condition arm, before its first statement runs.
+        if let Some(path) = &self.path_context {
+            reached
+                .resources()
+                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+        }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
         Ok(())
@@ -10677,6 +10692,33 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
+    /// Returning may retire several locals after the last statement.
+    /// The outcome can close under the successor's premises or the retained
+    /// path. Carry only the resulting resource delta into each branch.
+    pub fn publish_outcome_resources(
+        &self,
+        statement: &StatementOutcome,
+        outcome: &FunctionOutcome,
+        successor: &PureFactContext,
+    ) {
+        let Some(before) = statement.state() else {
+            return;
+        };
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            outcome
+        else {
+            return;
+        };
+        state
+            .resources()
+            .publish_memory_changes_from(before.resources(), successor);
+        if let Some(path) = &self.path_context {
+            state
+                .resources()
+                .publish_memory_changes_from(before.resources(), &path.facts);
+        }
+    }
+
     pub fn record_automatic_lifetime_end(
         &mut self,
         state: &ExecutionState,
@@ -10701,6 +10743,11 @@ impl ExecutionProofCore {
             state,
             &after_state,
         ));
+        if let Some(path) = &self.path_context {
+            after_state
+                .resources()
+                .publish_memory_changes_from(state.resources(), &path.facts);
+        }
         let end = CheckedAutomaticLifetimeEnd {
             before_state: state.clone(),
             after_state: after_state.clone(),
@@ -11574,6 +11621,15 @@ impl ExecutionProofCore {
                 arguments,
             )
             .ok_or("resource rewrite could not bind its successor entry state")?;
+        }
+        // A scoped opening can run a statement before control returns to
+        // the outer tactic. Both the visible goal and its retained path
+        // need the checked resource delta at the opening itself.
+        let before = rewrite.before_state.resources();
+        let after = rewrite.after_state.resources();
+        after.publish_memory_changes_from(before, after_facts.assumptions());
+        if let Some(path) = &self.path_context {
+            after.publish_memory_changes_from(before, &path.facts);
         }
         if self.evidence_state.is_some() {
             self.evidence_state = Some(rewrite.after_state.clone());

@@ -67,39 +67,22 @@ impl PointerFactSource for crate::kernel::ExecutionPureFact {
     }
 }
 
-/// Retain exact source identity for removal, and admission order for iteration.
-/// Allocation addresses are lookup keys only; proof search never orders by them.
+/// Pointer allocation identity makes repeat admission idempotent.
+/// Search order is assigned by admission, independent of allocation order.
 #[derive(Clone, Default)]
 pub(super) struct PointerFactSources {
-    identities: PersistentMap<usize, usize>,
-    sources: PersistentMap<usize, Arc<dyn PointerFactSource>>,
-    next: usize,
+    identities: PersistentMap<usize, (usize, Arc<dyn PointerFactSource>)>,
 }
 
 impl PointerFactSources {
-    pub(super) fn insert(&mut self, identity: usize, source: Arc<dyn PointerFactSource>) -> usize {
-        if let Some(order) = self.identities.get(&identity) {
+    pub(super) fn insert(&mut self, source: &Arc<dyn PointerFactSource>) -> usize {
+        let identity = Arc::as_ptr(source) as *const () as usize;
+        if let Some((order, _)) = self.identities.get(&identity) {
             return *order;
         }
-        let order = self.next;
-        self.next = self
-            .next
-            .checked_add(1)
-            .expect("pointer fact source identity exhausted");
-        self.identities.insert(identity, order);
-        self.sources.insert(order, source);
+        let order = self.identities.len();
+        self.identities.insert(identity, (order, source.clone()));
         order
-    }
-
-    pub(super) fn remove(&mut self, identity: &usize) -> Option<usize> {
-        let order = self.identities.get(identity).copied()?;
-        self.identities.remove(identity);
-        self.sources.remove(&order);
-        Some(order)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&usize, &Arc<dyn PointerFactSource>)> {
-        self.sources.iter()
     }
 }
 
@@ -547,11 +530,6 @@ pub(super) struct TermClasses {
     non_affine_address_blocks: PersistentSet<AddressBase>,
     address_blocks: PersistentMap<u64, AddressBase>,
     history: Option<Arc<MergeHistory>>,
-    // Node IDs are local to a registration prefix. Its identity can advance
-    // in place until another snapshot observes it. Only a fork that grows
-    // past a shared prefix needs to remember the old identity at its length.
-    registration_tip: Arc<()>,
-    registration_prefixes: PersistentMap<usize, Arc<()>>,
     address_uses: PersistentMap<AddressBase, PersistentMap<u64, Arc<AddressOffset>>>,
     address_nodes: PersistentSet<u64>,
     // A displacement definition is permanent for one raw address spelling.
@@ -702,13 +680,12 @@ impl TermClasses {
             .unwrap_or_default()
     }
 
-    pub(super) fn adjust_pointer_fact(
+    pub(super) fn admit_pointer_fact(
         &mut self,
         address: u64,
         key: PointerFactKey,
         identity: (bool, usize),
         source: &Arc<dyn PointerFactSource>,
-        insert: bool,
     ) {
         crate::instrumentation::record_deterministic_work(1);
         let root = self.root(address);
@@ -728,31 +705,14 @@ impl TermClasses {
         let bucket = groups.get(&group).cloned().unwrap_or_default();
         // Admission ordinals stay shallow even for facts with large C states.
         // They preserve deterministic search order across allocation layouts.
-        if insert && !bucket.contains_key(&identity) {
+        if !bucket.contains_key(&identity) {
             // Payloads participate in union weighting, so a large class of
             // witnesses cannot be moved repeatedly by fresh singleton terms.
             self.class_links.set_weight(root, self.weight(root) + 1);
         }
-        let bucket = if insert {
-            bucket.with_inserted(identity, source.clone())
-        } else {
-            bucket.without_key(&identity)
-        };
-        if bucket.is_empty() {
-            groups.remove(&group);
-        } else {
-            groups.insert(group, bucket);
-        }
-        if groups.is_empty() {
-            keys.remove(&key);
-        } else {
-            keys.insert(key, groups);
-        }
-        if keys.is_empty() {
-            self.pointer_facts.remove(&root);
-        } else {
-            self.pointer_facts.insert(root, keys);
-        }
+        groups.insert(group, bucket.with_inserted(identity, source.clone()));
+        keys.insert(key, groups);
+        self.pointer_facts.insert(root, keys);
     }
 
     fn merge_pointer_facts(&mut self, moved: u64, kept: u64) {
@@ -780,34 +740,22 @@ impl TermClasses {
 }
 
 impl TermClasses {
-    pub(super) fn merges_since(&self, ancestor: &Self) -> Option<Vec<TermClassMerge>> {
-        let prefix = if self.nodes.len() == ancestor.nodes.len() {
-            &self.registration_tip
-        } else {
-            self.registration_prefixes.get(&ancestor.nodes.len())?
-        };
-        if !Arc::ptr_eq(prefix, &ancestor.registration_tip) {
-            return None;
-        }
-        let mut cursor = self.history.clone();
-        let previous = &ancestor.history;
-        let previous_depth = previous.as_ref().map_or(0, |node| node.depth);
+    pub(super) fn merge_depth(&self) -> usize {
+        self.history.as_ref().map_or(0, |node| node.depth)
+    }
+
+    /// The cursor belongs to an index stored in this graph. It cannot
+    /// originate in a sibling, even if both forks assigned the same IDs.
+    pub(super) fn merges_after(&self, depth: usize) -> Vec<TermClassMerge> {
         let mut merges = Vec::new();
-        while !match (&cursor, previous) {
-            (None, None) => true,
-            (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
-            _ => false,
-        } {
-            let node = cursor.as_ref()?;
-            if node.depth <= previous_depth {
-                return None;
-            }
+        let mut cursor = self.history.as_deref();
+        while let Some(node) = cursor.filter(|node| node.depth > depth) {
             crate::instrumentation::record_deterministic_work(1);
             merges.push(node.merge);
-            cursor = node.parent.clone();
+            cursor = node.parent.as_deref();
         }
         merges.reverse();
-        Some(merges)
+        merges
     }
 
     pub(super) fn address(&mut self, block: AddressBase, offset: AddressOffset) -> (u64, bool) {
@@ -1195,27 +1143,53 @@ impl TermClasses {
         }
     }
 
+    fn ends_in_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(),
+            OffsetView::Add(_, right) if matches!(right.view(),
+                OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
+    // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
+    // the complete displacement are stated on `i + j`, which only the second
+    // spelling retains. Prefer it whichever is registered first: translating
+    // an address into its class's base makes the first.
+    fn has_one_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(), OffsetView::Add(left, _)
+            if !Self::ends_in_wide_index(left)
+                && !matches!(left.view(), OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
     // A wide supplier checks the final displacement in its uint64 coordinate.
     // Prefer that producer over a wide prefix followed by a signed displacement;
     // both denote the same checked address, but only the former retains the
     // native index on which the caller stated its window bounds.
     fn prefer_wide_offset(new: &AddressOffset, prior: &AddressOffset) -> bool {
-        let native = |offset: &AddressOffset| {
-            matches!(offset.view(),
-            OffsetView::Add(_, right) if matches!(right.view(),
-                OffsetView::Int64Scaled { unsigned: true, .. }))
-        };
-        native(new) && !native(prior)
+        match (
+            Self::ends_in_wide_index(new),
+            Self::ends_in_wide_index(prior),
+        ) {
+            (true, true) => Self::has_one_wide_index(new) && !Self::has_one_wide_index(prior),
+            (new, prior) => new && !prior,
+        }
     }
 
     // An external-buffer spelling retains the complete caller coordinate.
     // A captured batch cursor's symbolic base can hide a prefix displacement;
     // choose the checked external producer on a tie without searching aliases.
     fn prefer_wide_address(new: &Address, prior: &Address) -> bool {
+        let outranks = |a: &Address, b: &Address| {
+            matches!(a.base, AddressBase::ExternalArgument)
+                && matches!(b.base, AddressBase::Symbolic(_))
+        };
+        if Self::ends_in_wide_index(&new.offset) == Self::ends_in_wide_index(&prior.offset) {
+            if outranks(new, prior) {
+                return true;
+            }
+            if outranks(prior, new) {
+                return false;
+            }
+        }
         Self::prefer_wide_offset(&new.offset, &prior.offset)
-            || !Self::prefer_wide_offset(&prior.offset, &new.offset)
-                && matches!(new.base, AddressBase::ExternalArgument)
-                && matches!(prior.base, AddressBase::Symbolic(_))
     }
 
     fn additive_offset_is_wide(offset: &AddressOffset) -> bool {
@@ -1787,13 +1761,6 @@ impl TermClasses {
         }
         #[cfg(test)]
         self.sorts.record(id, &node);
-        // A live copy or a descendant's saved prefix keeps this tip
-        // shared. Siblings must split even for identical new terms.
-        if Arc::get_mut(&mut self.registration_tip).is_none() {
-            let previous = std::mem::take(&mut self.registration_tip);
-            self.registration_prefixes
-                .insert(self.nodes.len(), previous);
-        }
         self.nodes.insert(node, id);
         if let Some(application) = application {
             self.register_application(id, application);

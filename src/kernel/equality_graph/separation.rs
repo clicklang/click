@@ -10,10 +10,9 @@ fn anchor(range: &MemoryRange) -> Option<Address> {
 }
 
 impl EqualityGraph {
-    pub(super) fn adjust_address_separation_source(
+    pub(super) fn admit_address_separation_source(
         &self,
         source: &Arc<dyn terms::PointerFactSource>,
-        insert: bool,
     ) -> bool {
         let anchors = match source.proposition() {
             Proposition::ResourceSeparate { left, right } => {
@@ -34,17 +33,8 @@ impl EqualityGraph {
             self.register_logical_read_values(&mut state, [pointer]);
             state.register_pointer_address(pointer);
         }
-        let identity = Arc::as_ptr(source) as *const () as usize;
-        let order = if insert {
-            state.separation_sources = state.separation_sources.with_value(identity);
-            state.pointer_fact_inputs.insert(identity, source.clone())
-        } else {
-            state.separation_sources = state.separation_sources.without_value(&identity);
-            let Some(order) = state.pointer_fact_inputs.remove(&identity) else {
-                return true;
-            };
-            order
-        };
+        state.has_separation_sources = true;
+        let order = state.pointer_fact_inputs.insert(source);
         // Indexed condition applications already propagate operand unions and
         // retain exact source payloads. No independent alias graph is needed.
         for (a, b) in [(&anchors[0], &anchors[1]), (&anchors[1], &anchors[0])] {
@@ -63,12 +53,11 @@ impl EqualityGraph {
             else {
                 continue;
             };
-            state.terms.adjust_pointer_fact(
+            state.terms.admit_pointer_fact(
                 node,
                 terms::PointerFactKey::AddressSeparation,
                 (false, order),
                 source,
-                insert,
             );
         }
         true
@@ -95,7 +84,7 @@ impl EqualityGraph {
         };
         let numeric = StoredConditionTerm::numeric_pointer_address_equal(a, b);
         let mut state = self.state.lock().expect("equality graph");
-        if state.separation_sources.is_empty() {
+        if !state.has_separation_sources {
             return None;
         }
         let (format, relation, operands) = numeric.producer_view().comparison()?;

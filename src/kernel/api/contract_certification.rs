@@ -1808,12 +1808,8 @@ fn program_function_contract_entry_facts(
     // The trusted contract-entry builder creates its admissible premise context.
     // Attach the selected caller input to that context once, before the
     // contract clauses are evaluated; clause reads never publish a frame.
-    caller_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
-    entry_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
+    caller_state.resources().admit_memory_input(&assumptions);
+    entry_state.resources().admit_memory_input(&assumptions);
     let (required_resources, required_entry_clauses) =
         match evaluate_function_resource_context_with_metadata(
             &entry_state,
