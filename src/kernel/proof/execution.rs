@@ -11385,6 +11385,27 @@ impl ExecutionProofCore {
         Ok(facts)
     }
 
+    /// Commits this core's resource changes since `previous` to the branch
+    /// that receives it. A step can prepare its result on a separate fork:
+    /// a join in its arms, a loop in its phases, a fold while its obligations
+    /// are proved. The branch's facts and its retained path have their own
+    /// equality graphs, which hold the previous resources but not the change.
+    /// At function exit the core keeps the saved caller, and each outcome
+    /// owns its resources.
+    pub fn publish_memory_changes_from(&self, previous: &Self, facts: &PureFactContext) {
+        if self.frontier.is_at_function_exit() {
+            return;
+        }
+        self.state
+            .resources()
+            .publish_memory_changes_from(previous.state.resources(), facts);
+        if let Some(path) = &self.path_context {
+            self.reached_state()
+                .resources()
+                .publish_memory_changes_from(previous.reached_state().resources(), &path.facts);
+        }
+    }
+
     /// The driver has discharged the body obligations at the original
     /// frontier. Attach that context and append only the retained exchange.
     pub fn finish_prepared_instance_fold(&mut self, proved: &PureFactStore) -> PureFactStore {
@@ -12411,6 +12432,7 @@ impl ExecutionProofCore {
         parent: usize,
         base: &ExecutionEvidence,
         candidate: &crate::kernel::FunctionExecutionCandidate,
+        receivers: &[&PureFactContext],
     ) -> Result<crate::kernel::FunctionExecutionCandidate, &'static str> {
         let Some(checked) = source.return_resource_rewrites.get(&parent) else {
             return Ok(candidate.clone());
@@ -12449,6 +12471,13 @@ impl ExecutionProofCore {
             let data = Arc::make_mut(&mut next.data);
             match Arc::make_mut(&mut data.outcome) {
                 FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => {
+                    // The outcome reopens from the facts it had before the
+                    // shared steps. They still need the resource change.
+                    for facts in receivers {
+                        presented
+                            .resources()
+                            .publish_memory_changes_from(state.resources(), facts);
+                    }
                     **state = presented.as_ref().clone()
                 }
                 _ => return Err("shared return exchange requires a function outcome"),

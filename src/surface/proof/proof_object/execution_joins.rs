@@ -1679,6 +1679,7 @@ impl<'a> Proof<'a> {
         certificates[departed].departures = Some(departures);
         let joined = self.resume_parent_after_sibling_join_from_marker(
             marker,
+            parent,
             split,
             children,
             CheckedExecutionJoinParts {
@@ -1775,6 +1776,7 @@ impl<'a> Proof<'a> {
         )?;
         self.resume_parent_after_sibling_join_from_marker(
             &record.marker,
+            &record.parent_execution,
             record.split,
             record.arm_branches,
             parts,
@@ -2947,6 +2949,7 @@ impl<'a> Proof<'a> {
         )?;
         self.resume_parent_after_sibling_join_from_marker(
             &record.marker,
+            &record.parent_execution,
             record.split,
             record.arm_branches,
             parts,
@@ -3266,12 +3269,19 @@ impl<'a> Proof<'a> {
         ids: [BranchId; 2],
         parts: CheckedExecutionJoinParts,
     ) -> Result<Self, ClickError> {
-        self.resume_parent_after_sibling_join_from_marker(&record.marker, record.split, ids, parts)
+        self.resume_parent_after_sibling_join_from_marker(
+            &record.marker,
+            &record.parent_execution,
+            record.split,
+            ids,
+            parts,
+        )
     }
 
     pub(super) fn resume_parent_after_sibling_join_from_marker(
         &self,
         marker: &ProofCheckpoint<'a>,
+        parent: &ExecutionProofState,
         split: SplitId,
         ids: [BranchId; 2],
         parts: CheckedExecutionJoinParts,
@@ -3280,6 +3290,10 @@ impl<'a> Proof<'a> {
         let parent_node = marker.node.parent.clone().ok_or_else(|| {
             self.step_error("cannot join `branch`: the split marker lost its root")
         })?;
+        parts
+            .execution
+            .core
+            .publish_memory_changes_from(&parent.core, parts.facts.assumptions());
         let trace_arm_paths = parts.trace_arm_paths;
         let trace_added_facts =
             crate::surface::proof_trace::enabled_for(self.claim_label()).then(|| {
@@ -4633,6 +4647,11 @@ mod scaling_tests {
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
+        );
+    }
+    mod joined_resources {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/joined_resource_tests.rs"
         );
     }
     mod terminal_route {
