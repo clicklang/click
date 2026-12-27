@@ -21,3 +21,10 @@ and `i <= 1` alone does not rule out a second pass.
 `two-passes/` runs every loop twice and also leaves another named resource changed, so that both ways the
 back edge compares are tried. Only `ok_*` may verify; `ok_unf_buf` leaves the resource unfolded and is refused
 on master, and so is `ok_brk`, whose exits hold different things.
+
+- `pieces/`: generators (`SEED COUNT DIR`) for a loop whose passes split, fold, swallow and give back parts
+  of one range, at known and unknown indexes. `X_` must be refused; `T_`/`U_` are correct (`U_` ends folded).
+- `records/`: the same with structs that have padding. `ok_copy_k*` and `ok_swrs_kb` verify on master and were
+  lost by da04d06b6f; cc75516239 verifies them again.
+- `changing-length/`: the range's length changes in the pass. `grow_n*` verify and are correct: a declared
+  range keeps the length it had at the loop's entry, and the `gu_*` programs that use more are refused.
