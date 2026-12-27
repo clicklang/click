@@ -3940,3 +3940,4 @@ generated in resource bodies. Speed not measured.
 - 21:39 (real, 12-27): 46/95 new head 7224573f02 (commit only; on d072f3b1b0 + 6619ef600e): suite 11,410, Clippy ok (contains the Clippy line). NOT FINAL: lanes 17, 20, 26 attack; twins, loops, audits, page to come.
 - 21:40 (real, 12-27): #8107 attacked (lane 20): 0 differences in ~79,000 programs. New crash: undeclared name in a named child resource's argument (contracts.rs:3496) -> lane 19 fixes at the declaration (needs user's yes).
 - 21:42 (real, 12-27): lock fix NEW HEAD 41bc1f1838 (d072f3b1b0; gate 11,359+5; 252/102 lines; edits one scaling test); texts replaced; waits lane 17 + cJSON.
+- 21:42 (real, 12-27): 57f097b433 (lane 17): 0 of 20, 0 of 6; nothing lost vs 6619ef600e; vs master 24 correct SAVED programs lost (incl. 15 of 283 closed-scope). **MY 21:10 TABLE SAID ITEM 1 COST 'none known': WRONG, corrected to the user** (15 of 283 aimed; a have earlier is the way round).
