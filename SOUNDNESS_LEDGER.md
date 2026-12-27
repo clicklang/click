@@ -3870,3 +3870,4 @@ generated in resource bodies. Speed not measured.
 - 18:29 (real, 12-27): 413 gives a wrong value (lane 26), needs an extern contract that omits the allocation; lane 3 asked.
 - 18:30 (real, 12-27): ITEMS 3 and 9 READY after item 1: casts 180d84a90b (gate 11,369+5, Clippy), +405 4dbadfe12b (11,370+5, Clippy); lane 3 pushing them to scratch branches. 413: refuse on evidence, 60-90 lines, trial after 407 count.
 - 18:30 (real, 12-27): 388 (2c260e4687) final random counts: 391 of 392 false refused (rest = 413), loses 54 of 2,255 correct (2.4%); hand 0 of 21 correct lost, 4 of 58 false (documented store limit).
+- 18:35 (real, 12-27): equal-pointer lookup counts: at most 4 new facts seen over 8,389 lookups; design: keep master's walk by address class, index only after a miss. Lane 12 first attacks 377 (762f8f2cfd) with C++/Rust loops, then builds the index.
