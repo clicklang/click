@@ -11819,12 +11819,13 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        Some(&self.call_result.as_ref()?.value)
+        let value = &self.call_result.as_ref()?.value;
+        (value.program_type() != super::ProgramType::Void).then_some(value)
     }
 
-    /// The result of a suspended invocation collected by this step.
-    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
-        self.call_result.as_ref()?.completion.as_ref()
+    /// Results of the suspended invocations collected by this step.
+    pub fn completion_results(&self) -> Option<&super::CollectedResults> {
+        self.call_result.as_ref()?.completions.as_ref()
     }
 
     /// The entry premises this path was checked under.

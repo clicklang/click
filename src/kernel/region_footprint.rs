@@ -521,10 +521,10 @@ pub(crate) fn separate_members(
                 pending.extend(fp.members.iter().map(|member| (member, other)));
                 entry = Some(fp);
             }
-            // Primitive tokens contain no bytes. Releasing an allocation
-            // still records its memory range separately above.
-            (Resource::Token { .. }, Resource::Memory(_))
-            | (Resource::Memory(_), Resource::Token { .. }) => {}
+            // Tokens and completions contain no bytes. An allocation or
+            // worker's actual memory effects are recorded independently.
+            (Resource::Token { .. } | Resource::Completion(_), Resource::Memory(_))
+            | (Resource::Memory(_), Resource::Token { .. } | Resource::Completion(_)) => {}
             (Resource::Memory(left), Resource::Memory(right))
                 if left.base().blocks_proven_distinct(right.base())
                     // Distinct fields of one symbolic object, by its layout.

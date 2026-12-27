@@ -90,7 +90,9 @@ fn load_interface(source: &str) -> Result<RuntimeInterface, ClickError> {
     parser.deferred_types = true;
     // This built-in interface is a complete library. Its declarations
     // depend only on the header above and the built-in resource families.
-    let file = validation::expand_library_resource_clauses(parser.parse_file_items(&[])?)?;
+    let mut interface = parser.parse_file_items(&[])?;
+    interface.thread_runtime = runtime::CThreadRuntime::ModeledPthread;
+    let file = validation::expand_library_resource_clauses(interface)?;
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let definitions = SpecDefinitions::without_structs(&predicates, &functions);
@@ -349,45 +351,37 @@ impl Parser {
         Ok(projected)
     }
 
-    /// The binder describes the invocation, never an ordinary C return
-    /// value. Resolve the slot, callback and argument at declaration time.
-    fn parse_completion_type(
+    /// Only the suspended invocation needs a deferred application. An
+    /// existing completion is parsed like any other owned resource.
+    fn parse_suspension(
         &mut self,
         signature: &FunctionSignature,
-        producing: bool,
     ) -> Result<TransferSource, ClickError> {
         use crate::kernel::DeferredWorker;
         let index = |name: &str| signature.parameters().iter().position(|p| p.name == name);
         self.expect_ident_spelling("completion")?;
         self.expect(Token::LParen)?;
-        if producing {
-            self.expect(Token::Star)?;
-        }
+        self.expect(Token::Star)?;
         let target = self.expect_ident("handle parameter")?;
-        let target =
+        let slot =
             index(&target).ok_or_else(|| self.error("completion needs a handle parameter"))?;
-        let source = if producing {
-            self.expect(Token::Comma)?;
-            let worker = self.expect_ident("worker")?;
-            let worker = match index(&worker) {
-                Some(i) => DeferredWorker::Parameter(i),
-                None => DeferredWorker::Direct(worker),
-            };
-            self.expect(Token::LParen)?;
-            let argument = self.expect_ident("worker argument")?;
-            let argument = index(&argument)
-                .ok_or_else(|| self.error("completion needs a worker argument parameter"))?;
-            self.expect(Token::RParen)?;
-            TransferSource::Suspend {
-                slot: target,
-                worker,
-                argument,
-            }
-        } else {
-            TransferSource::Completion { handle: target }
+        self.expect(Token::Comma)?;
+        let worker = self.expect_ident("worker")?;
+        let worker = match index(&worker) {
+            Some(i) => DeferredWorker::Parameter(i),
+            None => DeferredWorker::Direct(worker),
         };
+        self.expect(Token::LParen)?;
+        let argument = self.expect_ident("worker argument")?;
+        let argument = index(&argument)
+            .ok_or_else(|| self.error("completion needs a worker argument parameter"))?;
         self.expect(Token::RParen)?;
-        Ok(source)
+        self.expect(Token::RParen)?;
+        Ok(TransferSource::Suspend {
+            slot,
+            worker,
+            argument,
+        })
     }
 
     /// Resolve the complete transfer at its declaration. A projection
@@ -408,8 +402,9 @@ impl Parser {
         else {
             return Ok(false);
         };
-        let completion =
-            family == "completion" && (self.deferred_types || self.has_thread_contracts);
+        let completion = keyword == "produces"
+            && family == "completion"
+            && (self.deferred_types || self.has_thread_contracts);
         if !completion
             && (condition.is_some() || !matches!(family.as_str(), "type_of" | "optional"))
         {
@@ -423,7 +418,6 @@ impl Parser {
             return Ok(false);
         }
         let role = match keyword.as_str() {
-            "owns" if completion => ResourceTransferRole::Borrow,
             "consumes" => ResourceTransferRole::Consume,
             "produces" => ResourceTransferRole::Produce,
             _ => return Ok(false),
@@ -442,11 +436,10 @@ impl Parser {
             self.expect(Token::LParen)?;
         }
         let source = if completion {
-            let producing = role == ResourceTransferRole::Produce;
-            if producing != condition.is_some() || condition.is_some_and(|c| !zero_result(c)) {
+            if !condition.is_some_and(zero_result) {
                 return Err(self.error("a completion is produced only under `if result == 0`"));
             }
-            self.parse_completion_type(signature, producing)?
+            self.parse_suspension(signature)?
         } else if optional && self.peek_ident() == Some("Resource") {
             self.expect_ident_spelling("Resource")?;
             if role != ResourceTransferRole::Consume {
@@ -495,10 +488,6 @@ impl Parser {
         } else {
             ResourceBinder::Instance(self.resource_ids.instance())
         };
-        if completion && role != ResourceTransferRole::Produce {
-            self.names
-                .bind_instance(name.clone(), (identity, "completion".into()));
-        }
         let entry = CalleeResourceBinder {
             identity,
             family: completion.then(|| "completion".to_string()),
@@ -836,33 +825,38 @@ mod tests {
         use runtime::PthreadOperation::{Create, Join};
         assert_eq!(linked.binding.null_parameter(Join.name()), Some(1));
         assert_eq!(linked.binding.null_parameter(Create.name()), Some(1));
-        for (op, role, source) in [
-            (
-                Create,
-                Produce,
-                TransferSource::Suspend {
-                    slot: 0,
-                    worker: DeferredWorker::Parameter(2),
-                    argument: 3,
-                },
-            ),
-            (Join, Consume, TransferSource::Completion { handle: 0 }),
-        ] {
-            let [transfer] = linked
-                .binding
-                .interface(op.name())
-                .unwrap()
-                .dependent_transfers()
-            else {
-                panic!("one completion")
-            };
-            assert_eq!(transfer.source, source);
-            assert_eq!(transfer.role, role);
-            assert_eq!(
-                transfer.identity,
-                linked.binders[op.name()]["invocation"].identity
-            );
-        }
+        let [transfer] = linked
+            .binding
+            .interface(Create.name())
+            .unwrap()
+            .dependent_transfers()
+        else {
+            panic!("one deferred application");
+        };
+        assert_eq!(
+            transfer.source,
+            TransferSource::Suspend {
+                slot: 0,
+                worker: DeferredWorker::Parameter(2),
+                argument: 3,
+            }
+        );
+        assert_eq!(transfer.role, Produce);
+        assert_eq!(
+            transfer.identity,
+            linked.binders[Create.name()]["invocation"].identity
+        );
+        let join = linked.binding.interface(Join.name()).unwrap();
+        assert!(join.dependent_transfers().is_empty());
+        let [input] = join.resource_requires() else {
+            panic!("one ordinary input")
+        };
+        assert_eq!(input.role(), Consume);
+        assert_eq!(input.family(), ResourceFamily::Completion);
+        assert_eq!(
+            input.binding_identity(),
+            Some(linked.binders[Join.name()]["invocation"].identity)
+        );
     }
 
     #[test]

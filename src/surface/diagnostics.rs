@@ -9712,7 +9712,8 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 }
                 SourcePathStep::Read(index) => format!("read({index})"),
                 SourcePathStep::ReadEvent(index) => format!("read_event({index})"),
-                SourcePathStep::Completion => "completion".to_string(),
+                SourcePathStep::Completion(None) => "completion".to_string(),
+                SourcePathStep::Completion(Some(i)) => format!("completion({i})"),
             })
             .collect::<Vec<_>>()
             .join("."),

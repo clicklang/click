@@ -373,8 +373,10 @@ fn check_named_join(sizes: [usize; 3]) {
                 }
                 // A preserving helper only selects the right. A successful
                 // join also returns the loan through both interval indexes.
-                let ledger = context.parent().thread_ledger.as_ref().unwrap();
-                ledger.selected_right(handle, Some(name)).unwrap();
+                assert_eq!(
+                    context.parent().resolve_named_authority(name),
+                    Some(&handle.completion_fact())
+                );
                 let ((next, _), recovery) = crate::persistent::measure_persistent_work(|| {
                     context
                         .join_selected(handle, Some(name), runtime, &assumptions)
@@ -384,9 +386,12 @@ fn check_named_join(sizes: [usize; 3]) {
                     next.join_selected(handle, Some(name), runtime, &assumptions)
                         .is_err()
                 );
-                let ledger = next.parent().thread_ledger.as_ref().unwrap();
-                assert!(!ledger.has_completion_name(name));
-                assert!(ledger.has_completion_name(children[size].1));
+                assert!(next.parent().resolve_named_authority(name).is_none());
+                assert!(
+                    next.parent()
+                        .resolve_named_authority(children[size].1)
+                        .is_some()
+                );
                 recovery
             })
         });

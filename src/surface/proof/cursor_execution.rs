@@ -3725,16 +3725,14 @@ fn apply_certified_statement_successor(
             .presentation
             .recorded_states
             .record_read_events(statement_index, &execution_pure_facts);
-        if matches!(outcome, StatementOutcome::Normal(_))
-            && let Some(result) = &transition.call_result
-        {
+        if matches!(outcome, StatementOutcome::Normal(_)) {
             execution
                 .presentation
                 .recorded_states
                 .record_call_transition_result(
                     statement_index,
-                    result.clone(),
-                    transition.native_step.completion_result().cloned(),
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
                 );
         }
         if let Some(loop_index) = loop_index

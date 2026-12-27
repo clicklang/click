@@ -1087,7 +1087,6 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
         program_entry: function.program_entry,
         name: function.name.clone(),
         inline_body: function.inline_body,
-        forwarded_invocation: function.forwarded_invocation.clone(),
         body: walk_execution_statement(function.body(), s),
         source_body: walk_execution_statement(function.source_body(), s),
         control_targets: std::sync::Arc::new(
@@ -1209,6 +1208,7 @@ fn walk_resource<S: VariableSubstitution + ?Sized>(resource: &Resource, s: &S) -
         Resource::PopulationAuthority(description) => Resource::PopulationAuthority(
             description.map_values(|value| walk_algebraic_value(value, s)),
         ),
+        Resource::Completion(handle) => Resource::Completion(s.stored_word(handle)),
         Resource::Publication(right) => Resource::Publication(PublicationRight {
             side: right.side,
             payload: right.payload.map_values(|v| walk_algebraic_value(v, s)),
@@ -2269,6 +2269,13 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
                 schema: protected.schema.clone(),
             }),
             state_source: *retained_state,
+        },
+        ResourceTerm::Completion {
+            handle,
+            state_source,
+        } => ResourceTerm::Completion {
+            handle: Box::new(s.program_expression(handle)),
+            state_source: *state_source,
         },
         ResourceTerm::MutexGuard {
             mutex,
@@ -3822,7 +3829,9 @@ fn collect_resource_term_bound_variables(
         ResourceTerm::PopulationAuthority { protected, .. } => {
             collect_resource_spec_bound_variables(&protected.resource, variables)
         }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
+        ResourceTerm::Completion { handle: mutex, .. }
+        | ResourceTerm::MutexGuard { mutex, .. }
+        | ResourceTerm::MutexLive { mutex, .. } => {
             collect_program_expression_bound_variables(mutex, variables)
         }
         ResourceTerm::MutexUse {
@@ -4128,6 +4137,9 @@ pub(super) fn collect_resource_bound_variables(
                 let pointer = &identity.mutex;
                 collect_pointer_bound_variables(pointer, variables);
             }
+        }
+        Resource::Completion(handle) => {
+            collect_expression_value_bound_variables(handle.value(), variables)
         }
         Resource::Publication(right) => {
             right
@@ -8985,6 +8997,9 @@ fn substitute_pointer_variable_in_spec_resource(
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
             point: point.clone(),
+        },
+        SpecResource::Completion { handle } => SpecResource::Completion {
+            handle: boxed_expression(handle),
         },
         SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
             mutex: boxed_expression(mutex),

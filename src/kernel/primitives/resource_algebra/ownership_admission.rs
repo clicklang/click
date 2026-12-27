@@ -34,6 +34,7 @@ impl ResourceContext {
             Resource::Instance(instance) => self.storage.index.instances.get(&instance.identity),
             Resource::PopulationAuthority(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_) => self.storage.index.by_resource.get(piece.resource()),
@@ -42,15 +43,18 @@ impl ResourceContext {
         entries.iter().next().copied()
     }
 
-    /// Insert the authority issued by one checked mutex ledger transition.
+    /// Insert the authority issued by one checked synchronization transition.
     /// Its only boundary is the exact identity among the retained authorities.
-    pub(in crate::kernel) fn insert_checked_mutex_authority(
+    pub(in crate::kernel) fn insert_checked_exclusive_authority(
         mut self,
         fact: ResourceFact,
     ) -> Result<Self, ResourceContextValidityError> {
         debug_assert!(matches!(
             fact.resource(),
-            Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
+            Resource::Completion(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
         ));
         crate::instrumentation::record_deterministic_work(1);
         if self.exclusive_boundary_owner(&fact).is_some() {

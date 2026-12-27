@@ -9040,6 +9040,14 @@ fn declared_resource(
             arguments,
             moment,
         },
+        ResourceKind::Completion => SpecResource::Completion {
+            handle: Box::new(
+                arguments
+                    .into_iter()
+                    .next()
+                    .expect("checked completion handle"),
+            ),
+        },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),
             arguments,

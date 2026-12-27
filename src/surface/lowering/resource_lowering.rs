@@ -2196,6 +2196,7 @@ impl ClauseLowering<'_> {
                 if matches!(
                     lowered.resource(),
                     Resource::Memory(_)
+                        | Resource::Completion(_)
                         | Resource::MutexGuard(_)
                         | Resource::MutexLive(_)
                         | Resource::MutexUse(_)
@@ -2394,6 +2395,13 @@ impl ClauseLowering<'_> {
                     resource_values
                         .push(value.resource_argument_at_type(parameter_type.to_kernel_type()));
                 }
+                if *kind == ResourceKind::Completion {
+                    let handle = resource_values
+                        .pop()
+                        .and_then(Resource::completion)
+                        .ok_or_else(|| ClickError::new("completion requires one thread handle"))?;
+                    return Ok(ResourceFact::own(handle));
+                }
                 let only_pointer = || match resource_values.as_slice() {
                     [value] => value.pointer(),
                     _ => None,
@@ -2531,6 +2539,7 @@ impl ClauseLowering<'_> {
                         name: name.clone(),
                         arguments,
                     },
+                    ResourceKind::Completion => unreachable!("handled above"),
                     ResourceKind::Token => Resource::Token {
                         name: name.clone(),
                         arguments,

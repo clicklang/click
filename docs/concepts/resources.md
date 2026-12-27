@@ -1481,7 +1481,7 @@ The preserving helper cannot itself collect the worker
 for a rejected second join and `mdtests/completion_across_loop.md` for a loop
 that keeps the right live.
 
-A forwarding helper can give its output a different name. The invocation
+A launch helper can give its output a different name. The invocation
 in the clause binds the new handle to a direct, verified, terminating worker
 and its argument. At a call the parent supplies the output slot and the
 worker's actual inputs.
@@ -1493,19 +1493,38 @@ worker's actual inputs.
     }
 ```
 
-A collecting helper takes `consumes task: completion(h)`. The caller in
+A collecting helper takes `consumes task: completion(h)`. The handle may
+come from memory. A helper using `completion(*slot)` supplies a separate
+`views *slot` for the read (`mdtests/completion_slot_input.md`). The caller in
 `mdtests/completion_helpers.md` can read the worker's result after that call.
 `mdtests/completion_helper_early_read.md` rejects a read before collection.
 The [collecting call](../reference/program-points.md#values-a-region-names)
-names its own status with `R.result` and the worker's return with
-`R.completion.result`. This proof name works with a null C result slot and
-grants no permission to read through the returned pointer
+names the worker's return with `R.completion.result`, even when the collector
+returns void. For several consumed completion inputs, use
+`R.completion(i).result` in declaration order, starting at zero
+(`mdtests/completion_collect_two.md`). These proof names work with a null C
+result slot and grant no permission to read through the returned pointer
 (`mdtests/completion_result_no_permission.md`).
 
-Both helpers must directly return the runtime call's status. They take
-only the parameters shown in that fixture. The runtime still requires
-null options, a unique joining parent and a resolved creation status before
-a second launch. A completion cannot be folded into another resource.
+The proof checks the effect on every returning path. A launch helper can
+save the status in a local or return another launch helper’s status. It
+must return the status of exactly the declared invocation. A return of zero
+is valid where the path establishes that the launch succeeded
+(`mdtests/completion_launch_branch.md`). A collecting
+helper can call another collector, do other work with its own resources
+and return a value specified by its own contract. See
+`mdtests/completion_nested.md` for both cases. A path that skips collection
+cannot satisfy `consumes` (`mdtests/completion_partial_join.md`).
+
+A completion is one owned unit. Counts and duplicable views are unavailable
+(`mdtests/completion_no_quantity.md`, `mdtests/completion_no_view.md`). Passing the same handle twice cannot
+supply two inputs (`mdtests/completion_alias_inputs.md`).
+A folded resource can hold it. Unfold it
+before joining, as in `mdtests/completion_package.md`. A proof name from
+before the fold cannot reach inside the package
+(`mdtests/completion_folded_join.md`). The unique parent keeps custody of
+the worker. The runtime requires null options and a resolved creation
+status before a second launch.
 
 ### Conditional and recursive bodies
 

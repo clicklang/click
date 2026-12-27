@@ -153,13 +153,17 @@ through ordinary verified function application. A deferred application
 keeps its checked resource partition even when the worker takes no inputs.
 Passing a pointer alone then grants no memory access, and the parent can
 update its cell while the worker runs (`mdtests/worker_empty_input.md`).
-The completion shares the interface's definitions for returning outputs.
-In `src/kernel/threads.rs`,
-`PreparedThreadCreate::success_as` installs the right and its optional name.
-The ledger reserves names by authority ID. Both preserving and collecting
-calls use `ThreadLedger::selected_right` to look up the handle and check
-any explicit selection. `ThreadContext::join_selected` removes the right
-and name together. It composes the result with the current parent.
+In `src/kernel/threads.rs`, `PreparedThreadCreate::success_as` adds one
+`Resource::Completion` to the parent’s resource context. The handle word
+contains the fresh creation ID. The ordinary authority table binds an
+optional name to this exact owned occurrence. The thread ledger retains
+the suspended application by creation ID, including the definitions for
+returning its outputs. This record alone cannot authorize a join.
+
+A direct join takes the selected occurrence. A verified collecting call
+uses the same input partition as other contracts. Both paths then recover
+the deferred result in the current parent. Checking a copied argument may
+use an established handle equality. Lowering keeps the written argument.
 
 A completion binds a fresh creation identity to the worker invocation,
 including termination evidence, captured arguments, outstanding loans and
@@ -177,16 +181,20 @@ The [interface](../reference/library/index.md#pthread-contracts) uses
 `if result == 0` to guard creation's output. At a call the proof may select
 `child` in the ordinary output pattern. The status split guards *ownership*
 of that output. Keeping the spelling in scope is harmless on the failure
-path, where the ledger contains no such right. A join uses the saved call
+path, where the parent owns no such right. A join uses the saved call
 without evaluating the worker again. Its status and the worker's return
 value are distinct. At the collecting call `R`, `R.result` names the status
-and `R.completion.result` names the worker's C return. These names work even
-when the C program discards both values.
+and `R.completion.result` names the worker's C return. A verified helper
+keeps its own C return type, including void. For multiple workers,
+`R.completion(i).result` indexes the consumed completion inputs from zero
+in declaration order, independently of the helper's join order. Worker
+returns remain available even if the C code discards them.
 
 Keep the return with the facts that mention it. The verified call constructs
-`WorkerReturn` once, and the right holds it until collection. The successful
-path records both values at the same source call, including at a verified
-forwarder. The recorded call table copies or replaces them together. Raising
+`WorkerReturn` once, and the suspended call holds it until collection. The successful
+path records the values at the same source call, including at a verified
+collector. The recorded call table copies or replaces them together.
+Branch intersections keep only the slots on which both paths agree. Raising
 a pointer uses the recorded address and collection index. It needs neither
 a traversal of prior calls nor an equality such as `result == p` to recover a
 spelling. No launch or preserving helper publishes this result, and the
@@ -226,7 +234,7 @@ Two general contract operations are needed here.
    Keep shared observations subject to interference. Recovering all shares
    permits destruction but proves no particular final counter value.
 
-### Forwarding and preserving a completion
+### Launching, preserving and collecting a completion
 
 In `mdtests/completion_helpers.md` the launch and
 join helpers choose their own binders. The launch helper names the deferred
@@ -245,28 +253,32 @@ call. The collecting helper needs just the handle parameter and its right.
     ensures result == 0;
 ```
 
-`ForwardedInvocation::link` checks a direct call followed by its unchanged
-return. It ties the declaration's parameter positions and worker to the
-actual operands. There are no intervening effects or additional resource
-clauses. A helper body proof can reason about that status with abstract
-inputs. A caller applies the verified substitution once to its own arguments
-and executes the corresponding transfer in its current frame. This preserves
-the worker preconditions, success and failure paths, outstanding borrows and
-postcondition timing. A constant return or substitution of a different worker
-cannot justify the summary.
+The kernel checks the statements in each helper. An independent proof of
+a launcher records the declared slot, worker and argument at entry. A
+checked suspension supplies a fresh status for that application. All
+returns must equal that status. This covers a saved local and a zero return
+on a proven success branch (`mdtests/completion_launch_branch.md`).
+At the call site the parent supplies the worker inputs and receives the
+two ordinary create outcomes.
 
-A preserving helper uses `owns right: completion(h)`. Its caller checks
-the handle and right together and keeps the right throughout the call.
-The helper has no access to the child or its loans. Loop carry uses the
-same ledger equality as unnamed rights. Joining twice, reading the worker's
-outputs early and returning with an outstanding child are refused.
+A preserving helper uses `owns right: completion(h)`. Its body receives
+the unit and must return it. A collecting helper takes `consumes`. Its body
+must discharge the corresponding abstract join obligation on every
+returning path, directly or through a verified collector. Only the parent
+has the actual worker’s resources and return value. In
+`mdtests/completion_nested.md` the collector writes another cell and calls
+a second helper. The caller gets both the write and the worker’s result.
+`mdtests/completion_multiple.md` preserves one child while collecting another.
 
-This retains the [modeled pthread restrictions](../../src/languages/c/modeled_pthread_spec.md),
-including a direct verified terminating worker, null attributes, a null join
-result slot and a unique joining parent. There is no progress or deadlock
-guarantee. Only the creation outcome can guard a completion. Arbitrary
-conditional resources, packaging completions in composites and forwarding
-bodies with other effects are outside this subset.
+The right can be folded into a resource, preserved and unfolded
+(`mdtests/completion_package.md`). While hidden, even a previously
+bound name cannot authorize collection (`mdtests/completion_folded_join.md`).
+The suspended worker still counts at loop boundaries and function exit.
+The [runtime restrictions](../../src/languages/c/modeled_pthread_spec.md)
+include a direct verified terminating worker, null attributes, a null join
+result slot and a unique joining parent. Only creation guards a new
+completion on its status. A launch summary has no additional resource
+effects. There is no progress or deadlock guarantee.
 
 ## Migration and acceptance tests
 
