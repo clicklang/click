@@ -5183,6 +5183,199 @@ fn charon_returned_vector_loans_require_a_single_live_origin() {
     }
 }
 
+/// A cursor behind a mutable reference may not come to hold another
+/// vector's loan: writes through it would be charged to the first vector.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon for exchanged iterator loans"]
+fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
+    const HELPERS: &str = "use std::slice::{Iter, IterMut};
+        pub fn step<T>(it: &mut IterMut<'_, Option<Box<T>>>, n: &mut u32) { *n = 1; }
+        pub fn count<T>(v: &mut Vec<Option<Box<T>>>, n: &mut usize) { *n = v.len(); }
+        pub fn exchange<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
+        pub fn put<T>(a: &mut T, b: T) { *a = b; }
+        pub fn around<T, U>(a: &mut T, _u: &mut U, b: &mut T) { std::mem::swap(a, b); }
+        pub fn apart<T, U>(_a: &mut T, _b: &mut U) {}
+    ";
+    let import = |source: &str| {
+        let p = Project::isolated(source);
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::f", "borrow::step", "borrow::count", "borrow::exchange", "borrow::put",
+                    "borrow::around", "borrow::apart"],
+                    "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        p.refresh()
+    };
+    let both = "let mut a = v.iter_mut(); let mut b = w.iter_mut();";
+    let caller = |body: &str| {
+        format!(
+            "{HELPERS} pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body} if let Some(s) = a.next() {{ std::mem::swap(s, x); }}
+             }}"
+        )
+    };
+    let halves = |body: &str| {
+        format!(
+            "{HELPERS} pub fn suffix<T>(v: &mut Vec<T>, mid: usize) -> &mut [T] {{
+                 let (_, r) = v.split_at_mut(mid);
+                 r
+             }}
+             pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
+                 {body}
+             }}"
+        )
+    };
+    for source in [
+        caller(&format!("{both} std::mem::swap(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let r = &mut a; *r = w.iter_mut();"),
+        caller(
+            "let mut a = v.iter_mut(); let o = Some(&mut a);
+             if let Some(r) = o { *r = w.iter_mut(); }",
+        ),
+        // The slices exchanged before either cursor exists.
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             std::mem::swap(&mut p, &mut q); let mut a = p.iter_mut();",
+        ),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let q: &mut [Option<Box<T>>] = w;
+             { let r = &mut p; *r = q; } let mut a = p.iter_mut();",
+        ),
+        // A generic body shows no loan in its `T`, so its caller is refused.
+        caller(&format!("{both} exchange(&mut a, &mut b);")),
+        caller("let mut a = v.iter_mut(); let b = w.iter_mut(); put(&mut a, b);"),
+        caller(
+            "let mut p: &mut [Option<Box<T>>] = v; let mut q: &mut [Option<Box<T>>] = w;
+             exchange(&mut p, &mut q); let mut a = p.iter_mut();",
+        ),
+        caller(&format!("{both} let mut n = 1; around(&mut a, &mut n, &mut b);")),
+        // Halves of two vectors, alone and in the tuple a split returns.
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (mut m, _) = w.split_at_mut(1);
+                exchange(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let (mut l, _) = v.split_at_mut(1); let (m, _) = w.split_at_mut(1);
+                { let r = &mut l; *r = m; } std::mem::swap(&mut l[0], x);"),
+        halves("let mut p = v.split_at_mut(1); { let r = &mut p; *r = w.split_at_mut(1); }
+                std::mem::swap(&mut p.0[0], x);"),
+        // A half split again, and a half another function returned.
+        halves("let (_, r) = v.split_at_mut(1); let (mut l, _) = r.split_at_mut(1);
+                let (_, r) = w.split_at_mut(1); let (mut m, _) = r.split_at_mut(1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        halves("let mut l = suffix(v, 1); let mut m = suffix(w, 1);
+                std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        // Only one side's loan is opened here.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 let mut a = v.iter_mut(); std::mem::swap(&mut a, b);
+             }}"
+        ),
+        // A function that exchanges its caller's loans, or returns the wrong one.
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
+                 std::mem::swap(a, b);
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, b: IterMut<'a, Option<Box<T>>>) {{ *a = b; }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(a: &mut IterMut<'a, Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) {{
+                 *a = w.iter_mut();
+             }}"
+        ),
+        format!(
+            "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, w: &'a mut Vec<Option<Box<T>>>) -> IterMut<'a, Option<Box<T>>> {{
+                 {both} std::mem::swap(&mut a, &mut b); a
+             }}"
+        ),
+    ] {
+        let error = import(&source).unwrap_err();
+        assert!(
+            error.contains("ambiguous loan through a reference assignment"),
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        caller(both),
+        caller("let mut a = v.iter_mut(); let mut n = 0; step(&mut a, &mut n);"),
+        caller("let mut n = 1; let mut m = 2; exchange(&mut n, &mut m); let mut a = v.iter_mut();"),
+        // Values of two type parameters cannot be exchanged.
+        caller("let mut a = v.iter_mut(); let mut n = 1; apart(&mut a, &mut n);"),
+        caller(&format!("{both} apart(&mut a, &mut b);")),
+        // Halves of one vector share its loan, and each keeps its own offset.
+        halves(
+            "let (mut l, mut r) = v.split_at_mut(1); std::mem::swap(&mut l, &mut r);
+                std::mem::swap(&mut l[0], x);",
+        ),
+        halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
+        // Rust freezes both vectors until the last shared cursor ends.
+        format!(
+            "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{
+                 let mut a = v.iter(); let mut b = w.iter(); exchange(&mut a, &mut b);
+                 match a.next() {{ Some(_) => true, None => false }}
+             }}"
+        ),
+    ] {
+        import(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+/// Storing the right half behind a reference to the left moves its offset too,
+/// so a write through the left local is a write to the right half.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and proofs for a stored vector half"]
+fn charon_a_stored_vector_half_keeps_its_offset() {
+    let p = Project::isolated(
+        "pub fn f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    let (mut l, r) = v.split_at_mut(1);
+    { let q = &mut l; *q = r; }
+    std::mem::swap(&mut l[0], x);
+}
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"import click::rust::vec;
+verifying "borrow.rs";
+resource payload<T>(x: T) { owns T(x); }
+fn borrow::f<T>(v: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {
+    requires v.len() == 2u64;
+    ensures *v == vec::set(old(*v), 1u64, old(*x));
+} by {
+    step_until(statement(2).call(0).entry);
+    let { result: a } = step();
+    step_until(statement(2).call(1).entry);
+    have separate(memory(*v), memory(*a));
+    have separate(memory(*x), memory(*a));
+    step();
+    have *x == at(statement(2).call(0).effect, *a);
+    fold(payload<Option<Box<T>>>(*x));
+    unfold(payload<Option<Box<T>>>(*x));
+    fold(payload<Option<Box<T>>>(*a));
+    unfold(payload<Option<Box<T>>>(*a));
+    step_until(function.exit);
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let left = sidecar.replace("set(old(*v), 1u64", "set(old(*v), 0u64");
+    assert!(ProgramVerificationSession::new_program_prepared(&left, &prepared).is_err());
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust returned element loans and negative contracts"]
