@@ -1840,7 +1840,14 @@ fn join_loop_exits(
                 .iter()
                 .map(|(_, _, _, _, context)| context.clone())
                 .collect::<Vec<_>>();
-            freed_cells::note_joined_cells(head, &states, &mut exit_state, &contexts, assumptions);
+            freed_cells::note_joined_cells(
+                head,
+                &states,
+                &mut exit_state,
+                &differing_cells,
+                &contexts,
+                assumptions,
+            );
         }
     }
     let source_exits = exits

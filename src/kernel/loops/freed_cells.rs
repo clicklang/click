@@ -478,10 +478,13 @@ pub(super) fn cells_rewritten(
 }
 
 /// File at `joined` the cells that some exit it stands for holds freed.
+/// `named` are those the exits hold different values in, with the name the
+/// joined state gives each.
 pub(super) fn note_joined_cells(
     head: &LoopHead,
     exits: &[&ExecutionState],
     joined: &mut ExecutionState,
+    named: &[(Address, ProgramValue)],
     contexts: &[Option<PureFactContext>],
     assumptions: &PureFactContext,
 ) {
@@ -502,14 +505,25 @@ pub(super) fn note_joined_cells(
             None => unknown |= !exit.has_no_stale_pointers(),
         }
     }
+    let some_exit_holds_freed = |cell: &Address| {
+        exits
+            .iter()
+            .zip(contexts)
+            .any(|(exit, context)| holds_freed(exit, cell, context.as_ref().unwrap_or(assumptions)))
+    };
+    for (cell, value) in named {
+        if let ProgramValue::Pointer(pointer) = value
+            && some_exit_holds_freed(cell)
+        {
+            joined
+                .maybe_freed
+                .insert(pointer.address().base.clone(), super::FreedMark::Freed);
+        }
+    }
     let entry = &head.entered_at;
     let mut left = cells
         .iter()
-        .filter(|cell| {
-            exits.iter().zip(contexts).any(|(exit, context)| {
-                holds_freed(exit, cell, context.as_ref().unwrap_or(assumptions))
-            })
-        })
+        .filter(|cell| some_exit_holds_freed(cell))
         .filter_map(|cell| LeftCell::of(cell, entry, &created, joined, assumptions))
         .chain(
             inner
@@ -521,12 +535,14 @@ pub(super) fn note_joined_cells(
         left.insert(LeftCell::Any);
     }
     let left = bounded(left);
-    if let Some(id) = joined.program_point().id()
-        && !left.is_empty()
-    {
+    if let Some(id) = joined.program_point().id() {
+        // A cell no exit wrote is still what the loop's head has in it.
+        cells.retain(|cell| entry.knows_base(&cell.base) && entry.knows_offset(&cell.offset));
         let across = CellsAcrossLoop {
+            entry: Some(head.top.program_point()),
             left: left.into(),
-            ..Default::default()
+            rewritten: cells.into(),
+            expected: None,
         };
         joined.cells_across_loops.insert(id, across.into());
     }
