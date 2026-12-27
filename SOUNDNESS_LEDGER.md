@@ -3818,3 +3818,4 @@ generated in resource bodies. Speed not measured.
 - 16:39 (real, 12-27): HIDDEN CONFLICT: six rows + casts merge cleanly but don't compile (owned_footprint_reach.rs body_shows: owned.0 -> owned.cells). Casts land second with that edit; lanes 3+7 confirm outer. Lane 1 verdict ~17:03, units ~17:25.
 - 16:40 (real, 12-27): test limits: text pr-test-limits.md (Tested PENDING); overlap clustering cheaper everywhere. TELL LANE 19 when 8100+8104 both merged.
 - 16:40 (real, 12-27): casts 9469964f20 gate 11,341+5 passes; owned.cells edit right (lane 3); final hash to follow with 2 mdtests + docs. 405 gate next.
+- 16:41 (real, 12-27): 46/95 repair: 598 loops: master 498, new 502, lost 0 (was 116); 642 false 0; no rule change; 3,000 random loops running; hash to come.
