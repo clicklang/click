@@ -47,9 +47,7 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
         }
         // The proof boundary publishes admitted equalities for ownership
         // queries before the step. Measure the write against that snapshot.
-        state
-            .resources()
-            .synchronize_memory_equalities(&assumptions);
+        state.resources().admit_memory_input(&assumptions);
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             execute(&state, &write, &assumptions)
         });

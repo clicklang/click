@@ -304,6 +304,10 @@ impl<'a> Proof<'a> {
             // here creates an equal resource context with different mutation
             // ancestry, so a later checked resource exchange rejects it.
             let resolved_state = arm_execution.core.reached_state().clone();
+            resolved_state.resources().publish_memory_changes_from(
+                current_state.resources(),
+                transition.pure_facts.assumptions(),
+            );
             arm_execution
                 .presentation
                 .recorded_states

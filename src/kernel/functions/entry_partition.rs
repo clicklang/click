@@ -13,7 +13,16 @@ pub fn admit_declared_entry_resources(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Result<ResourceContext, RuntimeError> {
-    if descriptions.storage.index.instances.is_empty()
+    // Borrow setup compares an authored view with the flat owners, and opens
+    // a viewed resource one level for it. Deeper bodies are compared here.
+    let mut deep_views = written
+        .iter()
+        .map(|input| &input.fact)
+        .filter(|fact| fact.is_view() && views_a_nested_resource(fact, definitions))
+        .cloned()
+        .collect::<Vec<_>>();
+    if deep_views.is_empty()
+        && descriptions.storage.index.instances.is_empty()
         && descriptions.owned_composite_facts().is_empty()
     {
         // Flat clauses already use the section producer's indexed admission.
@@ -28,8 +37,15 @@ pub fn admit_declared_entry_resources(
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
     enum Work {
-        Clause(ResourceFact, bool, usize),
+        Clause(ResourceFact, bool, usize, Naming),
         EndBody(String),
+    }
+    /// Whether a clause is read through a hidden name some body binds. Such a
+    /// name is chosen here, so its ranges are not part of the raw partition.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Naming {
+        Written,
+        ThroughWitness,
     }
     // Keep the original heads: normalization may already have joined two
     // identical written clauses into one stored head with quantity two.
@@ -44,7 +60,7 @@ pub fn admit_declared_entry_resources(
                     Resource::Composite { .. } | Resource::Instance(_)
                 )
         })
-        .map(|(source, clause)| Work::Clause(clause.fact.clone(), false, source))
+        .map(|(source, clause)| Work::Clause(clause.fact.clone(), false, source, Naming::Written))
         .collect::<Vec<_>>();
     // Retain the section producer's flat partition. Only newly elaborated
     // body descriptions need admission beside it; never readmit that prefix.
@@ -67,15 +83,22 @@ pub fn admit_declared_entry_resources(
     }
     let mut active = BTreeSet::new();
     let mut memory = Vec::new();
+    // Every range an owned input holds. The views its bodies keep join
+    // `deep_views`.
+    let mut owned_leaves = Vec::new();
     while let Some(work) = pending.pop() {
-        let (fact, inherited_multiple, source) = match work {
+        let (fact, inherited_multiple, source, naming) = match work {
             Work::EndBody(name) => {
                 active.remove(&name);
                 continue;
             }
-            Work::Clause(fact, multiple, source) => (fact, multiple, source),
+            Work::Clause(fact, multiple, source, naming) => (fact, multiple, source, naming),
         };
         crate::instrumentation::record_deterministic_work(1);
+        if fact.is_view() {
+            deep_views.push(fact);
+            continue;
+        }
         if !fact.is_own() || !fact.has_proven_positive_quantity(assumptions) {
             continue;
         }
@@ -99,7 +122,9 @@ pub fn admit_declared_entry_resources(
                     MachineIntegerType::Int32
                 };
                 let (start, end) = range.retained_bounds();
+                // Units that hide a pointer may each hide another one.
                 if multiple
+                    && naming == Naming::Written
                     && range.element_width() > 0
                     && crate::kernel::quantity_comparison_holds_views(
                         assumptions,
@@ -113,7 +138,10 @@ pub fn admit_declared_entry_resources(
                         right: Box::new(range.clone()),
                     });
                 }
-                memory.push((fact, source));
+                owned_leaves.push((fact.clone(), source));
+                if naming == Naming::Written {
+                    memory.push(fact);
+                }
                 continue;
             }
             Resource::Instance(instance) => instance.name(),
@@ -135,9 +163,9 @@ pub fn admit_declared_entry_resources(
             Resource::Instance(instance) => instance_body_evaluation(&state, instance, definition)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?,
             Resource::Composite { arguments, .. } => {
-                if definition.has_model_fields() || !definition.witnesses.is_empty() {
-                    // A witness or field-bearing body has no native frontier
-                    // until its own opening supplies those values.
+                if definition.has_model_fields() {
+                    // A field-bearing body has no native frontier until its
+                    // own opening supplies those values.
                     continue;
                 }
                 let mut evaluation = ExecutionState::at_point(&state.program_point())
@@ -154,6 +182,18 @@ pub fn admit_declared_entry_resources(
                         value.clone(),
                         parameter.program_type(),
                     );
+                }
+                if !definition.witnesses.is_empty()
+                    && bind_composite_witnesses_with_held(
+                        definition,
+                        &arguments.native_values(),
+                        &mut evaluation,
+                        &ResourceContext::default(),
+                        &body_assumptions,
+                    )
+                    .is_none()
+                {
+                    continue;
                 }
                 evaluation
             }
@@ -206,6 +246,13 @@ pub fn admit_declared_entry_resources(
             })
             .cloned()
             .collect::<Vec<_>>();
+        let naming = if matches!(fact.resource(), Resource::Composite { .. })
+            && !definition.witnesses.is_empty()
+        {
+            Naming::ThroughWitness
+        } else {
+            naming
+        };
         // Evaluate raw clauses without first constructing/normalizing a held
         // body. The one frontier admission below establishes their partition.
         let children = evaluate_resource_clauses_against_whole_section(
@@ -221,39 +268,96 @@ pub fn admit_declared_entry_resources(
                 "declared entry body stopped at {}",
                 limit.describe(),
             ))
-        })??;
+        })?;
+        let children = match children {
+            Ok(children) => children,
+            // The name chosen here may not show what the body needs. Its own
+            // opening reports that.
+            Err(_) if naming == Naming::ThroughWitness => continue,
+            Err(error) => return Err(error),
+        };
         active.insert(name.to_owned());
         pending.push(Work::EndBody(name.to_owned()));
         pending.extend(
             children
                 .into_iter()
                 .rev()
-                .map(|child| Work::Clause(child.fact, multiple, source)),
+                .map(|child| Work::Clause(child.fact, multiple, source, naming)),
         );
     }
-    if !memory.is_empty() {
-        check_folded_owner_view_overlap(&memory, written, &state, definitions, assumptions)?;
+    if !owned_leaves.is_empty() {
+        let authored = written
+            .iter()
+            .map(|input| &input.fact)
+            .filter(|fact| fact.is_view());
+        check_owner_view_overlap(
+            &owned_leaves,
+            authored,
+            written,
+            &state,
+            definitions,
+            assumptions,
+        )?;
+    }
+    if !deep_views.is_empty() {
+        // A held resource keeps what it views unchanged: `fold` stores a view
+        // only when something does, and a call withholds the owner while the
+        // resource is out. So no caller supplies an owner of it as well.
+        owned_leaves.extend(
+            written
+                .iter()
+                .enumerate()
+                .filter(|(_, clause)| clause.fact.memory_own_range().is_some())
+                .map(|(source, clause)| (clause.fact.clone(), source)),
+        );
+        check_owner_view_overlap(
+            &owned_leaves,
+            deep_views.iter(),
+            written,
+            &state,
+            definitions,
+            assumptions,
+        )?;
     }
     frontier
-        .install_established_partition(memory.into_iter().map(|(leaf, _)| leaf), assumptions)
+        .install_established_partition(memory, assumptions)
         .map_err(resource_context_runtime_error)?;
     Ok(descriptions)
 }
 
-/// Compare authored view inputs with checked memory inside the written
-/// owners. An observation published by an owner is never an input view.
-fn check_folded_owner_view_overlap(
+/// Whether `fact` is a resource whose body holds another resource.
+fn views_a_nested_resource(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let Resource::Composite { name, .. } = fact.resource() else {
+        return false;
+    };
+    definitions
+        .binary_search_by(|definition| definition.name().cmp(name))
+        .is_ok_and(|index| {
+            definitions[index]
+                .referenced_family_names()
+                .next()
+                .is_some()
+        })
+}
+
+/// Compare views, authored or kept inside an owned input, with checked memory
+/// of the written owners. An observation published by an owner is neither.
+fn check_owner_view_overlap<'a>(
     owned_leaves: &[(ResourceFact, usize)],
+    views: impl Iterator<Item = &'a ResourceFact>,
     written: &[CheckedResourceFact],
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Result<(), RuntimeError> {
-    for input in written.iter().filter(|input| input.fact.is_view()) {
+    for input in views {
         let expanded;
-        let viewed = if matches!(input.fact.resource(), Resource::Composite { .. }) {
+        let viewed = if matches!(input.resource(), Resource::Composite { .. }) {
             let head = ResourceContext::new_with_equalities(assumptions)
-                .unchecked_with_fact(input.fact.clone());
+                .unchecked_with_fact(input.clone());
             let Some(body) = expand_all_composite_resource_facts(
                 &head,
                 definitions,
@@ -266,7 +370,7 @@ fn check_folded_owner_view_overlap(
             expanded = body;
             expanded.facts()
         } else {
-            std::slice::from_ref(&input.fact)
+            std::slice::from_ref(input)
         };
         for range in viewed.iter().filter_map(ResourceFact::memory_view_range) {
             for (owner, source) in owned_leaves {
@@ -280,7 +384,7 @@ fn check_folded_owner_view_overlap(
                 ) {
                     return Err(RuntimeError::OverlappingContractInputView {
                         owned: Box::new(written[*source].fact.clone()),
-                        viewed: Box::new(input.fact.clone()),
+                        viewed: Box::new(input.clone()),
                     });
                 }
             }

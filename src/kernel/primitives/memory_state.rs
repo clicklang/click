@@ -4181,6 +4181,8 @@ pub struct CallKeptRanges {
     /// Residual composite heads absent from that original composition. They
     /// still need checking even inside an original flat owner.
     introduced_composites: ResourceContext,
+    /// The answers of [`Self::holds_cell`], which depend on this record alone.
+    held_cells: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(Address, u32), bool>>>,
 }
 
 #[derive(Debug)]
@@ -4368,6 +4370,7 @@ impl CallKeptRanges {
             direct,
             caller_before_transfer: None,
             introduced_composites: ResourceContext::new(),
+            held_cells: Default::default(),
         }
     }
 
@@ -4420,6 +4423,7 @@ impl CallKeptRanges {
             direct: self.direct.clone(),
             caller_before_transfer: self.caller_before_transfer.clone(),
             introduced_composites,
+            held_cells: Default::default(),
         }
     }
 
@@ -4537,6 +4541,29 @@ impl CallKeptRanges {
             .iter()
             .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
             .any(|fact| self.direct_ranges(fact).contains(range))
+    }
+
+    /// Whether a kept range holds the access under the recorded premises
+    /// alone. Every read of a cell after the call asks this to name its
+    /// version, so each cell is placed once.
+    pub(in crate::kernel) fn holds_cell(&self, pointer: &Address, bytes: u32) -> bool {
+        let cell = (pointer.clone(), bytes);
+        let known = self
+            .held_cells
+            .lock()
+            .expect("kept cells")
+            .get(&cell)
+            .copied();
+        known.unwrap_or_else(|| {
+            let holds = self
+                .range_holding(&PureFactContext::new(), None, pointer, bytes)
+                .is_some();
+            self.held_cells
+                .lock()
+                .expect("kept cells")
+                .insert(cell, holds);
+            holds
+        })
     }
 
     /// The kept range holding the access. `placement` is the premises already
@@ -6529,6 +6556,18 @@ impl SymbolicMemory {
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
+        self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
+    }
+
+    /// [`Self::deallocated_heap_allocation_holding`], where a block named from
+    /// `pointer` also reaches it by ending there, or by a size that is not
+    /// constant, if `at_end` is set. A live object can have that address.
+    fn deallocated_heap_allocation_reaching(
+        &self,
+        pointer: &Address,
+        at_end: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
         if self.heap.deallocated_allocations.is_empty() {
             return None;
         }
@@ -6536,9 +6575,19 @@ impl SymbolicMemory {
         let mut visited = 0usize;
         let found = candidates
             .entries(&self.heap.deallocated_allocations)
-            .find(|(base, _)| {
+            .find(|(base, size)| {
                 visited += 1;
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
+                    // The block may start at a place written from `pointer`.
+                    || base
+                        .offset_from_base(pointer)
+                        .and_then(|start| assumptions.indexed_byte_displacement(&start))
+                        .is_some_and(|(low, high)| {
+                            high <= 0
+                                && size.constant_bytes().map_or(at_end, |size| {
+                                    low >= i64::from(!at_end) - i64::from(size)
+                                })
+                        })
             })
             .map(|(base, _)| base.clone());
         crate::instrumentation::record_deterministic_work(visited);
@@ -6549,18 +6598,20 @@ impl SymbolicMemory {
     /// known equality places in the freed block, such as the result of a call
     /// whose `ensures` gives it. The block's end is a place in it: a pointer
     /// there is as stale as one to an element. A live neighbour's address may
-    /// equal that end, so the caller excludes a pointer known to be live.
+    /// equal that end, so the caller excludes a pointer known to be live. A
+    /// pointer with more equalities than the graph keeps may lie in any block.
     pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
         &self,
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        assumptions
-            .equality_graph
-            .freed_spellings(pointer, &self.heap.deallocated_allocations)
+        let freed = &self.heap.deallocated_allocations;
+        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer, freed);
+        spellings
             .iter()
             .find_map(|spelling| {
-                let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
+                let base =
+                    self.deallocated_heap_allocation_reaching(spelling, true, assumptions)?;
                 let size = self.heap.deallocated_allocations.get(&base)?;
                 let outside = spelling
                     .offset_from_base(&base)
@@ -6573,6 +6624,7 @@ impl SymbolicMemory {
                     });
                 (!outside).then_some(base)
             })
+            .or_else(|| freed.keys().next().filter(|_| !complete).cloned())
     }
 
     /// File this memory's freed allocations in a context that outlives one

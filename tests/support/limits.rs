@@ -25,10 +25,43 @@ pub fn spawn<R: Send + 'static>(
     std::thread::Builder::new()
         .name(name)
         .stack_size(64 * 1024 * 1024)
-        .spawn(operation)
+        .spawn(move || {
+            let result = operation();
+            report_memory_index_work()?;
+            Ok(result)
+        })
         .map_err(|error| format!("failed to start {label}: {error}"))?
         .join()
-        .map_err(|_| format!("{label} panicked"))
+        .map_err(|_| format!("{label} panicked"))?
+}
+
+fn report_memory_index_work() -> Result<(), String> {
+    use click::instrumentation::memory_index::{self, Site};
+    let Ok(mode) = std::env::var("CLICK_MEMORY_INDEX_CENSUS") else {
+        return Ok(());
+    };
+    let thread = std::thread::current();
+    let fixture = thread.name().unwrap_or("unnamed");
+    let mut query_builds = 0;
+    for (site, count) in memory_index::take() {
+        let label = match site {
+            Site::Input => "publication",
+            Site::Query => {
+                query_builds += count.calls;
+                "query"
+            }
+        };
+        eprintln!(
+            "memory index {fixture} {label} Initial {} {}",
+            count.calls, count.items
+        );
+    }
+    if mode == "deny-query" && query_builds != 0 {
+        return Err(format!(
+            "{fixture} built a memory index during {query_builds} queries"
+        ));
+    }
+    Ok(())
 }
 
 /// [`click::cli::run_parallel`], the harnesses' one way to verify fixtures

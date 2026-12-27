@@ -6814,23 +6814,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                 )
             })?;
-            // The comparison printer gives C arithmetic a machine cast.
-            // Here the sum or difference is a pointer, even beside a bare zero.
-            let mut raised = raised.map(|operand| match operand {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => {
-                    SyntaxTerm::Add(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
-                    SyntaxTerm::Subtract(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                operand => operand,
-            });
+            let mut raised = raised.map(pointer_sum_operand);
             // A heterogeneous address comparison can use the character
             // view already supplied by one of its operands.
             if let [Some(left), Some(right)] = raised
@@ -6885,6 +6869,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                     allow_saved_address,
                 )
+                .map(pointer_sum_operand)
             })
         }
     }?;
@@ -6893,6 +6878,24 @@ fn synthesize_pointer_equality_proposition(
         operator,
         right,
     })
+}
+
+/// A pointer sum or difference as an operand of a comparison. The comparison
+/// printer gives C arithmetic a machine cast, which would truncate a pointer.
+pub(super) fn pointer_sum_operand(operand: SyntaxTerm) -> SyntaxTerm {
+    match operand {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => SyntaxTerm::Add(
+            Box::new(SyntaxTerm::ProgramExpression(*base)),
+            Box::new(SyntaxTerm::ProgramExpression(*index)),
+        ),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
+            SyntaxTerm::Subtract(
+                Box::new(SyntaxTerm::ProgramExpression(*base)),
+                Box::new(SyntaxTerm::ProgramExpression(*index)),
+            )
+        }
+        operand => operand,
+    }
 }
 
 fn address_equality_operand_type(
@@ -6987,8 +6990,8 @@ fn raise_pointer_comparison(
                     value.node().array.is_known() && value.node().array.bounds().is_none(),
                 )
             };
-            let left = operand(left)?;
-            let right = operand(right)?;
+            let left = pointer_sum_operand(operand(left)?);
+            let right = pointer_sum_operand(operand(right)?);
             if shared_address && left == right {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {
                     "pointer equality: its operands share an address but have no distinct names"
@@ -10054,6 +10057,9 @@ fn synthesize_surface_resource_argument(
             synthesize_resource_local_address(pointer.address(), state)
                 .or_else(|| raise_whole_pointer(pointer, parameter_binding, state, bound_variables))
         }
+        A::Program(ProgramValue::Bool(word)) => {
+            synthesize_retained_bool(word, parameter_binding, state, bound_variables)
+        }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
         }
@@ -12908,30 +12914,47 @@ fn qualify_recorded_load_pointer(
     let SyntaxTerm::RegionResult(region) = pointer.as_ref() else {
         return;
     };
-    let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    let Some((call, result)) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
-        let index = points.result_region_index(region).ok()?;
-        if !points.result_uses_snapshot(index) {
+        let parent = region.completion_call();
+        let index = points
+            .result_region_index(parent.as_ref().unwrap_or(region))
+            .ok()?;
+        let held = match &parent {
+            Some(_) if points.records_call_snapshots() => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.completion(index)),
+            None if points.result_uses_snapshot(index) => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.get(&index)),
+            _ => return None,
+        };
+        if held
+            .and_then(|v| v.value().pointer())
+            .is_some_and(|p| p.address() == address)
+        {
             return None;
         }
-        let at_point = points
-            .call_results_at(selector)
-            .and_then(|results| results.get(&index))
-            .and_then(|value| value.value().pointer());
-        at_point
-            .is_none_or(|value| value.address() != address)
-            .then(|| points.source_call_region(region.clone()))
+        // The point is the collecting call's exit. Only the value inside
+        // `at` includes the projection onto the suspended invocation.
+        Some(match parent {
+            Some(call) => (points.source_call_region(call), region.clone()),
+            None => {
+                let call = points.source_call_region(region.clone());
+                (call.clone(), call)
+            }
+        })
     }) else {
         return;
     };
     **pointer = SyntaxTerm::At {
         selector: ProgramPointRef {
-            region: region.clone(),
+            region: call,
             kind: ProgramPointKind::Exit,
         }
         .into(),
-        expression: Box::new(SyntaxTerm::RegionResult(region)),
+        expression: Box::new(SyntaxTerm::RegionResult(result)),
     };
 }
 

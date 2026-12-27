@@ -6705,6 +6705,57 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
 }
 
 #[test]
+fn completion_result_survives_only_on_agreeing_branches() {
+    let index = 3;
+    let exit = ProgramPointRef {
+        region: CodeRegionRef::Region(index),
+        kind: ProgramPointKind::Exit,
+    };
+    let point = ProgramPointSelector::from(exit.clone());
+    let state = ExecutionState::new();
+    let ancestor = RecordedStates::new();
+    let status = crate::kernel::RetainedProgramValue::from(int32(0));
+    let pointer = |id| {
+        crate::kernel::RetainedProgramValue::from(ProgramValue::typed_pointer(
+            Address::symbolic(Variable(id)),
+            ProgramType::Void.ptr(),
+        ))
+    };
+    let arm = |completion| {
+        let mut records = ancestor.clone();
+        records.insert(exit.clone(), state.clone());
+        records.record_call_transition_result(index, status.clone(), completion);
+        records.set_call_result_snapshot(&point, Some(records.call_results.clone()));
+        records
+    };
+    let first = pointer(762021);
+    let left = arm(Some(first.clone()));
+    for returned in [Some(first.clone()), Some(pointer(762022)), None] {
+        let right = arm(returned.clone());
+        let common = left.common_descendant(&right, &ancestor).unwrap();
+        let expected = (returned.as_ref() == Some(&first)).then_some(&first);
+        for results in [
+            &common.call_results,
+            common.call_results_at(&point).unwrap(),
+        ] {
+            assert_eq!(results.get(&index), Some(&status));
+            assert_eq!(results.completion(index), expected);
+        }
+        let address = first.value().pointer().unwrap().address();
+        assert_eq!(
+            common.call_result_naming_pointer(address).is_some(),
+            expected.is_some()
+        );
+    }
+    let only_one = left.common_descendant(&ancestor, &ancestor).unwrap();
+    assert!(
+        only_one
+            .region_result_value(&left.completion_region(index))
+            .is_err()
+    );
+}
+
+#[test]
 fn volatile_read_event_results_follow_state_branches() {
     let point = ProgramPointRef {
         region: CodeRegionRef::Region(3),

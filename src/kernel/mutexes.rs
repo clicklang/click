@@ -1108,7 +1108,7 @@ impl MutexContext {
         self.state.resources = self
             .state
             .resources
-            .clone()
+            .fork_with_equalities(assumptions)
             .without_selected_storage(mutex, bytes, selected, assumptions)
             .ok_or(if selected.is_some() {
                 "selected storage does not own the mutex object"

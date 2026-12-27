@@ -5813,8 +5813,7 @@ fn kept_call_edge_base(
     else {
         return None;
     };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
-    Some(base.clone())
+    kept.holds_cell(cell, bytes).then(|| base.clone())
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the
@@ -10381,8 +10380,7 @@ mod tests {
             "checked evidence must stay in its context"
         );
         assert!(context.pointers_known_equal(&model, value.address()));
-        let mut checkpoint = context.equality_graph.input_root();
-        assert!(checkpoint.append_inputs_from(&context.equality_graph));
+        let checkpoint = context.equality_graph.clone();
         assert!(checkpoint.are_equal(&model, value.address()));
         let restricted = context.restricted_to_facts(&[], &[]);
         assert!(!restricted.pointers_known_equal(&model, value.address()));

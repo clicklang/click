@@ -1392,6 +1392,27 @@ the script over both the examples and the mdtests and record its statistics
 there. Changing a work budget requires corpus measurements and a documented
 reason; it is not a way to make one difficult proof pass.
 
+### Counting memory index builds
+
+Set `CLICK_MEMORY_INDEX_CENSUS=report` on the example or mdtest harness
+and pass `--nocapture` to print counts by fixture. For example,
+
+```console
+CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-gate gate_tests::examples::example_projects -- --nocapture
+```
+
+Each `memory index` line gives the verifier thread, site, reason, number
+of calls and number of resource entries visited. `Initial` counts admission
+of a nonempty explicit resource input to a new reasoning scope. Forks
+inherit the registered frames. Class merges and changed occurrences
+update their own entries and do not count as whole input admissions.
+
+Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail a fixture if a lookup
+ever admits a full input. The harness checks after verification so that
+an expected proof refusal cannot mask the failure. A query of an
+unregistered resource may check a selected raw supplier. It cannot
+publish an index, replay a class, or use a missing bucket as authority.
+
 ### Counting native carrier conversions
 
 Run `scripts/omt-census.sh [REPORT_DIR] [JOBS]` to find the callers that

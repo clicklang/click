@@ -42,7 +42,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
-    /// Retain diagnostics, tracing and synchronization for an already prepared
+    /// Retain diagnostics, tracing and resource deltas for an already prepared
     /// operation without evaluating its inputs again.
     pub(in crate::surface::proof) fn observe_step(
         &self,
@@ -58,18 +58,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .map(|branch| branch.state.facts.assumptions().read_equality_checkpoint())
             })
             .flatten();
-        // At function exit core.state is the saved caller. The returned
-        // facts belong to the outcome, which synchronizes its own resources
-        // when selected. Importing them into the caller replays every store.
-        if let Some(execution) = driver_proof.execution()
-            && !execution.core.frontier.is_at_function_exit()
-        {
-            execution
-                .core
-                .state
-                .resources()
-                .synchronize_memory_equalities(driver_proof.facts().assumptions());
-        }
         let tactic = proof_step_source_name(&step);
         let call_source = crate::surface::proof_trace::enabled_for(driver_proof.claim_label())
             .then(|| driver_proof.trace_call_source(&step))
@@ -95,20 +83,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 None => error,
             }
         });
-        if let Ok(next) = &result
-            && let Some(execution) = next.execution()
-            && !execution.core.frontier.is_at_function_exit()
-        {
-            execution
-                .core
-                .state
-                .resources()
-                .synchronize_memory_equalities(next.facts().assumptions());
-        }
         let result = result.and_then(|next| {
-            // Fact admission or memory synchronization can consume the last
-            // unit after the transport checker returned. Its checked delta
-            // still carries the exact goal; do not report the outer C goal.
+            // A tactic may construct its resource result under temporary
+            // assumptions. Commit its occurrence delta to the checked branch
+            // once, while the input and output states are both available.
+            if let Some(previous) = driver_proof.focused_resources()
+                && let Some(updated) = next.focused_resources()
+            {
+                updated.publish_memory_changes_from(previous, next.facts().assumptions());
+            }
+            // Fact admission or resource changes can consume the last unit
+            // after the transport checker returned. Its checked delta still
+            // carries the exact goal. Do not report the outer C goal.
             if tactic == "transport"
                 && let Err(error) = check_verification_deadline()
             {

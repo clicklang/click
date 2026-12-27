@@ -2089,6 +2089,9 @@ impl Parser {
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
+                // A borrowed library slice is one opaque program value.
+                let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
+                    if !ty.is_type_parameter() && matches!(ty.algebraic_type().name(), "SliceRef" | "SliceMut"));
                 let scalar_component = matches!(
                     interface_type,
                     InterfaceType::Int8
@@ -2103,7 +2106,7 @@ impl Parser {
                 );
                 Ok((!component.reference
                     && component.interface_type.base_type().struct_name().is_none()
-                    && scalar_component)
+                    && (scalar_component || slice_handle))
                     .then(|| interface_type.to_kernel_type()))
             })?;
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {

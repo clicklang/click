@@ -70,7 +70,8 @@ The units' sources need not: a unit names
 a source root, which may be the project directory or any external tree the user
 manages (a git submodule, a sibling checkout, copied files), and Click's own
 description of how its sources are built. Click reads the tree in place,
-requires no layout or file names in it, and never writes into it.
+requires no layout or file names in it, and never writes into it. A C unit may
+not list a source [named as C++](../language/c.md#source-names).
 
 ```json
 {

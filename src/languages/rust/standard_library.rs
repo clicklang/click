@@ -46,6 +46,26 @@ pub fn type_resource_library() -> &'static str {
 /// that function, written out at the types its name carries, `Vec::push<u32>`
 /// of `Vec::push<T>`.
 const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["Vec", "split_at"], BORROWED_LIBRARY),
+    (&["Vec", "split_at", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut"], BORROWED_LIBRARY),
+    (&["Vec", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceRef", "index"], BORROWED_LIBRARY),
+    (&["SliceRef", "index", "on_expiry"], BORROWED_LIBRARY),
+    (&["SliceMut", "index_mut"], BORROWED_LIBRARY),
+    (&["SliceMut", "index_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "get"], BORROWED_LIBRARY),
+    (&["Vec", "get", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut"], BORROWED_LIBRARY),
+    (&["Vec", "get_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "first_mut"], BORROWED_LIBRARY),
+    (&["Vec", "first_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "last_mut"], BORROWED_LIBRARY),
+    (&["Vec", "last_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "first"], BORROWED_LIBRARY),
+    (&["Vec", "first", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "last"], BORROWED_LIBRARY),
+    (&["Vec", "last", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "deref"], BORROWED_LIBRARY),
     (&["Vec", "deref", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "deref_mut"], BORROWED_LIBRARY),
@@ -161,7 +181,20 @@ pub(super) fn expiry_uses_slot(function: &super::schema::Function) -> bool {
 /// The expiry of a detached result cannot use its receiver's address.
 /// Both the result and any receiver snapshot survive moves of the receiver.
 pub(super) fn detached_result(function: &super::schema::Function) -> bool {
-    matches!(function.return_type, super::schema::Type::Enum { .. })
+    matches!(
+        function.core_method.as_deref(),
+        Some("Iter::next" | "IterMut::next")
+    )
+}
+
+/// The last contract input comes from the parent loan, not the MIR.
+/// A child write must observe the current vector, including sibling writes.
+pub(super) fn backing_input(function: &super::schema::Function) -> Option<&super::schema::Type> {
+    if function.core_method.as_deref() == Some("SliceMut::index_mut") {
+        Some(&function.parameters.last()?.value_type)
+    } else {
+        None
+    }
 }
 
 /// Additional parameter in the library ABI for a detached loan which

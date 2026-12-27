@@ -311,7 +311,9 @@ impl Drop for ParameterPlaceScope {
 /// A pointer expression with the constant byte offsets added to it
 /// stripped: a field of a nested struct is one offset inside another.
 /// A member's subobject narrowing moves no address, so it is stripped too.
-fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpression, u32)> {
+pub(in crate::surface) fn strip_byte_offsets(
+    mut pointer: &ProgramExpression,
+) -> Option<(&ProgramExpression, u32)> {
     let mut offset_bytes = 0u32;
     loop {
         match pointer {
@@ -330,7 +332,7 @@ fn strip_byte_offsets(mut pointer: &ProgramExpression) -> Option<(&ProgramExpres
 
 /// The field a typed read at `offset_bytes` into a struct with `fields`
 /// finds.
-fn field_at(
+pub(in crate::surface) fn field_at(
     fields: &[crate::surface::FieldPlace],
     offset_bytes: u32,
     value_type: ProgramType,
@@ -8908,8 +8910,11 @@ fn describe_expression_in_context(
         SyntaxTerm::AlgebraicVariable { name, .. } => name.to_string(),
         SyntaxTerm::Binding(name) => name.clone(),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+            // Keep the pattern for retained results. It supplies the arity
+            // before the result's type is available at the proof point.
+            let retained = matches!(scrutinee.as_ref(), SyntaxTerm::RegionResult(_));
             let scrutinee = describe_contract_expression(scrutinee);
-            if let Some(index) = crate::surface::tuples::projected_index(arms) {
+            if !retained && let Some(index) = crate::surface::tuples::projected_index(arms) {
                 return crate::surface::tuples::spell_projection(&scrutinee, index);
             }
             let arms = arms
@@ -9707,6 +9712,7 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 }
                 SourcePathStep::Read(index) => format!("read({index})"),
                 SourcePathStep::ReadEvent(index) => format!("read_event({index})"),
+                SourcePathStep::Completion => "completion".to_string(),
             })
             .collect::<Vec<_>>()
             .join("."),
