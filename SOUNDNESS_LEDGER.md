@@ -3853,3 +3853,4 @@ generated in resource bodies. Speed not measured.
 - 17:43 (real, 12-27): 46/95 rebuilt on 6619ef600e+752325403e; leftover view gap: 0 of 15 false on plain master. Asked to push early and share sets with 17, 20, 26.
 - 17:45 (real, 12-27): 412 also in memory cells (b->p) and switch; ended-local twin closed by 377 stack; keep(&t) promise = documented row 297.
 - 17:45 (real, 12-27): ITEM 6 a6cd540c10 READY (gate, Clippy). Second tree (items 1,2,4,5,6 + equal pointer on 752325403e) gate 11,374+5, Clippy; separation hole refused; 62-file audit running.
+- 17:46 (real, 12-27): 405 broad: 0 of 4,752 ordinary lost; 0 of 262 false (master 236); aimed losses 3/25, 8/58, 28/110. ADDED as ITEM 9 to the open question (17:47); needs cJSON; order 1, 3, 9 (lane 3's 4dbadfe12b).
