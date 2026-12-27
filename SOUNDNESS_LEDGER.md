@@ -3706,3 +3706,4 @@ generated in resource bodies. Speed not measured.
 - 11:28 (real, 12-27): 403 REPAIRED c597073444 (+~200 kernel lines) gating; reruns by 20, 26. 405 77c85115ff gate/corpus OK, 0/50 false, loses 3/25+8/58 in hard sets; to move onto new 403. u=z==0 loop: closed by 377 (15/15 refused). Casts sound part built 6d8f51c25d, counting.
 - 11:36 (real, 12-27): #7710 cbea1614a4: 0/750 false x3 loop styles; 578 vs 646 of 750; 109 lost (39 branch, 31 loop, 24 truly replaced, 14 other box). Option 2 not worth it (14 of 109). 403 head b04f1e4728 (format only).
 - 11:37 (real, 12-27): 408 fix 5366558b4a APPROVED by lane 17 (1,279 correct loops kept, 0 of 1,456 false; 9+17 bad refused). 409 stacked as da04d06b6f, attack building.
+- 11:39 (real, 12-27): 403 head now 0617583581 (function-pointer call in a loop judged by name: fixed, found by lane 26); checks restarted.
