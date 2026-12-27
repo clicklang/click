@@ -716,7 +716,7 @@ fn trace_result<'a>(
         definitions
             .entry(name)
             .and_modify(|old| *old = None)
-            .or_insert(value);
+            .or_insert(Some(value));
     };
     // Only direct forwarding can keep the operation's intact transfer.
     // A store, another call (including drop), or any other computation
@@ -724,6 +724,7 @@ fn trace_result<'a>(
     let mut transparent = true;
     let mut calls = 0;
     let mut pending = Vec::new();
+    let mut borrowed = Vec::new();
     for (block, node) in mir.blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         for statement in &node.statements {
@@ -736,7 +737,7 @@ fn trace_result<'a>(
                     ..
                 } => {
                     transparent = transparent && local(value).is_some();
-                    define(name, Some(Definition::Copy(value)));
+                    define(name, Definition::Copy(value));
                 }
                 S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. } => {}
                 _ => transparent = false,
@@ -750,13 +751,13 @@ fn trace_result<'a>(
             } => {
                 transparent &= owned_arguments.is_empty();
                 calls += 1;
-                define(name, Some(Definition::Call(block)));
+                define(name, Definition::Call(block));
             }
             T::Return | T::Goto { .. } | T::Unreachable => {}
             _ => transparent = false,
         }
         // A write through an alias has no assignment to the local itself.
-        // Invalidate direct mutable borrows of the place. Reborrowing
+        // Record direct mutable borrows of the place. Reborrowing
         // through a reference (`&mut *v`) leaves the reference unchanged.
         pending.extend(charon::terminator_expressions(&node.terminator));
         while let Some(expr) = pending.pop() {
@@ -767,7 +768,7 @@ fn trace_result<'a>(
             } = expr
                 && let E::Local { name } = place.as_ref()
             {
-                define(name, None);
+                borrowed.push(name);
             }
             pending.extend(charon::expression_children(expr));
         }
@@ -849,6 +850,11 @@ fn trace_result<'a>(
             }
         }
     };
+    // Invalidate only the inputs used for substitution. The loan checker
+    // still needs the opening call to diagnose exchanged result handles.
+    for name in borrowed {
+        definitions.insert(name, None);
+    }
     let inputs = Inputs::new(f, definitions).arguments(arguments)?;
     Ok((
         Forwarding {
