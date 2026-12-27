@@ -6540,9 +6540,10 @@ impl PureFactContext {
     /// The publication changes no logical facts or resource permissions.
     pub(crate) fn with_prepared_resource_addresses(mut self, resources: &ResourceContext) -> Self {
         let observable = resources.observable_composition();
+        observable.publish_memory_changes_from(resources, &self);
         observable.admit_memory_input(&self);
         self.composition_object_resources
-            .admit(&mut observable.admission_changes());
+            .admit(&mut observable.admission_changes(), &self.equality_graph);
         self
     }
 
@@ -6581,11 +6582,8 @@ impl PureFactContext {
                     self.resource_compositions.with_value(resources.clone());
                 let mut changes = resources.admission_changes();
                 self.composition_members.admit(&mut changes);
-                self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
-                    .advance_memory_equalities(self);
-                self.composition_object_resources
-                    .register_admitted_addresses(self);
+                    .admit(&mut changes, &self.equality_graph);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
                 self.admit_shared_exact_propagation(shared);
             }
