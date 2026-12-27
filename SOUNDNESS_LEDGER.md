@@ -3648,3 +3648,4 @@ generated in resource bodies. Speed not measured.
 - 09:06 (real, 12-27): 403 a69c7303b5 READY except lane 26's recount; pr403.md saved. Lane 3 -> 405.
 - 09:06 (real, 12-27): 46/95 FROZEN e0cd0e8d5b (lane 13): suite 11,359, 2,732 programs no false, 9 new losses; but history holds 2b9306d5de -> must be rebuilt clean on 78b56884ce+7cd47866d8; page notes/written-memory/decision.md @ c602caa1cd. Attackers 20 23 26 have the hash.
 - 09:08 (real, 12-27): 380 repaired head gating: false accepted 47->19->15 of 49, 4 of 35 lost. Rest = row 406. 381: R_ne 26 lines (standing approval if no loss), R_may list for USER.
+- 09:08 (real, 12-27): 381 R_may correction: 5 of 17 correct lost (4 fixable by a clause, 1 pool no way round), 1 mdtest lost.
