@@ -14211,3 +14211,59 @@ int32 probe({}, int32* p) {{
     });
     assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
 }
+
+/// The first call of a function, which finds the resources as entry left them,
+/// reads what it gives up or lends and none of the lists held beside that.
+#[test]
+fn a_functions_first_call_does_not_read_the_lists_it_leaves_alone() {
+    for (interface, step) in [
+        ("consumes x: list_at(p);", "step(g, { x: x });"),
+        ("views buf(q);", "step();"),
+        ("ensures 0 == 0;", "step();"),
+    ] {
+        for node in ["owns allocation(p, sizeof(struct node));", ""] {
+            let works = [2, 16].map(|count| {
+                let c = format!(
+                    "struct node {{ struct node *next; int v; }};\nvoid g(struct node *p, int *q);\nvoid f(struct node *p, int *q, {}) {{ g(p, q); }}\n",
+                    pointers(count, ", ", |i| format!("struct node *u{i}"))
+                );
+                let gives = interface.starts_with("consumes");
+                let click = format!(
+                    r#"verifying "probe.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource buf(q: int32*) {{ owns *q; }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {node}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+extern void g(struct node* p, int32* q) {{ {interface} }}
+void f(struct node* p, int32* q, {}) {{
+    {} x: list_at(p);
+    owns buf(q);
+    {}
+    ensures 0 == 0;
+}} by {{ {step} step_until(function.exit); close(); }}"#,
+                    pointers(count, ", ", |i| format!("struct node* u{i}")),
+                    if gives { "consumes" } else { "owns" },
+                    pointers(count, "\n    ", |i| format!(
+                        "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
+                    )),
+                );
+                verified_work_of(&c, &click, |name| name == "step")
+            });
+            assert!(
+                works[0] > 0 && works.iter().all(|work| *work <= works[0] + 8),
+                "{interface} {node}: {works:?}"
+            );
+        }
+    }
+}
