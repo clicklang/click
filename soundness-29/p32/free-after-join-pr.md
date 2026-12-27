@@ -39,7 +39,12 @@ without a crash.
 
 ## Checked
 
-@@CHECKED@@
+On e210a6c77e, one commit on master d072f3b1b0:
+
+- `scripts/check.sh`: 11,356 + 5 tests pass. It took longer than the ten-minute budget on a four-CPU machine.
+- Clippy is clean apart from `let_and_return` at `kernel/tests/resource_tests.rs:740`, which is on master.
+- The three new tests crash an earlier master (d5098900f2) and are refused here.
+- Not run: the nightly suite, and a test for a block that comes from `malloc` in the same function.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
