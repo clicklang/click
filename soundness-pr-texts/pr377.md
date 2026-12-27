@@ -4,9 +4,9 @@
 Design check
 - Part: symbolic execution, loop heads and exits, and the freed-pointer check (fast)
 - Why this part: every evaluated pointer use must be checked for undefined behavior
-- Fast: two walks over the loop body find the pointers a pass may leave freed; a use is one lookup
-  keyed by the pointer's block. Scaling test `finding_overwritten_locals_is_linear_in_the_body`, at
-  16, 64 and 256 locals
+- Fast: up to three walks over the loop body find the pointers a pass may leave freed; a use is one lookup
+  keyed by the pointer's block. Scaling tests `finding_overwritten_locals_is_linear_in_the_body`
+  and `reads_through_pointers_visit_each_local_once`, at 16, 64 and 256 locals
 - Slow: none
 - Fact-stable: adds no fact and changes no term; it only selects a refusal
 - Failure: `use of a pointer into a freed allocation`, or `the next pass of the loop may read
@@ -21,19 +21,31 @@ after the loop. Click then proved results that compilers don't give.
 
 ## Change
 
-- At the loop head, a pointer is marked as possibly freed if every pass assigns it before reading
-  it, or if its address is taken and some path through the pass ends by freeing it.
+- At the loop head, a pointer is marked as possibly freed if every pass assigns it before anything can
+  read it, or if its address is taken and some path through the pass ends by freeing it. A call frees
+  the argument whose allocation its contract consumes.
 - Any other pointer the loop assigns may not end a pass freed.
 - After the loop, the mark stays only if some pass, or the way in, left the pointer freed. A pass
   that ends with the value it started with doesn't count, also when it went through an inner loop:
   each mark records which loop heads it depends on.
+- A `do ... while` or a `break` leaves from the end of a pass, and its exit keeps few of the pass's facts. A
+  pointer that one of them equates with a freed one, such as `*x == old(*x)` in a call's contract, is marked there.
+  Scaling test `recording_equal_freed_pointers_is_linear_in_the_exits_facts` (16, 64, 256).
 - A join of branches keeps the marks of each branch.
 
 A local with no value at the loop head needs no mark: reading it is already refused as a read of
 uninitialized storage, also through its address.
 
-Reads in invariants, `owns` clauses and effect clauses count as reads. 652 lines added and 14
-removed, 455 of the added ones in one new file. The work grows by
+Reads in invariants, `owns` clauses and effect clauses count as reads. A load of a pointer counts as a
+read of every local whose address is taken and that the pass hasn't assigned yet. These choices only
+decide which refusal applies: a pass that leaves an unmarked pointer freed is refused at its end. The calls
+that free are found in the function environment. Proofs always supply it; only unit tests build a loop head without
+one. With the lookup turned off, 300 random loops gave no false program accepted, and 4 more correct ones refused.
+
+It is about 1,000 net source lines, 811 of them in one new file. About 640 are the rule itself, and about 60 cover
+loops left from the end of a pass. The other 300 keep
+correct loops that the rule alone loses: those that use a local whose address is taken, or free it in a call or an
+inner loop. The work grows by
 less than 0.2% in most loops tried, and by at most 2.4%, for 32 pointers set in the innermost of
 three nested loops.
 
@@ -41,19 +53,32 @@ three nested loops.
 
 Correct programs where a pass leaves a pointer freed and the next pass never really uses it:
 
-- its address is taken, and the block is freed through another pointer (`*slot = m; ... free(m);`);
-- the next pass reads it only under a flag or in a branch that never runs, or only the last pass
-  frees it;
+- the pass sets it through a pointer: `*slot = 0;`, `*slot = m; free(m);`, or `*slot = get(); drop(*slot);`;
+- the next pass reads it only under a flag (an invariant that states the flag doesn't help) or in a branch that never runs, or only the last pass
+  frees or resets it;
 - a later loop resets it, since that loop may run no pass;
 - the next pass only copies it.
 
-Setting the pointer to 0 after the free keeps the program valid.
+In 500 random loops built around locals whose address is taken, 10 of the 356 correct ones are
+lost, and none of the 144 false ones is accepted (91 are today). An earlier version lost 70, and 28 of
+those freed nothing.
+A second worker counted the correct programs that Click accepts today and this change refuses:
 
-Among random loop programs that are correct and accepted before the change, 240 of 2,729 are lost, 189
-of them in programs that take a local's address.
+| Programs | Lost | Lost in an earlier version | False accepted: today | With this change |
+|---|---|---|---|---|
+| Random loops, 2,729 correct | 137 (5.0%) | 240 | 695 of 1,088 | 0 |
+| Loops with calls that free, 1,420 correct | 83 (5.8%) | 215 | 583 of 896 | 0 |
+| Loops that free nothing, 1,494 correct | 0 | 26 | none | none |
+
+Programs that only copy a freed pointer are counted apart: 80 of 124 and 58 of 90 are lost. These counts are from
+c6490435b0. The one loss there that freed nothing is fixed since, and so are two loop exits that still accepted
+false programs, `do ... while` and `while (1)` with a `break`.
 
 ## Still accepted, and a compiler can give a wrong result
 
+- A block that both arms of an `if` free through `&d`, with the arms joined by `branch`:
+  `if (c) { drop_at(&d); } else { drop_at(&d); }`. The join forgets that `d` was freed, in a loop's body or
+  outside any loop. That is row 412, with its own fix after this one.
 - `z = p` inside the loop, then `free(p)` after it.
 - A struct field, `y.p`, or a global that a pass leaves freed.
 - A local that a call inside the loop leaves freed, when the call's contract doesn't say so.
@@ -61,20 +86,16 @@ of them in programs that take a local's address.
 
 ## Checked
 
-On master 01aaeb6bb9:
+On 762f8f2cfd, over master 524b18f183:
 
-- `scripts/check.sh` passes: 11,317 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 53,088 checks.
-  Raise-lower lists 9 facts, as before the change.
+- `scripts/check.sh`: 11,344 tests passed, then the 5 that run apart. It took longer than its ten-minute
+  budget on a 4-CPU machine that was also building something else.
+- Clippy, all targets, warnings refused: clean.
+- `fact-stability` audit over the 698 proofs whose tests mention `free` or `realloc`: 0 of 56,010 differ.
+- `raise-lower` audit over the same proofs: 11 of 11,665 facts fail, and the same count fails with a master
+  build (d5098900f2) on the same files.
 
-On the same change before that master was merged in:
-
-- 4,000 random programs with loops nested up to three deep: 0 of 1,088 false ones accepted, where 695
-  were before.
-- All 33 cJSON and all 16 json-c proofs pass, together with a fix for a break on master at the time.
-
-Not run: the nightly suite, rbtree and Bitcoin on this version. An earlier one had no new failures
-there.
+Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
