@@ -568,6 +568,8 @@ fn held_by_both(
 pub(in crate::kernel) enum FreedMark {
     /// Some path left it freed.
     Freed,
+    /// Some path left it pointing to a local whose lifetime has ended.
+    Ended,
     /// It is freed only if one of these loop heads' unknown values is, and the
     /// passes of those loops are still being checked.
     OnlyIf(std::sync::Arc<BTreeSet<AddressBase>>),
@@ -589,7 +591,24 @@ impl FreedMark {
                 }
                 Self::OnlyIf(left.union(&right).cloned().collect::<BTreeSet<_>>().into())
             }
+            (Some(Self::Freed), _) | (_, Self::Freed) => Self::Freed,
+            _ => Self::Ended,
+        }
+    }
+
+    /// The mark of a value whose use is refused as `refusal`.
+    pub(in crate::kernel) fn of_refusal(refusal: &UndefinedBehavior) -> Self {
+        match refusal {
+            UndefinedBehavior::EndedLocalPointerUse => Self::Ended,
             _ => Self::Freed,
+        }
+    }
+
+    /// Why the value this marks is not usable.
+    pub(in crate::kernel) fn refusal(&self) -> UndefinedBehavior {
+        match self {
+            Self::Ended => UndefinedBehavior::EndedLocalPointerUse,
+            Self::Freed | Self::OnlyIf(_) => UndefinedBehavior::FreedPointerUse,
         }
     }
 
@@ -599,6 +618,7 @@ impl FreedMark {
     ) -> Self {
         match self {
             Self::Freed => Self::Freed,
+            Self::Ended => Self::Ended,
             Self::OnlyIf(heads) => {
                 Self::OnlyIf(heads.iter().map(renamed).collect::<BTreeSet<_>>().into())
             }
@@ -613,9 +633,13 @@ pub(in crate::kernel) fn local_freed_mark(
     assumptions: &PureFactContext,
 ) -> Option<FreedMark> {
     let pointer = state.locals.get(name)?.pointer()?;
-    crate::kernel::eval::freed_shared_pointer_use(state, pointer.shared(), assumptions)?;
+    let refusal =
+        crate::kernel::eval::freed_shared_pointer_use(state, pointer.shared(), assumptions)?;
     let mark = state.maybe_freed.get(&pointer.address().base);
-    Some(mark.cloned().unwrap_or(FreedMark::Freed))
+    Some(
+        mark.cloned()
+            .unwrap_or_else(|| FreedMark::of_refusal(&refusal)),
+    )
 }
 
 /// `state` as the paths after a loop may use it. A loop's exit keeps few of
@@ -688,7 +712,8 @@ pub(super) fn freed_local_read_next_pass(
                         .pointer()
                         .and_then(|pointer| head.body.maybe_freed.get(&pointer.address().base));
                     at_head.is_none_or(|at_head| {
-                        FreedMark::either(Some(at_head.clone()), mark) != *at_head
+                        matches!(at_head, FreedMark::OnlyIf(_))
+                            && FreedMark::either(Some(at_head.clone()), mark) != *at_head
                     })
                 })
         })?;

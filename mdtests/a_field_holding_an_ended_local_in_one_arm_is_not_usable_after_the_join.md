@@ -35,5 +35,5 @@ int32 f(struct box* b, int32 c) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: use of a pointer to a local whose lifetime has ended
 ```

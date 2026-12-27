@@ -139,10 +139,10 @@ impl ExecutionState {
         for (cell, _) in cells.changed_concrete_cells(Some(&split.memory().cells)) {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(held @ ProgramValue::Pointer(_)) = arm.memory().known_value(cell)
-                && expression::freed_pointer_use(arm, &held, facts).is_some()
+                && let Some(refusal) = expression::freed_pointer_use(arm, &held, facts)
                 && let Some(read) = value(&joined, cell)
             {
-                marks.push((read, FreedMark::Freed));
+                marks.push((read, FreedMark::of_refusal(&refusal)));
             }
         }
         for (read, mark) in marks {

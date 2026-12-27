@@ -1225,12 +1225,12 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
     if !state.maybe_freed.is_empty()
-        && state.maybe_freed.contains_key(address.atom())
+        && let Some(mark) = state.maybe_freed.get(address.atom())
         && !address
             .export()
             .is_ok_and(|address| known_null(address, assumptions))
     {
-        return Some(UndefinedBehavior::FreedPointerUse);
+        return Some(mark.refusal());
     }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
