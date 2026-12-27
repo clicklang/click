@@ -510,6 +510,7 @@ local libc++ copy, which is not included.
 | 404 | 3 | a resource `bx(b) { let q where b->p == q; owns b->p; }` lent with `owns bx(b)` may come back holding another block (callee unfolds it and calls an extern that consumes b->p and produces bx(b)), while the caller assumes b->p unchanged; proves 1, returns 0, no free, no UB | the exit check accepts any instance; the caller keeps the old witness | needs one honest extern; on b8b8c7999e | SAME CAUSE AS 228, closed by #7710 (lane 14: closed program with no extern, only malloc/free: verified callee replaces the block, f proves 1, returns 0; refused at 618d8eca85) |
 | 405 | 12 | a new block stored in `a[0]` and read back as `a[k]` with k unknown is compared with a stale pointer; `a[0] == q` is refused | the rule of 383/403 needs the cell's name | accepted on master and with 403 | open, lane 3 after 403 (15 lines, count losses) |
 | 406 | 17, 29 | (split from 380) a list's first node stays usable after the list was given back and freed under another name, moved to a second list, popped or deleted by key (15 of lane 17's 49) | which resource may hold the block isn't tracked | accepted on master and with 380 | open; simple rule closes 10 but loses 23 correct programs; needs >80 lines |
+| 407 | 23 | a freed pointer crosses a call inside a cell: `o->a = m; free(m); return g(o)` with `g` reading `o->a == 0` (or a callee leaves one in a cell and the caller compares it) | only pointer arguments are checked, not cells lent | seen on master+402+377; no wrong value known (UB only) | open; no fix now, look for a wrong value first; returned form is documented |
 
 ## Large findings
 
@@ -3669,3 +3670,4 @@ generated in resource bodies. Speed not measured.
 - 09:55 (real, 12-27): plain master d5098900f2: cJSON 32/33 (parse-string-tokens:1673) -> needs #8073 repair; lane 1 running 8cb32e374b (~10:10), then 46/95 (~10:24).
 - 09:58 (real, 12-27): lane 7 covering owner FINAL 0408a083f7 (gate 11,341, fmt+history OK) READY for next list, after six rows.
 - 09:58 (real, 12-27): HOLD 0408a083f7: cost commit loses 4 of 72 hand-written correct programs (two aliases) vs d745653983; lane 7 looking. Lane 16's combined tree contains 0408a083f7.
+- 10:01 (real, 12-27): row 407 added. 374 sets running on e0cd0e8d5b; 388 prototype: 59 of 60 false refused, 6 correct lost, reworked to real addresses. Total 404 holes, 349 fixed.
