@@ -9836,6 +9836,19 @@ pub(super) fn checked_owned_memory_ranges(
     OwnedFootprintDerivation::new(definitions, state, assumptions).derive(fact)
 }
 
+/// The memory a payload covers when a thread that does not own it receives it
+/// ([`OwnedFootprintDerivation::unowned_payload`]).
+pub(super) fn checked_unowned_payload_ranges(
+    payload: &ResourceDescription,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<MemoryRange>> {
+    let mut derivation = OwnedFootprintDerivation::new(definitions, state, assumptions);
+    derivation.unowned_payload(payload);
+    derivation.finish()
+}
+
 /// Project storage dependencies once at an independent contract entry. The
 /// ordinary definition walk handles folded instances, children and match arms;
 /// unknown dependencies conservatively reserve an unnamed footprint.
@@ -11029,20 +11042,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 } else if let Some(protected) = &identity.protected {
                     // The holder does not own the payload, but may lock, write
                     // and unlock without saying so.
-                    match self.definition(protected.family()) {
-                        Some(definition) => self.pending.push(OwnedFootprintTask::Instance {
-                            definition,
-                            arguments: protected.arguments().native_values().to_vec(),
-                            fields: vec![None; protected.schema().fields().len()],
-                        }),
-                        None => self.reaches_unnamed = true,
-                    }
+                    self.unowned_payload(protected);
                 }
             }
             Resource::Publication(right) if right.side() == PublicationSide::Subscriber => {
                 if self.mutex_storage_bytes.is_none() {
-                    let payload = right.payload();
-                    self.composite(payload.family(), &payload.arguments().native_values());
+                    self.unowned_payload(right.payload());
                 }
             }
             Resource::Completion(_) | Resource::ConditionalMutexGuard(_) => {}
@@ -11083,6 +11088,25 @@ impl<'a> OwnedFootprintDerivation<'a> {
                     .collect::<Vec<_>>();
                 self.instance(definition, &(instance.arguments()).native_values(), &fields);
             }
+        }
+    }
+
+    /// The memory a payload the holder does not own may cover when it is
+    /// received. Its owner may have changed any memory the definition reads,
+    /// so what this state holds there, or knows of it, must not choose a
+    /// guard, a pointer or a length: such a payload is unnamed memory.
+    fn unowned_payload(&mut self, payload: &ResourceDescription) {
+        match self.definition(payload.family()) {
+            None => self.reaches_unnamed = true,
+            Some(definition) if definition.footprint_reads_memory() => self.reaches_unnamed = true,
+            Some(definition) if definition.has_model_fields() => {
+                self.pending.push(OwnedFootprintTask::Instance {
+                    definition,
+                    arguments: payload.arguments().native_values().to_vec(),
+                    fields: vec![None; payload.schema().fields().len()],
+                });
+            }
+            Some(_) => self.composite(payload.family(), &payload.arguments().native_values()),
         }
     }
 

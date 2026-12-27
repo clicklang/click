@@ -538,8 +538,8 @@ fn acquire_load(
     else {
         return Ok(Err(refusal("the subscriber right could not be consumed")));
     };
-    let Some(ranges) = super::functions::checked_owned_memory_ranges(
-        &payload_fact(right),
+    let Some(ranges) = super::functions::checked_unowned_payload_ranges(
+        right.payload(),
         &environment.modeled_mutex_definition_list,
         state,
         assumptions,

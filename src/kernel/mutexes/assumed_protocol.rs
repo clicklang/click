@@ -749,12 +749,22 @@ fn forget_unowned_payload_memory(
     ),
     MutexTransitionError,
 > {
-    let ranges = crate::kernel::functions::checked_owned_memory_ranges(
-        payload,
-        definitions,
-        reads,
-        assumptions,
-    )
+    let ranges = match payload.resource() {
+        Resource::Instance(payload) if receiving => {
+            crate::kernel::functions::checked_unowned_payload_ranges(
+                &crate::kernel::ResourceDescription::from_instance(payload),
+                definitions,
+                reads,
+                assumptions,
+            )
+        }
+        _ => crate::kernel::functions::checked_owned_memory_ranges(
+            payload,
+            definitions,
+            reads,
+            assumptions,
+        ),
+    }
     .ok_or("protected mutex resource has no checked memory footprint")?;
     if ranges.is_empty() {
         return Ok((state.memory().clone(), ranges));

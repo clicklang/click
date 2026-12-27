@@ -20,7 +20,8 @@ use super::CompositeResourceDefinition;
 
 /// Mark each definition whose footprint is read from memory: a recursive or
 /// matched body, a witness, an iterated clause, a condition or a range that
-/// loads, or a contained family that has one. Decided once per definition.
+/// loads, a named child whose argument loads, or a contained family that has
+/// one. Decided once per definition.
 pub(super) fn propagate_footprint_reads(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -204,10 +205,15 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
             .condition
             .as_ref()
             .is_some_and(|condition| !state_free_condition(condition))
+        || !definition.contains.iter().all(|spec| {
+            spec.guard().is_none_or(state_free_condition)
+                && fixed_clause(spec, &OwnedCells::default())
+        })
         || !definition
-            .contains
+            .children
             .iter()
-            .all(|spec| fixed_clause(spec, &OwnedCells::default()))
+            .flat_map(|child| &child.arguments)
+            .all(|argument| fixed_spec(argument, &OwnedCells::default()))
 }
 
 /// Whether every clause of the body is owned outright and reads only cells an
