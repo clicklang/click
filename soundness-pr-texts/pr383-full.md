@@ -31,7 +31,7 @@ Listed in `docs/concepts/undefined-behavior.md`: a comparison inside a callee th
 
 ## Checks
 
-On fdd3104758, which includes master 9dd102bbc4: `scripts/check.sh` passes (11,280 tests and the 5 gate tests). Clippy passes with `collapsible_if` and `dead_code` allowed; both fire on master's own code. Fact-stability audit: 1 difference and 242 refusals, as before the change.
+On 12e232f07b, which includes master 9dd102bbc4: `scripts/check.sh` passes (11,280 tests and the 5 gate tests). Clippy passes with `collapsible_if` and `dead_code` allowed; both fire on master's own code. Fact-stability audit: 1 difference and 242 refusals, as before the change.
 
 Of 9,403 proof files run separately, two more fail than before: `examples/rbtree/rbtree-erase/rbtree_erase_color_flips_red_all.click` and `design/concurrency-composition/shared_log.click`. Both fail the same way on master 9dd102bbc4 without this change. cJSON: 33 of 33 proofs, 0.02% more work. On the example and integration projects nothing is newly refused and none of 290 items costs over 2% more. The nightly suite was not run.
 
