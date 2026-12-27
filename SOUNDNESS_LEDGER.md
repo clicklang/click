@@ -3880,3 +3880,4 @@ generated in resource bodies. Speed not measured.
 - 18:47 (real, 12-27): lane 19 on #8108: 0 of 73 false accepted; REGRESSION: resource argument dividing a signed read (`owns tok(*p / 2)` in a body; `produces tok(*p / 2)` after a write) now refused, correct on 36dab3feaf. Lane 19 sizing a repair (needs user's yes).
 - 18:48 (real, 12-27): #8108 MAY BREAK cJSON (cjson-parse-string-escape-run.click lines 82-83, division in allocation argument after a write): model refused on 5deed95f9e. Lane 1 verifying; lane 19 building a repair.
 - 18:49 (real, 12-27): the 10 raise-lower facts are an OLD gap (same mismatch on d5098900f2 with two model programs); fact-stability running on 6619ef600e, no failure so far.
+- 18:55 (real, 12-27): counting build 20a47c0e39 (claude/soundness-03-407-413-counting): 413 rule refuses the wrong-value program and keeps all 8 correct shapes; 407 W/N refuse lane 23's program, N loses resize-then-set. Lane 26 counts next.
