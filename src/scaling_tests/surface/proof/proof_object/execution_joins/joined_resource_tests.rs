@@ -29,8 +29,7 @@ fn join_work(joins: usize, owners: usize) -> usize {
         list(|i| format!("owns cell(u{i});\n")),
         format!("if n == 0 {{ {arm} }} else {{ {arm} }}\n").repeat(joins),
     );
-    let (result, events) =
-        collect(|| crate::surface::verify_c_sources(&proof, &[("joins.c", &c)]));
+    let (result, events) = collect(|| crate::surface::verify_c_sources(&proof, &[("joins.c", &c)]));
     result.unwrap_or_else(|error| panic!("{joins} joins: {}", error.message()));
     events
         .into_iter()
@@ -56,7 +55,9 @@ fn joined_resource_changes_ignore_unrelated_owners_and_earlier_joins() {
     assert!(beside_owners[0] > 0, "the joins must be measured");
     for samples in [beside_owners, after_joins] {
         assert!(
-            samples.iter().all(|work| *work <= samples[0] + samples[0] / 4),
+            samples
+                .iter()
+                .all(|work| *work <= samples[0] + samples[0] / 4),
             "beside 2, 8, 32 owners: {beside_owners:?}; after 2, 8, 32 joins: {after_joins:?}"
         );
     }
