@@ -1710,6 +1710,48 @@ impl LoopExitFacts {
     }
 }
 
+/// Records on an exit the blocks the loop's folds could own where it was
+/// entered, if a pass freed something and nothing the loop leaves could own
+/// the block: a loop that frees a list moves its fold past the first node.
+fn note_folds_given_up(
+    head: &LoopHead,
+    definitions: &[CompositeResourceDefinition],
+    exit: &mut ExecutionState,
+    (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
+    assumptions: &PureFactContext,
+) {
+    if !head.passes_free
+        && exit
+            .memory()
+            .shares_heap_deallocations_with(head.top.memory())
+    {
+        return;
+    }
+    // What the loop never touched is held at the same occurrence still, beside
+    // the folds the loop was given.
+    let entered = head.entry.resources();
+    let given_up = super::functions::blocks_of_given_up_folds(
+        entered.facts_added_since(exit.resources()),
+        definitions,
+        &head.entry,
+        assumptions,
+    );
+    if given_up.is_empty() {
+        return;
+    }
+    // The false guard is what says that the fold the loop leaves is empty.
+    let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
+    let unowned = super::functions::blocks_left_unowned(
+        given_up,
+        exit.resources().facts_added_since(entered),
+        entered,
+        definitions,
+        exit,
+        &at_exit,
+    );
+    exit.note_possibly_freed(unowned);
+}
+
 /// Joins every way out of one loop into the single successor path the
 /// enclosing frontier continues from.
 ///
@@ -1727,6 +1769,7 @@ fn join_loop_exits(
     body: &ProgramStatement,
     invariant_propositions: &crate::kernel::proof::PersistentSequence<Proposition>,
     binders: &[LoopBinder],
+    definitions: &[CompositeResourceDefinition],
     exits: Vec<(
         ExecutionState,
         ExecutionFacts,
@@ -1742,8 +1785,9 @@ fn join_loop_exits(
     budget: &mut ExecutionBudget,
 ) -> Option<StatementExecutionPath> {
     let mut exits = exits;
-    for (state, facts, _, _, context) in &mut exits {
+    for (state, facts, obligations, _, context) in &mut exits {
         head.settled_marks.apply(head, state);
+        note_folds_given_up(head, definitions, state, (facts, obligations), assumptions);
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
@@ -4006,6 +4050,13 @@ fn execute_program_loop_exit_paths(
             // unusable once the loop is done.
             let passes = back_edges.iter().map(|proof| &proof.freed_locals);
             settle_marks(&mut head, passes, state, assumptions);
+            head.passes_free = back_edges.iter().any(|proof| {
+                proof.states.iter().any(|state| {
+                    !state
+                        .memory()
+                        .shares_heap_deallocations_with(proof.head.body.memory())
+                })
+            });
             head
         }
         None => prepare_loop_top_state(
@@ -4351,6 +4402,7 @@ fn execute_program_loop_exit_paths(
                 body,
                 &Default::default(),
                 &binders,
+                &composite_resource_definitions,
                 otherwise_exits.into_iter().map(|(exit, _)| exit).collect(),
                 assumptions,
                 None,
@@ -4397,6 +4449,7 @@ fn execute_program_loop_exit_paths(
                     body,
                     &Default::default(),
                     &binders,
+                    &composite_resource_definitions,
                     vec![exit],
                     assumptions,
                     exit_fact_scope,
@@ -4418,6 +4471,7 @@ fn execute_program_loop_exit_paths(
         body,
         &exit_invariant_propositions,
         &binders,
+        &composite_resource_definitions,
         guard_exits.into_iter().chain(early_exit_entries).collect(),
         assumptions,
         exit_fact_scope,
@@ -4436,6 +4490,7 @@ fn execute_program_loop_exit_paths(
             body,
             &Default::default(),
             &binders,
+            &composite_resource_definitions,
             exits,
             assumptions,
             exit_fact_scope,
@@ -5536,6 +5591,8 @@ pub(super) struct LoopHead {
     overwritten: BTreeMap<BindingName, AddressBase>,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
+    /// Some pass that returns to the head frees an allocation, or may.
+    passes_free: bool,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -6370,6 +6427,7 @@ pub(super) fn prepare_loop_top_state(
         forgotten: loop_havoc_ranges,
         overwritten,
         settled_marks: Default::default(),
+        passes_free: false,
     })
 }
 
