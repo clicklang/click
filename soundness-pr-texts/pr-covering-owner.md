@@ -4,7 +4,7 @@
 Design check
 - Part: closing a goal by a held fact (fast)
 - Why this part: the partition at the exit already answers the goal; without it the search spends its budget and fails.
-- Fast: looks up the goal's two resources in the held partition, by exact resource, by base address, and by the equality index. It follows an explicit alias only when it is the only one. Scaling tests: `a_refused_held_separation_does_not_walk_the_aliases_of_its_base`, 4 to 256 aliases, and the existing `held_separation_tests` for unrelated owners.
+- Fast: looks up the goal's two resources in the held partition, by exact resource, by base address, and by the equality index. Asked only of the goal as written, not of the goals a search rewrites it to. It follows an explicit alias only when it is the only one. Scaling tests: `a_refused_held_separation_does_not_walk_the_aliases_of_its_base`, 4 to 256 aliases, and the existing `held_separation_tests` for unrelated owners.
 - Slow: unchanged. Expansion keeps `close()`, which replays this lookup without a search.
 - Fact-stable: not touched
 - Failure: unchanged
