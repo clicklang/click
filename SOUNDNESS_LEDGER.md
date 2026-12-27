@@ -3956,3 +3956,4 @@ generated in resource bodies. Speed not measured.
 - 22:17 (real, 12-27): pre-checks of next list done (fmt, foreign, conflicts); CONSOLIDATED QUESTION sent to user for both lists.
 - 22:17 (real, 12-27): 412 d1bcd620eb HELD again (2 ways past: five stores after the join; a[k] with k == 1). Rows 417 (memcpy), 418 (five-store limit) added; a[1]/a[k] = 413. 415 holes, 353 fixed. Lock 41bc1f1838 saved set = master.
 - 22:19 (real, 12-27): 412 now 4b86aee049 (was quadratic; linear except cells that held a freed pointer x joins ~273 units each); still open to lane 17's two ways past -> HELD for the family design (407 412 413 414 416 417 418). Stack rebuilt ungated: 380 74983d26f2, stored+381 ab8235a8bf. 414 design at soundness-29/p32/row414-design.md.
+- 22:22 (real, 12-27): 413 trial 3733c5c55c keeps swap-remove, shift, pop (fallback); 407 W refuses pop + lending the whole array. Lane 3 stops coding, feeds the family design.
