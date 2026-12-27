@@ -3919,3 +3919,4 @@ generated in resource bodies. Speed not measured.
 - 20:34 (real, 12-27): loop speed A+B 6e7ea25faa: gate 11,358+5, old/new comparison identical; loops beside 128 ints 359,842 -> 65,181 units; 13 nightly scaling failures being compared with master by name. Arrays draft: fix written, new hash to come.
 - 20:37 (real, 12-27): the 20 closed-scope programs = rows 313/346; ITEM 1 refuses all 20 (d5316f45ba accepts all). Newer master only proves the true rest of the contract; suspect #8097, being confirmed.
 - 20:43 (real, 12-27): lane 1: units of items 1+2+3+5+9 ~20:51; +377 ce14c2b812 verdict ~21:05, units ~21:13.
+- 20:50 (real, 12-27): units items 1+2+3+5+9 on d072f3b1b0: -0.321%; max rise partial-cleanup +2.56% (4,243).
