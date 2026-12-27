@@ -29,7 +29,11 @@ that the two pointers differ, in either order. If the fact is there, the consume
 
 ## What is lost
 
-None of the 17 correct programs written for this, and no mdtest.
+**On hold.** Ordinary correct code is lost: a call that stores the new block in memory, with
+`produces blk(o[0]); ensures o[0] != p`. The free is then definite, which reaches a defect that is already on
+master (`soundness-29/p32/stored-block-lost.md`).
+
+None of the 17 correct programs first written for this is lost, and no mdtest.
 
 ## Still accepted
 
