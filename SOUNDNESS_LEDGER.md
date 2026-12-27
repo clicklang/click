@@ -506,6 +506,7 @@ local libc++ copy, which is not included.
 | 400 | 20 | after a call takes the body of a resource opened by `with`, `separate(link(r, s), cell(s))` proves `*r` and `*s` separate although r == s; also a freed `s` still counts as live there | the opened resource stays listed as held | a full program proves run() == 0 and returns 1 (no extern, no free) | open, lane 17 with 360 |
 | 401 | 3/19 | the stale-pointer comparison of row 383 moved into a callee given both pointers still proves a wrong result (Click 7, gcc -O2 returns 1) | nothing in the callee shows that `q` may be stale | proved by lane 3; program NOT pushed | open, lane 3 proposal |
 | 402 | 23 | holding cells just beside a pointer makes the pointer itself count as live after its block is freed (`requires x == b + 1; consumes allocation(b, 8); consumes b[0..2]; owns (x + 2)[0..2];` then `free(b); return x == 0;`) | `points_into_live_object` (b1f53454b4) accepts neighbouring held cells | verifies on 9b0dd23131 | open, lane 23 |
+| 403 | 14 | row 383's check is skipped while the resource hiding the new block is folded: `fill(&s); d = q == s.p;` with `unfold(bx(&s))` after the comparison verifies, before it is refused | the returned block is recorded as new only once its name is visible | verifies on b8b8c7999e (after #8079) | open, lane 3 |
 
 ## Large findings
 
@@ -3543,3 +3544,4 @@ generated in resource bodies. Speed not measured.
 - 05:23 (real, 12-27): 380 call part ac126079a4 on a02ccaa159: gate 11,308+5 + Clippy OK, 1 of 27 lost (gives back abstract resource that doesn't say it holds the block); Rust untested; waits lane 26 list sets, then USER (pr380-call.md).
 - 05:29 (real, 12-27): check-in, next 06:25. Lane 20 looks at 14 accepted false programs on #8085's window index (unconfirmed).
 - 05:32 (real, 12-27): lane 17 ONE-LINE fix for variable-length closed-with loss (8c56d5efd2 patch + 2 mdtests), at lane 12 for gate on master 7d4cbb6d1c. Folded-swap loss has way round (~10 lines; with a field also needs a requires separate). Page/PR text: claude/soundness-17-allocation 4dfe3582dd attacks/lane-17/six-rows/.
+- 05:36 (real, 12-27): lane 14: row 403 (gap in #8079) -> lane 3. #7710 merge reopened 383 for hidden blocks, fixed locally 8050bf3104 (on 7d4cbb6d1c), one more program lost + separate line loss. 398 9760c8005d: units, mdtests, examples pass; Clippy, Rust import, docs running.
