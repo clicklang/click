@@ -3733,3 +3733,4 @@ generated in resource bodies. Speed not measured.
 - 12:49 (real, 12-27): landing tree (list + 029c + cc75516239) clean: 11,361/11,362 (known), Clippy, 9,315 mdtests (1 = master's), 6 example failures all on master (#8073 losses). Lane 16 next: READY subset + aef7dfb08a + 408/409 + 402.
 - 12:50 (real, 12-27): 408/409 cc75516239 APPROVED by lane 17 (544 bad refused, 0 correct lost of 2,261+controls, 9,206 mdtests only the 6 new). Head now 60c6ae98d4 (+C++ import); waiting lane 12 gate/Clippy/scaling, lane 1 cJSON. Lane 17 next: stored-block fix.
 - 12:53 (real, 12-27): #7710 merge ddba3754e0 (with 403 5df53b70b4), 22 pair attacks refused; needs 60c6ae98d4 + lane 7's fixed six rows before final gate.
+- 12:57 (real, 12-27): 377 loss fixed: 879b318609 (on 7cd47866d8), 380 = 60df966ebc, stored-block 4bcd7e0a38, 381 = c4a30f79fa; gates running. 402 d3da015e36 NOT affected -> ready, back in the question.
