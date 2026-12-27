@@ -68,12 +68,12 @@ No checked-in proof, example or mdtest changed.
 
 - The full gate (`scripts/check.sh`, 11,335 tests and 5 more) and Clippy pass.
 - 9,242 mdtests and 195 example and integration files give the same verdicts as master.
-- cJSON (33 of 33) and json-c (16 of 16) verify, with 0.36% less proof work on cJSON.
+- cJSON (33 of 33) and json-c (16 of 16) verify, with 0.36% less proof work on cJSON. They ran merged with the pending #8073 repair, because master fails one cJSON proof without it.
 - Programs built to stress a scope that closes: 0 of 372 false ones accepted, where master accepts 171. Of 283 correct ones 231 verify, where master verifies 278; the 283 were picked because an earlier version refused them. In all 48 lost, resources swap buffers, or one is resized or pointed at a new buffer. Each has a tested way round that changes only the proof; for 33 it is one line. 39 of the 48 now reach a proof search that runs out of budget.
 - Programs that read, observe or free through an open resource: 0 of 23 false ones accepted, where master accepts all 23. Of 19 correct ones 18 verify; the other repeats `observe`.
 - Nine sets of generated programs: no false one accepted. On a further 720, master accepts 35 false ones and this accepts none; 200 correct ones verify, against 124 on master, and none is lost.
-- Independent attacks on slightly earlier versions: 0 of 1,543 false loop programs (master accepts 78) and 0 of 109 false claims about calls.
-- Nightly tests were not run. Of the five slow examples the gate skips, `rbtree-augmented` verifies here and on master; `arena`, `string-get-size`, `rbtree-insert` and `rbtree-erase` fail on both, with the same messages.
+- Independent attacks: 0 of 109 false claims about calls and 0 of 360 others from the same session. On an earlier version, 0 of 1,543 false loop programs, where master accepts 78.
+- The nightly suite was not run. The five slow examples the gate skips and the 13 proofs in `integrations/linux-rbtree` were run by name: with the pending #8073 repair merged in, all verify, with and without this change. Without that repair `arena`, `string-get-size`, `rbtree-insert` and `rbtree-erase` fail on master and here with the same messages.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
