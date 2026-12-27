@@ -261,7 +261,7 @@ The helper has no access to the child or its loans. Loop carry uses the
 same ledger equality as unnamed rights. Joining twice, reading the worker's
 outputs early and returning with an outstanding child are refused.
 
-This retains the [modeled pthread restrictions](../../src/languages/c/modeled_pthread_spec.md),
+This retains the [modeled pthread restrictions](https://github.com/clicklang/click/blob/master/src/languages/c/modeled_pthread_spec.md),
 including a direct verified terminating worker, null attributes, a null join
 result slot and a unique joining parent. There is no progress or deadlock
 guarantee. Only the creation outcome can guard a completion. Arbitrary
