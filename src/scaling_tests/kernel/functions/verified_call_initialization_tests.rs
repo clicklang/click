@@ -144,6 +144,22 @@ fn unwritten_overlap_ignores_other_blocks_and_unrelated_equalities() {
     }
 }
 
+/// Without an equality about the pointer itself, the objects of every other
+/// parameter are left out by the index on their root pointers.
+#[test]
+fn unwritten_overlap_ignores_objects_under_unrelated_parameters() {
+    for unrelated in [0, 4] {
+        let small = unwritten_overlap_work(1, 1, 0, unrelated);
+        for size in [8, 32, 128, 512] {
+            assert_eq!(
+                unwritten_overlap_work(1, size, 0, unrelated),
+                small,
+                "{size}"
+            );
+        }
+    }
+}
+
 #[test]
 fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
     for work in [
@@ -210,9 +226,11 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
             .assume_condition_field(StoredConditionTerm::address_equal(&previous, &next), true);
         previous = next;
     }
+    // The walk of the objects itself, which the read below repeats once.
     let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
-        memory.may_read_uninitialized_object(&pointer, 4)
+        memory.any_unwritten_object_meets(&pointer, 4, |_, _, by_spelling| by_spelling)
     });
+    assert_eq!(memory.may_read_uninitialized_object(&pointer, 4), spelled);
     let authority = match place {
         UnwrittenPlace::OtherParameter => {
             clauses.designated_memory_read(&pointer, None, 4, &assumptions)
@@ -224,6 +242,35 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     });
     assert!(!spelled && !meets);
     [before, after]
+}
+
+/// By the address's spelling alone, a read looks up only the parts of its own
+/// sum, whichever pointers the unwritten objects are under.
+#[test]
+fn a_read_by_spelling_ignores_unwritten_objects_it_is_not_computed_from() {
+    let mut samples = Vec::new();
+    for objects in [1, 8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_address(990_000);
+        let mut memory = SymbolicMemory::new();
+        for index in 1..=objects {
+            memory = memory
+                .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4)
+                .with_uninitialized_object(pointer.offset_by_bytes(index * 4), 4);
+        }
+        let ((before, inside), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                memory.may_read_uninitialized_object(&pointer, 4),
+                memory.may_read_uninitialized_object(&pointer.offset_by_bytes(4), 4),
+            )
+        });
+        assert!(!before && inside);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
 }
 
 #[test]
@@ -459,6 +506,115 @@ fn a_range_held_in_written_pieces_is_followed_a_bounded_way() {
     });
     assert!(
         samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+/// `p[0..12]` in three written pieces, the middle one held as `(p + i)[0..count]`
+/// with `i` the constant 3, beside `unrelated` clauses and unwritten objects over
+/// other parameters. Answers by the clauses alone, and as a `fold` would.
+fn moving_piece_is_written(unrelated: u32, count: i32, claimed: bool) -> ([bool; 2], usize) {
+    let _session = crate::kernel::VerificationSession::enter();
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let base = parameter_address(990_000);
+    let whole = MemoryRange::new(base.clone(), &literal(0), &literal(12)).claimed_written(true);
+    let piece = |start: i32, end: i32| {
+        MemoryRange::new(base.clone(), &literal(start), &literal(end)).claimed_written(true)
+    };
+    let moving = MemoryRange::new(base.offset_by_bytes(3 * 4), &literal(0), &literal(count));
+    let others = (0..unrelated).map(|index| {
+        MemoryRange::new(
+            parameter_address(1_000_000 + u64::from(index)),
+            &literal(0),
+            &literal(2),
+        )
+    });
+    let resources = ResourceContext::new().unchecked_with_facts(
+        [
+            piece(0, 3),
+            moving.claimed_written(claimed),
+            piece(3 + count.max(0), 12),
+        ]
+        .into_iter()
+        .chain(others)
+        .map(ResourceFact::own_memory),
+    );
+    // Under an unwritten object, so only the clauses can say what is written.
+    let mut memory = SymbolicMemory::new().with_uninitialized_object(base, 48);
+    for index in 0..unrelated {
+        memory =
+            memory.with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 8);
+    }
+    let state = ExecutionState::new()
+        .with_resource_context(resources)
+        .with_memory(memory);
+    let assumptions = PureFactContext::new();
+    crate::instrumentation::measure_deterministic_work(|| {
+        [
+            held_range_is_written(&state, &whole, &assumptions),
+            clause_can_be_folded_as_written(&state, &whole, &[], &assumptions),
+        ]
+    })
+}
+
+/// A loop body leaves such pieces at its back edge.
+#[test]
+fn a_moving_piece_is_followed_beside_any_number_of_other_clauses() {
+    for count in [1, 2, 5] {
+        assert_eq!(moving_piece_is_written(2, count, true).0, [true; 2]);
+        assert_eq!(moving_piece_is_written(2, count, false).0, [false; 2]);
+    }
+    // An empty piece ends where it starts; one of negative length shows nothing.
+    assert_eq!(moving_piece_is_written(2, 0, false).0, [true; 2]);
+    let samples = [8, 32, 128, 512].map(|unrelated| moving_piece_is_written(unrelated, 2, true).1);
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+/// The loop head holds `p[count]` and `count` bytes before it as unwritten,
+/// each an object of its own. A pass that marks all of those again under other
+/// extents adds nothing; one that also leaves `p[count + 1]` unwritten does,
+/// although the range it lies in already had unwritten bytes.
+#[test]
+fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
+    let literal = |value: u32| crate::kernel::test_terms::int32_literal(value);
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = parameter_address(990_000);
+        let at = |index: u32| base.offset_by_bytes(index);
+        let whole = MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
+        let head = (0..=count).fold(SymbolicMemory::new(), |memory, index| {
+            memory.with_uninitialized_object(at(index), 1)
+        });
+        let pass = (0..count / 2).fold(head.clone(), |memory, index| {
+            memory.with_uninitialized_object(at(index * 2), 2)
+        });
+        let pass = (0..count / 4).fold(pass, |memory, index| {
+            memory.with_uninitialized_object(at(index * 4 + 1), 3)
+        });
+        let more = pass.clone().with_uninitialized_object(at(count + 1), 1);
+        let state = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_resource_context(
+                    ResourceContext::new()
+                        .unchecked_with_facts([ResourceFact::own_memory(whole.clone())]),
+                )
+                .with_memory(memory)
+        };
+        let (head, pass, more) = (state(head), state(pass), state(more));
+        let assumptions = PureFactContext::new();
+        let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
+            [&pass, &more]
+                .map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
+        });
+        assert_eq!(answers, [true, false], "{count}");
+        samples.push((count as usize, work));
+    }
+    assert!(
+        samples.iter().all(|(count, work)| *work <= count * 12 + 256),
         "{samples:?}"
     );
 }

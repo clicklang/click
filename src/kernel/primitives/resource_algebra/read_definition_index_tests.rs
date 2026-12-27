@@ -18,8 +18,7 @@ fn token_discovery_follows_a_producer_defined_pointer_read() {
         resource_fact_entails(&held, &required, &facts),
         "the common matcher knows the producer definition"
     );
-    let resources = ResourceContext::new().unchecked_with_fact(held.clone());
-    resources.admit_memory_input(&facts);
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
     assert_eq!(
         resources.directly_supporting_fact(&required, &facts),
         Some(&held)
@@ -34,8 +33,7 @@ fn class_candidates_follow_merges_and_removals_without_leaking_to_siblings() {
     let held = ResourceFact::own_allocation(base.clone(), 4);
     let required = ResourceFact::own_allocation(alias.clone(), 4);
     let facts = PureFactContext::new();
-    let resources = ResourceContext::new().unchecked_with_fact(held.clone());
-    resources.admit_memory_input(&facts);
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
     let extended = facts.clone().assume_proposition(Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
             &Pointer::new(base, ProgramType::Int32.ptr()),
@@ -78,8 +76,7 @@ fn definitions_registered_after_publication_select_existing_payloads() {
     let required =
         ResourceFact::own_designated_allocation(wrap(value.clone()), &AllocationSize::int32(4));
     let facts = PureFactContext::new();
-    let resources = ResourceContext::new().unchecked_with_fact(held.clone());
-    resources.admit_memory_input(&facts);
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
     assert!(
         resources
             .directly_supporting_fact(&required, &facts)

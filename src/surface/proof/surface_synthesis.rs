@@ -2365,9 +2365,9 @@ fn synthesize_surface_quantified_proposition(
             let name = free
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
-            let _binder = folds::Binding::enter((carrier, **var), name.clone());
-            let _slice_binder =
-                slice_element.map(|element| folds::PointerBinding::enter(**var, element));
+            let program_type =
+                slice_element.or_else(|| sort.machine_integer_type().map(|ty| ty.program_type()));
+            let _binder = folds::Binding::enter((carrier, **var), name.clone(), program_type);
             let body = Box::new(synthesize_surface_proposition_with_bound_variables(
                 body,
                 parameter_binding,
@@ -9608,8 +9608,8 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
 /// A variable that `wide_operand_sign` cannot classify, spelled by the
 /// ordinary routes, with the sign of the declared type that spelling names:
 /// a resource field's declared type, or the local or parameter a name
-/// resolves to, as lowering resolves it. A logical binder or an unnamed
-/// variable is left to `wide_operand_sign`.
+/// resolves to, as lowering resolves it. A logical binder is classified
+/// from its scoped declaration, independent of any same-named local.
 fn named_wide_variable(
     format: MachineIntegerType,
     term: MachineOperandView<'_>,
@@ -9618,8 +9618,15 @@ fn named_wide_variable(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, WideOperandSign)> {
     let variable = term.variable()?;
-    if folds::binder_name(false, *variable).is_some()
-        || bound_variables.contains_key(variable)
+    if let Some(name) = folds::binder_name(false, *variable) {
+        return (folds::program_binder_type(*variable) == Some(ProgramType::UInt64)).then(|| {
+            (
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into())),
+                WideOperandSign::Unsigned,
+            )
+        });
+    }
+    if bound_variables.contains_key(variable)
         || wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
     {
         return None;
@@ -10404,6 +10411,22 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
+    if let Resource::Completion(handle) = resource {
+        return Some(ResourceSubject::Declared {
+            kind: crate::surface::ResourceKind::Completion,
+            name: "completion".into(),
+            arguments: vec![raise_written_word(
+                handle.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?],
+            parameter_types: vec![crate::languages::interface::InterfaceType::UInt64(
+                crate::languages::c::target::LongRank::Long,
+            )],
+            whole_iterated: false,
+        });
+    }
     use crate::kernel::SpecMutexResourceKind;
     if let Some((kind, identity)) = match resource {
         Resource::MutexGuard(identity) => Some((SpecMutexResourceKind::Guard, identity)),
@@ -11005,6 +11028,10 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         base => base,
     };
+    let mut surface_base = surface_base;
+    let stepped = (!base_names_object && !range.carrier_has_known_bounds())
+        .then(|| keep_view_of_byte_steps(&mut surface_base, parameter_binding, state))
+        .flatten();
     let cast = |base: SyntaxTerm, to: ProgramType| {
         let cast = synthesize_observation_operand(base, to);
         if cast.is_none() {
@@ -11178,6 +11205,37 @@ pub(super) fn synthesize_surface_resource_subject(
         });
     };
     let width = range.element_width();
+    // Bytes stepped from `struct p *a` to a whole element, `a[i]` at a wide
+    // index, are a range of `struct p` again.
+    if !matches!(width, 1 | 2 | 4 | 8)
+        && let Some(name) = &stepped
+        && let Some(record) = name.struct_name()
+        && let Some(layout) = with_named_pointee_layout(name, parameter_binding, Clone::clone)
+        && layout.size().bytes() == Some(width)
+    {
+        let shape = CastShape::new(
+            ProgramType::struct_type(record).ptr(),
+            crate::kernel::IntegerCastMode::Standard,
+        );
+        let base = SyntaxTerm::CUnary {
+            operand: Box::new(surface_base),
+            op: CUnaryOp::Cast(shape),
+        };
+        return Some(ResourceSubject::Memory(ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: contract_expression_to_program_expression(&base)?,
+            start,
+            end,
+            surface: ContractSegmentSurface::RecordRange {
+                base,
+                start: surface_start,
+                end: surface_end,
+                layout: std::sync::Arc::new(RecordRangeLayout { layout }),
+            },
+        }));
+    }
     // A non-scalar stride needs the declaration used by the range. In
     // particular, naming the address of a cast parameter alone (a worker's
     // void * argument, for example) would drop the record type and stride.
@@ -11262,6 +11320,76 @@ pub(super) fn synthesize_surface_resource_subject(
             },
         },
     }))
+}
+
+/// Where `base` steps the bytes of a named object pointer,
+/// `(a as (uint8 *)) + k`, steps them through Click's untyped pointer
+/// instead, `((a as Pointer) as (uint8 *)) + k`: the first is the byte view
+/// of `a`'s whole allocation, and the second keeps the array object `a`
+/// points into. Returns the name stepped. This follows the written spine to
+/// that one name.
+fn keep_view_of_byte_steps(
+    base: &mut SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<crate::kernel::BindingName> {
+    let byte_pointer = ProgramType::UInt8.ptr();
+    let kept_name = |source: &ProgramExpression| {
+        let ProgramExpression::Variable(name) = source else {
+            return None;
+        };
+        let source = SyntaxTerm::ProgramExpression(source.clone());
+        spelled_pointer_type(&source, parameter_binding, state)
+            .ty
+            .filter(|ty| {
+                ty.is_thin_pointer()
+                    && !ty.is_character_pointer()
+                    && *ty != ProgramType::Opaque.ptr()
+            })
+            .map(|_| name.clone())
+    };
+    let mut term = base;
+    let mut expression = loop {
+        crate::instrumentation::record_deterministic_work(1);
+        term = match term {
+            SyntaxTerm::Add(pointer, _) => pointer,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::PointerOffsetBytes(_),
+            } => operand,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::Cast(shape),
+            } if shape.target_type == byte_pointer => {
+                let name = kept_name(&contract_expression_to_program_expression(operand)?)?;
+                **operand =
+                    synthesize_observation_operand((**operand).clone(), ProgramType::Opaque.ptr())?;
+                return Some(name);
+            }
+            SyntaxTerm::ProgramExpression(expression) => break expression,
+            _ => return None,
+        };
+    };
+    loop {
+        crate::instrumentation::record_deterministic_work(1);
+        expression = match expression {
+            ProgramExpression::Add(pointer, _)
+            | ProgramExpression::PointerOffsetBytes { pointer, .. } => pointer,
+            ProgramExpression::Cast {
+                expression: source,
+                target_type,
+                ..
+            } if *target_type == byte_pointer => {
+                let name = kept_name(source)?;
+                **source = crate::kernel::program_expression::cast(
+                    (**source).clone(),
+                    ProgramType::Opaque.ptr(),
+                );
+                return Some(name);
+            }
+            _ => return None,
+        };
+    }
 }
 
 fn with_named_pointee_layout<T>(
@@ -13052,12 +13180,12 @@ fn qualify_recorded_load_pointer(
         let points = points.as_ref()?;
         let parent = region.completion_call();
         let index = points
-            .result_region_index(parent.as_ref().unwrap_or(region))
+            .result_region_index(parent.as_ref().map_or(region, |(call, _)| call))
             .ok()?;
         let held = match &parent {
-            Some(_) if points.records_call_snapshots() => points
+            Some((_, slot)) if points.records_call_snapshots() => points
                 .call_results_at(selector)
-                .and_then(|calls| calls.completion(index)),
+                .and_then(|calls| calls.completion(index, *slot)),
             None if points.result_uses_snapshot(index) => points
                 .call_results_at(selector)
                 .and_then(|calls| calls.get(&index)),
@@ -13072,7 +13200,7 @@ fn qualify_recorded_load_pointer(
         // The point is the collecting call's exit. Only the value inside
         // `at` includes the projection onto the suspended invocation.
         Some(match parent {
-            Some(call) => (points.source_call_region(call), region.clone()),
+            Some((call, _)) => (points.source_call_region(call), region.clone()),
             None => {
                 let call = points.source_call_region(region.clone());
                 (call.clone(), call)
@@ -14763,7 +14891,7 @@ fn synthesize_proof_byte_pointer_displacement(
     }
     let origin = pointer.with_offset(AddressOffset::constant(0));
     let (name, width) = if let Some(name) = folds::binder_name(false, *variable) {
-        let ty = folds::pointer_binder_type(*variable)?;
+        let ty = folds::program_binder_type(*variable)?;
         if !ty.is_character_pointer() {
             return None;
         }

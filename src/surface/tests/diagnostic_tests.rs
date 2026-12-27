@@ -809,6 +809,72 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_00")]
+fn thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority() {
+    for (path, expected) in [
+        (
+            "mdtests/completion_for_condition.md",
+            VerificationOutcome::Unsupported,
+        ),
+        (
+            "mdtests/modeled_pthread_worker_consumes_authority_rejected.md",
+            VerificationOutcome::ContractError,
+        ),
+        (
+            "mdtests/modeled_pthread_counted_pending_helper.md",
+            VerificationOutcome::TacticError,
+        ),
+    ] {
+        let (source, sources) = super::expansion_tests::mdtest_sources(path);
+        let sources = crate::source::source_refs(&sources);
+        let error = verify_c_sources(&source, &sources).expect_err(path);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            expected,
+            "{path}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unproved_resource_argument_condition_is_a_contract_error() {
+    let (source, sources) =
+        super::expansion_tests::mdtest_sources("mdtests/quotients_in_resource_arguments.md");
+    let sources = crate::source::source_refs(&sources);
+    for premise in [
+        "requires defined(span);",
+        "requires a != -2147483648 or b != -1;",
+    ] {
+        let missing = source.replace(premise, "");
+        let error = verify_c_sources(&missing, &sources).expect_err(premise);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            VerificationOutcome::ContractError,
+            "{premise}: {error:?}"
+        );
+        assert!(error.message().contains("band"), "{error}");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
+fn an_unbound_completion_argument_is_a_contract_type_error() {
+    let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";
+    let source = r#"
+        target "x86_64-unknown-linux-gnu";
+        runtime "modeled-pthread";
+        verifying "keep.c";
+        void keep(pthread_t h) { owns completion(missing); }
+    "#;
+    let error = verify_c_sources(source, &[("keep.c", c)]).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Type, "{error:?}");
+    assert!(
+        error.message().contains("unbound variable `missing`"),
+        "{error:?}"
+    );
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn uninitialized_mutex_is_a_named_proof_prerequisite() {
     let c_source = r#"
@@ -4494,6 +4560,7 @@ test_batches! {
         unclosed_have_script_retains_its_remaining_goal_and_introduced_premise,
         unclosed_theorem_script_retains_its_remaining_goal_and_introduced_premise,
         missing_write_permission_explains_the_available_view_and_failed_check,
+        thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority,
     ],
     diagnostic_batch_01: [
         first_operation_failure_retains_the_required_access_and_empty_resources,
@@ -4516,6 +4583,7 @@ test_batches! {
     diagnostic_batch_04: [
         uninitialized_mutex_is_a_named_proof_prerequisite,
         worker_without_protocol_contract_is_a_proof_error,
+        an_unbound_completion_argument_is_a_contract_type_error,
         concise_error_context_preserves_click_binder_colons,
         concise_reason_keeps_list_entries_and_definitions_whole,
     ],

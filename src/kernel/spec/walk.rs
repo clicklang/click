@@ -321,7 +321,8 @@ impl<'a> SpecNode<'a> {
                         .iter()
                         .for_each(|argument| visit(N::Expression(argument)));
                 }
-                SpecResource::MutexGuard { mutex: anchor, .. }
+                SpecResource::Completion { handle: anchor }
+                | SpecResource::MutexGuard { mutex: anchor, .. }
                 | SpecResource::MutexLive { mutex: anchor, .. }
                 | SpecResource::PopulationAuthority { anchor, .. } => {
                     visit(N::Expression(anchor));

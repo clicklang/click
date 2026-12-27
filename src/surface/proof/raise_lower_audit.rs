@@ -4606,6 +4606,46 @@ void inspect(struct node* p) {
         assert_eq!(contains[7], "contains(one(q), memory(q[0..1]))");
     }
 
+    /// `a[i]` at a 64-bit index steps bytes from `a`. The step keeps the
+    /// array object `a` points into, and a whole element keeps its type.
+    #[test]
+    fn a_struct_element_at_a_wide_index_keeps_its_object_and_type() {
+        let text = r#"# Part of a struct at a wide index
+
+```c filename=part.c
+struct p { int y; int x[4]; };
+void whole(struct p *d);
+void part(int *d);
+void f(struct p *a, unsigned long i) { whole(a + i); part(a[i].x); }
+```
+
+```click
+verifying "part.c";
+extern void whole(struct p* d) { owns d[0..1]; ensures true; }
+extern void part(int32* d) { owns d[0..4]; ensures true; }
+void f(struct p* a, uint64 i) {
+    requires i < 2u64;
+    owns a[0u64..2u64];
+    ensures true;
+} by { step(); step(); }
+```
+"#;
+        let records = round_trip_records("part.md", text);
+        let step = "(((a as Pointer) as (uint8 *)) + ((i as int64) * 20i64))";
+        for spelled in [
+            format!("memory(({step} as (struct p *))[0..1])"),
+            format!("memory((byte_offset({step}, 4) as (int32 *))[0..4])"),
+        ] {
+            assert!(
+                records.iter().any(|row| row[0] == "same"
+                    && row[2] == "ResourceContains"
+                    && row[7].contains(&spelled)),
+                "{spelled}: {records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
     #[test]
     fn a_named_viewable_range_keeps_its_saved_end() {
         let records = round_trip_records(
@@ -6781,6 +6821,41 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             lines.contains(&("same".to_string(), "statement(0).result == dst".to_string())),
             "{lines:#?}"
         );
+    }
+
+    /// The common 64-bit equality format does not record which sign the
+    /// quantified variable had. Its declaration does, on either side.
+    #[test]
+    fn a_wide_quantifier_keeps_the_unsigned_type_of_a_computed_index() {
+        let lines = raised_round_trips(
+            "computed_index.md",
+            r#"```c filename=bound.c
+void f(unsigned long n) {}
+```
+
+```click
+verifying "bound.c";
+void f(uint64 n) {
+    requires forall (k: uint64) { k != ((n + 1u64) as uint64) implies k <= n or n < k };
+    requires forall (k: uint64) { ((n * 2u64) as uint64) == k implies k >= 0u64 };
+    ensures forall (k: uint64) { k != ((n + 1u64) as uint64) implies k <= n or n < k };
+    ensures forall (k: uint64) { ((n * 2u64) as uint64) == k implies k >= 0u64 };
+} by { step_until(function.exit); }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for comparison in ["k != ((n + 1u64) as uint64)", "((n * 2u64) as uint64) == k"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised.contains(comparison)),
+                "{comparison}: {lines:#?}"
+            );
+        }
     }
 
     /// A 64-bit equality reads both words at its format, so a `uint64`

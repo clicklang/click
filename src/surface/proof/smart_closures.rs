@@ -3773,6 +3773,7 @@ enum SolveFallback {
     ElementAddress = 128,
     GroundRecursion = 256,
     ConditionalPremise = 512,
+    RewrittenGoal = 1024,
 }
 
 /// A candidate can try the other fallback and descend through logical
@@ -3801,6 +3802,12 @@ impl Drop for SolveFallbackScope {
     fn drop(&mut self) {
         ACTIVE_SOLVE_FALLBACKS.with(|active| active.set(active.get() & !(self.0 as u16)));
     }
+}
+
+/// Whether the search is trying to close a goal it rewrote by an equality.
+pub(in crate::surface::proof) fn closing_rewritten_goal() -> bool {
+    SolveFallbackScope::active(SolveFallback::ConnectedFacts)
+        || SolveFallbackScope::active(SolveFallback::RewrittenGoal)
 }
 
 /// The checked unfold and rewrite steps one constructor evaluation takes.

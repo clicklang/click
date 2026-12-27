@@ -1224,14 +1224,6 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
-    if !state.maybe_freed.is_empty()
-        && state.maybe_freed.contains_key(address.atom())
-        && !address
-            .export()
-            .is_ok_and(|address| known_null(address, assumptions))
-    {
-        return Some(UndefinedBehavior::FreedPointerUse);
-    }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
@@ -1245,8 +1237,9 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
     let known_apart = |place: &Address, freed| {
+        let null = super::operators::pointer_is_null_condition(place.clone());
         super::points_into_live_object(state, place, freed, assumptions)
-            || known_null(place.clone(), assumptions)
+            || decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
     };
     // A pointer read from a cell the last few steps kept is the one the cell
     // held before them.
@@ -1271,12 +1264,6 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     None
 }
 
-/// Whether the facts of this path say that `place` is null.
-fn known_null(place: Address, assumptions: &PureFactContext) -> bool {
-    let null = super::operators::pointer_is_null_condition(place);
-    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
-}
-
 /// How many frees, calls and stores a pointer read is followed back across.
 const KEPT_STEPS: usize = 4;
 
@@ -1287,7 +1274,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.has_no_stale_pointers() {
+    if state.memory().has_no_stale_pointers() {
         return paths;
     }
     paths
@@ -1337,7 +1324,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.has_no_stale_pointers()
+        if !state.memory().has_no_stale_pointers()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {

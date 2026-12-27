@@ -2650,7 +2650,7 @@ impl SourceExecutionLayout {
                 SourcePathStep::Binding { .. } | SourcePathStep::ReadEvent(_) => {
                     return Err("`read_event(i)` selects a volatile observation's `.result`, not a statement boundary".into());
                 }
-                SourcePathStep::Completion => {
+                SourcePathStep::Completion(_) => {
                     return Err("`.completion.result` selects a collected return value".into());
                 }
                 SourcePathStep::Loop(_) => {

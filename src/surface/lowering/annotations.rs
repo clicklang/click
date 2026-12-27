@@ -1070,16 +1070,10 @@ pub(in crate::surface) fn lower_composite_resource_condition(
 }
 
 pub(in crate::surface) struct LoweredResourceBody {
+    pub contains: Vec<ResourceSpec>,
     pub facts: Vec<SpecProposition>,
     pub fact_source_indices: Vec<usize>,
     pub children: Vec<crate::kernel::ResourceChildSpec>,
-}
-
-pub(in crate::surface) fn lower_composite_resource_body(
-    definition: &ResourceDefinition,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<LoweredResourceBody, ClickError> {
-    lower_composite_resource_body_with_bindings(definition, spec_definitions, &[], &BTreeMap::new())
 }
 
 /// A resource fact the specification lowering refuses is a type error in the
@@ -1088,8 +1082,10 @@ fn resource_fact_type_error(message: String) -> ClickError {
     ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
 }
 
-pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
+pub(in crate::surface) fn lower_composite_resource_body(
     definition: &ResourceDefinition,
+    resources: &ResourceEnvironment,
+    parameters: &[crate::languages::interface::ImportedParameter],
     spec_definitions: SpecDefinitions<'_>,
     bindings: &[(String, ClickType)],
     integer_binding_variables: &BTreeMap<String, crate::kernel::Variable>,
@@ -1163,22 +1159,44 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
                     .arguments
                     .iter()
                     .map(|argument| {
-                        // Keep ordinary C argument evaluation on its existing checked path.
-                        match resource_argument_to_program_expression(argument) {
-                            Ok(expression) => Ok(SpecExpression::ProgramExpression(expression)),
-                            Err(_) => lowerer
-                                .lower_written_native_term(argument, &environment)
-                                .map_err(|message| {
-                                    ClickError::new(message)
-                                        .with_kind(crate::surface::ClickErrorKind::Type)
-                                }),
+                        if !resource_argument_has_division(argument)
+                            && let Ok(expression) =
+                                resource_argument_to_program_expression(argument)
+                        {
+                            return Ok(SpecExpression::ProgramExpression(expression));
                         }
+                        lowerer
+                            .lower_written_native_term(argument, &environment)
+                            .map_err(resource_fact_type_error)
                     })
                     .collect::<Result<_, _>>()?,
             })
         })
         .collect::<Result<_, ClickError>>()?;
+    // Named children and ordinary members share the definition's types,
+    // field bindings and match arm. Build no per-member parameter index.
+    let lowerer = std::cell::RefCell::new(lowerer);
+    let lower_argument = |argument: &SyntaxTerm, _| {
+        lowerer
+            .borrow_mut()
+            .lower_written_native_term(argument, &environment)
+            .map_err(resource_fact_type_error)
+    };
+    let contains = body
+        .contains()
+        .iter()
+        .map(|resource| {
+            crate::surface::verification::compile_resource_body_clause(
+                resources,
+                resource,
+                parameters,
+                body,
+                &lower_argument,
+            )
+        })
+        .collect::<Result<_, _>>()?;
     Ok(LoweredResourceBody {
+        contains,
         facts,
         fact_source_indices,
         children,
@@ -2941,7 +2959,8 @@ fn contract_term_lowerer<'a>(
     }
 }
 
-/// Index parameters only once per scope, and only if an argument uses a spec call.
+/// Check names against the linked declaration. Build a full lowering
+/// environment for specification calls and division, once per scope.
 pub(in crate::surface) fn resource_argument_lowerer<'a>(
     function: &'a crate::languages::interface::ImportedFunction,
     entry_state: impl Fn() -> &'a ExecutionState + 'a,
@@ -2950,7 +2969,33 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
 {
     let entry = std::cell::OnceCell::new();
     let exit = std::cell::OnceCell::new();
+    let parameters = std::cell::OnceCell::new();
     move |expression, result_type, binder| {
+        // The earlier scalar type pass knows only the function signature.
+        // A plain name can also denote a global or an iteration index.
+        if let SyntaxTerm::ProgramExpression(value @ ProgramExpression::Variable(binding)) =
+            expression
+        {
+            if let Some(name) = binding.named()
+                && binder != Some(name)
+                && !parameters
+                    .get_or_init(|| {
+                        function
+                            .parameters()
+                            .iter()
+                            .map(|p| p.name())
+                            .collect::<BTreeSet<_>>()
+                    })
+                    .contains(name)
+                && !function.global_declarations().declares(binding)
+            {
+                return Err(ClickError::new(format!(
+                    "unbound variable `{name}` in resource argument"
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+            return Ok(SpecExpression::ProgramExpression(value.clone()));
+        }
         let scope = if result_type.is_some() { &exit } else { &entry };
         let lowerer = scope.get_or_init(|| {
             let parameters = function.parameters().iter().collect::<Vec<_>>();
@@ -9063,6 +9108,14 @@ fn declared_resource(
             name: name.to_string(),
             arguments,
             moment,
+        },
+        ResourceKind::Completion => SpecResource::Completion {
+            handle: Box::new(
+                arguments
+                    .into_iter()
+                    .next()
+                    .expect("checked completion handle"),
+            ),
         },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),

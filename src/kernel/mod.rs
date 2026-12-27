@@ -237,6 +237,7 @@ pub use functions::evaluate_guarded_contract_condition_with_loop_entry;
 pub use functions::guard_contract_refusal;
 pub use functions::initialize_program_function_globals;
 pub use functions::initialize_program_program_storage;
+pub use functions::initialize_registered_program_storage;
 #[cfg(test)]
 pub(crate) use functions::measure_resource_clause_attempts;
 pub use functions::modified_by_value_aggregate_parameter_with_current_ensure_in_source;
@@ -251,10 +252,10 @@ pub use functions::{
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
 };
+pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub use loops::memory_range_bounds_refusal;
-pub use loops::{LocalsLeftFreed, LoopBinder};
 pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
     loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,

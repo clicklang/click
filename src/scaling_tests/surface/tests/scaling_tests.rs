@@ -4611,6 +4611,67 @@ fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) 
     (c_source, click_source)
 }
 
+/// Work that one more repetition of an operation adds, beside `unrelated`
+/// clauses `uninitialized(...)` over other parameters.
+fn added_work_beside_unwritten_clauses(unfolds: bool, unrelated: usize) -> usize {
+    let work = |repeated: usize| {
+        let list = |item: &str| {
+            (0..unrelated)
+                .map(|index| format!(", {item}z{index}"))
+                .collect::<String>()
+        };
+        let clauses = (0..unrelated)
+            .map(|index| format!("    owns uninitialized(z{index}[0..2]);\n"))
+            .collect::<String>();
+        let (operation, clause, proof) = if unfolds {
+            let steps = "unfold(b(o));\n step();\n fold(b(o));\n".repeat(repeated);
+            let proof = format!(" by {{\n{steps} step_until(function.exit);\n close();\n}}");
+            ("o->v = 1;", "b(o)", proof)
+        } else {
+            ("k(q);", "q[0..2]", String::new())
+        };
+        let c_source = format!(
+            "struct s {{ int v; int w; }};\nvoid k(int *p);\n\
+             int g(struct s *o, int *q{}) {{\n{}    return 0;\n}}\n",
+            list("int *"),
+            format!("    {operation}\n").repeat(repeated)
+        );
+        let click_source = format!(
+            "verifying \"beside.c\";\nresource b(p: struct s*) {{\n    owns *p;\n}}\n\
+             extern void k(int32* p) {{\n    owns p[0..2];\n}}\n\
+             int32 g(struct s* o, int32* q{}) {{\n    owns {clause};\n{clauses}    ensures result == 0;\n}}{proof}\n",
+            list("int32* "),
+        );
+        let (verified, sample) = scaling_sample(unrelated, || {
+            verify_c_sources(&click_source, &[("beside.c", c_source.as_str())])
+        });
+        verified.unwrap_or_else(|error| panic!("{unrelated} clauses: {}", error.message()));
+        sample.work
+    };
+    (work(5) - work(1)) / 4
+}
+
+/// A clause that claims its bytes written settles the call by itself.
+#[test]
+fn a_call_ignores_unwritten_clauses_over_other_parameters() {
+    let samples = [2, 8, 32].map(|size| added_work_beside_unwritten_clauses(false, size));
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+/// An unfolded clause claims nothing, so the fold still asks once for the owner
+/// of each unwritten object, and names the cells without a visit to any.
+#[test]
+fn unfolding_and_folding_asks_once_for_each_unwritten_clause() {
+    let sizes = [2, 8, 32];
+    let samples = sizes.map(|size| added_work_beside_unwritten_clauses(true, size));
+    for (size, work) in sizes.into_iter().zip(samples) {
+        assert!(work <= samples[0] + 4 * size, "{samples:?}");
+    }
+}
+
 /// The gate runs the kernel step alone, in
 /// `opening_children_that_hold_unwritten_bytes_is_linear_in_them`.
 #[test]
@@ -11516,10 +11577,16 @@ fn recorded_completion_results_survive_replacement_and_branching() {
     for size in [1usize, 16, 256, 1024] {
         let mut points = RecordedStates::new();
         for i in 0..size {
-            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+            points.record_call_transition_result(
+                i,
+                Some(status()),
+                Some([Some(pointer(i).into())].into()),
+            );
         }
-        let expected =
-            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let expected = CodeRegionRef::Path(vec![
+            SourcePathStep::Region(0),
+            SourcePathStep::Completion(None),
+        ]);
         let branch = points.clone();
         let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -11537,14 +11604,18 @@ fn recorded_completion_results_survive_replacement_and_branching() {
                 );
                 // A second worker returned the same address. Only this
                 // occurrence still names it after a new pass replaces #0.
-                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_transition_result(
+                    size,
+                    Some(status()),
+                    Some([Some(pointer(0).into())].into()),
+                );
                 points.record_call_result(0, Some(t::int32_literal_value(0)));
                 assert!(points.region_result_value(&named).is_err());
                 assert_eq!(
                     points.call_result_naming_pointer(&address),
                     Some(CodeRegionRef::Path(vec![
                         SourcePathStep::Region(size),
-                        SourcePathStep::Completion
+                        SourcePathStep::Completion(None)
                     ]))
                 );
                 points.record_call_result(size, None);
@@ -11562,9 +11633,12 @@ fn recorded_completion_results_survive_replacement_and_branching() {
             branch.call_results.intersection(&points.call_results)
         });
         assert_eq!(common.get(&0), Some(&status()));
-        assert!(common.completion(0).is_none());
+        assert!(common.completion(0, None).is_none());
         if size > 1 {
-            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+            assert_eq!(
+                common.completion(size - 1, None),
+                Some(&pointer(size - 1).into())
+            );
         }
         assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
     }
@@ -14295,4 +14369,60 @@ int32 probe({}, int32* p) {{
         verified_work_of(&c, &click, |name| name == "step")
     });
     assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
+}
+
+/// The first call of a function, which finds the resources as entry left them,
+/// reads what it gives up or lends and none of the lists held beside that.
+#[test]
+fn a_functions_first_call_does_not_read_the_lists_it_leaves_alone() {
+    for (interface, step) in [
+        ("consumes x: list_at(p);", "step(g, { x: x });"),
+        ("views buf(q);", "step();"),
+        ("ensures 0 == 0;", "step();"),
+    ] {
+        for node in ["owns allocation(p, sizeof(struct node));", ""] {
+            let works = [2, 16].map(|count| {
+                let c = format!(
+                    "struct node {{ struct node *next; int v; }};\nvoid g(struct node *p, int *q);\nvoid f(struct node *p, int *q, {}) {{ g(p, q); }}\n",
+                    pointers(count, ", ", |i| format!("struct node *u{i}"))
+                );
+                let gives = interface.starts_with("consumes");
+                let click = format!(
+                    r#"verifying "probe.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource buf(q: int32*) {{ owns *q; }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {node}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+extern void g(struct node* p, int32* q) {{ {interface} }}
+void f(struct node* p, int32* q, {}) {{
+    {} x: list_at(p);
+    owns buf(q);
+    {}
+    ensures 0 == 0;
+}} by {{ {step} step_until(function.exit); close(); }}"#,
+                    pointers(count, ", ", |i| format!("struct node* u{i}")),
+                    if gives { "consumes" } else { "owns" },
+                    pointers(count, "\n    ", |i| format!(
+                        "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
+                    )),
+                );
+                verified_work_of(&c, &click, |name| name == "step")
+            });
+            assert!(
+                works[0] > 0 && works.iter().all(|work| *work <= works[0] + 8),
+                "{interface} {node}: {works:?}"
+            );
+        }
+    }
 }

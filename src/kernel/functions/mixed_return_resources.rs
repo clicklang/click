@@ -1430,6 +1430,7 @@ impl ConstructedReturnBodies {
                 match child.term() {
                     ResourceTerm::Memory(_)
                     | ResourceTerm::Token { .. }
+                    | ResourceTerm::Completion { .. }
                     | ResourceTerm::Iterated(_) => true,
                     ResourceTerm::Composite { name, .. } => {
                         child.quantity() == &ResourceQuantity::One

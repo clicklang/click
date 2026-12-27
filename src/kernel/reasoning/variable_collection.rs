@@ -2078,6 +2078,9 @@ pub(in crate::kernel) fn collect_resource_bitvector_variables(
                 collect_pointer_bitvector_variables(pointer, variables);
             }
         }
+        Resource::Completion(handle) => {
+            collect_expression_value_bitvector_variables(handle.value(), variables)
+        }
         Resource::Publication(right) => {
             right
                 .payload
@@ -2166,7 +2169,9 @@ fn collect_resource_term_bitvector_variables(
         ResourceTerm::PopulationAuthority { protected, .. } => {
             collect_resource_spec_bitvector_variables(&protected.resource, variables)
         }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
+        ResourceTerm::Completion { handle: mutex, .. }
+        | ResourceTerm::MutexGuard { mutex, .. }
+        | ResourceTerm::MutexLive { mutex, .. } => {
             collect_program_expression_bitvector_variables(mutex, variables)
         }
         ResourceTerm::MutexUse {
@@ -5911,8 +5916,8 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
     }
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),
@@ -6348,7 +6353,10 @@ fn heap_variable_counts(
             return counts;
         }
         for (before, after) in [
-            (&base.uninitialized_objects, &heap.uninitialized_objects),
+            (
+                base.uninitialized_objects.as_map(),
+                heap.uninitialized_objects.as_map(),
+            ),
             (base.initialized.as_map(), heap.initialized.as_map()),
         ] {
             for change in before.diff(after) {
@@ -6460,8 +6468,8 @@ fn counts_from_base(
     }
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),

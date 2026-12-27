@@ -894,6 +894,14 @@ impl<'a> Proof<'a> {
             let facts = self.with_separations_of_recorded_owners(facts, goal);
             let facts = facts.with_containments_in_held_owners(goal, held);
             let facts = facts.with_separations_of_containers(goal);
+            // The goal can name part of a range the partition owns whole. Ask
+            // once, of the goal as written: a search can rewrite it to many
+            // others, and a miss would cost it this lookup for each.
+            let facts = if crate::surface::proof::smart_closures::closing_rewritten_goal() {
+                facts
+            } else {
+                facts.with_selected_held_resource_separation(goal, held)
+            };
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
@@ -1707,10 +1715,10 @@ impl<'a> Proof<'a> {
                     variable,
                 ),
                 name.clone(),
+                Some(value.program_type()),
             );
             let names = BTreeMap::new();
             let source_state = ExecutionState::new();
-            let _ = value;
             for fact in state.state().added_facts() {
                 let surface = super::super::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
                     fact, ParameterBinding::default(), &source_state, &names,

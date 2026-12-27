@@ -152,8 +152,9 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
             };
             let mut assumptions = PureFactContext::new();
             let before = owner(0, 4);
-            let body = ResourceContext::new().unchecked_with_fact(before.clone());
-            let mut frame = body.clone();
+            let body = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_fact(before.clone());
+            let mut frame = body.fork_with_equalities(&assumptions);
             for index in 0..count {
                 if aliases {
                     assumptions = assumptions.assume_condition_field(

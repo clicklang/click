@@ -22,42 +22,53 @@ pub(super) fn range_may_meet_unwritten_object(
     returned_by: Option<[&ResourceContext; 2]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let mut objects = memory
-        .unwritten_objects_in_block(&range.base().base)
-        .peekable();
-    if objects.peek().is_none() {
+    let block = &range.base().base;
+    if !memory.has_unwritten_objects_in_block(block) {
         return false;
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let apart_needs_every_object = returned_by.is_some();
     let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
-    objects.any(|(object, size)| {
-        // An equality that places the object settles it, as for a read.
-        inner
-            .put_unwritten(memory, range, object, size, assumptions)
-            .or_else(|| {
-                InnerSpellings::placed_by_index(&inner.bases, object, assumptions).put_unwritten(
-                    memory,
-                    range,
-                    object,
-                    size,
-                    assumptions,
-                )
-            })
-            .unwrap_or_else(|| {
-                let meets = if same_root(&inner.bases, object).next().is_some() {
-                    object_may_meet(&inner.bases, range, object, size, assumptions)
-                } else {
-                    apart.as_mut().is_some_and(|apart| {
-                        // The owners of a length that varies are often not found.
-                        let unknown = || range.constant_byte_count().is_none();
-                        !apart(object, size).unwrap_or_else(unknown)
-                    })
-                };
-                meets
+    let mut meets =
+        |(object, size): (&Address, u32)| {
+            // An equality that places the object settles it, as for a read.
+            inner
+                .put_unwritten(memory, range, object, size, assumptions)
+                .or_else(|| {
+                    InnerSpellings::placed_by_index(&inner.bases, object, assumptions)
+                        .put_unwritten(memory, range, object, size, assumptions)
+                })
+                .unwrap_or_else(|| {
+                    let meets = if same_root(&inner.bases, object).next().is_some() {
+                        object_may_meet(&inner.bases, range, object, size, assumptions)
+                    } else {
+                        apart.as_mut().is_some_and(|apart| {
+                            // The owners of a length that varies are often not found.
+                            let unknown = || range.constant_byte_count().is_none();
+                            !apart(object, size).unwrap_or_else(unknown)
+                        })
+                    };
+                    meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
-            })
-    })
+                })
+        };
+    // Without owners to ask, an object under another pointer counts only where
+    // an equality places it. One can name it from its own side alone, as
+    // `r == q + i` does, and then it names an address computed from `q` too.
+    let every_object = apart_needs_every_object
+        || inner
+            .bases
+            .iter()
+            .filter(|base| base.base == *block)
+            .any(|base| assumptions.states_equality_from_root(&base.object_base()));
+    if every_object {
+        return memory.unwritten_objects_in_block(block).any(meets);
+    }
+    inner
+        .roots_in(block)
+        .iter()
+        .any(|root| memory.unwritten_objects_rooted_at(root).any(&mut meets))
 }
 
 /// The same for a range a function returns and unwritten objects of other
@@ -141,6 +152,18 @@ impl InnerSpellings {
             }
         }
         Self { bases, inner }
+    }
+
+    /// The pointers in `block` that name the one asked about, or that an
+    /// equality puts on its line: an object under any other is placed by none.
+    fn roots_in(&self, block: &AddressBase) -> BTreeSet<Address> {
+        let aliases = self.inner.iter().map(|inner| &inner.alias);
+        self.bases
+            .iter()
+            .chain(aliases)
+            .filter(|name| name.base == *block)
+            .map(Address::object_base)
+            .collect()
     }
 
     /// The places the facts give `object` on the line of `bases` by an index
@@ -564,11 +587,13 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
         let inner = InnerSpellings::of(spellings, assumptions);
-        memory
-            .unwritten_objects_in_block(&pointer.base)
-            .any(|(object, size)| {
-                inner.put_unwritten(memory, &range, object, size, assumptions) == Some(true)
-            })
+        inner.roots_in(&pointer.base).iter().any(|root| {
+            memory
+                .unwritten_objects_rooted_at(root)
+                .any(|(object, size)| {
+                    inner.put_unwritten(memory, &range, object, size, assumptions) == Some(true)
+                })
+        })
     })
 }
 

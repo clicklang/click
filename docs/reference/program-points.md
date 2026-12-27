@@ -329,7 +329,8 @@ temporary for a call held this way
 (`mdtests/an_unbound_call_result_is_reported_by_its_call.md`).
 
 When `R` collects a [completion](../concepts/resources.md#thread-completions),
-`R.result` still names the collecting call's status. The worker's return is
+`R.result` still names the collecting call's own return value, if any.
+Even for a void collector (`mdtests/completion_multiple.md`), the worker's return is
 `R.completion.result`, a `void *` in the modeled pthread interface. The
 projection selects a value at that same call. Use `R.exit` to name the
 program point. In `mdtests/completion_result.md`, the helper collects
@@ -343,7 +344,17 @@ the second invocation before a direct join collects the first.
 
 Launching the worker or preserving the right gives the call no collected
 return value (`mdtests/completion_result_before_join.md`,
-`mdtests/completion_result_preserved.md`).
+`mdtests/completion_result_preserved.md`). A call that collects several
+workers recovers all of their resources and guarantees. Use
+`R.completion(i).result`, counting from zero among consumed completion
+inputs in contract order. The singular `R.completion.result` is unavailable.
+In `mdtests/completion_collect_two.md`, the helper joins the second input first.
+
+<!-- verified-example: mdtests/completion_collect_two.md -->
+```click
+    have call(finish, 0).completion(0).result == p by close();
+    have call(finish, 0).completion(1).result == q by close();
+```
 
 A call's region also names the callee's copy of each by-value aggregate
 argument. As C specifies, the argument is copied into a parameter object

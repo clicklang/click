@@ -4672,6 +4672,12 @@ impl PureFactContext {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
+    /// Whether a stated pointer equality names an address computed from `root`.
+    pub(in crate::kernel) fn states_equality_from_root(&self, root: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.states_equality_from_root(root)
+    }
+
     /// The pointers that stated equalities name in `pointer`'s class, or none
     /// when `classes` already holds the class.
     pub(in crate::kernel) fn stated_pointers_in_new_class(
@@ -6664,9 +6670,10 @@ impl PureFactContext {
     /// The publication changes no logical facts or resource permissions.
     pub(crate) fn with_prepared_resource_addresses(mut self, resources: &ResourceContext) -> Self {
         let observable = resources.observable_composition();
+        observable.publish_memory_changes_from(resources, &self);
         observable.admit_memory_input(&self);
         self.composition_object_resources
-            .admit(&mut observable.admission_changes());
+            .admit(&mut observable.admission_changes(), &self.equality_graph);
         self
     }
 
@@ -6705,9 +6712,8 @@ impl PureFactContext {
                     self.resource_compositions.with_value(resources.clone());
                 let mut changes = resources.admission_changes();
                 self.composition_members.admit(&mut changes);
-                self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
-                    .advance_memory_equalities(self);
+                    .admit(&mut changes, &self.equality_graph);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
                 self.admit_shared_exact_propagation(shared);
             }
@@ -11961,12 +11967,13 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        Some(&self.call_result.as_ref()?.value)
+        let value = &self.call_result.as_ref()?.value;
+        (value.program_type() != super::ProgramType::Void).then_some(value)
     }
 
-    /// The result of a suspended invocation collected by this step.
-    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
-        self.call_result.as_ref()?.completion.as_ref()
+    /// Results of the suspended invocations collected by this step.
+    pub fn completion_results(&self) -> Option<&super::CollectedResults> {
+        self.call_result.as_ref()?.completions.as_ref()
     }
 
     /// The entry premises this path was checked under.

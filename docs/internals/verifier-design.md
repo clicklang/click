@@ -155,12 +155,20 @@ revision selects its registered buckets in the current graph, and each
 bucket set has cursors into that graph's typed and affine merge histories.
 Advancing a frame applies the new merges and changed occurrences only.
 
-Only an explicit scope producer may call `admit_memory_input` on a whole
-resource input. The build checks those entry points. A new empty frame
-starts with no buckets. Resource changes advance a registered revision by
-its journal. Consuming a resource or normalizing a span changes the live
-occurrences in the successor. It leaves the old revision and all facts
-about earlier states intact.
+Only an explicit scope producer may call `admit_memory_input`. The build
+checks those entry points. A new empty frame starts with no buckets.
+For a nonempty memory payload, the receiving graph must already have the
+exact resource revision. Admission checks this invariant and never scans
+the resource list. Producers register occurrences as they create them
+and advance the revision through its journal. Consuming a resource or
+normalizing a span changes the live occurrences in the successor. It
+leaves the old revision and all facts about earlier states intact.
+
+Startup storage and surface clauses also publish their checked insertions
+into a premise-free `SurfaceEntryRoot`. Evaluation may need local assumptions
+to check a clause. These assumptions stay in the evaluator. Register any
+new parameter storage on the common root before certification and the body
+take separate forks. Each fork then extends only its own premises.
 
 Use `fork_with_equalities` when a producer will edit an inherited frame
 in a fork. A plain resource clone cannot mutate the parent's graph.
@@ -172,6 +180,28 @@ Never transfer the temporary branch's class numbers or premises. Each
 consumer still checks the selected occurrence, its quantity, provenance and
 coverage. A raw resource lookup may nominate a supplier for checking, but
 cannot establish the absence of a conflicting owner from a missing class.
+
+A graph that holds only an earlier revision of an input catches up at the
+next lookup or publication (`ResourceContext::memory_frame`). It applies the
+journal entries since that revision and registers the result, so the work is
+the missed changes and is done once per graph. Joins, folds with proved
+obligations and steps at function exit rely on this. The lookup stops at the
+earliest revision the graph holds, and does not start for an input the graph
+never registered: a query still never admits a whole resource input.
+
+A composition fact is a resource input of the context that assumes it. An
+opened body is prepared on another fork, so its admission files its addresses
+in the receiving graph (`ObjectEvidenceSources::register_admitted_addresses`).
+The first composition inherits its frame when the receiving graph already
+has it. Otherwise its new memory facts are inserted from the structural
+memory index. Further admissions use the source journal or the difference
+of the persistent memory indexes. This address projection supplies no
+ownership and carries no class identifiers from the sibling.
+
+A loop body runs on resources built for the loop, which are another input.
+The exit applies the body's exchange to the enclosing frame's own resources,
+also when the loop declares everything that frame holds. A loop exit that
+kept the body's input would leave the enclosing branch without an index.
 
 The symbolic boundary checker uses producer-published memory indexes: constant
 intervals plus at most one selected symbolic owner, with direct endpoint bounds

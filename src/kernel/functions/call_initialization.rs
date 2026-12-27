@@ -568,6 +568,11 @@ pub(super) fn call_input_initialization<'a>(
             continue;
         }
         let point = state.memory_point();
+        if state.memory().has_unwritten_objects()
+            && one_clause_claims_written(holder, range, assumptions)
+        {
+            continue;
+        }
         let value_runs = segment.and_then(MemorySegment::value_runs);
         if check_range_initialization(
             state.memory(),
@@ -683,18 +688,31 @@ fn held_bytes_are_written(
             assumptions,
         )
     };
-    (check_range_initialization(
-        state.memory(),
-        &point,
-        range,
-        value_runs,
-        assumptions,
-        Asked::Lent(Some(lender)),
-    ) && padding_is_written())
+    (state.memory().has_unwritten_objects() && one_clause_claims_written(state, range, assumptions))
+        || (check_range_initialization(
+            state.memory(),
+            &point,
+            range,
+            value_runs,
+            assumptions,
+            Asked::Lent(Some(lender)),
+        ) && padding_is_written())
         || held_range_is_written(state, range, assumptions)
         || range_is_stated_defined(state, range, assumptions)
         || (range_is_written_as_owned(state, range, value_runs, assumptions)
             && padding_is_written())
+}
+
+/// Whether a plain clause of a resource body could take `range` from the state
+/// as it is, by [`held_bytes_are_written`]. Covers what a fact states defined.
+pub(in crate::kernel) fn clause_can_be_folded_as_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    let lender = Lender::new(state, definitions);
+    held_bytes_are_written(state, &lender, range, None, None, assumptions)
 }
 
 /// Whether the elements in `range`, which the state holds by a clause of its
@@ -1187,12 +1205,14 @@ pub(in crate::kernel) fn holds_unwritten_clause(definition: &CompositeResourceDe
 }
 
 /// Whether the unwritten marks a loop body added concern only memory it folded
-/// away again. A folded resource gives no authority to read such bytes, and
-/// unfolding it marks them again, so a head without the marks admits nothing
-/// the back edge refuses. Memory the back edge holds directly is apart from what
-/// it holds folded, so only a range named from a marked object's own pointer
-/// can meet a mark; it must count as written wherever it does at the head. The marks are compared first,
-/// so a pass that adds none costs one identity check.
+/// away again, or bytes the head already takes as unwritten. A folded resource
+/// gives no authority to read such bytes, and unfolding it marks them again, so
+/// a head without the marks admits nothing the back edge refuses. Memory the
+/// back edge holds directly is apart from what it holds folded, so only a range
+/// named from a marked object's own pointer can meet a mark; it must count as
+/// written wherever it does. Each mark is judged for itself: that the head
+/// holds some other byte of the range as unwritten excuses nothing. The marks
+/// are compared first, so a pass that adds none costs one identity check.
 pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
     head: &ExecutionState,
     back_edge: &ExecutionState,
@@ -1202,6 +1222,9 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
     if before.has_same_unwritten_marks(after) {
         return true;
     }
+    let Some(added) = after.with_only_unwritten_objects_new_since(before) else {
+        return true;
+    };
     back_edge
         .resources()
         .facts()
@@ -1210,20 +1233,13 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
         .all(|range| {
             crate::instrumentation::record_deterministic_work(1);
             !super::unwritten_overlap::range_may_meet_unwritten_object(
-                after,
+                &added,
                 range,
                 None,
                 assumptions,
             ) || memory_range_is_initialized(
-                after,
+                &added,
                 &back_edge.memory_point(),
-                range,
-                None,
-                None,
-                assumptions,
-            ) || !memory_range_is_initialized(
-                before,
-                &head.memory_point(),
                 range,
                 None,
                 None,
@@ -1289,6 +1305,48 @@ pub(in crate::kernel) fn segment_claims_whole_cells(
     })
 }
 
+/// The case of [`held_range_is_written`] that one held clause settles by one
+/// indexed lookup. Asked before the record of unwritten objects, which has to
+/// find the owner of each object that may lie under the range.
+fn one_clause_claims_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    !state.memory().holds_copied_unwritten()
+        && supplier_claims_written(state, range, assumptions)
+        && padding_under_clause_is_written(state, range, assumptions)
+}
+
+fn supplier_claims_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let asked = ResourceFact::view_memory(range.clone());
+    state
+        .resources()
+        .directly_supporting_fact(&asked, assumptions)
+        .is_some_and(|supplier| supplier.claims_written(&asked, assumptions))
+}
+
+/// A callee that took the bytes as a struct may have left its padding
+/// unwritten. The clause they rejoined does not say so; memory does.
+fn padding_under_clause_is_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    padding_is_initialized(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        None,
+        None,
+        assumptions,
+    )
+}
+
 /// Whether what the state holds shows every byte of `range` written: the
 /// written part of the clause named from the same base covers it, up to one
 /// more element at its end that this function wrote itself, as a push does. A
@@ -1307,25 +1365,11 @@ pub fn held_range_is_written(
     if range.is_empty_under(assumptions) {
         return true;
     }
-    // A callee that took the bytes as a struct may have left its padding
-    // unwritten. The clause they rejoined does not say so; memory does.
-    if !padding_is_initialized(
-        state.memory(),
-        &state.memory_point(),
-        range,
-        None,
-        None,
-        assumptions,
-    ) {
+    if !padding_under_clause_is_written(state, range, assumptions) {
         return false;
     }
-    let is_supplied_written = |range: &MemoryRange| {
-        let asked = ResourceFact::view_memory(range.clone());
-        state
-            .resources()
-            .directly_supporting_fact(&asked, assumptions)
-            .is_some_and(|supplier| supplier.claims_written(&asked, assumptions))
-    };
+    let is_supplied_written =
+        |range: &MemoryRange| supplier_claims_written(state, range, assumptions);
     let is_stored = |piece: &MemoryRange| {
         longest_constant_range(piece, assumptions).is_some_and(|longest| {
             longest.constant_byte_count().is_some_and(|bytes| {
@@ -1376,7 +1420,12 @@ pub fn held_range_is_written(
             // A piece taken as `p + i` is held under that name.
             let after = after_part.or_else(|| {
                 let (first, after) = split_first_element(&rest, assumptions)?;
-                is_supplied_written(&first).then_some(after)
+                state
+                    .resources()
+                    .memory_ranges_beside(&first)
+                    .filter_map(|held| held.written_part(assumptions))
+                    .find_map(|piece| rest_after_piece(&piece, &first, &rest, assumptions))
+                    .or_else(|| is_supplied_written(&first).then_some(after))
             });
             let Some(after) = after else {
                 return false;
@@ -1452,23 +1501,54 @@ fn bounds_compare(
 
 /// The index after `bound` in `range`'s index type.
 fn bound_after(range: &MemoryRange, bound: &StoredMachineTerm) -> Option<StoredMachineTerm> {
-    use crate::kernel::assumptions::{index_binary, wide_index_binary};
-    let next = if range.has_wide_bounds() {
-        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
-        wide_index_binary(
-            MachineBinaryOp::Add,
-            bound.operand_view(),
-            one.operand_view(),
-        )
+    let index_type = if range.has_wide_bounds() {
+        MachineIntegerType::UInt64
     } else {
-        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
-        index_binary(
-            MachineBinaryOp::Add,
-            bound.operand_view(),
-            one.operand_view(),
-        )
+        MachineIntegerType::Int32
     };
-    StoredMachineTerm::from_operand(next.operand_view())
+    let one = SharedMachineIntegerTerm::literal(index_type, 1);
+    bound_plus(range, bound, one.operand_view())
+}
+
+/// The index `count` after `bound` in `range`'s index type, which `count` has.
+fn bound_plus(
+    range: &MemoryRange,
+    bound: &StoredMachineTerm,
+    count: MachineOperandView<'_>,
+) -> Option<StoredMachineTerm> {
+    use crate::kernel::assumptions::{index_binary, wide_index_binary};
+    let add = if range.has_wide_bounds() {
+        wide_index_binary
+    } else {
+        index_binary
+    };
+    let sum = add(MachineBinaryOp::Add, bound.operand_view(), count);
+    StoredMachineTerm::from_operand(sum.operand_view())
+}
+
+/// What is left of `range` behind `piece`, the first elements of it held as
+/// `p + i`, which `first` names. A piece past the end leaves nothing. Of a
+/// length not below zero, a sum that wraps ends before the start and leaves
+/// more to show, not less.
+fn rest_after_piece(
+    piece: &MemoryRange,
+    first: &MemoryRange,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let [from, count] = piece.stored_bounds();
+    if piece.base() != first.base()
+        || piece.kind() != range.kind()
+        || piece.element_width() != range.element_width()
+        || piece.has_wide_bounds() != range.has_wide_bounds()
+        || from != first.stored_bounds()[0]
+        || !bounds_compare(range, CompareRelation::LessEqual, from, count, assumptions)
+    {
+        return None;
+    }
+    let [start, end] = range.stored_bounds();
+    let after = bound_plus(range, start, count.operand_view())?;
+    (after != *start).then(|| range.with_stored_bounds(range.base().clone(), after, end.clone()))
 }
 
 /// The first element of a range the facts show nonempty, and the rest.

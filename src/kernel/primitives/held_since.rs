@@ -569,6 +569,16 @@ impl ExecutionState {
         }
     }
 
+    /// Bring this state's record up to what function entry finished holding.
+    /// Entry starts the record while it still builds its resources, and each
+    /// rebuild names them anew: left as it is, the first step would read all
+    /// of them.
+    pub fn settle_held_since_at_entry(&mut self) {
+        if self.live_held_since().is_some() {
+            self.held_since = Some(Arc::new(self.held_since_here()));
+        }
+    }
+
     /// Take over the record of `before`, which this state is with a resource
     /// opened or folded. That writes nothing, but can leave memory in another
     /// form: a proof-only view of the state the record reached.

@@ -321,8 +321,11 @@ iterated-source buckets and the explicit hole list remain separate axes.
 The other callers need separate transfer derivations. Call recovery in
 `functions.rs` and `borrows.rs` must establish that all outputs coexist with the
 withheld escrow before restoring it. A body-local valid output is insufficient.
-Worker `join` in `threads.rs` composes into today's parent frame, which may
-contain another child's outputs; the entry snapshot alone is not its successor.
+Worker `join` in `threads.rs` takes the indexed completion occurrence
+and composes into the current parent frame, which may contain another
+child’s outputs. A synchronous call that returns a fully transferred
+partition can retain this separation when it preserves the same worker
+ledger. A new ownership description requires a fresh boundary check.
 Loop-frame exchange in `resource_algebra.rs` and interface joins in
 `proof/execution.rs` must likewise retain a derivation against their withheld or
 common frame. Composite child-group validation in `construct_composite_resource_body`
@@ -372,6 +375,11 @@ Current instances of the rule:
   key (`AffineOffset::edge_key`) reads index sums as exact, so it only
   nominates one owner, in at most two ordered lookups; coverage still decides
   whether a sum can wrap (`owner_beside_a_symbolic_window_ignores_other_pieces`).
+- Constant bytes of `a[i]` leave an array of structs through the one element
+  their address names (`element_window`): the element comes out of the array,
+  then the bytes out of the element. Joining the array again puts that element
+  together first. Both follow only the array's own pieces
+  (`a_struct_split_at_a_symbolic_index_ignores_other_pieces`).
 - A refused separation of fixed fields on independent pointer parameters
   selects candidates through `ResourceContext::owned_memory_candidates_at`,
   which files fixed footprints by their scalar base variable. A query whose

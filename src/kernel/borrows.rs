@@ -3789,6 +3789,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -4132,7 +4133,10 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
-                    let range = range.with_carrier_of(source);
+                    let mut range = range.with_carrier_of(source);
+                    // A callee that views the bytes as `uninitialized(...)`
+                    // takes nothing from what the source says of them.
+                    range.promises_no_value &= source.promises_no_value;
                     // A window the source claims does not carry to a slice
                     // named from another pointer. Where it holds the whole
                     // slice, the slice claims all of its bytes instead.
@@ -4689,12 +4693,21 @@ impl StableViewTransferPlan {
         partition: Option<super::functions::ReturnedEntryPartition>,
         assumptions: &PureFactContext,
     ) -> Result<StableViewRecovery, StableViewPlanError> {
-        let additions = resources
-            .new_owned_occurrences_from(&self.caller_resources_after_requirements)
-            .ok_or(StableViewPlanError::InvalidResidual)?;
-        let boundary =
-            crate::kernel::functions::EscrowRecoveryBoundary::from_raw_outputs(additions)
-                .with_entry_partition(partition);
+        use crate::kernel::functions::EscrowRecoveryBoundary;
+        let boundary = {
+            let additions = resources
+                .new_owned_occurrences_from(&self.caller_resources_after_requirements)
+                .ok_or(StableViewPlanError::InvalidResidual)?;
+            // A checked frame already accounts for every new owner. Walking
+            // the delta here would revisit every sibling launched since this
+            // worker, even though check_escrow_boundary needs no entries.
+            let boundary = EscrowRecoveryBoundary::default().with_entry_partition(partition);
+            if boundary.is_framed() {
+                boundary
+            } else {
+                EscrowRecoveryBoundary::from_raw_outputs(additions)
+            }
+        };
         self.ledger = ledger;
         self.caller_resources_after_requirements = resources;
         self.parent_view_bindings = bindings;
@@ -7130,6 +7143,7 @@ impl BorrowLedger {
                     | Resource::PopulationAuthority(_)
                     | Resource::Instance(_)
                     | Resource::ConditionalMutexGuard(_)
+                    | Resource::Completion(_)
                     | Resource::MutexGuard(_)
                     | Resource::MutexUse(_)
                     | Resource::Publication(_)

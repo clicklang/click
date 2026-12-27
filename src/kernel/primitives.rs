@@ -413,6 +413,7 @@ pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, Sta
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
+mod unwritten_objects;
 pub(crate) use memory_state::BlockMembership;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
@@ -428,6 +429,7 @@ pub(in crate::kernel) use memory_state::{
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
+pub(crate) use unwritten_objects::{UnwrittenLines, UnwrittenObjects};
 mod statement_sequence;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
@@ -607,6 +609,9 @@ pub enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// The start of every new block no address names, by which a function
+    /// remembers that it may have one. Only number zero is used.
+    UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
@@ -5523,6 +5528,9 @@ pub enum SpecResource {
         arguments: Vec<SpecExpression>,
         point: SpecPoint,
     },
+    Completion {
+        handle: Box<SpecExpression>,
+    },
     MutexGuard {
         mutex: Box<SpecExpression>,
         at_entry: bool,
@@ -6888,9 +6896,6 @@ pub struct ProgramFunction {
     /// Click contract. Calls to them execute that body at the call site
     /// instead of requiring an opaque verified-function rule.
     pub(super) inline_body: bool,
-    /// Checked forwarding identity belongs to this body. The public
-    /// contract describes the invocation without naming a body step.
-    pub(super) forwarded_invocation: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     pub(super) body: ProgramStatement,
     pub(super) source_body: ProgramStatement,
     pub(super) control_targets: std::sync::Arc<BTreeMap<ControlTargetId, ControlTarget>>,
@@ -7641,7 +7646,6 @@ impl Eq for ExecutionEnvironment {}
 /// `let { after: name } = step(f, { before: name })` would.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct FunctionInstanceBinders {
-    pub(super) forward: Option<Arc<super::thread_runtime::ForwardedInvocation>>,
     /// The `consumes` binders: required at entry and not returned.
     pub(crate) consumed: BTreeSet<InstanceId>,
     /// The `produces` binders, returned and not required, each with the
@@ -10227,7 +10231,7 @@ pub(super) struct HeapMemory {
     pub(super) uninitialized_allocations: HashedOrdSet<Address>,
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
-    pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    pub(super) uninitialized_objects: UnwrittenObjects,
     /// The bytes from the start of an object of `uninitialized_objects` that a
     /// call handed back unwritten. The object may have been recorded first as
     /// an input the function never wrote. Only grows: whether the bytes were
@@ -12150,11 +12154,8 @@ pub struct ExecutionState {
         program_point::ProgramPointId,
         Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
     >,
-    /// Blocks standing for a pointer some loop pass may have left freed: the
-    /// head's or the exit's unknown value of a local. Using one is refused.
-    pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
-    /// Live child completion rights travel with the C path through ordinary
-    /// statements. `None` is the canonical state before any thread operation.
+    /// Suspended worker calls and modular invocation obligations on this C
+    /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
     /// Initialized mutex invariants and live guards on this C path. `None`
     /// denotes the canonical state before the first mutex operation.
@@ -12280,7 +12281,6 @@ impl ExecutionState {
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
-            maybe_freed: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -12773,7 +12773,35 @@ pub enum OperatorKind {
     Ternary,
 }
 
+impl SpecProposition {
+    /// Whether this says that the variable `name` is not null, as `name != 0`.
+    pub(in crate::kernel) fn compares_unequal_to_null(&self, name: &BindingName) -> bool {
+        let is_name = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::ProgramExpression(ProgramExpression::Variable(variable))
+                if variable == name)
+        };
+        let is_null = |expression: &SpecExpression| {
+            matches!(expression, SpecExpression::Value(value)
+                if value.pointer().is_some_and(Pointer::is_null)
+                    || value.machine_literal().is_some_and(|literal| literal.bits() == 0))
+        };
+        matches!(self, Self::Comparison { left, operator: ComparisonOperator::NotEqual, right }
+            if is_name(left) && is_null(right) || is_name(right) && is_null(left))
+    }
+}
+
 impl ProgramExpression {
+    /// The variable a pointer expression is formed from.
+    pub(in crate::kernel) fn root_variable(&self) -> Option<&BindingName> {
+        match self {
+            Self::Variable(name) => Some(name),
+            Self::Cast { expression, .. } => expression.root_variable(),
+            Self::PointerOffsetBytes { pointer, .. } => pointer.root_variable(),
+            Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
+            _ => None,
+        }
+    }
+
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }
@@ -14072,6 +14100,9 @@ pub enum Resource {
         arguments: ResourceArguments,
     },
     Instance(ResourceInstance),
+    /// Exclusive right to collect one suspended invocation. The worker's
+    /// saved outputs and loans stay private until this occurrence is spent.
+    Completion(StoredMachineTerm),
     /// Opaque exclusive authority for one acquisition of a modeled mutex.
     MutexGuard(MutexIdentity),
     /// Exclusive custody of a loop guard, conditional on its frozen head condition.
@@ -14261,6 +14292,7 @@ impl Resource {
             Resource::Composite { name, .. } | Resource::Token { name, .. } => name,
             Resource::Memory(_) => "memory",
             Resource::PopulationAuthority(_) => "population authority",
+            Resource::Completion(_) => "thread completion",
             Resource::MutexGuard(_) => "mutex guard",
             Resource::ConditionalMutexGuard(_) => "conditional mutex guard",
             Resource::MutexLive(_) => "mutex lifetime",
@@ -14447,16 +14479,11 @@ pub enum TransferSource {
         worker: DeferredWorker,
         argument: usize,
     },
-    /// An existing right identified by the handle argument. Its role
-    /// says whether the contract preserves it or collects its outputs.
-    Completion {
-        handle: usize,
-    },
 }
 
 impl TransferSource {
     pub fn is_invocation(&self) -> bool {
-        matches!(self, Self::Suspend { .. } | Self::Completion { .. })
+        matches!(self, Self::Suspend { .. })
     }
 }
 
@@ -14953,6 +14980,7 @@ pub(super) trait ResourceFamilyAlgebra {
                 ));
             }
             ResourceFamily::PopulationAuthority
+            | ResourceFamily::Completion
             | ResourceFamily::MutexGuard
             | ResourceFamily::MutexLive
             | ResourceFamily::MutexUse
@@ -15067,6 +15095,9 @@ static MUTEX_USE_RESOURCE_ALGEBRA: MutexUseResourceAlgebra = MutexUseResourceAlg
 struct MutexLiveResourceAlgebra;
 static MUTEX_LIVE_RESOURCE_ALGEBRA: MutexLiveResourceAlgebra = MutexLiveResourceAlgebra;
 
+struct CompletionResourceAlgebra;
+static COMPLETION_RESOURCE_ALGEBRA: CompletionResourceAlgebra = CompletionResourceAlgebra;
+
 struct MutexGuardResourceAlgebra;
 static MUTEX_GUARD_RESOURCE_ALGEBRA: MutexGuardResourceAlgebra = MutexGuardResourceAlgebra;
 struct PublicationResourceAlgebra;
@@ -15096,6 +15127,7 @@ pub enum ResourceFamily {
     Composite,
     Token,
     Instance,
+    Completion,
     MutexGuard,
     MutexLive,
     MutexUse,
@@ -15115,6 +15147,7 @@ impl ResourceFamily {
             Self::Composite => "composite",
             Self::Token => "token",
             Self::Instance => "resource instance",
+            Self::Completion => "completion",
             Self::MutexGuard => "mutex_guard",
             Self::MutexLive => "mutex_live",
             Self::MutexUse => "mutex_use",
@@ -15151,6 +15184,10 @@ pub enum ResourceTerm {
     PopulationAuthority {
         protected: Box<ResourceTypeSpec>,
         population_arity: Option<usize>,
+        state_source: ResourceStateSource,
+    },
+    Completion {
+        handle: Box<ProgramExpression>,
         state_source: ResourceStateSource,
     },
     MutexGuard {
@@ -15366,6 +15403,7 @@ impl ResourceTerm {
         match self {
             Self::Memory(_) => ResourceFamily::Memory,
             Self::PopulationAuthority { .. } => ResourceFamily::PopulationAuthority,
+            Self::Completion { .. } => ResourceFamily::Completion,
             Self::MutexGuard { .. } => ResourceFamily::MutexGuard,
             Self::MutexLive { .. } => ResourceFamily::MutexLive,
             Self::MutexUse { .. } => ResourceFamily::MutexUse,
@@ -15597,6 +15635,7 @@ impl ResourceSpec {
             | ResourceFamily::PopulationAuthority
             | ResourceFamily::Instance
             | ResourceFamily::Iterated
+            | ResourceFamily::Completion
             | ResourceFamily::MutexGuard
             | ResourceFamily::MutexLive
             | ResourceFamily::MutexUse => {
@@ -15730,6 +15769,7 @@ impl ResourceSpec {
         if !matches!(
             self.term,
             ResourceTerm::Memory(_)
+                | ResourceTerm::Completion { .. }
                 | ResourceTerm::MutexGuard { .. }
                 | ResourceTerm::MutexLive { .. }
                 | ResourceTerm::MutexUse { .. }
@@ -15738,7 +15778,7 @@ impl ResourceSpec {
             || self.authority_binding.is_some()
         {
             return Err(ResourceSpecError::InvalidNestedTerm(
-                "a name requires one owned, unbound memory or mutex resource".into(),
+                "a name requires one owned, unbound memory or authority resource".into(),
             ));
         }
         self.authority_binding = Some(Arc::new((identity, binder)));
@@ -15917,6 +15957,7 @@ impl ResourceSpec {
             match term {
                 ResourceTerm::Memory(segment) => resolve_segment(segment, resolve),
                 ResourceTerm::PopulationAuthority { .. } => {}
+                ResourceTerm::Completion { handle, .. } => resolve_expr(handle, resolve),
                 ResourceTerm::MutexGuard { mutex, .. }
                 | ResourceTerm::MutexLive { mutex, .. }
                 | ResourceTerm::MutexUse { mutex, .. } => resolve_expr(mutex, resolve),
@@ -16049,6 +16090,21 @@ impl ResourceSpec {
 
     pub fn declared_name(&self) -> Option<&str> {
         self.term.declared_name()
+    }
+
+    /// Whether an owned resource this clause names may own a block that only
+    /// its body names, or that a call moved into it. `folded` answers for a
+    /// defined family's name.
+    pub(crate) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool) -> bool {
+        self.access() == ResourceAccessMode::Own
+            && match self.term() {
+                ResourceTerm::Token { name, .. } => token_may_hold_memory(name),
+                ResourceTerm::Publication { payload, .. } => payload
+                    .resource
+                    .contained_definition_name()
+                    .is_none_or(folded),
+                _ => self.contained_definition_name().is_some_and(folded),
+            }
     }
 
     pub(crate) fn contained_definition_name(&self) -> Option<&str> {
@@ -19137,19 +19193,24 @@ impl PartialEq for LoopInvariantCorrespondence {
 
 impl Eq for LoopInvariantCorrespondence {}
 
-/// The written call returns `value`. A call collecting a suspended
-/// invocation also publishes its result, independently of the C value.
+/// Return values of workers collected at a single call, in consumed
+/// completion input order. An abstract input has no concrete worker.
+/// Its slot keeps the other inputs at their declared positions.
+pub type CollectedResults = Arc<[Option<super::RetainedProgramValue>]>;
+
+/// The written call returns `value`. A collector can publish worker
+/// results even when its own return type is void.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CallReturn {
     pub(super) value: StoredExecutionValue,
-    pub(super) completion: Option<super::RetainedProgramValue>,
+    pub(super) completions: Option<CollectedResults>,
 }
 
 impl From<StoredExecutionValue> for CallReturn {
     fn from(value: StoredExecutionValue) -> Self {
         Self {
             value,
-            completion: None,
+            completions: None,
         }
     }
 }
@@ -19165,7 +19226,7 @@ pub(super) struct StatementExecutionPath {
     /// Declaration-indexed source correspondence for this loop's checked exit.
     /// This is presentation metadata, never an additional assumption.
     pub(super) loop_invariant_correspondence: LoopInvariantCorrespondence,
-    /// Exact non-void result retained by the call producer, even when discarded.
+    /// Exact C and worker results retained even when the C return is discarded.
     pub(super) call_result: Option<CallReturn>,
     pub(super) outcome: StatementOutcome,
     pub(super) facts: ExecutionFacts,
@@ -19176,9 +19237,9 @@ pub(super) struct StatementExecutionPath {
 impl StatementExecutionPath {
     pub(super) fn with_call_result(mut self, result: Option<impl Into<CallReturn>>) -> Self {
         if matches!(self.outcome, StatementOutcome::Normal(_)) {
-            self.call_result = result
-                .map(Into::into)
-                .filter(|result| result.value.program_type() != ProgramType::Void);
+            self.call_result = result.map(Into::into).filter(|result| {
+                result.value.program_type() != ProgramType::Void || result.completions.is_some()
+            });
         }
         self
     }
@@ -19203,6 +19264,8 @@ impl StatementExecutionPath {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct FunctionPath {
+    /// Worker results released by this collecting summary.
+    pub(super) completions: Option<CollectedResults>,
     pub(super) outcome: FunctionOutcome,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
@@ -19219,6 +19282,7 @@ impl FunctionPath {
     ) -> Self {
         Self {
             outcome,
+            completions: None,
             facts,
             obligations,
             borrow_evidence: super::borrows::empty_checked_borrow_evidence_sequence(),
