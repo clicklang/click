@@ -25,10 +25,12 @@ body shows that `q` is live or null.
   by `if` or `match`, 74 of 75 accepted; always owned, 71 of 72; nested, 53 of 54.
 - It isn't fooled by resources that only look right: 29 wrong definitions, two
   programs each, none accepted.
-- Size of the resources part: about 170 lines, computed once when resources are
+- Size of the resources part: about 220 lines, computed once when resources are
   defined, no search while checking a proof.
-- Not finished: the trial looks resources up by name only, so two modules that
-  use one name are untested. That must be settled before a pull request.
+- Two resources with one name aren't confused. Each file uses its own
+  definitions: in a folder with a sound and a wrong one, the wrong one is
+  refused in both orders, and so it is when many programs run together.
+  Importing two modules that share a name is already an error.
 - Still accepted, and documented: the cast happens inside a called function; the
   integer goes through a call that returns it; a loop reassigns it with no
   invariant about it; it is kept in memory across a call.
