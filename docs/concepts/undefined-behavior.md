@@ -187,8 +187,12 @@ At distances that are not constant, such as `r == p + n`, one step is followed,
 from the pointer that is used itself. At most four such equalities are kept for
 a pointer. With more, every use of it after a `free` is refused unless it is
 known to be live. Two such steps, or one after a constant step, are not
-followed. Neither is a comparison in the program that places a pointer inside
-the block, such as `if (r == p + 1)`: only one with the block's start is.
+followed. Comparisons in the program at constant distances, such as
+`if (r == q + 1)`, are followed like the equalities
+(`mdtests/a_pointer_a_comparison_displaced_from_a_freed_one_is_not_usable.md`),
+also through several pointers
+(`mdtests/pointers_compared_equal_share_their_place_in_a_freed_block.md`). A
+comparison at another distance, such as `if (r == p + n)`, is not.
 
 An object is known to be live when a held resource covers its first byte or
 holds its allocation, under any pointer known to be equal

@@ -106,6 +106,10 @@ impl FreedPlaces {
     }
 }
 
+pub(super) fn is_sum(offset: &AddressOffset) -> bool {
+    matches!(offset.view(), OffsetView::Add(..))
+}
+
 /// `offset` without its constant part, and that part.
 fn split_constant(offset: &AffineOffset) -> Option<(AddressOffset, i128)> {
     let mut variable = offset.clone();
@@ -137,23 +141,9 @@ impl TermClasses {
     }
 
     /// Keep the distance that `left == right` gives between two pointers.
-    /// Two pointers with nothing added are one class, which needs no distance.
     pub(super) fn relate_places(&mut self, left: &AddressOffset, right: &AddressOffset) {
-        let is_sum = |offset: &AddressOffset| matches!(offset.view(), OffsetView::Add(..));
-        if !is_sum(left) && !is_sum(right) {
+        if !self.join_places(left, right) {
             return;
-        }
-        let split = |sum| split_constant(&AffineOffset::of(sum)?);
-        let (Some((left_part, left_at)), Some((right_part, right_at))) =
-            (split(left), split(right))
-        else {
-            return;
-        };
-        if left_part != right_part
-            && let Some(distance) = right_at.checked_sub(left_at)
-        {
-            let classes = (self.class_of(&left_part), self.class_of(&right_part));
-            self.freed_places.join(classes.0, classes.1, distance);
         }
         for (sum, other) in [(left, right), (right, left)] {
             let Some((pointer, rest)) = split_pointer(sum) else {
@@ -174,6 +164,34 @@ impl TermClasses {
                 let part = self.class_of(&part);
                 self.freed_places.join(class, part, distance);
             }
+        }
+    }
+
+    /// Join the two pointers' classes if their distance is constant. False if
+    /// one side is not a pointer with a distance.
+    fn join_places(&mut self, left: &AddressOffset, right: &AddressOffset) -> bool {
+        let split = |sum| split_constant(&AffineOffset::of(sum)?);
+        let (Some((left_part, left_at)), Some((right_part, right_at))) =
+            (split(left), split(right))
+        else {
+            return false;
+        };
+        if left_part != right_part
+            && let Some(distance) = right_at.checked_sub(left_at)
+        {
+            let classes = (self.class_of(&left_part), self.class_of(&right_part));
+            self.freed_places.join(classes.0, classes.1, distance);
+        }
+        true
+    }
+
+    /// Relate the places of the pointers that comparisons found equal. This
+    /// leaves the pointers two: equal numbers say nothing about their objects.
+    /// A distance that is not constant is not kept, since a loop can compare a
+    /// pointer with many places.
+    pub(super) fn relate_compared_addresses(&mut self) {
+        while let Some((left, right)) = self.compared_addresses.pop_front() {
+            self.join_places(&left, &right);
         }
     }
 
@@ -233,6 +251,7 @@ impl TermClasses {
         offset: &AddressOffset,
         spellings: &mut Vec<Address>,
     ) -> bool {
+        self.relate_compared_addresses();
         let mut push = |beside: Vec<(Address, i128)>, rest: &AffineOffset| {
             spellings.extend(beside.into_iter().filter_map(|(base, distance)| {
                 let rest = rest.checked_add(&AffineOffset::constant(distance))?;
