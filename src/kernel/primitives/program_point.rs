@@ -1040,10 +1040,6 @@ pub struct PathLink(
 struct WitnessNames {
     /// The start of the stretch.
     since: Option<ProgramPointId>,
-    /// Whether a hidden pointer named on this stretch may be to a block made
-    /// after function entry. A new stretch says so unless its effect is known
-    /// not to bring one, and no later stretch takes it back.
-    new_blocks: bool,
     /// The pointers folds on the stretch closed a body with, by name.
     chosen: imbl::HashMap<u64, super::Address>,
     /// The instance a fold or an opening of these arguments last selected: the
@@ -1065,7 +1061,6 @@ impl WitnessNames {
     fn starting_at(id: ProgramPointId, before: Option<&Arc<Self>>) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
             since: Some(id),
-            new_blocks: true,
             proposals: before.map_or_else(Default::default, |names| names.proposals.clone()),
             ..Self::default()
         }))
@@ -1521,16 +1516,6 @@ impl PathLink {
         self.3 = WitnessNames::starting_at(ProgramPointId::fresh(), self.3.as_ref());
     }
 
-    pub(super) fn set_hides_new_blocks(&mut self, hides_new_blocks: bool) {
-        self.witness_names_mut().new_blocks = hides_new_blocks;
-    }
-
-    /// Whether a pointer a resource body hides may be to a block made after
-    /// function entry.
-    pub(in crate::kernel) fn hides_new_blocks(&self) -> bool {
-        self.3.as_ref().is_some_and(|names| names.new_blocks)
-    }
-
     /// The stretch of the path a witness named here belongs to.
     pub(in crate::kernel) fn witnesses_since(&self) -> Option<ProgramPointId> {
         self.3.as_ref()?.since
@@ -1551,11 +1536,7 @@ impl PathLink {
     /// Record the pointer a fold closes a body with. Only a fold may: the
     /// body is checked for `pointer`, so opening it again finds `pointer`.
     pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
-        let names = self.witness_names_mut();
-        // A later stretch names a visible pointer closed here as a hidden one,
-        // and it may be to a block this function made.
-        names.new_blocks |= super::resource_witness_pointer(&pointer).is_none();
-        names.chosen.insert(name, pointer);
+        self.witness_names_mut().chosen.insert(name, pointer);
     }
 
     fn witness_names_mut(&mut self) -> &mut WitnessNames {
@@ -1896,11 +1877,6 @@ impl PathLink {
                 .is_some_and(|log| !log.keeps_folded_resources);
         let witnesses = match predecessors.as_ref() {
             [parent] if !replaced => parent.3.clone(),
-            // Every block held at function entry was made before it.
-            [] => Some(Arc::new(WitnessNames {
-                since: Some(id),
-                ..WitnessNames::default()
-            })),
             arms => WitnessNames::starting_at(id, arms.first().and_then(|arm| arm.3.as_ref())),
         };
         let node = Arc::new({

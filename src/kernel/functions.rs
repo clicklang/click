@@ -4284,7 +4284,14 @@ fn execute_verified_function_applications_with_suspension(
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources());
+            .with_caller_before_transfer(caller_state.resources())
+            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
+                clause.may_hide_a_block(|name| {
+                    interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                })
+            }));
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -4687,20 +4694,7 @@ fn execute_verified_function_applications_with_suspension(
         if only_memory && helper_effect.is_none() {
             post_state.keep_witness_names_of(caller_state);
         } else {
-            // It can hide a new block only in a resource its contract owns.
-            let definitions = interface.composite_resource_definitions();
-            let hides_new_blocks = helper_effect.is_some()
-                || interface
-                    .contract_resource_specs()
-                    .filter(|spec| spec.access() == ResourceAccessMode::Own)
-                    .filter_map(|spec| spec.declared_name())
-                    .any(|name| {
-                        crate::kernel::declared_resource_hides_pointer(name, definitions)
-                            && interface
-                                .composite_resource_definition(name)
-                                .is_none_or(CompositeResourceDefinition::may_own_allocation)
-                    });
-            post_state.renew_witness_names_after_call(caller_state, hides_new_blocks);
+            post_state.renew_witness_names();
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5614,6 +5608,15 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        // What a folded or abstract resource owns may be a block nothing here
+        // names. A call that writes memory recorded this on its own step.
+        if output_resources.may_hide_a_block(|name| {
+            interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+        }) {
+            memory = memory.with_unnamed_new_block();
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.

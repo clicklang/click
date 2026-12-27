@@ -5854,6 +5854,8 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
+        statement_may_make_a_block(body)
+            && loop_may_hold_a_block(entry_state, resource_specs, definitions),
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -8877,6 +8879,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
+    may_leave_a_block: bool,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8908,6 +8911,7 @@ pub(super) fn havoc_loop_modified_locals(
                 mutable_ranges,
                 state.borrow_ledger(),
                 kept_by_function,
+                may_leave_a_block,
             )
     } else {
         state.memory().clone()
@@ -9025,6 +9029,44 @@ fn loop_borrow_separation(
             .with_statement_entry_required(true)
             .with_context(context)
     })
+}
+
+/// Whether what a loop keeps from one iteration to the next can own a block: a resource it declares, or without declarations one it is
+/// entered with.
+fn loop_may_hold_a_block(
+    entry_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let may_hide = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .is_ok_and(|index| definitions[index].may_hide_a_block())
+    };
+    if resource_specs.is_empty() {
+        let resources = entry_state.resources();
+        return resources.has_owned_allocation_tokens()
+            || resources.may_hide_a_block(may_hide)
+            || resources
+                .owned_subscribers()
+                .any(|(_, payload)| may_hide(payload));
+    }
+    resource_specs.iter().any(|spec| {
+        spec.may_hide_a_block(may_hide)
+            || spec.access() == ResourceAccessMode::Own
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+    })
+}
+
+/// Whether running `statement` can produce an allocation: it allocates or calls.
+fn statement_may_make_a_block(statement: &ProgramStatement) -> bool {
+    matches!(
+        statement,
+        ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+            | ProgramStatement::HeapAllocate { .. }
+    ) || any_statement_child(statement, statement_may_make_a_block)
 }
 
 pub(super) fn statement_may_write_memory(

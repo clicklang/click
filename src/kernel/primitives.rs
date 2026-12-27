@@ -609,6 +609,9 @@ pub enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// The start of every new block no address names, by which a function
+    /// remembers that it may have one. Only number zero is used.
+    UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
@@ -16010,6 +16013,21 @@ impl ResourceSpec {
 
     pub fn declared_name(&self) -> Option<&str> {
         self.term.declared_name()
+    }
+
+    /// Whether an owned resource this clause names may own a block that only
+    /// its body names, or that a call moved into it. `folded` answers for a
+    /// defined family's name.
+    pub(crate) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool) -> bool {
+        self.access() == ResourceAccessMode::Own
+            && match self.term() {
+                ResourceTerm::Token { name, .. } => token_may_hold_memory(name),
+                ResourceTerm::Publication { payload, .. } => payload
+                    .resource
+                    .contained_definition_name()
+                    .is_none_or(folded),
+                _ => self.contained_definition_name().is_some_and(folded),
+            }
     }
 
     pub(crate) fn contained_definition_name(&self) -> Option<&str> {

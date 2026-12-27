@@ -2991,6 +2991,12 @@ impl CompositeResourceDefinition {
         self.may_own_allocation
     }
 
+    /// Whether an instance can own a block that only its body names: it can own
+    /// an allocation, or an abstract resource a call moved one into.
+    pub(crate) fn may_hide_a_block(&self) -> bool {
+        self.may_own_allocation || self.owns_an_abstract_resource
+    }
+
     pub fn is_thread_confined(&self) -> bool {
         self.thread_confined
     }

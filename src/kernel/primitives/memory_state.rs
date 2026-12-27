@@ -1543,6 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
+            false,
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -4160,6 +4161,8 @@ pub(in crate::kernel) struct CallKeptOwnership {
     /// Whether a cell a member holds stays cached, not only readable across
     /// the call's edge.
     keeps_cells: bool,
+    /// Whether the call may hand back a block that nothing in the caller names.
+    may_leave_a_block: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4728,6 +4731,13 @@ impl CallKeptOwnership {
         self
     }
 
+    /// Record that the call may hand back a block nothing in the caller names,
+    /// as part of the call's own step.
+    pub(in crate::kernel) fn with_unnamed_block_if(mut self, may_leave_a_block: bool) -> Self {
+        self.may_leave_a_block = may_leave_a_block;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -4756,6 +4766,7 @@ impl CallKeptOwnership {
             opened,
             placement,
             keeps_cells: false,
+            may_leave_a_block: false,
         }
     }
 
@@ -6633,6 +6644,35 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Stands in the returned allocations for new blocks that no address names:
+    /// a call returned them inside a folded resource, or a loop left them.
+    fn some_unnamed_block() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
+    }
+
+    /// Records that this function may have received or made a block whose start
+    /// is not known. No byte changes.
+    pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
+        self.with_returned_starts(vec![Self::some_unnamed_block()])
+    }
+
+    /// Whether `pointer` may be to a new block that nothing here names: one may
+    /// exist, and the pointer was not passed in and is not read from memory as
+    /// it was at entry. Two keyed lookups.
+    pub(in crate::kernel) fn may_be_an_unnamed_new_block(&self, pointer: &Address) -> bool {
+        matches!(
+            pointer.base,
+            AddressBase::Symbolic(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+        ) && self.may_have_an_unnamed_new_block()
+            && !pointer.base.is_function_entry_load()
+    }
+
+    pub(in crate::kernel) fn may_have_an_unnamed_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_unnamed_block())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made and
     /// nothing has freed, or may have. It need not be tested for null yet.
     pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
@@ -7415,6 +7455,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7425,6 +7466,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
+        may_leave_a_block: bool,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7443,6 +7485,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
+            may_leave_a_block,
         )
     }
 
@@ -7462,6 +7505,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
+            false,
         )
     }
 
@@ -7473,6 +7517,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
+        may_leave_a_block: bool,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7492,6 +7537,12 @@ impl SymbolicMemory {
                 self.forget_zero_readings_under(ranges.iter().map(|range| &range.base().base))
             }
             None => self.forget_every_zero_reading(),
+        }
+        // An iteration may leave a new block under a name the head forgets.
+        if may_leave_a_block {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -8238,6 +8289,11 @@ impl SymbolicMemory {
         }
         for (start, count, padding) in opened {
             self.open_padding(start, *count, padding);
+        }
+        if kept.is_some_and(|kept| kept.may_leave_a_block) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -14299,26 +14355,6 @@ impl ExecutionState {
     /// See [`super::program_point::PathLink::renew_witness_names`].
     pub fn renew_witness_names(&mut self) {
         self.state_at_mut().point.renew_witness_names();
-    }
-
-    /// [`Self::renew_witness_names`] after a call from `caller`, which
-    /// `hides_new_blocks` if a resource it returns can hide a block it made.
-    pub(in crate::kernel) fn renew_witness_names_after_call(
-        &mut self,
-        caller: &Self,
-        hides_new_blocks: bool,
-    ) {
-        let hides_new_blocks = hides_new_blocks || caller.path_link().hides_new_blocks();
-        let point = &mut self.state_at_mut().point;
-        point.renew_witness_names();
-        point.set_hides_new_blocks(hides_new_blocks);
-    }
-
-    /// Whether `pointer` is one a resource body hides, and so may be to a block
-    /// made after function entry ([`super::program_point::PathLink::hides_new_blocks`]).
-    pub(in crate::kernel) fn may_be_hidden_new_block(&self, pointer: &Address) -> bool {
-        crate::kernel::functions::hidden_pointer_block(pointer).is_some()
-            && self.path_link().hides_new_blocks()
     }
 
     /// See [`super::program_point::PathLink::choose_witness`].
