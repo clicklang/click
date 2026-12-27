@@ -3482,3 +3482,4 @@ generated in resource bodies. Speed not measured.
 - 03:06 (real, 12-27): #8079 second queue failure was the OLD head; merged 9b0dd23131 -> 1bab60e5d8 pushed, CI running, auto-merge on. LESSON: after a push wait for check runs of the new sha before auto-merge. Six rows: loop patch f822a5b594 on 2df8778b02; lane 26's both-cells call HAS a way round; 5 nightly examples to rerun after lane 19's fix. Note: an_exact_distance_cancels_... fails only when run in one process beside other 'distance' tests (nextest OK).
 - 03:06 (real, 12-27): USER's #8081 (generic split loans) in queue; lane 14 merges 398 with it; attack later (lanes 23/26).
 - 03:07 (real, 12-27): 372 da86d11876 cJSON PASS (31/33 = same as its base). 322 head 5e2385ad at lane 1.
+- 03:09 (real, 12-27): lane 19's rebased repair 27/28; the 28th (in += n) comes from #8077, not #8073 -> lane 21. Open in repair: fold then proof if with folds in each arm at function exit. Wide corpus run going.
