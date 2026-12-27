@@ -3791,3 +3791,4 @@ generated in resource bodies. Speed not measured.
 - 15:38 (real, 12-27): SIX ROWS e7c06e09af GATE PASSES 11,361, Clippy; cost table fine (at most ~65 fixed; close() of unfold+fold beside plain cells +6/cell on 680). Lane 12's reduced loss CURED by exit-lookup repair 24147cb608 (16 lines); land together. Lend + exit-lookup gates ~16:25.
 - 15:40 (real, 12-27): SECOND GROUP cJSON 33/33, 16/16 (hand merge), units -0.203%; two files +3.7/+2.4% (implicit loop closer), lane 1 separates. Next build uses real merge 00941c3e38 + ed7b712dba + 24147cb608.
 - 15:40 (real, 12-27): 403 5df53b70b4 loses 0 of 498+34 loops (lane 17) -> ITEM 10 READY. Six rows also 0; but without 24147cb608 75 exit-separation programs refused -> LAND 24147cb608 WITH six rows. 46/95 old hash loses 386 of 498 (being repaired).
+- 15:42 (real, 12-27): USER YES: items 1-8 (item 3 = f2ecaffa9c two fixes) + 403, 401 documented.
