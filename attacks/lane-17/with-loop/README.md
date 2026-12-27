@@ -14,3 +14,7 @@ ownership".
   `w_match`, `w_outer`, `v_cond`, `v_cont`, `v_maintain`.
 - `by-hand/`, `generate.py SEED COUNT DIR`: the wider attack on fcac6ca99d. `F_*` and `X_*` must be
   refused, `B_*` and `T_*` are true; `L_*` are true but may be refused.
+
+- `on-the-fix/`: written against 5366558b4a: aliases, binders, nested and folded copies. Only `ok_*` may verify.
+- `generate-modes.py SEED COUNT DIR MODE`: the same generator with the loop in a proof `if` in a `with`,
+  in no `with`, or between `unfold` and `fold` (`with`, `plain`, `unfold`).
