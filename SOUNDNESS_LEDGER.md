@@ -3934,3 +3934,4 @@ generated in resource bodies. Speed not measured.
 - 21:28 (real, 12-27): NEXT LIST passes cJSON/json-c on top of first list + 377 (6e7ea25faa, f9f0009eea, e210a6c77e, e88e1bcfdf). Lane 16 builds a fourth tree of both lists (without 412/equal pointer).
 - 21:29 (real, 12-27): fourth tree 1d4d4061c0 (both lists, no 412/equal pointer), gate running. Third tree: 0 of 642 false accepted.
 - 21:35 (real, 12-27): crash fix e210a6c77e gate PASSES (11,356+5). 412 new d1bcd620eb (434/25 lines; gate running; lanes 17, 26 attack). 414 separate, ~150+ lines for all forms, after 412.
+- 21:36 (real, 12-27): lane 16: 412's 11 refusal tests all accepted on old master, second and fourth tree (old hole, not introduced by 377 or list); correct ones verify everywhere.
