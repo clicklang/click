@@ -3523,7 +3523,19 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                         .map(|support| (requirement.fact.clone(), support)),
                 );
             }
-            canonical_transferred_ownership.push(None);
+            // The bytes come back as the pieces held them, as one owner's do.
+            let borrowed = (requirement.role == ResourceTransferRole::Borrow)
+                .then(|| {
+                    super::primitives::borrowed_with_claims_of_pieces(
+                        &requirement.fact,
+                        supports
+                            .iter()
+                            .filter_map(|support| residual.owned_fact_for_occurrence(*support)),
+                        assumptions,
+                    )
+                })
+                .flatten();
+            canonical_transferred_ownership.push(borrowed);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
             remaining.publish_memory_changes_from(&residual, assumptions);
@@ -4140,7 +4152,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     // A window the source claims does not carry to a slice
                     // named from another pointer. Where it holds the whole
                     // slice, the slice claims all of its bytes instead.
-                    let claims_all = range.claimed_window().is_none()
+                    let claims_all = range.claimed_windows().next().is_none()
                         && owned
                             .claims_written(&ResourceFact::view_memory(range.clone()), assumptions);
                     let range = if claims_all {

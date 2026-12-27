@@ -3715,7 +3715,7 @@ impl MemoryRange {
         self.carrier = source.carrier.clone();
         self.written = match &source.written {
             // A window keeps its meaning only over the same coordinates.
-            WrittenPart::Window(..)
+            WrittenPart::Windows(..)
                 if self.base != source.base
                     || self.element_width != source.element_width
                     || self.kind != source.kind =>
@@ -3727,27 +3727,42 @@ impl MemoryRange {
         self
     }
 
-    /// The window a checked claim says is written, which may reach past this
-    /// range. It speaks only for bytes the range holds: a part taken out of
-    /// the range may since have lost its values. Use it where the bytes asked
-    /// about are known to be in the range, and [`Self::written_part`] elsewhere.
-    pub(in crate::kernel) fn claimed_window(&self) -> Option<Self> {
-        let (start, end) = match &self.written {
-            WrittenPart::Unknown => return None,
-            WrittenPart::All => return Some(self.clone()),
-            WrittenPart::Window(start, end) => (start.clone(), end.clone()),
+    /// The windows a checked claim says are written, which may reach past this
+    /// range. They speak only for bytes the range holds: a part taken out of
+    /// the range may since have lost its values. Use them where the bytes asked
+    /// about are known to be in the range, and [`Self::written_parts`] elsewhere.
+    pub(in crate::kernel) fn claimed_windows(&self) -> impl Iterator<Item = Self> + '_ {
+        let (whole, windows) = match &self.written {
+            WrittenPart::Unknown => (None, &[][..]),
+            WrittenPart::All => (Some(self.clone()), &[][..]),
+            WrittenPart::Windows(windows) => (None, &windows[..]),
         };
-        let mut part = self.clone();
-        part.start_bound = start;
-        part.end_bound = end;
-        part.written = WrittenPart::All;
-        Some(part)
+        whole.into_iter().chain(windows.iter().map(|(start, end)| {
+            let mut part = self.clone();
+            part.start_bound = start.clone();
+            part.end_bound = end.clone();
+            part.written = WrittenPart::All;
+            part
+        }))
     }
 
-    /// The part of this range a checked claim says is written: the claimed
-    /// window, cut to the range. `None` where the facts do not order the two.
-    pub(in crate::kernel) fn written_part(&self, assumptions: &PureFactContext) -> Option<Self> {
-        let mut part = self.claimed_window()?;
+    /// The parts of this range a checked claim says are written.
+    pub(in crate::kernel) fn written_parts<'a>(
+        &'a self,
+        assumptions: &'a PureFactContext,
+    ) -> impl Iterator<Item = Self> + 'a {
+        self.claimed_windows()
+            .filter_map(|window| self.written_part(window, assumptions))
+    }
+
+    /// One claimed window, cut to the range. `None` where the facts do not
+    /// order the two.
+    pub(in crate::kernel) fn written_part(
+        &self,
+        window: Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let mut part = window;
         if matches!(self.written, WrittenPart::All) {
             return Some(part);
         }
@@ -3787,6 +3802,18 @@ impl MemoryRange {
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
     }
 
+    /// Whether the facts put `window`, one of [`Self::claimed_windows`], wholly
+    /// outside this range, as a window is on a piece split off beside it. It
+    /// then claims nothing.
+    pub(in crate::kernel) fn window_misses(
+        &self,
+        window: &Self,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.bounds_are_ordered(&window.end_bound, &self.start_bound, assumptions)
+            || self.bounds_are_ordered(&self.end_bound, &window.start_bound, assumptions)
+    }
+
     /// Whether the claim names a window that covers this whole range, as what
     /// a call leaves of a longer range does. It is then a claim to all of it,
     /// which can be restated at another base where a window cannot.
@@ -3794,13 +3821,14 @@ impl MemoryRange {
         let covers = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
             low == high || self.bounds_are_ordered(low, high, assumptions)
         };
-        matches!(&self.written, WrittenPart::Window(start, end)
-            if covers(start, &self.start_bound) && covers(&self.end_bound, end))
+        matches!(&self.written, WrittenPart::Windows(windows)
+        if windows.iter().any(|(start, end)| {
+            covers(start, &self.start_bound) && covers(&self.end_bound, end)
+        }))
     }
 
     /// `joined`, made of `self` and the abutting `other` over one base, holds
-    /// the written bytes of both. One window describes the result: the two
-    /// join where they meet, and otherwise the first one found stands.
+    /// the written bytes of both. The windows that meet between them join.
     pub(in crate::kernel) fn with_written_parts_of(
         mut self,
         first: &Self,
@@ -3811,18 +3839,26 @@ impl MemoryRange {
         self.promises_no_value = first.promises_no_value || second.promises_no_value;
         self.written = match (&first.written, &second.written) {
             (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
-            _ => match (
-                first.written_part(assumptions),
-                second.written_part(assumptions),
-            ) {
-                (Some(low), Some(high)) if meets(&low, &high) => {
-                    WrittenPart::Window(low.start_bound, high.end_bound)
+            _ => {
+                let mut parts: Vec<Self> = first.written_parts(assumptions).collect();
+                let mut after = second.written_parts(assumptions).peekable();
+                if let (Some(low), Some(high)) = (parts.last_mut(), after.peek())
+                    && meets(low, high)
+                {
+                    low.end_bound = high.end_bound.clone();
+                    after.next();
                 }
-                (Some(part), _) | (None, Some(part)) => {
-                    WrittenPart::Window(part.start_bound, part.end_bound)
+                parts.extend(after);
+                parts.truncate(WrittenPart::WINDOW_LIMIT);
+                if parts.is_empty() {
+                    WrittenPart::Unknown
+                } else {
+                    let windows = parts
+                        .into_iter()
+                        .map(|part| (part.start_bound, part.end_bound));
+                    WrittenPart::Windows(windows.collect())
                 }
-                (None, None) => WrittenPart::Unknown,
-            },
+            }
         };
         self
     }
@@ -4262,7 +4298,7 @@ impl MemoryRange {
         Self {
             written: match &self.written {
                 // A window is read from the base it was stated over.
-                WrittenPart::Window(..) if base != self.base => WrittenPart::Unknown,
+                WrittenPart::Windows(..) if base != self.base => WrittenPart::Unknown,
                 written => written.clone(),
             },
             start_bound: bound(start),

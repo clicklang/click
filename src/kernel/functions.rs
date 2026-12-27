@@ -16343,7 +16343,11 @@ fn initialize_produced_memory(
             {
                 memory = memory.with_initialized_call_output(&start, byte_span);
             }
-            None => memory = memory.with_initialized_object(&start, byte_span),
+            None => {
+                memory = memory
+                    .with_padding_written_under_every_name(&start, byte_span, assumptions)
+                    .with_initialized_object(&start, byte_span);
+            }
         }
         if let Some(padding) = segment.padding() {
             memory = memory.with_object_padding(&start, padding.count_in(range), padding);

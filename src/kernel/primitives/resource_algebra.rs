@@ -1903,7 +1903,7 @@ impl ReadAuthority<'_> {
                     .is_some_and(|range| match &range.written {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
-                        WrittenPart::Window(..) => range.claimed_window().is_some_and(|part| {
+                        WrittenPart::Windows(..) => range.claimed_windows().any(|part| {
                             if part.has_wide_bounds() {
                                 assumptions.pointer_access_in_wide_range(pointer, width, &part)
                             } else {
@@ -6226,8 +6226,8 @@ impl ResourceContext {
                 crate::instrumentation::record_deterministic_work(1);
                 let claims_as_much = |held: &MemoryRange| match (&range.written, &held.written) {
                     (WrittenPart::Unknown, _) | (_, WrittenPart::All) => true,
-                    (WrittenPart::Window(start, end), WrittenPart::Window(from, to)) => {
-                        from == start && to == end
+                    (WrittenPart::Windows(ours), WrittenPart::Windows(theirs)) => {
+                        ours.iter().all(|window| theirs.contains(window))
                     }
                     _ => false,
                 };
@@ -6264,7 +6264,7 @@ impl ResourceContext {
             };
             let claims_as_much = match range.written {
                 WrittenPart::Unknown => false,
-                WrittenPart::Window(..) => range != written,
+                WrittenPart::Windows(..) => range != written,
                 WrittenPart::All => true,
             };
             if claims_as_much
@@ -6274,11 +6274,13 @@ impl ResourceContext {
                 continue;
             }
             // A window may lie outside the range: its users keep to the
-            // bytes held, see `MemoryRange::written_part`.
+            // bytes held, see `MemoryRange::written_parts`.
             range.written = if range == written {
                 WrittenPart::All
             } else {
-                WrittenPart::Window(written.start_bound.clone(), written.end_bound.clone())
+                range
+                    .written
+                    .with_window(&written.start_bound, &written.end_bound)
             };
             let storage = std::sync::Arc::make_mut(&mut self.storage);
             storage.facts.insert(*entry, fact);
@@ -6398,7 +6400,7 @@ impl ResourceContext {
             }
             let claims = holder
                 .memory_ranges_beside(range)
-                .filter_map(|held| held.written_part(assumptions))
+                .flat_map(|held| held.written_parts(assumptions))
                 .collect::<Vec<_>>();
             for claim in claims {
                 self = self.with_claimed_written(&claim);
@@ -16891,10 +16893,9 @@ impl ResourceFact {
         assumptions: &PureFactContext,
     ) -> bool {
         self.memory_range()
-            .and_then(MemoryRange::claimed_window)
-            .is_some_and(|part| {
-                resource_fact_entails(&Self::view_memory(part), required, assumptions)
-            })
+            .into_iter()
+            .flat_map(MemoryRange::claimed_windows)
+            .any(|part| resource_fact_entails(&Self::view_memory(part), required, assumptions))
     }
 
     /// This fact without a claim that its bytes are written.
@@ -17153,6 +17154,41 @@ fn combine_memory_resource_facts(
         ) => merge_memory_ranges(left, right, assumptions).map(ResourceFact::own_memory),
         _ => None,
     }
+}
+
+/// `required`, which a call borrows joined from several `pieces`, with what
+/// they claim is written. Each claim is cut to its piece and restated at the
+/// required base; one that cannot be is lost. `None` where nothing is claimed.
+/// Visits the pieces.
+pub(in crate::kernel) fn borrowed_with_claims_of_pieces<'a>(
+    required: &ResourceFact,
+    pieces: impl Iterator<Item = &'a ResourceFact>,
+    assumptions: &PureFactContext,
+) -> Option<ResourceFact> {
+    let mut borrowed = required.clone();
+    let ResourceFact::Own(Resource::Memory(range), _) = &mut borrowed else {
+        return None;
+    };
+    range.written = WrittenPart::Unknown;
+    for piece in pieces.filter_map(ResourceFact::memory_own_range) {
+        crate::instrumentation::record_deterministic_work(1);
+        for part in piece.written_parts(assumptions) {
+            let part = if part.base() == range.base()
+                || assumptions.pointers_known_equal(part.base(), range.base())
+            {
+                part
+            } else if let Some(part) = memory_range_rebased(&part, range.base(), assumptions) {
+                part
+            } else {
+                continue;
+            };
+            if part.element_width() == range.element_width() && part.kind() == range.kind() {
+                let [start, end] = part.stored_bounds();
+                range.written = range.written.with_window(start, end);
+            }
+        }
+    }
+    (!matches!(range.written, WrittenPart::Unknown)).then_some(borrowed)
 }
 
 /// Whether `high` starts at the very bound that ends `low`, over one base.

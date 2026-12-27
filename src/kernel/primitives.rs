@@ -6039,17 +6039,41 @@ impl Ord for SegmentValueRuns {
 /// stay written while the range holds them, except under a copy of unwritten
 /// bytes, which [`HeapMemory::holds_copied_unwritten`] records. Bytes taken
 /// out of the range may come back unwritten, so a claim ends with the range:
-/// see [`MemoryRange::written_part`].
+/// see [`MemoryRange::written_parts`].
 #[derive(Clone, Debug, Default)]
 pub(super) enum WrittenPart {
     #[default]
     Unknown,
     /// Every byte, so also every byte of any part of the range.
     All,
-    /// The elements between two endpoints read as the range's own bounds are.
-    /// They may lie outside the range, and then the claim covers only those
-    /// inside it.
-    Window(StoredMachineTerm, StoredMachineTerm),
+    /// The elements between each two endpoints, read as the range's own bounds
+    /// are: at least one pair and at most [`WrittenPart::WINDOW_LIMIT`]. They
+    /// may lie outside the range, and then the claim covers only those inside
+    /// it.
+    Windows(Arc<[(StoredMachineTerm, StoredMachineTerm)]>),
+}
+
+impl WrittenPart {
+    /// How many written stretches one range keeps apart. Joining clauses over
+    /// one array copies them, so the number is bounded; a further one is lost,
+    /// which only refuses its bytes.
+    pub(super) const WINDOW_LIMIT: usize = 4;
+
+    /// These windows and the one from `start` to `end`, which stands for any
+    /// other from the same start and extends the last one where that ends at
+    /// `start`. Past the limit the oldest is lost.
+    fn with_window(&self, start: &StoredMachineTerm, end: &StoredMachineTerm) -> Self {
+        let held = match self {
+            Self::Windows(windows) => &windows[..],
+            Self::Unknown | Self::All => &[],
+        };
+        let mut windows: Vec<_> = held.iter().filter(|(from, _)| from != start).collect();
+        let met = windows.pop_if(|(_, to)| to == start);
+        let added = (met.map_or(start, |(from, _)| from).clone(), end.clone());
+        windows.push(&added);
+        let first = windows.len().saturating_sub(Self::WINDOW_LIMIT);
+        Self::Windows(windows[first..].iter().copied().cloned().collect())
+    }
 }
 
 #[derive(Clone, Debug)]
