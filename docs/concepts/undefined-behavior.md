@@ -133,6 +133,17 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A block may also be named from a pointer that lies in it. After
+`consumes allocation(x - 1, 8)`, `x` counts as freed
+(`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
+it does for `x - n` when the constant bounds known for `n` put `x` inside the
+block
+(`mdtests/a_pointer_a_bounded_distance_into_a_freed_block_is_unusable.md`).
+Bounds that do not decide it leave `x` usable. After
+`consumes allocation(x - 2, 8)`, `x` is the end of the block, and counts as
+freed unless it is known to be in a live object
+(`mdtests/a_pointer_at_the_end_of_a_freed_block_named_from_it_is_unusable.md`).
+
 A known equality ties a pointer to the freed block as well: the result of a
 call whose contract ensures `result == x`, a parameter with `requires r == p`,
 a pointer that the path found `== p` in a condition
@@ -164,8 +175,24 @@ equalities between them, such as `u == r` and `r == p + 1`
 Each equality must give the pointer that is used, or the next one on the way to
 the block, alone on one side; which side does not matter
 (`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
-A use of `r` reached only through a longer chain, or through an equality such as
-`r - 1 == p` or `p == r - 1`, is not refused.
+An equality that gives the block's own start from the pointer, such as
+`p == r - 1`, is followed too
+(`mdtests/a_pointer_known_to_lie_in_a_freed_block_is_unusable.md`), and so are
+equalities to several freed blocks, in any order
+(`mdtests/a_pointer_displaced_from_two_freed_blocks_is_checked_against_both.md`).
+Any chain of equalities at constant distances is followed exactly, however many
+others there are
+(`mdtests/a_freed_block_is_found_past_any_number_of_unrelated_equalities.md`).
+At distances that are not constant, such as `r == p + n`, one step is followed,
+from the pointer that is used itself. At most four such equalities are kept for
+a pointer. With more, every use of it after a `free` is refused unless it is
+known to be live. Two such steps, or one after a constant step, are not
+followed. Neither is a comparison in the program that places a pointer inside
+the block, such as `if (r == p + 1)`: only one with the block's start is.
+
+An object is known to be live when a held resource covers its first byte or
+holds its allocation, under any pointer known to be equal
+(`mdtests/a_live_object_past_a_freed_block_is_usable_under_another_name.md`).
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say
