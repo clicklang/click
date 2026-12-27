@@ -3715,3 +3715,4 @@ generated in resource bodies. Speed not measured.
 - 11:59 (real, 12-27): 408+409 da04d06b6f: cJSON 33/33, json-c 16/16. Full list build ~12:20. Merge conflict to keep both sides: cell_tests.rs (d256e8314c vs 8cb32e374b).
 - 11:59 (real, 12-27): da04d06b6f FAILED gate (refused 4 correct mdtests, split ranges); repaired cc75516239, final commit + gate + scaling to come; lanes 1, 17 rerun on final.
 - 12:00 (real, 12-27): lane 20: 409 confined to loops (C, C++ incl. try in body); other joins refuse. 403: false 123->0 of 750, correct 622->559, mostly a token call inside an if -> lane 3 to fix before asking.
+- 12:01 (real, 12-27): lane 17: 5366558b4a good; 24147cb608 loses nothing (2,997). cc75516239 verdict next.
