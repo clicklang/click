@@ -3959,3 +3959,4 @@ generated in resource bodies. Speed not measured.
 - 22:22 (real, 12-27): 413 trial 3733c5c55c keeps swap-remove, shift, pop (fallback); 407 W refuses pop + lending the whole array. Lane 3 stops coding, feeds the family design.
 - 22:23 (real, 12-27): lock 41bc1f1838 cJSON pass, 0 units; landing conflict end of src/kernel/owned_footprint_reach.rs (keep both test mods). Lane 1 idle.
 - 22:27 (real, 12-27): lane 17's callee-leaves-freed-pointer = second half of 407 (no new row). Lane 17 builds one labelled set for the family. Lane 13 replacing 7224573f02.
+- 22:34 (real, 12-27): 407 costs: strict W 65 of 1,137 (5.7%), looser N 25 (2.2%), loops 0 of 823 both; every refusal = call overwriting the freed pointer unread. Goes into the family design.
