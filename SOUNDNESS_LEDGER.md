@@ -3763,3 +3763,4 @@ generated in resource bodies. Speed not measured.
 - 14:21 (real, 12-27): 6a4c31ec42 WITHDRAWN: opens a hole (59 false programs, separate(buf(p), a[1])). Item 3 = 38509a0d0a again (three fixes; text restored); lane 20 confirming; lane 16 rebuilds.
 - 14:24 (real, 12-27): CORRECTION lane 20: 6a4c31ec42 doesn't cause the hole, it makes an existing one (separation from open buf(p) survives a write that grows it; complete proof 7 vs 0) reachable more often. Cured by six rows (2a2e09d86a etc). 6a4c31ec42 to land only WITH/AFTER six rows; item 3 stays 38509a0d0a.
 - 14:25 (real, 12-27): lane 16 independently: hole on plain master (with(buf(a)) then separate(buf(a), a[1])), refused on the tree WITH six rows; new short tree with 38509a0d0a gating.
+- 14:32 (real, 12-27): stored-block 7d2f4e4a17 APPROVED by lane 17 (9,229 mdtests, 3 expected changes). 46/95 attack: first 74 false all refused.
