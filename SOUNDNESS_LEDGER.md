@@ -3572,3 +3572,4 @@ generated in resource bodies. Speed not measured.
 - 06:39 (real, 12-27): master + 569055355a still cJSON 32/33 (parse-string-tokens:1673): needs lane 19's 3b58bfe3d1, cJSON on it ~06:55, work ~07:10.
 - 06:39 (real, 12-27): SIX ROWS 78b56884ce CLEARED by lane 12 (0/372, 0/600 false; 0 lost in 1,032 family); waits lane 16 audit, lane 1 cJSON, lane 7 lend repair on it; page by lane 17.
 - 06:40 (real, 12-27): lane 7: #8076 borrow regression repaired b9a4934fa2 (on 7d4cbb6d1c; borrows.rs +20/-15; gate 11,316 + Clippy; 12/12 correct, 9/9 false refused; master refuses 8 of 12) -> USER (pr8076.md). Lend repair on 78b56884ce gating.
+- 06:41 (real, 12-27): lane 26: all seven waiting heads merge cleanly; combined build running. First merge half done: 80 false accepted = 77 row 380 + 3 generator mistakes.
