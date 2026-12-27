@@ -3866,3 +3866,4 @@ generated in resource bodies. Speed not measured.
 - 18:20 (real, 12-27): check-in. #8108 (user's, Rust computed borrow origins) merged, master 5deed95f9e; lane 19 asked to attack it. #8109 and #8107 (user's) open.
 - 18:21 (real, 12-27): 377 762f8f2cfd passes cJSON 33/33, json-c 16/16; waits lane 26's counts. Master 5deed95f9e merges cleanly with all nine items; lane 7 gating 6619ef600e on it.
 - 18:27 (real, 12-27): row 413 added (lane 26). 388 on 2c260e4687: 253 of 254 false refused (the one left = 413), loses 46 of 1,459 correct (3.2%); 1,200 more running.
+- 18:27 (real, 12-27): loop speed A+B 6098ddaca9 (lane 21, on 752325403e) gate 11,344+5, Clippy; ints@128 359,955->65,294, arrays 658,896->458,825; old/new comparison + nightly scaling pending. Array index draft written, not compiled.
