@@ -864,6 +864,8 @@ impl<'a> Proof<'a> {
             let facts = self.with_separations_of_recorded_owners(facts, goal);
             let facts = facts.with_containments_in_held_owners(goal, held);
             let facts = facts.with_separations_of_containers(goal);
+            // The goal can name part of a range the partition owns whole.
+            let facts = facts.with_selected_held_resource_separation(goal, held);
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()

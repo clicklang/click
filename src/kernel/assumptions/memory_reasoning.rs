@@ -4028,8 +4028,11 @@ impl PureFactContext {
         }
         let pointer = requested.start_pointer();
         for base in additive_base_spellings(&pointer) {
-            for alias in std::iter::once(&base).chain(self.exact_pointer_aliases(&base)) {
-                for (entry, range) in resources.owned_memory_members_with_base(alias) {
+            // Several aliases are left to the index below, not walked.
+            let mut aliases = self.exact_pointer_aliases(&base);
+            let alias = aliases.next().filter(|_| aliases.next().is_none());
+            for base in std::iter::once(&base).chain(alias) {
+                for (entry, range) in resources.owned_memory_members_with_base(base) {
                     if self.kept_range_holds_access(range, &pointer, bytes) {
                         return Some((entry, range));
                     }
