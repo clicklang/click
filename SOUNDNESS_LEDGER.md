@@ -3593,3 +3593,4 @@ generated in resource bodies. Speed not measured.
 - 07:20 (real, 12-27): lane 16: #8093 fully clean (gap: tails of two erase_color proofs, budget on both sides) -> auto-merge ON. SIX ROWS 78b56884ce audit CLEAN: mdtests 9,242 same as master, 195 examples/integrations files same; 10 more unraised facts, all in new mdtests.
 - 07:22 (real, 12-27): 403 49f4e6f254 gate OK (11,312+5); Clippy + lane 26 count left. 401 page 573f460e54. #8093, #8095 queued.
 - 07:23 (real, 12-27): SIX ROWS 78b56884ce + 3b58bfe3d1: cJSON 33/33, json-c 16/16, work -0.357%. 402 e0e6d0c1e2 cJSON ~07:38.
+- 07:24 (real, 12-27): lane 19 CORRECTION: 3b58bfe3d1 does not repair rbtree_size_erase_repair (46 of 47 size proofs): parent->w == X no longer derived from parent == top, top->w == X (#8073); tracing. 7 of 7 other broken files pass with 30529e87da on top; work +0.2-0.8%, nothing newly refused in 395 files.
