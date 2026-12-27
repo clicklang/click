@@ -75,6 +75,7 @@ impl NamedAuthorities {
             fact,
             ResourceFact::Own(
                 Resource::Memory(_)
+                    | Resource::Completion(_)
                     | Resource::MutexLive(_)
                     | Resource::MutexUse(_)
                     | Resource::ConditionalMutexGuard(_)
@@ -87,12 +88,7 @@ impl NamedAuthorities {
         {
             return Err(NamedAuthorityError::NotExclusiveAuthority);
         }
-        if self.contains_binder(binder)
-            || state
-                .thread_ledger
-                .as_ref()
-                .is_some_and(|ledger| ledger.has_completion_name(binder))
-        {
+        if self.contains_binder(binder) {
             return Err(NamedAuthorityError::AlreadyBound);
         }
         let (occurrence, _) = state
@@ -131,7 +127,22 @@ impl NamedAuthorities {
             .then_some(&alias.fact)
     }
 
-    #[cfg(test)]
+    /// Find the original name across a checked transfer, even when a
+    /// caller leaves the formal binder implicit. Only a live occurrence
+    /// in the source frame selects a name.
+    pub(super) fn name_of(
+        &self,
+        fact: &ResourceFact,
+        state: &ExecutionState,
+    ) -> Option<AuthorityId> {
+        let (occurrence, _) = state.resources.unique_owned_occurrence_for_fact(fact)?;
+        self.occupied.get(&occurrence).copied()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.aliases.is_empty()
+    }
+
     pub(in crate::kernel) fn forget(&self, binder: AuthorityId) -> Self {
         let Some(previous) = self.aliases.get(&binder) else {
             return self.clone();
@@ -146,7 +157,7 @@ impl NamedAuthorities {
     }
 
     /// Transport one checked name across a resource-context transfer that
-    /// inserted a new occurrence for the very same memory or mutex fact.
+    /// inserted a new occurrence for the very same authority.
     /// The old occurrence need not survive, but its recorded fact must match
     /// exactly; a guard from a later acquisition cannot inherit this name.
     pub(in crate::kernel) fn rebind_existing_exact(
