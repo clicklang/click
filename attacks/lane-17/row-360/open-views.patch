@@ -1,7 +1,7 @@
 From 73438181a14a7be4ffdcf602de4e2ccf77a54a0f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 14:39:40 +0000
-Subject: [PATCH 1/2] Withdraw what an opened resource published until its
+Subject: [PATCH 1/3] Withdraw what an opened resource published until its
  scope closes
 
 While `with(r)` was open, `r` stayed listed beside its body and kept the
@@ -485,7 +485,7 @@ index c76619b87e..6011dca8fb 100644
 From f89c76b778c1bbe8e8f946743995f40a59a4c217 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:31:34 +0000
-Subject: [PATCH 2/2] Test that an open resource does not lend bytes left
+Subject: [PATCH 2/3] Test that an open resource does not lend bytes left
  unwritten
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -595,6 +595,221 @@ index 0000000000..dd8bf0d3eb
 +```expect
 +pass
 +```
+-- 
+2.43.0
+
+
+From 1c8487a7c1d1e7636034510b0d062018a962a358 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:02:29 +0000
+Subject: [PATCH 3/3] Do not take a freed block for kept because an open
+ resource owned it
+
+While a resource is open it stays listed beside its exposed body. A call that
+freed a block out of that body still found the block in the listed resource,
+so the caller could go on using pointers into it. A call now compares what it
+consumed with what the caller holds without its open resources.
+
+An open resource can also be observed when a call gave its body back in
+adjacent pieces.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...an_opened_resource_is_not_settled_by_it.md |  4 +-
+ ...served_while_its_body_is_held_in_pieces.md | 27 ++++++++++++++
+ ...urce_does_not_keep_a_block_a_call_freed.md | 37 +++++++++++++++++++
+ src/kernel/functions.rs                       |  4 ++
+ src/kernel/population_access.rs               | 14 ++++++-
+ src/kernel/proof/execution.rs                 | 28 +++++++++-----
+ 6 files changed, 100 insertions(+), 14 deletions(-)
+ create mode 100644 mdtests/an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.md
+ create mode 100644 mdtests/an_open_resource_does_not_keep_a_block_a_call_freed.md
+
+diff --git a/mdtests/a_free_inside_an_opened_resource_is_not_settled_by_it.md b/mdtests/a_free_inside_an_opened_resource_is_not_settled_by_it.md
+index 7631827571..f4fcb65fa3 100644
+--- a/mdtests/a_free_inside_an_opened_resource_is_not_settled_by_it.md
++++ b/mdtests/a_free_inside_an_opened_resource_is_not_settled_by_it.md
+@@ -2,7 +2,7 @@
+ 
+ An open `two(b)` stays listed beside its exposed body. The block `free(b)`
+ takes is a piece of that body, so `two(b)` does not show that the memory it
+-covers misses the block.
++covers misses the block. The scope cannot close without the piece.
+ 
+ ```c filename=a_free_inside_an_opened_resource_is_not_settled_by_it.c
+ #include <stdlib.h>
+@@ -27,5 +27,5 @@ void f(int32* b) {
+ ```
+ 
+ ```expect
+-fail: resource would remain usable after its allocation is freed
++fail: closing `with(two(b))` failed
+ ```
+diff --git a/mdtests/an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.md b/mdtests/an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.md
+new file mode 100644
+index 0000000000..346ea6c334
+--- /dev/null
++++ b/mdtests/an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.md
+@@ -0,0 +1,27 @@
++# An open resource can be observed while its body is held in pieces
++
++`rd` gives `s[0]` back beside `s[1]`. Together they are still the whole body.
++
++```c filename=an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.c
++int rd(int *p) { return *p; }
++int f(int *s) { int a; a = rd(s); a = *s; a = *s; return a; }
++```
++
++```click
++verifying "an_open_resource_can_be_observed_while_its_body_is_held_in_pieces.c";
++resource each(p: int32*) {
++    forall (k: int32) where 0 <= k and k < 2 { owns p[k..k + 1]; }
++    fact *p == 1;
++}
++int32 rd(int32* p) { views *p; ensures result == *p; }
++int32 f(int32* s) { owns each(s); ensures result == 1; } by {
++    step();
++    with (each(s)) { observe(each(s)); step(); observe(each(s)); step(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/an_open_resource_does_not_keep_a_block_a_call_freed.md b/mdtests/an_open_resource_does_not_keep_a_block_a_call_freed.md
+new file mode 100644
+index 0000000000..003ef90165
+--- /dev/null
++++ b/mdtests/an_open_resource_does_not_keep_a_block_a_call_freed.md
+@@ -0,0 +1,37 @@
++# An open resource does not keep a block a call freed
++
++`guarded(s)` stays listed while its scope is open, but `drop` took the block out
++of the exposed body and freed it. The comparison uses a freed pointer.
++
++```c filename=an_open_resource_does_not_keep_a_block_a_call_freed.c
++#include <stdlib.h>
++void drop(int *p) { free(p); }
++void spin(int *p) { while (1) { } }
++int f(int *s) { int a = 0; drop(s); a = s == 0; spin(s); return a; }
++```
++
++```click
++verifying "an_open_resource_does_not_keep_a_block_a_call_freed.c";
++resource guarded(p: int32*) { owns *p; owns allocation(p, 4); }
++void drop(int32* p) { consumes *p; consumes allocation(p, 4); }
++void spin(int32* p) diverges { produces *p; produces allocation(p, 4); } by {
++    loop diverges { invariant true; }
++    step_until(function.exit);
++    close();
++}
++int32 f(int32* s) diverges { owns guarded(s); } by {
++    step();
++    step();
++    with (guarded(s)) {
++        step();
++        step();
++        step();
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index f56681f94e..e34fc3184f 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -12188,6 +12188,10 @@ fn apply_verified_heap_allocation_delta(
+     // The output resources are expanded at the call's output point, so
+     // whether they expose an allocation is asked there too.
+     let output_point = output_state.program_point();
++    // The caller keeps no allocation through a member whose body it opened:
++    // the call can have consumed it out of that body.
++    let preserved_caller_resources =
++        &mutex_state.without_open_members(preserved_caller_resources, assumptions);
+     let mut effects = Vec::new();
+     let mut retired_allocations = Vec::new();
+     let mut continued_tokens = Vec::new();
+diff --git a/src/kernel/population_access.rs b/src/kernel/population_access.rs
+index 4dfa852148..8fcfbc2f36 100644
+--- a/src/kernel/population_access.rs
++++ b/src/kernel/population_access.rs
+@@ -259,6 +259,17 @@ impl ExecutionState {
+                 .is_some()
+     }
+ 
++    /// `resources` without the owned members whose bodies are open. Such a
++    /// member stays listed beside its exposed body, which alone says what is
++    /// still held of it. One indexed removal per open body.
++    pub(in crate::kernel) fn without_open_members(
++        &self,
++        resources: &ResourceContext,
++        assumptions: &PureFactContext,
++    ) -> ResourceContext {
++        self.split_owned_open_members(resources, assumptions).1
++    }
++
+     /// Whether `view` can only be served by an owned member whose body is
+     /// open. The member's facts may not hold until its body is restored.
+     pub(in crate::kernel) fn views_open_member(
+@@ -268,8 +279,7 @@ impl ExecutionState {
+     ) -> bool {
+         self.population_access.0.is_some()
+             && !self
+-                .split_owned_open_members(&self.resources, assumptions)
+-                .1
++                .without_open_members(&self.resources, assumptions)
+                 .satisfies_fact(view, assumptions)
+     }
+ 
+diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
+index ce621b3172..c92ef29f04 100644
+--- a/src/kernel/proof/execution.rs
++++ b/src/kernel/proof/execution.rs
+@@ -2966,18 +2966,26 @@ impl CheckedResourceObservation {
+         };
+         let observed_at = after_state.program_point();
+         let described = after_state.description();
+-        let body_is_held = raw_children
+-            .iter()
+-            .filter(|fact| fact.is_own())
+-            .all(|fact| {
+-                before_state
+-                    .resources()
+-                    .directly_supporting_fact(fact, assumptions)
+-                    .is_some()
+-            });
++        let mut body = raw_children.iter().filter(|fact| fact.is_own());
++        let mut body_is_held = body.clone().all(|fact| {
++            before_state
++                .resources()
++                .directly_supporting_fact(fact, assumptions)
++                .is_some()
++        });
++        let observes_open_member =
++            !body_is_held && before_state.views_open_member(observed, assumptions);
++        if observes_open_member {
++            // A call can give a range of the body back in pieces.
++            body_is_held = body
++                .try_fold(before_state.resources().clone(), |held, fact| {
++                    held.without_fact_incrementally(fact, assumptions)
++                })
++                .is_some();
++        }
+         let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
+         // Its facts were stated of a body a call may since have taken.
+-        if !body_is_held && before_state.views_open_member(observed, assumptions) {
++        if observes_open_member && !body_is_held {
+             return Err(
+                 "the observed resource is open and its body is not held here; observe it after its scope closes",
+             );
 -- 
 2.43.0
 
