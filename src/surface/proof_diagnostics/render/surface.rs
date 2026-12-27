@@ -3983,7 +3983,11 @@ impl Printer<'_> {
                     return None;
                 }
                 let scrutinee = self.algebraic(scrutinee, depth + 1)?;
-                if let [arm] = arms.as_slice()
+                // In a proof a retained result's type is only known at
+                // execution. Keep the tuple pattern to supply its arity
+                // when the proof is parsed before replay.
+                if !scrutinee.text.ends_with(".result")
+                    && let [arm] = arms.as_slice()
                     && let AlgebraicTermNode::Variable(body) = arm.body.node
                     && let Some(index) = projected_binding(&arm.variant, &arm.bindings, body)
                 {

@@ -447,6 +447,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
+pub(in crate::kernel) use memory_equality_index::MemoryFrames;
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -7177,6 +7178,11 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether an instance owns an abstract resource, itself or through a
+    /// family it contains, so that a call can change what it covers without
+    /// writing any memory. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) owns_an_abstract_resource: bool,
     /// Whether what an instance covers is read from memory: the same name and
     /// arguments can cover other bytes in another state. Computed when
     /// definitions are installed (`owned_footprint_reach`).
@@ -8203,6 +8209,10 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An allocation this function made or was handed by a call, compared with
+    /// a pointer to no object shown live. Were they equal, the pointer would be
+    /// one kept from a block since freed.
+    PossiblyStaleComparison,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8271,6 +8281,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
+                 is not shown to point to a live object: if they are equal, it may have been kept \
+                 from a freed block, and its value is then indeterminate; own or view its object, show \
+                 it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"
@@ -10184,9 +10199,17 @@ pub(super) struct HeapMemory {
     /// it waits for. An index of that map, so comparisons and hashes of heap
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The starts of blocks a call returned ownership of, or may have in a
+    /// resource it returned about them. An allocation this function makes itself has a heap
+    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
+    pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
+    /// Live allocations a call moved into an abstract owner. The next call
+    /// that may open such an owner may end them; see
+    /// `apply_verified_heap_allocation_delta`.
+    pub(super) sealed_allocations: HashedOrdMap<Address, AllocationSize>,
 }
 
 impl std::hash::Hash for HeapMemory {
@@ -10203,6 +10226,10 @@ impl std::hash::Hash for HeapMemory {
         self.zeroed_prefix_allocations.hash(state);
         self.zeroed_pending_allocations.hash(state);
         self.pending_reallocations.hash(state);
+        if !self.returned_allocations.is_empty() {
+            "returned_allocations".hash(state);
+            self.returned_allocations.hash(state);
+        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -10222,6 +10249,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.padded_objects.is_empty() {
             "padded_objects".hash(state);
             self.padded_objects.hash(state);
+        }
+        if !self.sealed_allocations.is_empty() {
+            "sealed_allocations".hash(state);
+            self.sealed_allocations.hash(state);
         }
     }
 }
@@ -10246,7 +10277,9 @@ impl HeapMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks: _,
+            returned_allocations: _,
             effective_types: _,
+            sealed_allocations,
         } = self;
         *live_allocations == other.live_allocations
             && *deallocated_allocations == other.deallocated_allocations
@@ -10256,6 +10289,7 @@ impl HeapMemory {
             && *uninitialized_objects == other.uninitialized_objects
             && *zeroed_pending_allocations == other.zeroed_pending_allocations
             && *pending_reallocations == other.pending_reallocations
+            && *sealed_allocations == other.sealed_allocations
     }
 
     /// Equality of two heap states derived from `base`; see
@@ -10304,8 +10338,14 @@ impl HeapMemory {
                 .pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
             && self
+                .returned_allocations
+                .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
+            && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
+            && self
+                .sealed_allocations
+                .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
@@ -10325,6 +10365,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == other.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == other.zeroed_pending_allocations
             && self.pending_reallocations == other.pending_reallocations
+            && self.sealed_allocations == other.sealed_allocations
     }
 
     /// Whether `next` has this heap's allocation lifetimes except for
@@ -10349,6 +10390,7 @@ impl HeapMemory {
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
             && self.pending_reallocations == next.pending_reallocations
+            && self.sealed_allocations == next.sealed_allocations
             && self
                 .deallocated_allocations
                 .diff(&next.deallocated_allocations)
@@ -12017,6 +12059,13 @@ pub struct ExecutionState {
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
     pub(super) held_since: Option<Arc<HeldSince>>,
+    /// For each point a `free`, or a later call or store, made on this path:
+    /// the point before it, the resources held across it, and the bytes a
+    /// store wrote. It selects nothing but a refusal.
+    pub(super) kept_since: PersistentMap<
+        program_point::ProgramPointId,
+        Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
+    >,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12143,6 +12192,7 @@ impl ExecutionState {
             opened_resource_views,
             // Selects between descriptions of the same bytes.
             held_since: _,
+            kept_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -12384,6 +12434,23 @@ pub enum ReferenceBindingSlot {
     Argument(usize),
 }
 
+const CPP_LOAN_FAMILY: &str = "C++ reference loan";
+const RUST_LOAN_FAMILY: &str = "Rust shared reference loan";
+
+/// Whether an abstract resource of this family may hold memory moved into it.
+/// An allocation token is the right to free, and a conversion's loan names
+/// the memory it returns.
+pub(crate) fn token_may_hold_memory(family: &str) -> bool {
+    family != ResourceFact::ALLOCATION_RESOURCE_NAME && !is_reference_loan_family(family)
+}
+
+/// Whether `family` is the private family of a reference conversion's loan.
+/// No source can spell it, so only the conversion's own release takes the
+/// loan, and that names the memory it returns.
+pub(crate) fn is_reference_loan_family(family: &str) -> bool {
+    family.starts_with(CPP_LOAN_FAMILY) || family.starts_with(RUST_LOAN_FAMILY)
+}
+
 /// One conversion between checked C++ record layouts.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CppObjectConversion {
@@ -12402,7 +12469,7 @@ impl CppObjectConversion {
     /// The private composite family used by the shared resource checker.
     /// This spelling cannot be a declared source identifier.
     pub fn loan_family(&self) -> String {
-        format!("C++ reference loan ({:?}, {:?})", self.derived, self.base)
+        format!("{CPP_LOAN_FAMILY} ({:?}, {:?})", self.derived, self.base)
     }
 }
 
@@ -12493,7 +12560,7 @@ impl RustObjectConversion {
     // A source declaration cannot spell this key.
     pub fn loan_family(&self) -> String {
         format!(
-            "Rust shared reference loan ({:?}, {:?})",
+            "{RUST_LOAN_FAMILY} ({:?}, {:?})",
             self.record, self.trait_name
         )
     }
@@ -13661,11 +13728,8 @@ impl std::hash::Hash for ResourceContext {
                 entry.hash(state);
             }
         }
-        // Hash the same structure-derived keys `compare_borrow_dependencies`
-        // orders by, so two contexts that compare equal never hash apart.
-        for dependency in stable_borrow_dependencies(self) {
-            dependency.hash(state);
-        }
+        // The borrow dependencies are left to `Eq`: they grow with the live
+        // borrows, and equal contexts hash alike without them.
     }
 }
 
@@ -18034,8 +18098,8 @@ pub struct PureFactContext {
         crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
-    /// terms. Appended on insertion; restriction rebuilds from exact equality
-    /// indexes.
+    /// terms. Forks inherit the closure. A scope with selected premises
+    /// starts at its own root and admits only the selected inputs.
     pub(super) equality_graph: super::equality_graph::CallerGraph,
     /// Addresses of the first elements of two separated memory ranges of
     /// one block, keyed by the unordered pair and carrying the separation

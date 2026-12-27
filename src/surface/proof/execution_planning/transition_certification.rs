@@ -1037,6 +1037,14 @@ fn certified_transitions_from_execution(
                     "{context_label} saw an unexpected execution theorem"
                 )));
             };
+            // Every checked outcome has its own successor graph. A later
+            // focus change need not go through the driver's current goal.
+            if let Some(after) = outcome.state() {
+                after.resources().publish_memory_changes_from(
+                    state.resources(),
+                    successor_facts.store().assumptions(),
+                );
+            }
             if matches!(outcome, StatementOutcome::Normal(_) | StatementOutcome::Return { .. })
             {
                 // Publish the producer's facts at their original states.

@@ -1255,7 +1255,11 @@ fn write_program_lvalue_paths_for_initialization(
             let before_memory = state.memory().clone();
             let mut state = state.clone();
             if !iterated_plan.is_empty() {
-                match iterated_plan.before_store(state.resources().clone()) {
+                match iterated_plan.before_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1334,9 +1338,17 @@ fn write_program_lvalue_paths_for_initialization(
             {
                 next_memory = next_memory.without_uninitialized_object(&written_pointer);
             }
+            let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
+            if let Some(bytes) = extent.bytes() {
+                state.note_kept_by_store(&before, written_pointer.clone(), bytes);
+            }
             if !iterated_plan.is_empty() {
-                match iterated_plan.after_store(state.resources().clone()) {
+                match iterated_plan.after_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1617,14 +1629,13 @@ fn execute_program_aggregate_step_paths(
         result_layout.declared_class.clone(),
         layout.size_bytes(),
     ));
-    allocated.resources =
-        allocated
-            .resources
-            .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
-                pointer.clone(),
-                crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
-            )));
+    allocated.resources = allocated
+        .resources
+        .fork_with_equalities(assumptions)
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            pointer.clone(),
+            crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
+        )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
         state,
@@ -2154,6 +2165,13 @@ fn execute_program_aggregate_copy_paths(
                 layout.size().extent(),
                 &copy_assumptions,
             );
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(bytes) = layout.size().extent().bytes()
+            {
+                // Its reads are kept from the point the copy reaches.
+                state.complete_staged_memory();
+                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+            }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
@@ -3886,11 +3904,19 @@ fn execute_program_heap_free_paths(
         // that address to its indexed storage coordinate before asking whether
         // it is the exact live allocation base. Keep provenance and bounds;
         // this address spelling grants no permission and preserves offsets.
-        pointer.replace_pointer(
-            effective_assumptions
-                .equality_graph
-                .storage_address(pointer.address()),
-        );
+        // A call may have ended the allocation under that name and a later one
+        // returned the block, which is then live under the returned name only.
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(pointer.address());
+        if state.memory().live_heap_block_size(&storage).is_some()
+            || state
+                .memory()
+                .live_heap_block_size(pointer.address())
+                .is_none()
+        {
+            pointer.replace_pointer(storage);
+        }
         if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
@@ -3915,9 +3941,22 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         } else if working_memory.is_live_heap_address(pointer.address(), &effective_assumptions) {
-            let error = InvalidFree::InteriorPointer;
+            // The base of a block live under another of its names is not inside
+            // it: what is missing is the right to free it.
+            let error = effective_assumptions
+                .exact_pointer_aliases(pointer.address())
+                .find_map(|alias| working_memory.live_heap_block_size(alias))
+                .map_or(
+                    RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
+                    |bytes| RuntimeError::MissingResource {
+                        resource: Box::new(ResourceFact::own_designated_allocation(
+                            argument.clone(),
+                            bytes,
+                        )),
+                    },
+                );
             paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
+                StatementOutcome::RuntimeError(error),
                 facts,
                 obligations,
             ));
@@ -3974,6 +4013,10 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         };
+        // Free checks the remaining byte owner after consuming the token.
+        // Keep its aliases in this branch, including a pointer returned
+        // by a call under a different name from the allocation base.
+        resources.publish_memory_changes_from(&state.resources, &effective_assumptions);
         let (complete_range, range_width) =
             heap_block_range(pointer.address().clone(), &bytes, element_width);
         let complete_access = ResourceFact::own_memory(complete_range);
@@ -4050,6 +4093,7 @@ fn execute_program_heap_free_paths(
             .with_memory(memory.clone())
             .with_resource_context(resources);
         let after_point = next.program_point();
+        next.note_kept_since(state, &next.resources().clone());
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {
@@ -7249,6 +7293,9 @@ pub(in crate::kernel) fn retire_automatic_storage_owner(
             local: local.to_string(),
         });
     };
+    // Retirements can run consecutively in the same scope. The next
+    // local may need address equality to find its remaining owner.
+    resources.publish_memory_changes_from(&state.resources, assumptions);
     state.resources = resources;
     Ok(())
 }

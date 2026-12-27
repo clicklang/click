@@ -1340,8 +1340,17 @@ impl Parser {
             return Ok(None);
         }
         self.position = bracket + 1;
-        let spelling = self.expect_ident("slice element type")?;
+        let spelling = self.expect_rust_type_name("slice element type")?;
         let Some(element) = rust_scalar_type(&spelling) else {
+            // A generic slice crosses a boundary as the imported loan
+            // handle, including when it is a component of a split pair.
+            let mut handle = String::from(if mutable { "SliceMut" } else { "SliceRef" });
+            crate::languages::rust::names::push_type_argument(&mut handle, &spelling);
+            if let Some(ty) = self.rust_enum_types.get(&handle).copied() {
+                self.expect(Token::RBracket)?;
+                self.implied_library_modules.insert(VEC_MODULE);
+                return Ok(Some(InterfaceType::Parameter(ty)));
+            }
             return Err(self.error(format!(
                 "a slice of `{spelling}` in a `fn` signature is not supported; the Rust importer reads slices of scalars only"
             )));
@@ -2089,6 +2098,9 @@ impl Parser {
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
+                // A borrowed library slice is one opaque program value.
+                let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
+                    if !ty.is_type_parameter() && matches!(ty.algebraic_type().name(), "SliceRef" | "SliceMut"));
                 let scalar_component = matches!(
                     interface_type,
                     InterfaceType::Int8
@@ -2103,7 +2115,7 @@ impl Parser {
                 );
                 Ok((!component.reference
                     && component.interface_type.base_type().struct_name().is_none()
-                    && scalar_component)
+                    && (scalar_component || slice_handle))
                     .then(|| interface_type.to_kernel_type()))
             })?;
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {

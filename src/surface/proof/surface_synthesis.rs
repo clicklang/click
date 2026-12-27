@@ -2196,6 +2196,28 @@ impl RaisingSite<'_> {
         let _scope = SurfaceSynthesisScope::enter();
         raise_written_word(operand, self.parameter_binding, self.state, self.names)
     }
+
+    /// `old(cell)` for an operand that is the read of a cell at entry, by the
+    /// cell rather than by a local that holds the value it read.
+    pub(in crate::surface) fn entry_read(
+        &self,
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+    ) -> Option<SyntaxTerm> {
+        let entry = self.entry?;
+        let _scope = SurfaceSynthesisScope::enter();
+        let read = crate::kernel::written_read_operand(operand)?;
+        let (point, cell, _) = read.written_read_parts();
+        synthesize_point_read(
+            point,
+            cell,
+            format.program_type(),
+            self.parameter_binding,
+            entry,
+            self.names,
+        )
+        .map(|cell| SyntaxTerm::Old(Box::new(cell)))
+    }
 }
 
 /// Re-lower a spelling through the ordinary fixed-state path and require
@@ -6814,23 +6836,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                 )
             })?;
-            // The comparison printer gives C arithmetic a machine cast.
-            // Here the sum or difference is a pointer, even beside a bare zero.
-            let mut raised = raised.map(|operand| match operand {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => {
-                    SyntaxTerm::Add(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
-                    SyntaxTerm::Subtract(
-                        Box::new(SyntaxTerm::ProgramExpression(*base)),
-                        Box::new(SyntaxTerm::ProgramExpression(*index)),
-                    )
-                }
-                operand => operand,
-            });
+            let mut raised = raised.map(pointer_sum_operand);
             // A heterogeneous address comparison can use the character
             // view already supplied by one of its operands.
             if let [Some(left), Some(right)] = raised
@@ -6885,6 +6891,7 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                     allow_saved_address,
                 )
+                .map(pointer_sum_operand)
             })
         }
     }?;
@@ -6893,6 +6900,24 @@ fn synthesize_pointer_equality_proposition(
         operator,
         right,
     })
+}
+
+/// A pointer sum or difference as an operand of a comparison. The comparison
+/// printer gives C arithmetic a machine cast, which would truncate a pointer.
+pub(super) fn pointer_sum_operand(operand: SyntaxTerm) -> SyntaxTerm {
+    match operand {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => SyntaxTerm::Add(
+            Box::new(SyntaxTerm::ProgramExpression(*base)),
+            Box::new(SyntaxTerm::ProgramExpression(*index)),
+        ),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
+            SyntaxTerm::Subtract(
+                Box::new(SyntaxTerm::ProgramExpression(*base)),
+                Box::new(SyntaxTerm::ProgramExpression(*index)),
+            )
+        }
+        operand => operand,
+    }
 }
 
 fn address_equality_operand_type(
@@ -6987,8 +7012,8 @@ fn raise_pointer_comparison(
                     value.node().array.is_known() && value.node().array.bounds().is_none(),
                 )
             };
-            let left = operand(left)?;
-            let right = operand(right)?;
+            let left = pointer_sum_operand(operand(left)?);
+            let right = pointer_sum_operand(operand(right)?);
             if shared_address && left == right {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {
                     "pointer equality: its operands share an address but have no distinct names"
@@ -10053,6 +10078,9 @@ fn synthesize_surface_resource_argument(
         A::Program(ProgramValue::Pointer(pointer)) => {
             synthesize_resource_local_address(pointer.address(), state)
                 .or_else(|| raise_whole_pointer(pointer, parameter_binding, state, bound_variables))
+        }
+        A::Program(ProgramValue::Bool(word)) => {
+            synthesize_retained_bool(word, parameter_binding, state, bound_variables)
         }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
@@ -14860,6 +14888,32 @@ fn parameter_element_pointer(
                     bytes: crate::kernel::LayoutOffset::Field(layout, field),
                 })
             });
+        }
+    };
+    // `(*d)[i]` through a pointer to an array steps by the array's element,
+    // which a pointer to that element spells.
+    let array_element = base
+        .program_type()
+        .pointee_type()
+        .and_then(|pointee| pointee.array_element_type())
+        .filter(|element| {
+            matches!(pointer.offset.view(), OffsetView::Add(start, step)
+                if start == &base.offset
+                    && matches!(step.view(),
+                        OffsetView::Int32Scaled { byte_width, .. }
+                        | OffsetView::Int64Scaled { byte_width, .. }
+                            if byte_width == i64::from(element.byte_width())
+                                && byte_width != i64::from(element_width)))
+        });
+    let (name, element_width) = match array_element {
+        None => (name, element_width),
+        Some(element) => {
+            let first =
+                synthesize_observation_operand(SyntaxTerm::ProgramExpression(name), element.ptr())?;
+            (
+                contract_expression_to_program_expression(&first)?,
+                element.byte_width(),
+            )
         }
     };
     let expression = named_element_pointer(

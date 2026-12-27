@@ -916,8 +916,13 @@ pub(super) fn lower_with_types(
     }
     let mut types = super::ValueTypes::default();
     for (name, loan) in function_index.returns {
-        if loan.origin.is_some() {
-            types.returned_loans.insert(name, loan.interface);
+        // A conditional transfer of ownership needs an explicit contract
+        // packaging the selected loan and any untouched owners. A shared
+        // projection still comes from one backing on both paths.
+        if loan.origin.is_some() && (loan.alternative.is_none() || loan.snapshot.is_none()) {
+            let mut interface = loan.interface;
+            interface.second = loan.second.map(|other| Box::new(other.interface));
+            types.returned_loans.insert(name, interface);
         }
     }
     types.loan_companions = function_index.companions.into_keys().collect();

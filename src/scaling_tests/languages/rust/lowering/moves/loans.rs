@@ -25,14 +25,18 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
             plan.opened.insert(
                 id,
                 Loan {
+                    second: None,
                     order: n - i,
                     parents: parent.into_iter().collect(),
                     captures: vec![],
-                    inputs: vec![],
                     slot: i as u32,
                     expiry_uses_slot: true,
-                    before: None,
-                    expiry: "release".into(),
+                    alternative: None,
+                    expiry: Expiry {
+                        function: "release".into(),
+                        inputs: vec![],
+                        before: None,
+                    },
                 },
             );
         }
@@ -60,6 +64,65 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
         assert_eq!(at(n + 2), &[0]);
         assert_eq!(&plan.edges[&(n, n + 2)], &order[..n - 1]);
         assert_eq!(plan.ending.len(), 2);
+        assert!(work >= n && work < n * 8, "n={n}, work={work}");
+    }
+}
+
+/// Several disjoint loans share a single backing. Closing all of them
+/// at one call must visit the backing once and return it last.
+#[test]
+fn sibling_loans_expire_before_their_shared_parent() {
+    use crate::languages::rust::{schema::MirBlock, test_support::mir_function};
+    for n in [8usize, 64, 512] {
+        let mut plan = Loans::default();
+        let mut blocks = Vec::new();
+        let mut uses = vec![Vec::new(); n + 2];
+        for id in 0..=n {
+            blocks.push(MirBlock {
+                statements: vec![],
+                terminator_site: None,
+                terminator: T::Goto { target: id + 1 },
+            });
+            plan.opened.insert(
+                id,
+                Loan {
+                    second: None,
+                    order: n - id,
+                    parents: (id != 0).then_some(0).into_iter().collect(),
+                    captures: vec![],
+                    slot: id as u32,
+                    expiry_uses_slot: true,
+                    alternative: None,
+                    expiry: Expiry {
+                        function: "release".into(),
+                        inputs: vec![],
+                        before: None,
+                    },
+                },
+            );
+            if id != 0 {
+                uses[n + 1].push((id, 1));
+            }
+        }
+        blocks.push(MirBlock {
+            statements: vec![],
+            terminator_site: None,
+            terminator: T::Return,
+        });
+        let f = mir_function("siblings", vec![], vec![], blocks);
+        let mir = f.mir.as_ref().unwrap();
+        let flow = flow::Flow::analyze(&f, mir).unwrap();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            plan.place_endings(mir, &flow, &uses).unwrap()
+        });
+        assert_eq!(plan.ending.len(), 1);
+        assert_eq!(
+            plan.ending[&MirPoint {
+                block: n + 1,
+                statement: 1
+            }],
+            (0..=n).rev().collect::<Vec<_>>()
+        );
         assert!(work >= n && work < n * 8, "n={n}, work={work}");
     }
 }

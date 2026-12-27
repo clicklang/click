@@ -4820,6 +4820,7 @@ fn source_backed_call_requirement_surface(
                     ),
                     None => {
                         caller_record_argument(argument, context.parsed_function, *parameter_type)
+                            .or_else(|| caller_member_address(argument, context.parsed_function))
                             .unwrap_or_else(|| {
                                 source_call_argument_surface(&written_argument(argument))
                             })
@@ -4844,6 +4845,8 @@ fn source_backed_call_requirement_surface(
                 && !crate::surface::printing::comparison_types_arithmetic_as(&argument, ty)
             {
                 native_machine_operand(argument, ty)
+            } else if parameter_type.is_some_and(|ty| ty.is_thin_pointer()) {
+                super::surface_synthesis::pointer_sum_operand(argument)
             } else {
                 argument
             };
@@ -5340,6 +5343,55 @@ fn caller_record_argument(
             .expect("indexed record layout");
     }
     Some(result)
+}
+
+/// The address of a scalar or array member of a record object, `&s.f`, by
+/// the object's and the member's names. The object is found by its binding
+/// and the member in that object's own layout.
+fn caller_member_address(
+    argument: &ProgramExpression,
+    function: &crate::languages::interface::ImportedFunction,
+) -> Option<SyntaxTerm> {
+    let ProgramExpression::AddressOf(member) = argument else {
+        return None;
+    };
+    let ProgramExpression::TypedLoad {
+        pointer,
+        value_type,
+        pointee_constant,
+        ..
+    } = member.as_ref()
+    else {
+        return None;
+    };
+    let (object, offset_bytes) = crate::surface::diagnostics::strip_byte_offsets(pointer)?;
+    let ProgramExpression::Variable(binding) = object else {
+        return None;
+    };
+    let layout = match function.local_types().get(binding) {
+        Some(InterfaceType::Struct(name)) => function.record_layout(name.name())?,
+        Some(_) => return None,
+        None => function.global_aggregates().get(binding.named()?)?.layout(),
+    };
+    let fields = crate::surface::scalar_field_places(layout, function.structs());
+    let field = crate::surface::diagnostics::field_at(
+        &fields,
+        offset_bytes,
+        *value_type,
+        *pointee_constant,
+    )?;
+    Some(SyntaxTerm::CUnary {
+        operand: Box::new(SyntaxTerm::Field {
+            base: Box::new(SyntaxTerm::ProgramExpression(
+                super::surface_synthesis::source_c_argument(object),
+            )),
+            field: field.name().to_owned(),
+            field_type: None,
+            lowered: super::surface_synthesis::source_c_argument(member),
+            offset_bytes: offset_bytes.into(),
+        }),
+        op: CUnaryOp::AddressOf { member: None },
+    })
 }
 
 /// A caller parameter, with its explicit byte view when the expected type
@@ -6148,7 +6200,8 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
 // Source spelling adapters for the kernel ProofSearch interface.
 mod search;
 pub(in crate::surface::proof) use search::{
-    region_naming_returned_read, region_writing_memory_or_latest, regions_naming_goal_reads,
+    region_naming_returned_read, region_writing_before, region_writing_memory_or_latest,
+    regions_naming_goal_reads,
 };
 
 #[path = "driver/scripts.rs"]

@@ -3853,6 +3853,27 @@ impl<'a> Proof<'a> {
         self.with_structural_raising(|site| site.machine_operand(operand))
     }
 
+    /// The goal `result == old(cell)` spelled by its cell, where a local
+    /// that holds the cell's entry value would otherwise name it.
+    pub(in crate::surface::proof) fn returned_entry_read_goal(
+        &self,
+        result: &SyntaxTerm,
+    ) -> Option<SyntaxProposition> {
+        let crate::kernel::KernelProposition::ConditionIs(condition, true) = self.goal()? else {
+            return None;
+        };
+        let (format, crate::kernel::CompareRelation::Equal, [_, saved]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        Some(SyntaxProposition::Comparison {
+            left: result.clone(),
+            operator: ComparisonOperator::Equal,
+            right: self.with_structural_raising(|site| site.entry_read(saved, format))?,
+        })
+    }
+
     /// Runs `raise` with the names, states and scopes that raise a kernel
     /// form at this proof's context.
     fn with_structural_raising<T>(
@@ -4162,6 +4183,20 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn execution(&self) -> Option<&ExecutionProofState> {
         self.branch_execution().map(Arc::as_ref)
+    }
+
+    /// At function exit the execution core can be the saved caller.
+    /// The selected outcome owns the returned resources.
+    pub(in crate::surface::proof) fn focused_resources(
+        &self,
+    ) -> Option<&crate::kernel::ResourceContext> {
+        match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal.data.core.state.resources()),
+            _ => self
+                .execution()
+                .filter(|execution| !execution.core.frontier.is_at_function_exit())
+                .map(|execution| execution.core.state.resources()),
+        }
     }
 
     /// This path's proof scope: the focused outcome's own, at a function
@@ -4925,6 +4960,7 @@ pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchI
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;
+pub(in crate::surface::proof) use match_cases::match_arm_group;
 mod execution_entry;
 mod execution_joins;
 pub(in crate::surface::proof) use execution_joins::StepUntilTarget;

@@ -23,7 +23,7 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
                 ),
             ));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (allowed, work) = crate::instrumentation::measure_deterministic_work(|| {
             permits_at(&p, &position, &facts, &resources)
         });
@@ -58,7 +58,7 @@ fn pointer_formation_uses_selected_bounds_beside_unrelated_ranges_and_facts() {
                     .unwrap(),
             );
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let (allowed, work) = crate::instrumentation::measure_deterministic_work(|| {
             permits(&p, 12, &facts, &resources)
         });

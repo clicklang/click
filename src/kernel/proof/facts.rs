@@ -791,6 +791,16 @@ impl PureFactStore {
             .filter(|fact| matches!(fact, Proposition::ForAll { .. }))
     }
 
+    // Only the selected body premises belong in this fork.
+    pub(in crate::kernel) fn from_entry_root(facts: &[Proposition], root: PureFactContext) -> Self {
+        let assumptions = facts
+            .iter()
+            .inspect(|_| crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1))
+            .map(crate::kernel::clone_proposition_iteratively)
+            .fold(root, PureFactContext::assume_proposition);
+        Self::index_source(facts, None, assumptions)
+    }
+
     pub fn from_ordered(facts: &[Proposition]) -> Self {
         Self::from_source(facts)
     }
@@ -1527,7 +1537,7 @@ impl PureFactStore {
     /// by the body proof. This builds address indexes without changing facts
     /// or permissions, before any checked step can depend on that lineage.
     pub(super) fn prepare_entry_resources(&mut self, resources: &crate::kernel::ResourceContext) {
-        resources.synchronize_memory_equalities(&self.assumptions);
+        resources.admit_memory_input(&self.assumptions);
         self.assumptions = self
             .assumptions
             .clone()

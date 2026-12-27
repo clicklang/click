@@ -612,7 +612,7 @@ fn external_declaration(
     }
 }
 
-fn core_declaration<'a>(
+pub(super) fn core_declaration<'a>(
     name: &str,
     result: Type,
     parameters: impl IntoIterator<Item = (&'a str, Type)>,
@@ -2018,7 +2018,8 @@ impl Adapter<'_> {
 /// a pair of them, as `split_at` and `split_at_mut` return, crosses a
 /// boundary as a pair of integers does: a write through a mutable one uses
 /// the `owns` its holder has of the range. A tuple holding any other borrow
-/// stays inside a body.
+/// stays inside a body. Generic split results are checked separately by
+/// returned loan analysis, which requires one vector origin per field.
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()
@@ -2681,8 +2682,37 @@ impl BodyAdapter<'_, '_> {
                 {
                     return Err(unsupported("borrow kind/pointee/type mismatch"));
                 }
+                // A generic slice is a handle. Index the handle directly,
+                // without materializing an unsized slice value.
+                let borrowed = if let a::PlaceKind::Projection(
+                    slice,
+                    a::ProjectionElem::Index {
+                        offset,
+                        from_end: false,
+                    },
+                ) = &place.kind
+                    && let a::PlaceKind::Projection(base, a::ProjectionElem::Deref) = &slice.kind
+                    && matches!(slice.ty.kind(), a::TyKind::Slice(..))
+                    && let Type::Borrowed {
+                        constructor,
+                        element,
+                    } = self.adapter.ty(&base.ty)?
+                {
+                    if *element != source
+                        || constructor != if mutable { "SliceMut" } else { "SliceRef" }
+                        || self.adapter.ty(offset.ty())? != Type::Usize
+                    {
+                        return Err(unsupported("slice element borrow type mismatch"));
+                    }
+                    E::Index {
+                        slice: Box::new(self.place(base)?),
+                        index: Box::new(self.operand(offset)?),
+                    }
+                } else {
+                    self.place(place)?
+                };
                 E::Borrow {
-                    place: Box::new(self.place(place)?),
+                    place: Box::new(borrowed),
                     value_type: destination,
                 }
             }
@@ -4782,6 +4812,7 @@ pub(super) fn decode_with_interfaces(
         protocol::split_next_branches(&mut blocks)?;
         user_iterators::test_user_next_results(&mut blocks, &adapter.user_iterator_nexts);
         panics::assert_branches(&mut blocks);
+        adapter.slice_index_calls(&mut blocks, &locals)?;
         let parameter_types = parameters
             .iter()
             .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
@@ -4802,6 +4833,7 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
+        adapter.nested_splits(&mut blocks)?;
         temporaries::vector_receivers(
             &mut locals,
             &mut blocks,
@@ -4859,7 +4891,12 @@ pub(super) fn decode_with_interfaces(
             name: name.clone(),
             return_type: adapter
                 .ty(&f.signature.output)
-                .and_then(|ty| boundary_tuple(&ty).map(|()| ty))
+                .and_then(|ty| {
+                    if ty.split_half().is_none() {
+                        boundary_tuple(&ty)?;
+                    }
+                    Ok(ty)
+                })
                 .map_err(|error| {
                     format!(
                         "{} in {name}: {error}",

@@ -86,9 +86,7 @@ impl ResourceContext {
     ) -> OwnershipAdmission {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("admit_without_discovery");
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         let mut inserted = Vec::new();
         for (fact, occurrence) in facts {
             match self.owned_boundary_overlap(&fact, assumptions) {
@@ -206,9 +204,7 @@ impl ResourceContext {
                 member.fact().clone(),
             ));
         }
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         self.insert_fact_with_support_occurrence_and_metadata_at(
             member.fact().clone(),
             None,
@@ -282,9 +278,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("returned output partition");
         let (retained, frame, outputs) = transfer.into_parts();
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         for piece in outputs.facts() {
             let _checking =
                 crate::instrumentation::CheckingWorkScope::new("returned output boundary", 1);

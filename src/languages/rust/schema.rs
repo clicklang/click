@@ -180,6 +180,32 @@ impl Type {
         }
     }
 
+    /// The element and mutability of an opaque generic slice loan.
+    pub(super) fn slice_handle(&self) -> Option<(&Type, bool)> {
+        match self {
+            Self::Borrowed {
+                constructor,
+                element,
+            } => match constructor.as_str() {
+                "SliceRef" => Some((element, false)),
+                "SliceMut" => Some((element, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A split returns two handles with identical element type and mutability.
+    pub(super) fn split_half(&self) -> Option<&Type> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let [left, right] = components.as_slice() else {
+            return None;
+        };
+        (left == right && left.slice_handle().is_some()).then_some(left)
+    }
+
     /// The element type and mutability of `&[T]` or `&mut [T]`. A string
     /// reference first needs a conversion such as `str::as_bytes`.
     pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {
@@ -194,6 +220,13 @@ impl Type {
 
     pub fn is_str_ref(&self) -> bool {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
+    }
+
+    /// Whether this is `Option<&T>`, which can hold no mutable loan.
+    pub(crate) fn is_optional_shared_reference(&self) -> bool {
+        self.optional_loan_element().is_some()
+            && matches!(self, Self::Enum { name }
+                if !super::names::split_type_arguments(name).1[0].starts_with("&mut "))
     }
 
     /// Borrowed Option instances keep the reference spelling in their

@@ -20,7 +20,7 @@ fn indexed_admission_returns_a_successor_or_conflict_without_discovery() {
     let facts = PureFactContext::new();
     let held = owner(at(0), 4, 8);
     let parent = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     let added = owner(at(0), 0, 4);
     let OwnershipAdmission::Admitted { context, inserted } = parent
         .clone()
@@ -94,7 +94,7 @@ fn cold_and_prepared_overlap_conflict_without_search() {
             ResourceContextValidityError::OverlappingOwnedMemoryResources { .. }
         )
     ));
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     assert!(matches!(
         parent
             .clone()
@@ -139,7 +139,7 @@ fn cold_return_boundary_keeps_the_aliased_held_fact_and_parent_partition() {
         parent.checked_frontier_boundary_conflict(std::slice::from_ref(&piece), &facts),
         Ok(None)
     ));
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     assert!(
         parent
             .checked_frontier_boundary_conflict(std::slice::from_ref(&piece), &facts)
@@ -249,7 +249,7 @@ fn explicit_symbolic_boundary_covers_the_actual_partition_and_stays_branch_local
     let facts = PureFactContext::new();
     let frame = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_facts([left.clone(), right.clone()]);
-    frame.synchronize_memory_equalities(&facts);
+    frame.admit_memory_input(&facts);
     let _fast = crate::kernel::search::FastOperationScope::enter("explicit symbolic partition");
     let Err(ResourceContextValidityError::UnestablishedOwnedBoundary(required)) = frame
         .clone()
@@ -321,7 +321,7 @@ fn private_frame_coverage_is_scoped_to_its_registry_and_defers_to_local_aliases(
     let aliased = facts
         .clone()
         .assume_condition_field(StoredConditionTerm::address_equal(&at(90), &local), true);
-    frame.synchronize_memory_equalities(&aliased);
+    frame.admit_memory_input(&aliased);
     assert!(matches!(
         frame.admit_without_discovery([output], &aliased),
         OwnershipAdmission::Conflict(_)
@@ -368,7 +368,7 @@ fn cold_singleton_and_prepared_aliases_keep_the_selected_held_fact() {
         parent.admit_returned_frontier(std::slice::from_ref(&piece), &facts),
         FlatBodyAdmission::Admitted
     ));
-    parent.synchronize_memory_equalities(&facts);
+    parent.admit_memory_input(&facts);
     assert!(matches!(
         parent.admit_returned_frontier(std::slice::from_ref(&piece), &facts),
         FlatBodyAdmission::Admitted

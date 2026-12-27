@@ -5772,7 +5772,9 @@ pub(in crate::kernel) fn call_kept_read_source_point(
         return None;
     }
     let path = point.path_link();
-    let call = path.recorded_call_havoc(&point.seen_memory())?;
+    let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
+        return opening_call_kept_source_point(point, cell, |kept| kept.holds_cell(cell, bytes));
+    };
     let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
@@ -5814,6 +5816,55 @@ fn kept_call_edge_base(
         return None;
     };
     kept.holds_cell(cell, bytes).then(|| base.clone())
+}
+
+/// [`call_kept_read_source_point`] for the whole object of a type parameter's
+/// value. Only a call that may open an abstract owner needs this link: every
+/// other call names the memory it may write.
+pub(crate) fn call_kept_object_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    parameter: crate::kernel::TypeParameterName,
+) -> Option<ProgramPoint> {
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    opening_call_kept_source_point(point, cell, |kept| {
+        kept.holds_whole_object(&PureFactContext::new(), cell, parameter)
+    })
+}
+
+/// The point just before the call that versions a read of `cell` at `point`,
+/// past the claims and result storage recorded after that call, when the
+/// call may open an abstract owner and `keeps` finds the read in what the
+/// caller kept.
+fn opening_call_kept_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    keeps: impl FnOnce(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
+    let call = point
+        .path_link()
+        .recorded_call_havoc_past_claims(&point.seen_memory(), cell)?;
+    let MemoryDerivation::CallHavoc {
+        mutable_ranges,
+        kept_by_caller: Some(kept),
+        ..
+    } = call.step.as_ref()
+    else {
+        return None;
+    };
+    let before = &call.before;
+    let same_start = before
+        .memory()
+        .is_some_and(|memory| memory.arena_id() == call.start.arena_id())
+        || before.matches_indexed_view(&call.start);
+    (same_start
+        && mutable_ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        && keeps(kept))
+    .then(|| ProgramPoint::of_fact(call.start.memory(), before))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the
@@ -10380,8 +10431,7 @@ mod tests {
             "checked evidence must stay in its context"
         );
         assert!(context.pointers_known_equal(&model, value.address()));
-        let mut checkpoint = context.equality_graph.input_root();
-        assert!(checkpoint.append_inputs_from(&context.equality_graph));
+        let checkpoint = context.equality_graph.clone();
         assert!(checkpoint.are_equal(&model, value.address()));
         let restricted = context.restricted_to_facts(&[], &[]);
         assert!(!restricted.pointers_known_equal(&model, value.address()));

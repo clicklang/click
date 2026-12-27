@@ -3,7 +3,10 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::test_terms::{int32_literal, int32_var, scaled_int32_root, stored};
+use crate::kernel::test_terms::{
+    int32_literal, int32_subtract, int32_var, int32_variable, scale_int32, scaled_int32_root,
+    stored,
+};
 
 #[test]
 fn aliased_read_validity_lookup_ignores_unrelated_facts() {
@@ -856,6 +859,162 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
     }
 }
 
+/// Asks whether the argument that a freed block is named from lies in it, for a
+/// constant and an index distance, as the argument's class, the other frees and
+/// the unrelated bounds grow.
+#[test]
+fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
+    let argument = |offset| Address::new(AddressBase::ExternalArgument, offset);
+    let named = AddressOffset::variable(Variable(987_000));
+    let back = scale_int32(int32_subtract(int32_literal(0), int32_variable(987_001)), 4);
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let bounded = |facts: PureFactContext, id| {
+            use crate::kernel::test_terms::root_condition::signed_less_equal;
+            [
+                signed_less_equal(int32_literal(0), int32_variable(id)),
+                signed_less_equal(int32_variable(id), int32_literal(3)),
+            ]
+            .into_iter()
+            .fold(facts, |facts, bound| {
+                facts.assume_proposition(Proposition::condition_is(bound, true))
+            })
+        };
+        for start in [AddressOffset::constant(-4), back.clone()] {
+            let mut facts = bounded(PureFactContext::new(), 987_001);
+            let mut memory = SymbolicMemory::new();
+            let query = argument(named.clone());
+            for other in 0..count {
+                let alias = Address::symbolic(Variable(988_000 + other));
+                facts =
+                    bounded(facts, 990_000 + other).assume_proposition(Proposition::condition_is(
+                        StoredConditionTerm::address_equal(&alias, &query),
+                        true,
+                    ));
+                let block = Address::new(
+                    AddressBase::Heap(989_000 + other),
+                    AddressOffset::constant(0),
+                );
+                memory = memory
+                    .with_heap_allocation_claim(
+                        block.clone(),
+                        AllocationSize::int32(int32_literal(4)),
+                    )
+                    .expect("a fresh claim")
+                    .free_heap_block(&block, &facts)
+                    .expect("a live block");
+            }
+            memory.retain_freed_allocations(&facts);
+            let freed = argument(AddressOffset::add(named.clone(), start));
+            let memory = memory
+                .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(16)))
+                .expect("a fresh claim")
+                .free_heap_block(&freed, &facts)
+                .expect("a live block");
+            let alias = Address::symbolic(Variable(988_000));
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    memory.deallocated_heap_allocation_holding(&query, &facts),
+                    Some(freed.clone())
+                );
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(&alias, &facts),
+                    Some(freed.clone())
+                );
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(&alias.offset_by_bytes(28), &facts),
+                    None
+                );
+            });
+            samples.push(work);
+        }
+    }
+    assert!(
+        samples.windows(3).all(|window| window[2] <= window[0] + 24),
+        "{samples:?}"
+    );
+}
+
+/// Finds the freed block a pointer lies in, records one more equality and
+/// frees one more block, as the other pointers and other freed blocks that
+/// equalities put at a distance from the two grow. The equality that ties them
+/// comes last. Admitting the equalities must stay near linear in their number.
+#[test]
+fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
+    let place = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(991_000 + id)),
+        )
+    };
+    let equal = |left: Address, right: Address| {
+        Proposition::condition_is(StoredConditionTerm::address_equal(&left, &right), true)
+    };
+    let release = |memory: SymbolicMemory, base: &Address, facts: &PureFactContext| {
+        memory
+            .with_heap_allocation_claim(base.clone(), AllocationSize::int32(int32_literal(8)))
+            .expect("a fresh claim")
+            .free_heap_block(base, facts)
+            .expect("a live block")
+    };
+    let (mut samples, mut admissions, mut forks) = (Vec::new(), Vec::new(), Vec::new());
+    for count in [16u64, 64, 256] {
+        let (freed, used) = (place(0), place(1));
+        let (facts, admission) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut facts = PureFactContext::new();
+            for index in 0..count {
+                let far = 100 * (index as u32 + 1);
+                let (near, other) = (place(2 + index), place(1_002 + index));
+                facts = facts
+                    .assume_proposition(equal(near, freed.offset_by_bytes(far)))
+                    .assume_proposition(equal(used.clone(), other.offset_by_bytes(far)));
+            }
+            facts.assume_proposition(equal(used.clone(), freed.offset_by_bytes(4)))
+        });
+        admissions.push(admission / count as usize);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..count {
+            memory = release(memory, &place(1_002 + index), &facts);
+        }
+        memory.retain_freed_allocations(&facts);
+        let memory = release(memory, &freed, &facts);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&used, &facts),
+                Some(freed.clone())
+            );
+            assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&freed.offset_by_bytes(50), &facts),
+                None
+            );
+            let _ = facts
+                .clone()
+                .assume_proposition(equal(place(3_000), freed.offset_by_bytes(8)));
+        });
+        samples.push(work);
+        // A branch copies the graph, then adds an equality and a freed block.
+        let ((), fork) = crate::persistent::measure_persistent_work(|| {
+            let branch = facts
+                .clone()
+                .assume_proposition(equal(place(3_001), freed.offset_by_bytes(12)));
+            release(memory.clone(), &place(3_001), &branch).retain_freed_allocations(&branch);
+        });
+        forks.push(fork);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 48),
+        "{samples:?}"
+    );
+    assert!(
+        forks.windows(2).all(|pair| pair[1] <= pair[0] * 2),
+        "{forks:?}"
+    );
+    assert!(
+        admissions.windows(2).all(|pair| pair[1] <= pair[0] * 2),
+        "{admissions:?}"
+    );
+}
+
 /// Asks whether a pointer displaced from a freed block through equalities is
 /// freed, as the chain of displacements it ends, and its class, grow.
 #[test]
@@ -956,4 +1115,179 @@ fn a_live_object_query_ignores_the_aliases_and_the_other_held_objects() {
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
         "{samples:?}"
     );
+}
+
+/// Asks for an object held under another name for the pointer, by its bytes or
+/// by its allocation, as the names and the other held objects grow.
+#[test]
+fn an_object_held_under_another_name_is_found_beside_any_others() {
+    let place = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(985_000 + id)),
+        )
+    };
+    let equal = |left: &Address, right: &Address| {
+        Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let mut samples = Vec::new();
+    for count in [16u64, 64, 256] {
+        let (cells, block, unheld) = (place(1), place(2), place(3));
+        let mut facts = PureFactContext::new();
+        for index in 0..count {
+            for (name, pointer) in [(10, &cells), (1_010, &block), (2_010, &unheld)] {
+                facts = facts.assume_proposition(equal(pointer, &place(name + index)));
+            }
+        }
+        let mut held = ResourceContext::new();
+        held.capture_empty_memory_input(&facts);
+        for index in 0..count {
+            held = held
+                .unchecked_with_fact(ResourceFact::view_memory(
+                    crate::kernel::test_terms::int32_width_range(place(3_010 + index), 0, 4, 4),
+                ))
+                .unchecked_with_fact(ResourceFact::own_allocation(place(4_010 + index), 8u32));
+        }
+        let held = held
+            .unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_width_range(place(10), 0, 1, 4),
+            ))
+            .unchecked_with_fact(ResourceFact::own_allocation(place(1_010), 8u32));
+        let state = ExecutionState::new().with_resource_context(held);
+        let ask = |pointer: &Address| {
+            crate::kernel::eval::points_into_live_object(&state, pointer, &facts)
+        };
+        let ask = || [&cells, &block, &unheld].map(ask);
+        // The first queries build the context's indexes.
+        assert_eq!(ask(), [true, true, false]);
+        let (answers, work) = crate::instrumentation::measure_deterministic_work(ask);
+        assert_eq!(answers, [true, true, false]);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 48),
+        "{samples:?}"
+    );
+}
+
+/// Follows a pointer read back across the last of many frees, as the frees
+/// and the other cells held across them grow.
+#[test]
+fn a_read_is_followed_before_a_free_without_reading_the_other_frees_or_cells() {
+    let mut samples = Vec::new();
+    for count in [4, 32, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(965_000));
+        let view = |base: Address| {
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(base, 0, 1, 8))
+        };
+        let kept = (0..count).fold(
+            ResourceContext::new().unchecked_with_fact(view(cell.clone())),
+            |kept, index| {
+                kept.unchecked_with_fact(view(Address::symbolic(Variable(967_000 + index))))
+            },
+        );
+        let block = |index| {
+            Address::new(
+                AddressBase::Heap(966_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let memory = (0..count).fold(SymbolicMemory::new(), |memory, index| {
+            memory
+                .with_heap_allocation_claim(block(index), AllocationSize::int32(4))
+                .unwrap()
+        });
+        let facts = PureFactContext::new();
+        let mut state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(kept.clone());
+        for index in 0..count {
+            let memory = state
+                .memory()
+                .clone()
+                .free_heap_block_with_owned_frame(&block(index), &facts, &kept)
+                .expect("a live block");
+            let mut next = state.clone().with_memory(memory);
+            next.note_kept_since(&state, &kept);
+            state = next;
+        }
+        let read_at = |state: &ExecutionState, cell: &Address| {
+            let version = state.program_point().pointer_read_point(cell);
+            crate::kernel::Load::at(version, cell).address()
+        };
+        // A store beside them is one more step, crossed the same way.
+        let [held, written] = [965_001, 965_002].map(|id| Address::symbolic(Variable(id)));
+        let mut kept = kept;
+        for owned in [&held, &written] {
+            kept = kept.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(owned.clone(), 0, 1, 8),
+            ));
+        }
+        let before = state.clone().with_resource_context(kept);
+        let value = ProgramValue::pointer(Address::symbolic(Variable(965_003)));
+        let mut stored = before
+            .clone()
+            .with_memory(before.memory().clone().store(written.clone(), value));
+        stored.note_kept_by_store(&before, written.clone(), 8);
+        let [read, overwritten] = [&held, &written].map(|cell| read_at(&stored, cell));
+        assert!(
+            stored
+                .read_before_kept(&overwritten, &mut None, &facts)
+                .is_none()
+        );
+        let (crossed, store_work) = crate::instrumentation::measure_deterministic_work(|| {
+            stored.read_before_kept(&read, &mut None, &facts)
+        });
+        assert!(crossed.is_some());
+        let read = read_at(&state, &cell);
+        // The first query builds the context's access index.
+        assert!(state.read_before_kept(&read, &mut None, &facts).is_some());
+        let (before, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state.read_before_kept(&read, &mut None, &facts)
+        });
+        assert!(before.is_some_and(|before| before != read));
+        samples.push(work + store_work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{samples:?}"
+    );
+}
+
+/// A free asks of every cell still held whether some entry holds it. One the
+/// caller owns is answered by its owner: a search for views first made many
+/// frees in a row cost twice as much.
+#[test]
+fn a_free_finds_the_owner_of_a_kept_cell_without_a_view_search() {
+    // Each measurement starts cold, as after a free.
+    let work = |count: u64, found: &dyn Fn(&ResourceContext, &Address) -> bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index| Address::symbolic(Variable(968_000 + index));
+        let held = (0..count).fold(ResourceContext::new(), |held, index| {
+            held.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(cell(index), 0, 1, 8),
+            ))
+        });
+        let (all, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..count).all(|index| found(&held, &cell(index)))
+        });
+        assert!(all && work > 0);
+        work
+    };
+    let facts = PureFactContext::new();
+    let extent = crate::kernel::AccessExtent::Bytes(8);
+    for count in [16, 32, 64, 128] {
+        let owner = work(count, &|held, cell| {
+            held.owned_memory_member_covering_extent(cell, extent, &facts)
+                .is_some()
+        });
+        let whole = work(count, &|held, cell| {
+            held.holds_whole_access(cell, extent, &facts)
+        });
+        assert!(
+            whole <= owner,
+            "{count} kept cells: {whole} against {owner}"
+        );
+    }
 }

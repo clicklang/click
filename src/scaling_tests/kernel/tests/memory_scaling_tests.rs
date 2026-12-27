@@ -586,7 +586,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
             ),
             allocate,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
@@ -689,7 +689,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             ),
             allocate,
         );
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);

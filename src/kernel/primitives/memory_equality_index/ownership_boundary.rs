@@ -162,31 +162,18 @@ impl ResourceContext {
         }
         // Only a producer-published lineage is eligible. A query must never
         // initialize an ambient resource/fact snapshot to obtain coverage.
-        {
-            let cache = self
-                .memory_equalities
-                .lock()
-                .expect("memory equality index");
-            let Some(published) = &cache.published else {
-                return Unsupported;
-            };
-            if !published.points_initialized
-                || published.graph.input_key().root()
-                    != assumptions.equality_graph.input_key().root()
-            {
-                return Unsupported;
-            }
+        if MemoryFrames::get(&assumptions.equality_graph, &self.storage).is_none() {
+            return Unsupported;
         }
         let source = graph_for_memory_query(assumptions, range.base());
         let source_key = source.input_key();
-        let index = self.pair_memory_equalities_in_graph(
+        let index = self.memory_query_in_graph(
             if source_key == assumptions.equality_graph.input_key() {
                 &assumptions.equality_graph
             } else {
                 &source
             },
-            false,
-            Some(MemoryQuery::Address(range.base())),
+            MemoryQuery::Address(range.base()),
         );
         if !index.points_initialized
             || !std::sync::Arc::ptr_eq(&index.resources, &self.storage)
