@@ -3936,3 +3936,4 @@ generated in resource bodies. Speed not measured.
 - 21:35 (real, 12-27): crash fix e210a6c77e gate PASSES (11,356+5). 412 new d1bcd620eb (434/25 lines; gate running; lanes 17, 26 attack). 414 separate, ~150+ lines for all forms, after 412.
 - 21:36 (real, 12-27): lane 16: 412's 11 refusal tests all accepted on old master, second and fourth tree (old hole, not introduced by 377 or list); correct ones verify everywhere.
 - 21:36 (real, 12-27): next list units on cJSON +373 of 160.1M (nothing). Lane 1 next: d1bcd620eb on top.
+- 21:39 (real, 12-27): plain d072f3b1b0 nightly scaling: only 4 fail (10 of 11 kernel ones already fixed by the user's merges): 1 setup, 2 stale counts (user's yes needed), 1 unsettled (joining_a_named_invocation..., 135 vs 118 at 256). Lane 21: test-only commit = setup + Clippy line.
