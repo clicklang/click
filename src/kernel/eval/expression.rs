@@ -1269,9 +1269,9 @@ fn converts_possibly_stale_pointer(
     let ProgramValue::Pointer(pointer) = value else {
         return false;
     };
-    super::operators::trial('K')
-        && !SpecificationAccessScope::is_active()
-        && state.memory().heap_may_have_reused_a_block()
+    !SpecificationAccessScope::is_active()
+        && (super::operators::trial('K') && state.memory().heap_may_have_reused_a_block()
+            || super::operators::trial('V') && state.memory().is_new_heap_object(pointer.address()))
         && !super::operators::is_shown_live_or_null(state, pointer.address(), assumptions)
 }
 

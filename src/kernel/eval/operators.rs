@@ -7696,13 +7696,26 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     let unshown = |pointer: &Address| {
         !made_here_and_freed(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
     };
+    // V: a pointer to a block known to have ended, or that a call returned here,
+    // can only have been converted while the block was live.
+    let converted_live = |pointer: &Address| {
+        trial('V')
+            && (state
+                .memory()
+                .is_deallocated_heap_address(pointer, assumptions)
+                || state.memory().is_new_heap_object(pointer))
+    };
+    let may_be_stale = |pointer: &Address| {
+        !converted_live(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
     integer
         && left.iter().any(|left| {
             right.iter().any(|right| {
-                compares_with_possibly_stale_pointer(state, left, right, assumptions)
-                    || (made_here_and_freed(left) && unshown(right)
-                        || made_here_and_freed(right) && unshown(left))
-                        && !answer_does_not_use_equality(left, right, assumptions)
+                (may_be_stale(left) || may_be_stale(right))
+                    && (compares_with_possibly_stale_pointer(state, left, right, assumptions)
+                        || (made_here_and_freed(left) && unshown(right)
+                            || made_here_and_freed(right) && unshown(left))
+                            && !answer_does_not_use_equality(left, right, assumptions))
             })
         })
 }
