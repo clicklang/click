@@ -3806,3 +3806,4 @@ generated in resource bodies. Speed not measured.
 - 16:06 (real, 12-27): pr405.md saved; casts conflict with 403 in tests only (new hash after 8098).
 - 16:17 (real, 12-27): MERGED 8103, 8097, 8098 (403), 8099 (402).
 - 16:17 (real, 12-27): opened 8104 (red-black edits aef7dfb08a), auto-merge. Lanes told of master 25ad7d086f.
+- 16:18 (real, 12-27): +3.7/2.4% NOT six rows; equal pointer or loop-in-with, known ~16:41. Second group -0.161%.
