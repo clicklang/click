@@ -124,13 +124,11 @@ fn loop_binding_carryover_ignores_ambient_observations() {
                 .with_borrow_ledger(Some(ledger))
                 .with_borrow_participant(Some(holder))
                 .with_borrow_bindings(bindings.clone());
-            entry
-                .resources()
-                .synchronize_memory_equalities(&assumptions);
+            entry.resources().admit_memory_input(&assumptions);
             let (body_resources, body_occurrences) =
                 ResourceContext::new_with_equalities(&assumptions)
                     .unchecked_with_facts_and_occurrences([view.clone()]);
-            body_resources.synchronize_memory_equalities(&assumptions);
+            body_resources.admit_memory_input(&assumptions);
             let body_occurrence = body_occurrences[0].1;
             let specs = [spec];
             let mut queries = Vec::new();
@@ -242,7 +240,7 @@ fn explicit_loop_views_keep_scalar_owners_without_visiting_observations() {
                 ),
             ));
         }
-        withheld.synchronize_memory_equalities(&assumptions);
+        withheld.admit_memory_input(&assumptions);
         let ((body, work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 with_loop_frame_resources(
@@ -311,12 +309,12 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
             withheld = withheld.unchecked_with_fact(owner.clone());
             heaps.push(owner);
         }
-        withheld.synchronize_memory_equalities(&facts);
+        withheld.admit_memory_input(&facts);
         let declared =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view.clone());
-        declared.synchronize_memory_equalities(&facts);
+        declared.admit_memory_input(&facts);
         let resources = withheld.clone().unchecked_with_fact(view.clone());
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let entry = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);

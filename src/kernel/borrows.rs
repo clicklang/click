@@ -3504,6 +3504,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             canonical_transferred_ownership.push(None);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
+            remaining.publish_memory_changes_from(&residual, assumptions);
             residual = remaining.clone();
             split_origins = origins.clone();
             continue;
@@ -3610,6 +3611,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         if let Some((remaining, supports, origins)) = fragment_reservation
             && supports.len() == 1
         {
+            remaining.publish_memory_changes_from(&residual, assumptions);
             split_origins = origins;
             residual = remaining;
         } else if residual.take_exact_memory_owner_without_footprint(

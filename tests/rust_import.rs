@@ -4169,7 +4169,7 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
         (
             "choice",
             "same_choice(statement(0).call(0).result)",
-            "algebraic values at unresolved program points are not supported",
+            "has no recorded non-void result at `function.entry`",
         ),
     ] {
         verify_rust_function(sidecar, &prepared, function)
@@ -6878,7 +6878,7 @@ fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ens
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
 fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
-fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+fn borrow::looped<T: Copy>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
 }

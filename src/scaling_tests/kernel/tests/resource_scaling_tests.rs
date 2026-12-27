@@ -232,7 +232,7 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
                 ),
             ));
         }
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let (observed, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.observable_facts_assuming_valid(&assumptions)
         });
@@ -1329,7 +1329,7 @@ fn parameter_validity_still_refuses_related_overlaps() {
     let overlaps = |extra: &ResourceFact, assumptions: &PureFactContext| {
         // Publish this explicitly supplied equality input at the producer;
         // admission must not initialize a cold ambient graph itself.
-        frame.synchronize_memory_equalities(assumptions);
+        frame.admit_memory_input(assumptions);
         let whole = matches!(
             frame
                 .clone()
@@ -1973,7 +1973,7 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
         let resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts((0..size).map(|i| view(heap_base(i as u64 + 1), 16)))
             .unchecked_with_fact(held.clone());
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let occurrence = resources.occurrences_for_fact(&held)[0];
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.view_occurrences_for_fact(&required, &facts)
@@ -2115,7 +2115,7 @@ fn observable_projection_queries_do_not_enumerate_retained_owners() {
             (0..size).map(|index| owned_range(heap_base(index as u64 + 1), 0, 4)),
         );
         let assumptions = PureFactContext::new();
-        context.synchronize_memory_equalities(&assumptions);
+        context.admit_memory_input(&assumptions);
         let expected = context.observable_composition();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
@@ -2124,7 +2124,7 @@ fn observable_projection_queries_do_not_enumerate_retained_owners() {
                     panic!("owned composition is observable");
                 };
                 assert!(std::sync::Arc::ptr_eq(&observed.storage, &expected.storage));
-                observed.synchronize_memory_equalities(&assumptions);
+                observed.admit_memory_input(&assumptions);
             }
         });
         assert!(work <= 256, "retained owner queries N={size}: {work}");
@@ -2576,9 +2576,7 @@ fn a_view_lending_call_and_its_observation_ignore_unrelated_allocations() {
         // resources to the equality graph, counted its memory's variables,
         // and observed its resources; each of those is a one-time cost of
         // the input, maintained by deltas afterwards.
-        caller
-            .resources()
-            .synchronize_memory_equalities(&assumptions);
+        caller.resources().admit_memory_input(&assumptions);
         caller.prepare_execution_variable_reservations();
         caller
             .resources()
@@ -2787,7 +2785,7 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
                 ]
             }))
             .unchecked_with_fact(ResourceFact::own_memory(target));
-        resources.synchronize_memory_equalities(assumptions);
+        resources.admit_memory_input(assumptions);
         resources
     };
     let field = Address::new(

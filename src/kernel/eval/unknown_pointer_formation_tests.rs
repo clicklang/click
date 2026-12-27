@@ -391,7 +391,7 @@ fn split_formation_fixture() -> (
             &int32_literal(8u32),
             4,
         )));
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     (p, position, facts, resources, owner)
 }
 
@@ -408,7 +408,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         .without_exact_representation(&owner)
         .unwrap()
         .unchecked_with_fact(ResourceFact::own_quantity(owner.resource().clone(), 0u32));
-    zero.synchronize_memory_equalities(&facts);
+    zero.admit_memory_input(&facts);
     assert!(!permits_at(&p, &position, &facts, &zero));
     assert!(permits_at(&p, &position, &facts, &resources));
 }

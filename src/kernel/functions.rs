@@ -20416,6 +20416,7 @@ fn consume_returned_resource_unit(
         .clone()
         .without_fact_delaying_normalization(required, assumptions)
     {
+        remaining.publish_memory_changes_from(&available, assumptions);
         return Some(remaining);
     }
     // Only memory ranges need adjacent supplier fragments to rejoin.

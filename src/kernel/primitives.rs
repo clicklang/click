@@ -18038,8 +18038,8 @@ pub struct PureFactContext {
         crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
-    /// terms. Appended on insertion; restriction rebuilds from exact equality
-    /// indexes.
+    /// terms. Forks inherit the closure. A scope with selected premises
+    /// starts at its own root and admits only the selected inputs.
     pub(super) equality_graph: super::equality_graph::CallerGraph,
     /// Addresses of the first elements of two separated memory ranges of
     /// one block, keyed by the unordered pair and carrying the separation

@@ -366,8 +366,8 @@ impl PureFactContext {
             return Some(false);
         }
         self.difference_graph
-            .built()
-            .and_then(|graph| graph.decide_word_equality_views(written[0], written[1]))
+            .graph()
+            .decide_word_equality_views(written[0], written[1])
     }
 
     fn scaled_word_comparison_known(
@@ -2770,11 +2770,7 @@ impl PureFactContext {
         guard.producer_view().reflexive_machine_comparison() == Some(true)
             || self.exact_written_condition_value(&guard) == Some(true)
             || guard.producer_view().constant() == Some(true)
-            || self
-                .difference_graph
-                .built()
-                .and_then(|graph| graph.decide_stored(&guard))
-                == Some(true)
+            || self.difference_graph.graph().decide_stored(&guard) == Some(true)
     }
 
     /// The signed counterpart: the full signed value lies in `0..=INT_MAX`,

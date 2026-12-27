@@ -1567,7 +1567,7 @@ impl PureFactStore {
     /// by the body proof. This builds address indexes without changing facts
     /// or permissions, before any checked step can depend on that lineage.
     pub(super) fn prepare_entry_resources(&mut self, resources: &crate::kernel::ResourceContext) {
-        resources.synchronize_memory_equalities(&self.assumptions);
+        resources.admit_memory_input(&self.assumptions);
         self.assumptions = self
             .assumptions
             .clone()
