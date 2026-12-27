@@ -3851,3 +3851,4 @@ generated in resource bodies. Speed not measured.
 - 17:40 (real, 12-27): lane 12: 0 of 706 false on 6619ef600e (twins being counted). 407 option 2 (refuse at call only if a new block is live, 80-150 lines): lane 3 counting build with lane 23. Landing prep local at lane 3: casts 180d84a90b, +405 4dbadfe12b, gates running.
 - 17:43 (real, 12-27): third+fourth small fixes 7b397d339c on 6619ef600e, gate 11,366+5+Clippy; 12 of 75 accepted = known 46/95 via #8097; counts on master pending. NEXT GROUP candidate.
 - 17:43 (real, 12-27): 46/95 rebuilt on 6619ef600e+752325403e; leftover view gap: 0 of 15 false on plain master. Asked to push early and share sets with 17, 20, 26.
+- 17:45 (real, 12-27): 412 also in memory cells (b->p) and switch; ended-local twin closed by 377 stack; keep(&t) promise = documented row 297.
