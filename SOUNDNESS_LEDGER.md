@@ -3536,3 +3536,4 @@ generated in resource bodies. Speed not measured.
 - 05:15 (real, 12-27): de37e95f6a NOT final: any variable-length resource after a closed with loses a one-cell view call (common). Decided (a): wait for lane 17's patch by 05:45 (06:15 if cause known), whole family checked, then regate; else list as loss. Lanes 16, 7 told to wait.
 - 05:15 (real, 12-27): lane 26: 377 33bf78a10b PASS (0/1,088 false, master 695; loses 240/2,729, 189 take a local's address) -> USER after 372 merges. 401 prototype: 769 of 923 return with printed line, 154 don't; two viewed pointers can't be passed. Table from lane 3 -> USER.
 - 05:16 (real, 12-27): 20bb55ead7 cJSON 33/33, json-c 16/16: condition for USER item 3 met (except order after 372).
+- 05:18 (real, 12-27): follow-up on top of 372: 72133bc0f6 (claude/soundness-23-places-on-372), gate 11,308+5 + Clippy OK. After 372 merges (squash), cherry-pick this ONE commit on master for the PR. 402 building.
