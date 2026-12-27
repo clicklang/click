@@ -3727,6 +3727,29 @@ fn evaluate_spec_algebraic_non_call_in(
                 let retain_known = known_constructor
                     && (budget.in_pure_algebraic_match
                         || *pure_match.get_or_insert_with(|| {
+                            if matches!(
+                                scrutinee.node,
+                                SpecAlgebraicExpressionNode::Constructor { .. }
+                            ) && let [arm] = arms.as_slice()
+                            {
+                                match &arm.body.node {
+                                    SpecAlgebraicExpressionNode::Binding(name)
+                                        if arm.bindings.contains(name) =>
+                                    {
+                                        return true;
+                                    }
+                                    SpecAlgebraicExpressionNode::ProgramValue(body)
+                                        if parameter_projection(
+                                            body,
+                                            &arm.bindings,
+                                            &arm.binding_types,
+                                        ) =>
+                                    {
+                                        return true;
+                                    }
+                                    _ => {}
+                                }
+                            }
                             super::functions::spec_algebraic_match_can_retain_arms(expression)
                                 && super::functions::spec_algebraic_expression_is_state_independent(
                                     expression,
@@ -4284,6 +4307,23 @@ pub(crate) fn scalar_match_has_pure_int32_arms(arms: &[SpecAlgebraicMatchArm]) -
                 binding == name && *ty == AlgebraicValueType::Program(ProgramType::Int32)
             }),
         _ => false,
+    })
+}
+
+/// A written projection can be the spelling of a retained match whose
+/// scrutinee became a constructor on substitution. Evaluating that
+/// scrutinee already carries its reads and obligations. Selecting a
+/// parameter binder needs no further state, so keep the match itself.
+fn parameter_projection(
+    body: &SpecExpression,
+    bindings: &[BindingName],
+    types: &[AlgebraicValueType],
+) -> bool {
+    let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) = body else {
+        return false;
+    };
+    bindings.iter().zip(types).any(|(binding, ty)| {
+        binding == name && matches!(ty, AlgebraicValueType::Program(ProgramType::Parameter(_)))
     })
 }
 
@@ -7414,7 +7454,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             let selected = select_scalar_match_arms(&scrutinee.algebraic_type, arms)
                 .ok_or(ExecutionLimit::Paths)?;
             let mut paths = Vec::new();
-            let mut pure_int32 = None;
+            let mut retain_projection = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
                 SpecScope { state, ..scope },
                 scrutinee,
@@ -7425,8 +7465,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 // A constructor scrutinee keeps the match as written wherever
                 // its arms have a retained form; checking selects its arm.
                 let retain_known = known_constructor
-                    && *pure_int32
-                        .get_or_insert_with(|| spec_scalar_match_is_pure_int32(scrutinee, arms));
+                    && *retain_projection.get_or_insert_with(|| {
+                        (matches!(scrutinee.node, SpecAlgebraicExpressionNode::Constructor { .. })
+                            && matches!(arms.as_slice(), [arm] if parameter_projection(&arm.body, &arm.bindings, &arm.binding_types)))
+                            || spec_scalar_match_is_pure_int32(scrutinee, arms)
+                    });
                 if retain_known || !known_constructor {
                     let mut lowered_arms = Vec::with_capacity(arms.len());
                     let mut parameter_arms = Vec::new();

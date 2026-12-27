@@ -127,7 +127,6 @@ pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 
 mod memory_reasoning;
 pub(in crate::kernel) use memory_reasoning::RangeBound;
-#[cfg(test)]
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub use memory_reasoning::arm_frame_composite_definitions;
 pub use memory_reasoning::entry_loadability_read_range;

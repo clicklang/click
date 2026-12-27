@@ -2074,6 +2074,7 @@ pub(in crate::surface) fn prove_claims_by_tactics(
         CallerSourceOwnerId::ordinary(source_path, function_block.signature().name());
     let InitialClaimContext {
         opened_entry: shared_entry,
+        surface_root,
         state,
         arguments,
         pure_facts,
@@ -2150,12 +2151,13 @@ pub(in crate::surface) fn prove_claims_by_tactics(
                 ParameterBinding::new(parsed_function.parameters(), &arguments),
                 proof_label.printed(),
             )?;
-            let entry = crate::kernel::proof::OpenedContractEntry::open(
+            let entry = crate::kernel::proof::OpenedContractEntry::open_with_surface(
                 &state,
                 &function,
                 &arguments,
                 &pure_facts,
                 function_environment,
+                Some(&surface_root),
             )
             .map_err(|error| {
                 let diagnostic = ClickError::new(format!(

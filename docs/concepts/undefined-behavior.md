@@ -187,8 +187,12 @@ At distances that are not constant, such as `r == p + n`, one step is followed,
 from the pointer that is used itself. At most four such equalities are kept for
 a pointer. With more, every use of it after a `free` is refused unless it is
 known to be live. Two such steps, or one after a constant step, are not
-followed. Neither is a comparison in the program that places a pointer inside
-the block, such as `if (r == p + 1)`: only one with the block's start is.
+followed. Comparisons in the program at constant distances, such as
+`if (r == q + 1)`, are followed like the equalities
+(`mdtests/a_pointer_a_comparison_displaced_from_a_freed_one_is_not_usable.md`),
+also through several pointers
+(`mdtests/pointers_compared_equal_share_their_place_in_a_freed_block.md`). A
+comparison at another distance, such as `if (r == p + n)`, is not.
 
 An object is known to be live when a held resource covers its first byte or
 holds its allocation, under any pointer known to be equal
@@ -205,11 +209,18 @@ read from it afterwards is tied to the block as it was before: under
 later writes to other storage, loops and calls
 (`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
 
+The same holds for a cell at a symbolic index, `a[i]`, and for a global, whether
+this function or one it calls frees the block
+(`mdtests/a_freed_pointer_read_at_a_symbolic_index_is_refused.md`,
+`mdtests/a_freed_pointer_read_from_a_global_after_a_call_is_refused.md`). Up to
+four frees, calls and stores that may have changed the cell are followed between
+the read and the block. A store counts as leaving the cell alone when the function
+holds the cell apart from the bytes written
+(`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
+
 This does not yet cover:
 
-- a cell at a symbolic index (`a[i]`), or a global;
-- a viewed field, when another field of the same object is held too and the
-  function stores through another pointer, such as `a[1] = r`;
+- a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
 

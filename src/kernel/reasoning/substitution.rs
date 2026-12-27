@@ -992,6 +992,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
             fact_source_indices: definition.fact_source_indices.clone(),
@@ -1443,6 +1444,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         borrow_participant: state.borrow_participant,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
+        kept_since: Default::default(),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -7573,6 +7575,17 @@ fn substitute_bitvector_variable_in_memory_contents(
         // re-intern as a state that forgot nothing.
         forgotten: memory.forgotten.clone(),
         heap: std::sync::Arc::new(HeapMemory {
+            sealed_allocations: memory
+                .heap
+                .sealed_allocations
+                .iter()
+                .map(|(base, bytes)| {
+                    (
+                        substitution.pointer(base),
+                        substitution.allocation_size(bytes),
+                    )
+                })
+                .collect(),
             live_allocations: memory
                 .heap
                 .live_allocations
@@ -8009,6 +8022,17 @@ pub(crate) fn substitute_pointer_variable_in_memory(
             join_inputs: memory.forgotten.join_inputs.clone(),
         }),
         heap: std::sync::Arc::new(HeapMemory {
+            sealed_allocations: memory
+                .heap
+                .sealed_allocations
+                .iter()
+                .map(|(base, bytes)| {
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        bytes.clone(),
+                    )
+                })
+                .collect(),
             live_allocations: memory
                 .heap
                 .live_allocations
