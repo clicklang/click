@@ -828,13 +828,11 @@ fn advance_execution_proof_statement(
                     *exit_state.clone(),
                 );
                 recorded_states.record_read_events(statement_index, &transition.execution_facts);
-                if let Some(result) = &transition.call_result {
-                    recorded_states.record_call_transition_result(
-                        statement_index,
-                        result.clone(),
-                        transition.native_step.completion_result().cloned(),
-                    );
-                }
+                recorded_states.record_call_transition_result(
+                    statement_index,
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
+                );
             }
             if matches!(statement, ProgramStatement::Loop { .. }) {
                 let loop_index = loop_index.expect("a loop statement has a checked loop index");

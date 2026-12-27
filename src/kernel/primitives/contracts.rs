@@ -1733,7 +1733,7 @@ impl FunctionContractInterface {
                 })
             && self.resource_constructors == other.resource_constructors
             // Refinement checks ordinary resources and mutable ranges below
-            // this boundary. It cannot erase a completion or a projection.
+            // this boundary. A suspension or projection must match exactly.
             && self.dependent_transfers == other.dependent_transfers
             && self.composite_resource_definitions == other.composite_resource_definitions
     }
@@ -1785,7 +1785,6 @@ impl ProgramFunction {
             }),
             string_literals: Vec::new(),
             address_taken_locals: AddressTakenLocals::default(),
-            forwarded_invocation: None,
             loop_source_index: LoopSourceIndexCache::default(),
             callee_static_storage: CalleeStaticStorage::default(),
             natural_loop_source: None,
@@ -1985,7 +1984,6 @@ impl ProgramFunction {
 
     pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
-        self.forwarded_invocation = None;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
         self
@@ -2000,7 +1998,6 @@ impl ProgramFunction {
             shared_static_storage,
             name,
             inline_body,
-            forwarded_invocation,
             body: _,
             source_body,
             control_targets,
@@ -2020,7 +2017,6 @@ impl ProgramFunction {
             && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
-            && forwarded_invocation == &other.forwarded_invocation
             && natural_loop_source == &other.natural_loop_source
             && source_body == &other.source_body
             && control_targets == &other.control_targets
@@ -2047,10 +2043,8 @@ impl ProgramFunction {
         self
     }
 
-    /// Link a dependent clause to the checked operation that justifies it.
-    /// A completion can be kept in the caller's frame or transferred by a
-    /// forwarding body. An abstract payload travels with its guard and is
-    /// instantiated from the selected permission at the call site.
+    /// Associate a projected payload or suspended output with its source.
+    /// Already-issued completions are ordinary input clauses.
     pub fn with_dependent_transfers(
         mut self,
         transfers: &[DependentTransfer],
@@ -2062,31 +2056,35 @@ impl ProgramFunction {
         let [transfer] = transfers else {
             return Err("a function can declare one dependent resource transfer");
         };
-        if let TransferSource::Completion { handle } = transfer.source
-            && transfer.role == ResourceTransferRole::Borrow
+        if let TransferSource::Suspend {
+            slot,
+            worker,
+            argument,
+        } = &transfer.source
         {
+            // The declared application reserves its worker inputs and output
+            // slot together in the caller. No unrelated effects are implicit.
+            let interface = self.contract_interface();
             if runtime.is_none()
-                || !self
-                    .parameters()
-                    .get(handle)
-                    .is_some_and(|p| p.program_type() == ProgramType::UInt64)
-                || transfer.identity.authority().is_none()
+                || transfer.role != ResourceTransferRole::Produce
                 || transfer.optional
+                || transfer.identity.authority().is_none()
+                || !matches!(worker, DeferredWorker::Direct(_))
+                || self.parameters().get(*slot).map(|p| p.program_type())
+                    != Some(ProgramType::UInt64.ptr())
+                || self.parameters().get(*argument).map(|p| p.program_type())
+                    != Some(ProgramType::Void.ptr())
+                || self.return_type() != ProgramType::Int32
+                || !interface.resource_requires().is_empty()
+                || !interface.resource_ensures().is_empty()
+                || !interface.contract_requires().is_empty()
+                || !interface.contract_ensures().is_empty()
+                || !interface.contract_mutable().is_empty()
             {
-                return Err("a preserved completion needs a thread handle input");
+                return Err(
+                    "a launch requires a handle slot, worker argument and its creation status",
+                );
             }
-            // A preserving proof has no access to the suspended worker's
-            // state. Its right stays in the caller's frame throughout.
-            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
-            return Ok(self);
-        }
-        if transfer.source.is_invocation() {
-            let rule = super::super::thread_runtime::ForwardedInvocation::link(
-                &self,
-                transfer,
-                runtime.ok_or("completion requires a selected runtime")?,
-            )?;
-            self.forwarded_invocation = Some(Arc::new(rule));
             Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
             return Ok(self);
         }
@@ -3788,8 +3786,14 @@ impl MemoryRange {
         if self.has_holes() {
             return None;
         }
-        let (start, end) = super::resource_algebra::constant_relative_byte_endpoints(self);
+        let (start, end) = self.constant_byte_ends();
         Some((start?, end?))
+    }
+
+    /// The offsets of the range's first byte and its end from its base, each
+    /// when it is constant.
+    pub(in crate::kernel) fn constant_byte_ends(&self) -> (Option<i128>, Option<i128>) {
+        super::resource_algebra::constant_relative_byte_endpoints(self)
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.
@@ -5763,13 +5767,19 @@ impl ExecutionEnvironment {
             let state_matches = active_borrows(&rule.symbolic_entry_state) == active_borrows(state)
                 && rule.symbolic_entry_state.locals == state.locals
                 && rule.symbolic_entry_state.state_at().memory == state.state_at().memory
-                && crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
-                    &rule.composite_resource_definitions,
-                    &rule.symbolic_entry_state.program_point(),
-                    rule.symbolic_entry_state.resources(),
-                    &state.program_point(),
-                    state.resources(),
+                && rule.symbolic_entry_state.resources_match_beside_open_members(
+                    state,
                     assumptions,
+                    |entry, held| {
+                        crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                            &rule.composite_resource_definitions,
+                            &rule.symbolic_entry_state.program_point(),
+                            entry,
+                            &state.program_point(),
+                            held,
+                            assumptions,
+                        )
+                    },
                 );
             state_matches && assumptions_match()
         })

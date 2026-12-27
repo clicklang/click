@@ -6869,12 +6869,14 @@ impl SymbolicMemory {
     /// known equality places in the freed block, such as the result of a call
     /// whose `ensures` gives it. The block's end is a place in it: a pointer
     /// there is as stale as one to an element. A live neighbour's address may
-    /// equal that end, so the caller excludes a pointer known to be live. A
-    /// pointer with more equalities than the graph keeps may lie in any block.
+    /// equal that end, so `is_live` excludes a pointer known to be live, given
+    /// its place in the block. A pointer with more equalities than the graph
+    /// keeps may lie in any block.
     pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
         &self,
         pointer: &Address,
         assumptions: &PureFactContext,
+        is_live: impl Fn(FreedPlace) -> bool,
     ) -> Option<Address> {
         let freed = &self.heap.deallocated_allocations;
         let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer, freed);
@@ -6884,18 +6886,27 @@ impl SymbolicMemory {
                 let base =
                     self.deallocated_heap_allocation_reaching(spelling, true, assumptions)?;
                 let size = self.heap.deallocated_allocations.get(&base)?;
-                let outside = spelling
-                    .offset_from_base(&base)
-                    .and_then(|by| assumptions.indexed_byte_displacement(&by))
-                    .is_some_and(|(low, high)| {
-                        high < 0
-                            || size
-                                .constant_bytes()
-                                .is_some_and(|size| low > i64::from(size))
-                    });
-                (!outside).then_some(base)
+                let by = spelling.offset_from_base(&base);
+                let bounds = by
+                    .as_ref()
+                    .and_then(|by| assumptions.indexed_byte_displacement(by));
+                let bytes = size.constant_bytes().map(i64::from);
+                let outside = bounds
+                    .is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
+                let place = FreedPlace {
+                    start: bounds == Some((0, 0)),
+                    end: match (bounds, bytes) {
+                        (Some((low, _)), Some(size)) => low >= size,
+                        _ => by.is_some_and(|by| size.is_displacement(&by, assumptions)),
+                    },
+                };
+                (!outside && !is_live(place)).then_some(base)
             })
-            .or_else(|| freed.keys().next().filter(|_| !complete).cloned())
+            .or_else(|| {
+                let unplaced = FreedPlace::default();
+                let base = freed.keys().next().filter(|_| !complete)?;
+                (!is_live(unplaced)).then(|| base.clone())
+            })
     }
 
     /// File this memory's freed allocations in a context that outlives one
@@ -12366,6 +12377,17 @@ impl ExecutionState {
     }
     pub fn resolve_named_authority(&self, identity: AuthorityId) -> Option<&ResourceFact> {
         self.named_authorities.as_ref()?.resolve(identity, self)
+    }
+
+    pub(in crate::kernel) fn name_of_authority(&self, fact: &ResourceFact) -> Option<AuthorityId> {
+        self.named_authorities.as_ref()?.name_of(fact, self)
+    }
+
+    pub(in crate::kernel) fn retire_authority_name(&mut self, name: AuthorityId) {
+        if let Some(aliases) = self.named_authorities.as_ref() {
+            let remaining = aliases.forget(name);
+            self.named_authorities = (!remaining.is_empty()).then(|| Arc::new(remaining));
+        }
     }
 
     /// Attach an input name to the unique owner of the checked entry

@@ -1140,7 +1140,7 @@ impl MutexContext {
         let mut state = self.state.clone();
         state.resources = state
             .resources
-            .insert_checked_mutex_authority(initialization.resource_fact(&mutex))
+            .insert_checked_exclusive_authority(initialization.resource_fact(&mutex))
             .map_err(|_| "mutex lifetime authority conflicts with current resources")?;
         state.mutex_ledger = Some(ledger.with_inserted(
             mutex,
@@ -1251,7 +1251,7 @@ impl MutexContext {
         let mut state = self.state.clone();
         let initialization = MutexInitialization::fresh(storage_bytes)?;
         state.resources = resources
-            .insert_checked_mutex_authority(initialization.resource_fact(&mutex))
+            .insert_checked_exclusive_authority(initialization.resource_fact(&mutex))
             .map_err(|_| "mutex lifetime authority conflicts with current resources")?;
         state.mutex_ledger = Some(ledger.with_inserted(
             mutex,
@@ -1648,7 +1648,7 @@ impl MutexContext {
             epoch,
         };
         state.resources = resources
-            .insert_checked_mutex_authority(guard.resource_fact())
+            .insert_checked_exclusive_authority(guard.resource_fact())
             .map_err(|error| {
                 MutexTransitionError::OwnedRefusal(format!(
                     "mutex guard conflicts with current authority: {error}"

@@ -686,6 +686,8 @@ pub struct LoopPreservationContext {
     /// Retain the exact frame paired with this persistent body checkpoint.
     /// Rebuilding an equal loop head gives a different mutation history.
     exit_frame: Option<ResourceContext>,
+    /// The enclosing frame's own resources, when it withholds nothing.
+    exit_lineage: ResourceContext,
     loop_entry_state: ExecutionState,
     pure_facts: Vec<Proposition>,
     /// Only an invariant with the same reading on every live path can
@@ -1238,7 +1240,14 @@ impl LoopPreservationContext {
         )
         .unwrap_or_else(|_| state.clone());
         self.exit_frame.as_ref().map_or_else(
-            || rebound.clone(),
+            || {
+                crate::kernel::loops::restore_loop_exit_lineage(
+                    &rebound,
+                    self.state.resources(),
+                    &self.exit_lineage,
+                    assumptions,
+                )
+            },
             |frame| {
                 crate::kernel::loops::restore_loop_exit_state(
                     &rebound,
@@ -1259,7 +1268,14 @@ impl LoopPreservationContext {
         assumptions: &PureFactContext,
     ) -> (ExecutionState, crate::kernel::proof::PureFactStore) {
         let restored = self.exit_frame.as_ref().map_or_else(
-            || state.clone(),
+            || {
+                crate::kernel::loops::restore_loop_exit_lineage(
+                    state,
+                    self.state.resources(),
+                    &self.exit_lineage,
+                    assumptions,
+                )
+            },
             |frame| {
                 crate::kernel::loops::restore_loop_exit_state(
                     state,
@@ -1508,6 +1524,7 @@ pub fn loop_phase_preservation_context(
     let exit_frame = head
         .narrows_resources()
         .then(|| head.top.resources().clone());
+    let exit_lineage = head.top.resources().clone();
     let top_state = head.body;
     let iterations = head.iterations;
     let mut entry = MaintenanceEntry::default();
@@ -1598,6 +1615,7 @@ pub fn loop_phase_preservation_context(
     Ok(Some(LoopPreservationContext {
         state: top_state,
         exit_frame,
+        exit_lineage,
         loop_entry_state: loop_entry_state.clone(),
         pure_facts,
         invariant_propositions,
@@ -4576,8 +4594,8 @@ fn program_function_entry_state_with(
     Ok(entry)
 }
 
-/// Install the caller-supplied shared borrows assumed by one modular contract
-/// proof. Only principal resource occurrences selected by checked input-view
+/// Install the assumed shared borrows and invocation obligations for a
+/// modular proof. Only principal resource occurrences selected by input-view
 /// clauses may receive authority here. Ordinary and nested calls must use the
 /// checked lending/reborrow planner instead.
 pub fn execution_state_with_borrowed_contract_inputs(
@@ -4593,7 +4611,16 @@ pub fn execution_state_with_borrowed_contract_inputs(
         .resource_requires()
         .iter()
         .any(ResourceSpec::is_view);
-    if !has_views && !state.preserves_mutex_protocols {
+    let deferred = function
+        .contract_interface()
+        .dependent_transfers()
+        .iter()
+        .find(|transfer| transfer.source.is_invocation());
+    let has_completions = function
+        .resource_requires()
+        .iter()
+        .any(|spec| spec.family() == super::ResourceFamily::Completion);
+    if !has_views && !state.preserves_mutex_protocols && !has_completions && deferred.is_none() {
         return Ok(state);
     }
     if state.borrow_ledger().is_some()
@@ -4628,11 +4655,35 @@ pub fn execution_state_with_borrowed_contract_inputs(
     } else {
         state.clone()
     };
+    if let Some(super::DependentTransfer {
+        source:
+            super::TransferSource::Suspend {
+                slot,
+                worker: super::DeferredWorker::Direct(worker),
+                argument,
+            },
+        ..
+    }) = deferred
+    {
+        let parameter = |index| match arguments.get(index) {
+            Some(ProgramExpression::Value(value)) => Ok(value.old_form().clone()),
+            _ => Err(RuntimeError::TypeMismatch),
+        };
+        rooted
+            .thread_ledger
+            .get_or_insert_with(super::threads::ThreadLedger::new)
+            .require_launch(parameter(*slot)?, worker.clone(), parameter(*argument)?);
+    }
     // Root only actual primitive input occurrences. A description alone is
     // never authority at an executing call site.
-    let use_inputs = rooted.resources().facts().iter().filter(|fact|
+    let root_protocols = state.preserves_mutex_protocols || has_views;
+    let use_inputs = if root_protocols {
+        rooted.resources().facts().iter().filter(|fact|
         matches!(fact.resource(), Resource::MutexUse(identity) if identity.binding.is_none()))
-        .cloned().collect::<Vec<_>>();
+        .cloned().collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     if !use_inputs.is_empty() {
         let mut ledger = rooted
             .borrow_ledger()
@@ -4689,18 +4740,21 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 assumptions,
             );
     }
-    rooted = crate::kernel::mutexes::bind_assumed_guard_inputs(rooted, assumptions)
-        .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
-    rooted = crate::kernel::mutexes::bind_assumed_lifetime_inputs(rooted, assumptions)
-        .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
+    if root_protocols {
+        rooted = crate::kernel::mutexes::bind_assumed_guard_inputs(rooted, assumptions)
+            .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
+        rooted = crate::kernel::mutexes::bind_assumed_lifetime_inputs(rooted, assumptions)
+            .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
+    }
     // Bind names only after primitive inputs have generative initialization
     // and acquisition identities. A name cannot manufacture its authority.
     let mut protocols = function
         .resource_requires()
         .iter()
-        .filter_map(|spec| {
-            let (identity, _) = spec.authority_binding()?;
-            (spec.family() != super::ResourceFamily::Memory).then_some((identity, spec))
+        .filter(|spec| {
+            spec.family() == super::ResourceFamily::Completion
+                || (spec.family() != super::ResourceFamily::Memory
+                    && spec.authority_binding().is_some())
         })
         .peekable();
     if protocols.peek().is_some() {
@@ -4709,7 +4763,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
         let mut budget = ExecutionBudget::beside_live_state();
-        for (identity, spec) in protocols {
+        for spec in protocols {
             let fact = super::functions::evaluate_function_resource_spec_with_entry(
                 &entry,
                 &entry,
@@ -4718,12 +4772,22 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 &mut budget,
             )
             .map_err(|limit| {
-                ContractEntryRefusal::from_limit("could not evaluate a mutex input", limit)
+                ContractEntryRefusal::from_limit("could not evaluate an authority input", limit)
                     .into_runtime_error()
             })??;
-            rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
-                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
-            })?;
+            if let Resource::Completion(handle) = fact.resource()
+                && spec.role() == super::ResourceTransferRole::Consume
+            {
+                rooted
+                    .thread_ledger
+                    .get_or_insert_with(super::threads::ThreadLedger::new)
+                    .require_collection(handle)?;
+            }
+            if let Some((identity, _)) = spec.authority_binding() {
+                rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
+                    BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
+                })?;
+            }
         }
     }
     if let Some(contract) =
@@ -4744,7 +4808,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 &mut budget,
             )
             .map_err(|limit| {
-                ContractEntryRefusal::from_limit("could not evaluate a mutex input", limit)
+                ContractEntryRefusal::from_limit("could not evaluate an authority input", limit)
                     .into_runtime_error()
             })?
         };
@@ -6698,14 +6762,16 @@ pub(crate) fn execution_evidence_states_match(
     left_without_ghost_difference.observed_population_families =
         right.observed_population_families.clone();
     left_without_ghost_difference == *right
-        && contract_certification::resource_contexts_definitionally_equal_with_definitions(
-            function.composite_resource_definitions(),
-            &left.program_point(),
-            left.resources(),
-            &right.program_point(),
-            right.resources(),
-            assumptions,
-        )
+        && left.resources_match_beside_open_members(right, assumptions, |held, other| {
+            contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                function.composite_resource_definitions(),
+                &left.program_point(),
+                held,
+                &right.program_point(),
+                other,
+                assumptions,
+            )
+        })
         && population_observations_equal(left, right)
 }
 
@@ -6724,14 +6790,16 @@ pub(crate) fn function_entry_representation_states_match(
         && left.memory().heap == right.memory().heap
         && left.local_cell_values().eq(right.local_cell_values())
         && memories_definitionally_equal(left.memory(), right.memory(), assumptions)
-        && contract_certification::resource_contexts_definitionally_equal_with_definitions(
-            function.composite_resource_definitions(),
-            &left.program_point(),
-            left.resources(),
-            &right.program_point(),
-            right.resources(),
-            assumptions,
-        )
+        && left.resources_match_beside_open_members(right, assumptions, |held, other| {
+            contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                function.composite_resource_definitions(),
+                &left.program_point(),
+                held,
+                &right.program_point(),
+                other,
+                assumptions,
+            )
+        })
         && population_observations_equal(left, right)
 }
 
@@ -7483,6 +7551,7 @@ pub fn checked_owned_resource_count_lower_bound(
         | Resource::PopulationAuthority(_)
         | Resource::Instance(_)
         | Resource::ConditionalMutexGuard(_)
+        | Resource::Completion(_)
         | Resource::MutexGuard(_)
         | Resource::MutexLive(_)
         | Resource::MutexUse(_)
