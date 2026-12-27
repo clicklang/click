@@ -3932,3 +3932,4 @@ generated in resource bodies. Speed not measured.
 - 21:17 (real, 12-27): row 414 added (411 holes, 353 fixed). 412 ec029762bb lost 0 of 707. 413 rule: 0 of 1,022 correct refused, 565 of 577 false. 388 now b57ba92e7a, d4b2ce64a6 results first; HOLD.
 - 21:21 (real, 12-27): 414 also through loops. 388 d4b2ce64a6: only 4 false at the documented limit (>=5 stores after a loop), 91/91 ordinary loops, 3/24 contrived lost; final counts on b57ba92e7a. 412 ec029762bb: 24 of 1,338 lost (all double tests of one condition), 0 of 707 ordinary.
 - 21:28 (real, 12-27): NEXT LIST passes cJSON/json-c on top of first list + 377 (6e7ea25faa, f9f0009eea, e210a6c77e, e88e1bcfdf). Lane 16 builds a fourth tree of both lists (without 412/equal pointer).
+- 21:29 (real, 12-27): fourth tree 1d4d4061c0 (both lists, no 412/equal pointer), gate running. Third tree: 0 of 642 false accepted.
