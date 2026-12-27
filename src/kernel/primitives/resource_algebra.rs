@@ -7939,6 +7939,25 @@ impl ResourceContext {
         !self.storage.index.owned_allocation_tokens.is_empty()
     }
 
+    /// The bytes of one owned allocation that starts at `pointer`, under any
+    /// name for it: a lookup by the token's shape and the pointer's class.
+    pub(in crate::kernel) fn owned_allocation_at(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<MemoryRange> {
+        if !self.has_owned_allocation_tokens() {
+            return None;
+        }
+        let token = ResourceFact::own_allocation(pointer.clone(), 0u32);
+        let found = self.class_shape_candidates(&token, assumptions)?;
+        let fact = self.fact(*found.iter().next()?);
+        crate::instrumentation::record_deterministic_work(1);
+        let (base, size) = fact.allocation_size()?;
+        fact.has_proven_positive_quantity(assumptions)
+            .then(|| size.byte_range(base.address().clone()))
+    }
+
     pub(in crate::kernel) fn owned_allocation_tokens(&self) -> impl Iterator<Item = &ResourceFact> {
         self.storage
             .index

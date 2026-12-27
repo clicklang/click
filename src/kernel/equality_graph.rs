@@ -1467,7 +1467,9 @@ impl EqualityGraph {
             let numeric = state.terms.numeric_address(base);
             state.terms.retain_freed_address(numeric, base);
             // Every external argument shares one block.
-            if base.base != AddressBase::ExternalArgument {
+            if base.base == AddressBase::ExternalArgument {
+                state.terms.file_freed_place(base);
+            } else {
                 let (root, _) = state.find(&base.base);
                 state.freed_anchors.insert(root, base.clone());
             }
@@ -1478,14 +1480,15 @@ impl EqualityGraph {
     /// holds, that may lie in one of the `freed` allocations. They select what
     /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
     /// is a fixed number of lookups. A class keeps the last freed base it is
-    /// given.
+    /// given. False beside them if the graph was given more equalities for
+    /// `pointer` than it keeps, so the pointer may lie in another block.
     pub(in crate::kernel) fn freed_spellings(
         &self,
         pointer: &Address,
         freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    ) -> Vec<Address> {
+    ) -> (Vec<Address>, bool) {
         let Some(class) = self.address_class(pointer) else {
-            return Vec::new();
+            return (Vec::new(), true);
         };
         let additive = self.additive_address(pointer);
         self.file_freed(freed);
@@ -1507,9 +1510,19 @@ impl EqualityGraph {
             Some(Address::new(AddressBase::ExternalArgument, offset))
         });
         spellings.extend(additive);
+        let mut complete = true;
         for start in std::iter::once(pointer.clone()).chain(translated) {
+            if start.base == AddressBase::ExternalArgument {
+                complete &= state.terms.push_freed_beside(&start.offset, &mut spellings);
+            }
             state.push_freed_places(&start, &mut spellings);
             spellings.push(start);
+        }
+        // A comparison with a displaced pointer, `q == p + 1`, equates two
+        // numbers. The class of a number keeps one displaced spelling.
+        let displaced = state.terms.numeric_address_spelling(pointer);
+        if displaced != *pointer && !displaced.base.proven_distinct(&pointer.base) {
+            state.push_freed_places(&displaced, &mut spellings);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
             let base = state.freed_anchors.get(&coordinate.representative)?;
@@ -1517,7 +1530,7 @@ impl EqualityGraph {
             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
             Some(base.with_offset(offset))
         }));
-        spellings
+        (spellings, complete)
     }
 
     /// Preserve the supplied address unless its class has one concrete storage
