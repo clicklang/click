@@ -183,22 +183,31 @@ pub fn admit_declared_entry_resources(
                         parameter.program_type(),
                     );
                 }
-                if !definition.witnesses.is_empty()
-                    && bind_composite_witnesses(
-                        definition,
-                        arguments,
-                        &mut evaluation,
-                        WitnessedBody::Held,
-                        &body_assumptions,
-                    )
-                    .is_none()
-                {
-                    continue;
-                }
                 evaluation
             }
             _ => unreachable!(),
         };
+        // The body holds with some pointers, and this contract says no more
+        // about them, so each is unknown here.
+        let (arguments, scope) = match fact.resource() {
+            Resource::Instance(instance) => (&instance.arguments, Some((instance, None))),
+            Resource::Composite { arguments, .. } => (arguments, None),
+            _ => unreachable!(),
+        };
+        if bind_composite_witness_values(
+            definition,
+            arguments,
+            &mut evaluation,
+            WitnessedBody::Held,
+            None,
+            &body_assumptions,
+            scope,
+            None,
+        )
+        .is_none()
+        {
+            continue;
+        }
         let contains: &[ResourceSpec] = if let Resource::Instance(instance) = fact.resource()
             && definition.matched.is_some()
         {
@@ -246,12 +255,10 @@ pub fn admit_declared_entry_resources(
             })
             .cloned()
             .collect::<Vec<_>>();
-        let naming = if matches!(fact.resource(), Resource::Composite { .. })
-            && !definition.witnesses.is_empty()
-        {
-            Naming::ThroughWitness
-        } else {
+        let naming = if definition.witnesses.is_empty() {
             naming
+        } else {
+            Naming::ThroughWitness
         };
         // Evaluate raw clauses without first constructing/normalizing a held
         // body. The one frontier admission below establishes their partition.

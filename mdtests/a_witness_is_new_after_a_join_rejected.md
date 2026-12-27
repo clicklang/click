@@ -74,12 +74,12 @@ int32 g(struct job* j) {
     unfold(part(j, j->key));
     step();
     fold(part(j, j->key));
-    step(pthread_create);
+    let { child: child } = step(pthread_create);
     branch {
         true => { step_until(function.exit); close(); }
         false => { }
     }
-    step(pthread_join);
+    step(pthread_join, { child: child });
     unfold(part(j, j->key));
     step();
     fold(part(j, j->key));
