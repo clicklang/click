@@ -3446,3 +3446,4 @@ generated in resource bodies. Speed not measured.
 - 01:38 (real, 12-27): 398 READY 3fce883b1f (claude/soundness-14-rust-loan-swap, +117/-7), waits for lanes 20+23 attacks; asked USER (5th). PR text pr398.md.
 - 01:38 (real, 12-27): USER SESSION MERGED #8077 (fb810a79b5): zlib, captures, both Charon tests, reveal(old()). Our repair 09a4e9f464 superseded: only shared_log line left (lane 21 checks). 399, 383, 391, 398 heads still merge cleanly.
 - 01:40 (real, 12-27): 398 b690f7a2ed NOT READY: generic helper us<T>(&mut T,&mut T) still exchanges cursors (lane 20) -> lane 14. Off USER list.
+- 01:43 (real, 12-27): MASTER d545e94b95 ITSELF FAILS cJSON 31/33 (parse-string-tokens, unicode-truncated); fb810a79 being built, then 391, then lane 19's fix.
