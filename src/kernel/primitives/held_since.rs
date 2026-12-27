@@ -702,7 +702,16 @@ impl ExecutionState {
         {
             return;
         }
-        let changes = before.resources().occurrence_changes(self.resources());
+        // Views the close publishes, or that leave with a piece they were
+        // published from, own nothing.
+        let mut changes = before.resources().occurrence_changes(self.resources());
+        changes.retain(|(occurrence, held)| {
+            let holder = if *held { &*self } else { before };
+            holder
+                .resources()
+                .owned_fact_for_occurrence(*occurrence)
+                .is_some()
+        });
         if changes.len() != exposed.pieces.len() || changes.iter().any(|(_, held)| *held) {
             return;
         }
