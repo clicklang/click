@@ -21315,25 +21315,39 @@ pub fn evaluate_function_resource_context_with_metadata(
     )
 }
 
-/// Loop declarations retain the new occurrences and attach inherited borrow
-/// bindings before normalization can combine unbound views.
+/// A loop's declared resources. Its clauses claim only bytes the state shows
+/// written, so they are read under that policy. The context is composed under
+/// the caller's own facts: a copy that carries the policy has its own equality
+/// graph, and memory registered there is lost to the body.
+///
+/// With `inherit_view_bindings`, the declarations retain the new occurrences
+/// and attach inherited borrow bindings before normalization can combine
+/// unbound views.
 pub(crate) fn evaluate_loop_resource_context(
     state: &ExecutionState,
     resources: &[ResourceSpec],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
+    inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<ResourceContext, RuntimeError>> {
-    evaluate_function_resource_context_with_entry_and_normalization(
+    let evaluated = evaluate_resource_clauses_against_whole_section(
         state,
         state,
         resources,
         &[],
-        assumptions,
+        &assumptions.clone().check_written_claims(),
         budget,
-        true,
-        true,
-    )
-    .map(|result| result.map(|(context, _)| context))
+    )?;
+    Ok(evaluated.and_then(|evaluated| {
+        compose_evaluated_resource_clauses(
+            state,
+            evaluated,
+            assumptions,
+            true,
+            inherit_view_bindings,
+        )
+        .map(|(context, _)| context)
+    }))
 }
 
 fn evaluate_function_resource_context_with_normalization(
@@ -21344,45 +21358,27 @@ fn evaluate_function_resource_context_with_normalization(
     budget: &mut ExecutionBudget,
     normalize: bool,
 ) -> ExecutionResult<Result<(ResourceContext, Vec<CheckedResourceFact>), RuntimeError>> {
-    evaluate_function_resource_context_with_entry_and_normalization(
+    let evaluated = evaluate_resource_clauses_against_whole_section(
         state,
         state,
         resources,
         definitions,
         assumptions,
         budget,
-        normalize,
-        false,
-    )
+    )?;
+    Ok(evaluated.and_then(|evaluated| {
+        compose_evaluated_resource_clauses(state, evaluated, assumptions, normalize, false)
+    }))
 }
 
-fn evaluate_function_resource_context_with_entry_and_normalization(
-    entry_state: &ExecutionState,
+fn compose_evaluated_resource_clauses(
     state: &ExecutionState,
-    resources: &[ResourceSpec],
-    definitions: &[CompositeResourceDefinition],
+    checked: Vec<CheckedResourceFact>,
     assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
     normalize: bool,
     inherit_view_bindings: bool,
-) -> ExecutionResult<Result<(ResourceContext, Vec<CheckedResourceFact>), RuntimeError>> {
-    // `entry_state` supplies only expressions explicitly marked `old(...)`;
-    // `state` supplies current/post expressions and the section's resulting
-    // resource context.  Keeping both states here prevents repeated lowering
-    // of one entry load from inventing a distinct resource argument.
-    let evaluated = match evaluate_resource_clauses_against_whole_section(
-        entry_state,
-        state,
-        resources,
-        definitions,
-        assumptions,
-        budget,
-    )? {
-        Ok(evaluated) => evaluated,
-        Err(error) => return Ok(Err(error)),
-    };
+) -> Result<(ResourceContext, Vec<CheckedResourceFact>), RuntimeError> {
     let context = ResourceContext::new_with_equalities(assumptions);
-    let checked = evaluated;
     // The section's facts are composed together: one validity check and one
     // normalization for the whole section, not one per fact over the growing
     // context. Instance rewrites retain the declared memory pieces so folding
@@ -21418,11 +21414,9 @@ fn evaluate_function_resource_context_with_entry_and_normalization(
                 }
             })
     };
-    let context = match composed {
-        Ok(context) => context,
-        Err(error) => return Ok(Err(resource_context_runtime_error(error))),
-    };
-    Ok(Ok((context, checked)))
+    composed
+        .map(|context| (context, checked))
+        .map_err(resource_context_runtime_error)
 }
 
 /// The **entry partition**, as facts: at a contract's entry, a transferred

@@ -6574,17 +6574,13 @@ fn loop_declared_and_withheld_resources(
     budget: &mut ExecutionBudget,
     inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<(ResourceContext, ResourceContext), LoopResourceFailure>> {
-    let assumptions = &assumptions.clone().check_written_claims();
-    let evaluated = if inherit_view_bindings {
-        super::functions::evaluate_loop_resource_context(
-            entry_state,
-            resource_specs,
-            assumptions,
-            budget,
-        )
-    } else {
-        evaluate_function_resource_context(entry_state, resource_specs, &[], assumptions, budget)
-    };
+    let evaluated = super::functions::evaluate_loop_resource_context(
+        entry_state,
+        resource_specs,
+        assumptions,
+        budget,
+        inherit_view_bindings,
+    );
     let declared = match evaluated? {
         Ok(declared) => declared,
         Err(error) => {
