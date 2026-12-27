@@ -2563,8 +2563,8 @@ impl ResourceContext {
 
     /// A proof-only join resumes with the entry state. A fold or tactic
     /// call may have published observations of its owner's own memory.
-    /// Compare only changed keys, using the same distinctions as
-    /// `without_redundant_owned_memory_views`. Existing permissions,
+    /// Compare only changed keys. An observation counts as published only
+    /// when its own support owns what it reads. Existing permissions,
     /// borrow-bound views and nontrivial expansions must still match.
     pub(crate) fn restores_exchange(&self, entry: &Self) -> bool {
         let Some(changed) = self.changed_facts_since(entry) else {
@@ -11120,9 +11120,20 @@ impl ResourceContext {
         support.memory_own_range().is_some() && expansion == std::slice::from_ref(support)
     }
 
+    /// Whether an unbound view that another resource supports covers exactly a
+    /// range this context owns. Opening a resource publishes one for each of
+    /// its cells, supported by the open head, and a write to the cell drops
+    /// it. The owner gives the same read either way. One indexed lookup.
+    fn is_view_of_owned_range(&self, entry: ResourceEntryId) -> bool {
+        self.fact(entry).memory_view_range().is_some_and(|range| {
+            self.contains_exact_representation(&ResourceFact::own_memory(range.clone()))
+        }) && self.borrow_dependency(self.occurrence(entry)).is_none()
+    }
+
     /// Drop read observations that can be recovered from the same retained
-    /// memory or instance owner. Live borrow-bound views and nontrivial
-    /// supported descriptions remain distinct.
+    /// memory or instance owner, or from an owner of exactly the same range.
+    /// Live borrow-bound views and nontrivial supported descriptions remain
+    /// distinct.
     pub(in crate::kernel) fn without_redundant_owned_memory_views(mut self) -> Self {
         let entries = self
             .storage
@@ -11130,8 +11141,9 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                self.is_redundant_owned_memory_view(*entry, support)
-                    .then_some(*entry)
+                (self.is_redundant_owned_memory_view(*entry, support)
+                    || self.is_view_of_owned_range(*entry))
+                .then_some(*entry)
             })
             .collect::<Vec<_>>();
         for entry in entries {
