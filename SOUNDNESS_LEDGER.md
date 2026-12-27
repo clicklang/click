@@ -3807,3 +3807,4 @@ generated in resource bodies. Speed not measured.
 - 16:17 (real, 12-27): MERGED 8103, 8097, 8098 (403), 8099 (402).
 - 16:17 (real, 12-27): opened 8104 (red-black edits aef7dfb08a), auto-merge. Lanes told of master 25ad7d086f.
 - 16:18 (real, 12-27): +3.7/2.4% NOT six rows; equal pointer or loop-in-with, known ~16:41. Second group -0.161%.
+- 16:18 (real, 12-27): on master 25ad7d086f: 405 = f54377460d, casts = 9469964f20 (gates running, not pushed). Lane 16 second tree rebuilt on master. First list generated sets 0 of 802 false.
