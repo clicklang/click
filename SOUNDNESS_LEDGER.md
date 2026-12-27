@@ -3924,3 +3924,4 @@ generated in resource bodies. Speed not measured.
 - 20:53 (real, 12-27): 377 ce14c2b812 PASSES gate on d072f3b1b0 (11,359+5; 64 nightly scaling). Remaining: cJSON on top of first list ~21:05, Clippy rest. 412 repair in lane 29's working copy.
 - 20:56 (real, 12-27): A+B 6e7ea25faa READY for next list (pr-loop-speed.md; no accepted-program change; merge with d072f3b1b0 not built).
 - 21:00 (real, 12-27): 20 programs = 313/346 (18 reachable via #8097, 2 earlier merge); item 1 refuses all and keeps correct twins; lane 17 reruns on 57f097b433 (item 1 + 3 + d072f3b1b0).
+- 21:04 (real, 12-27): 377 ce14c2b812 on top of first list: cJSON 33/33, json-c 16/16 -> READY. Lane 1 next: + 6e7ea25faa, f9f0009eea, e210a6c77e.
