@@ -3570,3 +3570,4 @@ generated in resource bodies. Speed not measured.
 - 06:33 (real, 12-27): lane 21: all 26 failures of GitHub's last nightly pass on 7d4cbb6d1c; the real ones of the 85 are all new since e3e13af0e9; bisect building (1bc8faad6e d545e94b95 1c95464bd5 6887426c12 a6a996597e d692edda13).
 - 06:37 (real, 12-27): USER "Yes to all" (six). Opened #8089 shared log, #8090 row 372, #8091 in += n, #8092 row 398 (auto-merge on); #8093 row 322 (NO auto-merge until lane 16's examples/ comparison clean). Follow-up to 399 (72133bc0f6) after #8090 merges.
 - 06:39 (real, 12-27): master + 569055355a still cJSON 32/33 (parse-string-tokens:1673): needs lane 19's 3b58bfe3d1, cJSON on it ~06:55, work ~07:10.
+- 06:39 (real, 12-27): SIX ROWS 78b56884ce CLEARED by lane 12 (0/372, 0/600 false; 0 lost in 1,032 family); waits lane 16 audit, lane 1 cJSON, lane 7 lend repair on it; page by lane 17.
