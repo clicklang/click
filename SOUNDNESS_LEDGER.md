@@ -3478,3 +3478,4 @@ generated in resource bodies. Speed not measured.
 - 02:51 (real, 12-27): master 6887426c12 without lane 19: fails 11/28 (rbtree insert, erase_color, arena, string-get-size, r[i], in += n, joins, fold-by, return after join); cJSON 32/33 (tokens). #8076 cured loops, 4 cpp mdtests, erase_augmented. Lane 19 rebased, traces two leftovers. 322 head now 5e2385ad. 8079 requeued with 8dee0bd6bc.
 - 02:55 (real, 12-27): #8080 (391) and #8078 (399) MERGED.
 - 02:59 (real, 12-27): lane 20: #8076 no new false proof; still loses proofs after C if (31), proof if (19), fold-by (16), match (8). 852f5a1859's match/fold cases tested clean. 372 on 9b0dd23131 local claude/row-372c, gate running.
+- 02:59 (real, 12-27): 398 head now f89bd93bb9 (d07113d1b0 refused v.push). #7710 real merge started; 8 of its mdtests need work.
