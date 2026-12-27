@@ -168,7 +168,9 @@ fn recursive_visible_memory_still_refuses_a_held_alias_and_preserves_branches() 
     let parent = ResourceContext::new_with_equalities(&facts);
     let held =
         ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(alias, 0, 1));
-    let branch = parent.clone().unchecked_with_fact(held.clone());
+    let branch = parent
+        .fork_with_equalities(&facts)
+        .unchecked_with_fact(held.clone());
     branch.admit_memory_input(&facts);
     let check = |frame: &ResourceContext| {
         produced_composite_frontier_conflict(

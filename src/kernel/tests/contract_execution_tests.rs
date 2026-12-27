@@ -383,36 +383,40 @@ fn borrowed_contract_input_roots_only_the_exact_principal_view() {
 #[test]
 fn borrowed_contract_input_roots_are_shared_across_proof_units_of_one_function() {
     let viewed = ResourceFact::view_token("borrowed_input".into(), vec![]);
-    let resources = ResourceContext::new().unchecked_with_fact(viewed.clone());
+    let entry = PureFactContext::new();
+    let resources =
+        ResourceContext::new_with_equalities(&entry).unchecked_with_fact(viewed.clone());
     let state = ExecutionState::new().with_resource_context(resources);
     let function = borrowed_input_view_function("shared_root_reader");
     let first = execution_state_with_borrowed_contract_inputs(
         state.clone(),
         &function,
         &[],
-        &PureFactContext::new(),
+        &entry.clone(),
     )
     .expect("first install");
     let second = execution_state_with_borrowed_contract_inputs(
         state.clone(),
         &function,
         &[],
-        &PureFactContext::new(),
+        &entry.clone(),
     )
     .expect("second install on the same entry state");
     assert_eq!(first.borrow_ledger(), second.borrow_ledger());
     assert_eq!(first.borrow_participant(), second.borrow_participant());
     assert_eq!(first, second);
 
-    let other_resources = ResourceContext::new().unchecked_with_facts([
-        viewed.clone(),
-        ResourceFact::own_token("extra".into(), vec![]),
-    ]);
+    let other_entry = PureFactContext::new();
+    let other_resources =
+        ResourceContext::new_with_equalities(&other_entry).unchecked_with_facts([
+            viewed.clone(),
+            ResourceFact::own_token("extra".into(), vec![]),
+        ]);
     let changed = execution_state_with_borrowed_contract_inputs(
         ExecutionState::new().with_resource_context(other_resources),
         &function,
         &[],
-        &PureFactContext::new(),
+        &other_entry,
     )
     .expect("install on a changed entry state");
     assert_ne!(first.borrow_ledger(), changed.borrow_ledger());

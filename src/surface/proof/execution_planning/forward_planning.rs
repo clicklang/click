@@ -226,7 +226,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     environment.function.composite_resource_definitions(),
                     &pass_body,
                     Some(environment.function_environment),
-                    &assumptions,
+                    context.pure_facts.store().assumptions(),
                     context.next_kernel_variable,
                 )
                 .map_err(|refusal| {
