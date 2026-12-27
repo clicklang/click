@@ -5546,6 +5546,14 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        // What a folded resource owns may be a block only its body names.
+        if output_resources
+            .owned_folded_of_families(owns_blocks)
+            .next()
+            .is_some()
+        {
+            memory = memory.with_unnamed_new_block();
+        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.

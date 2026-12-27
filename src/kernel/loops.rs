@@ -8813,6 +8813,12 @@ pub(super) fn havoc_loop_modified_locals(
     } else {
         state.memory().clone()
     };
+    // An iteration may leave a new block under a name the head forgets.
+    let memory = if statement_may_make_a_block(body) {
+        memory.with_unnamed_new_block()
+    } else {
+        memory
+    };
     state.set_loop_head_memory(memory, &booleans);
     Ok(state)
 }
@@ -8862,6 +8868,16 @@ fn loop_borrow_separation(
             .with_statement_entry_required(true)
             .with_context(context)
     })
+}
+
+fn statement_may_make_a_block(statement: &ProgramStatement) -> bool {
+    matches!(
+        statement,
+        ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+            | ProgramStatement::HeapAllocate { .. }
+    ) || any_statement_child(statement, statement_may_make_a_block)
 }
 
 pub(super) fn statement_may_write_memory(

@@ -260,12 +260,19 @@ fn local_only_bucket(block: &AddressBase) -> bool {
 }
 
 fn is_function_entry_load(base: &AddressBase) -> bool {
-    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = base else {
-        return false;
-    };
-    load.point()
-        .memory_node()
-        .is_some_and(|node| node.function_entry)
+    base.is_function_entry_load()
+}
+
+impl AddressBase {
+    /// Whether this is a pointer read from memory as it was at function entry.
+    pub(in crate::kernel) fn is_function_entry_load(&self) -> bool {
+        let (Self::Load(load) | Self::SliceData(load)) = self else {
+            return false;
+        };
+        load.point()
+            .memory_node()
+            .is_some_and(|node| node.function_entry)
+    }
 }
 
 impl TouchIndex {

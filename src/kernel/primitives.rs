@@ -606,6 +606,9 @@ pub enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// The start of every new block no address names, by which a function
+    /// remembers that it may have one. Only number zero is used.
+    UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.

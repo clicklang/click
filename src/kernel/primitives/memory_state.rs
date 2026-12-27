@@ -6463,6 +6463,32 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Stands in the returned allocations for new blocks that no address names:
+    /// a call returned them inside a folded resource, or a loop left them.
+    fn some_unnamed_block() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
+    }
+
+    /// Records that this function may have received or made a block whose start
+    /// is not known. No byte changes.
+    pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
+        self.with_returned_starts(vec![Self::some_unnamed_block()])
+    }
+
+    /// Whether `pointer` may be to a new block that nothing here names: one may
+    /// exist, and the pointer was not passed in and is not read from memory as
+    /// it was at entry. Two keyed lookups.
+    pub(in crate::kernel) fn may_be_an_unnamed_new_block(&self, pointer: &Address) -> bool {
+        matches!(
+            pointer.base,
+            AddressBase::Symbolic(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+        ) && self
+            .heap
+            .returned_allocations
+            .contains(&Self::some_unnamed_block())
+            && !pointer.base.is_function_entry_load()
+    }
+
     /// Whether `pointer` is formed from an allocation this function made and
     /// nothing has freed, or may have. It need not be tested for null yet.
     pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
