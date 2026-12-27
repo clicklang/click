@@ -6215,6 +6215,11 @@ pub(in crate::surface) fn build_function_environment(
                 .with_context(format!("could not lower the generic interface `{name}`"))
                 .at_declaration(name)
         })?;
+        if let Some(refusal) = crate::surface::lowering::clause_lowering_refusal(name) {
+            return Err(refusal
+                .with_context(generic_interface_abstract_type_context(name))
+                .at_declaration(name));
+        }
         let argument_values = arguments
             .iter()
             .map(|argument| match argument {
