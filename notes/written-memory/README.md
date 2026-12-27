@@ -1,7 +1,8 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head c70a1eee00, which contains master e3e13af0e9. It waits for the user to accept the rule.
+head e0cd0e8d5b, which contains master 7d4cbb6d1c, lane 12's
+78b56884ce and lane 19's 2b9306d5de. The other two lanes' work has to land first. It waits for the user to accept the rule.
 
 - `decision.md`: the one page to decide from.
 - `invariant.md`: the rule for claiming written bytes, and every place that makes or keeps the
@@ -18,7 +19,8 @@ merge of c46056026d with both was made and passed.
 
 ## Merging with master
 
-At c70a1eee00 the branch is 78 commits behind master, and one file conflicts: `functions.rs`.
+At e0cd0e8d5b, a merge with master d5098900f2 conflicts in `functions.rs` and `primitives.rs`. It has
+not been resolved. The points below are from earlier merges.
 
 - `rewrite_resource_instance_selecting_children_unspelled` in `functions.rs` merges
   without a conflict and is wrong. `opened_body_padding(state, ...)` must take `&next`,

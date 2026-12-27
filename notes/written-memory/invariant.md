@@ -19,6 +19,8 @@ has made one trusts no clause.
 | Function entry | every caller, clause by clause | `a_folded_guarded_box_cannot_lend_unwritten_bytes` | `a_folded_guarded_box_lends_its_written_part` |
 | Call return, `memset` included | the callee's exit check | `an_element_unwritten_after_a_call_wrote_the_range_is_not_returned`, `a_partial_memset_does_not_write_the_whole_range` | `an_element_of_a_range_a_call_wrote_is_lent`, `memory_cleared_by_memset_is_read_as_an_int` |
 | `memcpy`, `memmove` | the caller, for every source byte | `a_copy_of_part_of_an_int_array_does_not_write_all_of_it`, `memmove_carries_an_unwritten_byte_to_its_new_place` | `memcpy_from_written_bytes_leaves_its_destination_written`, `memmove_of_written_bytes_writes_what_it_reaches` |
+| A memory clause with a proof name | as for the same clause without the name | `a_named_unwritten_segment_is_not_read_at_entry`, `a_named_segment_is_not_returned_unwritten` | `a_named_segment_is_returned_written_again` |
+| `unfold` of one element of an iterated clause | whoever made the resource | `an_element_with_padding_is_not_written_whole` | `an_element_taken_from_an_iterated_clause_is_written` |
 | `unfold` | whoever made the resource, below | `a_folded_uninitialized_clause_gives_no_read` | `a_struct_without_padding_is_folded_into_bytes` |
 | Lock, thread join | the unlock or the worker's exit | `a_mutex_does_not_make_the_bytes_it_protects_written` | `a_local_a_worker_wrote_keeps_its_resource_facts` |
 | Loop entry | the state before the loop | `a_loop_clause_does_not_make_unwritten_bytes_written` | `a_loop_body_returns_a_byte_it_wrote_again` |
@@ -58,6 +60,9 @@ Other ways to come by memory that counts as written:
 | A struct passed or returned by value | refused while a field is unwritten |
 | C++ constructors | the C++ importer refuses one that does not set every field |
 | A function used through a function type | an implementation that returns the bytes unwritten is refused; one that writes them again verifies |
+| A named storage segment, and a mutex `init`, `lock`, `unlock` and `destroy` | small programs behave as they should: `destroy` hands the storage back with no claim |
+| A resource at a composed type argument | small programs behave as they should |
+| Rust iterator contracts | read only, not tested; I saw no claim without its source |
 | Turning a view into ownership | I found no code that does it |
 | Rust moves | not tested beyond the Rust test suite |
 

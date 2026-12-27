@@ -87,19 +87,18 @@ These use the new word, so master has no such programs or refuses them:
 
 | | Lines |
 |---|---|
-| Deciding whether bytes are written, at folds, calls, returns and reads | +1,784 / -136 |
-| Carrying the claim through resources and memory states | +1,079 / -40 |
-| Loops and joins | +273 / -11 |
-| Proof language and its checks | +215 / -57 |
-| Everything else in the kernel | +510 / -79 |
-| Rust tests | +497 / -18 |
-| Documentation, one Rust test project and the `memset` contract | +161 / -7 |
-| New mdtests | 140 tests, in 148 files with their C++ captures |
+| Verifier source, without its test files | +3,867 / -376 |
+| Rust test files | +585 / -18 |
+| Examples | +65 / -26 |
+| Documentation | +32 / -6 |
+| Contract of `memset` | +2 / -1 |
+| Existing mdtests | +55 / -53, in 39 files |
+| New mdtests | 144 tests, in 152 files with their C++ captures |
 
 `arena`'s proof needs one line more than the others: Click no longer finds in time that an
 element is `defined` when two rewrites are needed, so the proof names the address.
 
-**Speed**, measured by lane 19 on c70a1eee00 against master e3e13af0e9, in work done: the
+**Speed**, measured by lane 19 on an earlier head, c70a1eee00, against master e3e13af0e9, in work done: the
 linux-rbtree proofs, all 26 of which pass, +0.21%; C++ +1.21%; Rust +0.38%; examples +0.90%.
 The largest are `owned-vector`, +25.6%, whose bodies now hold two clauses, and `arena`,
 +3.8%. Nothing comes near a limit.
@@ -113,11 +112,13 @@ and no example, and leaves a false proof with a length `n`.
 
 ## How far to trust it
 
-"No false proof found" has been wrong **twelve times** on this branch, seven of them on
+"No false proof found" has been wrong **thirteen times** on this branch, seven of them on
 26 December, and more than once after I had announced a head. Five of those seven had one shape:
 after an `if`, a loop or a `with`, a clause still claimed what was true before its bytes were
 left unwritten. In the other two, `create`, and giving an element back to an iterated clause,
-made a resource without asking for written bytes as `fold` does.
+made a resource without asking for written bytes as `fold` does. The thirteenth is on master too:
+a memory clause with a proof name was skipped by the checks at entry and exit (row 397, whose fix
+is ready on its own).
 
 So I wrote down the one rule for when a clause may claim it, every place that makes or keeps
 the claim, and a test on each side of each place: `invariant.md`. No single place enforces
@@ -126,16 +127,21 @@ the rule. One could, at the read, but it would refuse correct programs that pass
 Lanes 3, 20 and 26 each found no false proof in heads that had one. A clean attack is weak
 evidence here.
 
-**Checked at c70a1eee00**, which includes master up to e3e13af0e9:
+**Checked at e0cd0e8d5b**, which includes master 7d4cbb6d1c, lane 12's 78b56884ce and lane 19's
+2b9306d5de. "Without this branch" means those three alone.
 
-- Clippy, all 11,256 tests, all 104 Rust import tests and all 59 examples pass (`rbtree` was
-  not run).
-- Every false program in the sets I keep is refused. The newest set has 550 random programs:
-  its 400 false ones are refused, and of its 150 correct ones it refuses only the 38 that
-  master refuses too.
-- Fact-stability audit: 0 failures; master has 1. Raise-lower audit: 163; master has 162. The
-  new one is `memcpy`'s `bytes::equal` fact, in a test this branch adds.
-- Not run: the nightly suite, and `click expand` on every proof.
+- All 11,359 tests of the fast suite, all 104 Rust import tests, all 61 examples, Clippy, formatting and
+  the 13 locked linux-rbtree proofs with their insertion check pass.
+- **One failure:** `check-augmentation.py` runs out of its search limit at
+  `rbtree_size_erase_repair.click:86`. It fails there on lane 19's branch without this one too.
+- Of 2,732 kept programs, every one that is truly false is refused. One named `bad`, `bad_brkcond_gh`,
+  verifies, and its C is correct. 153 correct ones are refused: 144 of them without this branch too,
+  and the other 9 are costs listed above.
+- Fact-stability audit: 0 failures. Raise-lower audit: 178 facts, 3 more than without this branch.
+  One of the 3 fails with plain contracts too. The other 2 are in a test that must be refused.
+- Lane 26 found no false proof in about 3,600 programs, on the earlier head c70a1eee00. Nobody else
+  has attacked this head yet.
+- Not run: the nightly suite, speed at this head, and `click expand` on every proof.
 
 More in `details.md`: the other holes, the measurements, and every checked-in proof that
 changes.

@@ -1,4 +1,6 @@
-# Decision: should `owns` in a resource body mean written bytes? (rows 46 and 95)
+# Older detail behind the decision (rows 46 and 95)
+
+Figures here are for f96efae240 unless they say otherwise. `decision.md` has the current ones.
 
 **The rule.** In a resource body, plain `owns` means the bytes have been written, and
 `fold` refuses it otherwise. Memory that may be unwritten must say `uninitialized(...)`,
@@ -210,7 +212,7 @@ cell is named, and the audit reports no such fact in arena at c70a1eee00.
 
 ## Every edit to the example proofs
 
-Counted at 00dfa3785a against master 31f1eb2458: 3 files, +65 / -26. No C program changes.
+Counted at e0cd0e8d5b against lanes 12 and 19 without this branch: 3 files, +65 / -26. No C program changes.
 
 `examples/runtime-int32-allocation/allocation.click` (+2 / -2)
 
