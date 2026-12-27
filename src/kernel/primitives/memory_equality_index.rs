@@ -3028,6 +3028,23 @@ impl ResourceContext {
         self.storage.facts.get(&entry)
     }
 
+    /// Whether a held entry, owned or viewed, covers the byte at `pointer`,
+    /// under any name for it. As for the object evidence above, a context whose
+    /// producer has not published it is not registered by a lookup.
+    pub(in crate::kernel) fn holds_byte_at(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let equalities = self.memory_equalities.lock();
+        let published = equalities
+            .expect("memory equality index")
+            .published
+            .is_some();
+        let byte = crate::kernel::AccessExtent::Bytes(1);
+        published && self.holds_whole_access(pointer, byte, assumptions)
+    }
+
     /// Select only suppliers at the explicit footprint, covering its start,
     /// or starting inside its concrete byte span. Symbolic ambiguity refuses;
     /// no base bucket, spelling enumeration, or ambient normalization is used.

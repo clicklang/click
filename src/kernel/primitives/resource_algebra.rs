@@ -7885,6 +7885,25 @@ impl ResourceContext {
         !self.storage.index.owned_allocation_tokens.is_empty()
     }
 
+    /// The bytes of one owned allocation that starts at `pointer`, under any
+    /// name for it: a lookup by the token's shape and the pointer's class.
+    pub(in crate::kernel) fn owned_allocation_at(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<MemoryRange> {
+        if !self.has_owned_allocation_tokens() {
+            return None;
+        }
+        let token = ResourceFact::own_allocation(pointer.clone(), 0u32);
+        let found = self.class_shape_candidates(&token, assumptions)?;
+        let fact = self.fact(*found.iter().next()?);
+        crate::instrumentation::record_deterministic_work(1);
+        let (base, size) = fact.allocation_size()?;
+        fact.has_proven_positive_quantity(assumptions)
+            .then(|| size.byte_range(base.address().clone()))
+    }
+
     pub(in crate::kernel) fn owned_allocation_tokens(&self) -> impl Iterator<Item = &ResourceFact> {
         self.storage
             .index
@@ -9272,6 +9291,16 @@ impl ResourceContext {
     ) -> Option<Self> {
         let access = self.owned_storage_access(pointer, None, bytes, selected, assumptions)?;
         self.without_fact_delaying_normalization(&access, assumptions)
+    }
+
+    /// `pointer` as the owned range that holds its byte spells it.
+    pub(in crate::kernel) fn owned_spelling(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
+        let access = self.owned_storage_access(pointer, None, 1, None, assumptions)?;
+        access.memory_range().map(|range| range.base().clone())
     }
 
     fn owned_storage_access(
@@ -15551,6 +15580,23 @@ impl Resource {
             Self::Iterated(_) => ResourceFamily::Iterated,
             Self::Publication(_) => ResourceFamily::Publication,
         }
+    }
+}
+
+impl Resource {
+    /// The pointer a folded resource is about: its first pointer argument.
+    pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
+        let arguments = match self {
+            Self::Composite { arguments, .. } => arguments,
+            Self::Instance(instance) => &instance.arguments,
+            _ => return None,
+        };
+        arguments
+            .iter()
+            .find_map(|argument| match argument.as_program_value()? {
+                ProgramValue::Pointer(pointer) => Some(pointer.address()),
+                _ => None,
+            })
     }
 }
 
