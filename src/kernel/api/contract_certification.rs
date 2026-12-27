@@ -2887,13 +2887,18 @@ pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
                 .filter(|fact| fact.memory_own_range().is_some())
                 .try_fold(available.clone(), |rest, range| {
                     crate::instrumentation::record_deterministic_work(1);
-                    crate::kernel::functions::consume_resource_fact_definitionally(
-                        &rest,
-                        range,
-                        definitions,
-                        at,
-                        assumptions,
-                    )
+                    // A call may have split the range it borrowed from.
+                    rest.clone()
+                        .without_fact_incrementally(range, assumptions)
+                        .or_else(|| {
+                            crate::kernel::functions::consume_resource_fact_definitionally(
+                                &rest,
+                                range,
+                                definitions,
+                                at,
+                                assumptions,
+                            )
+                        })
                 })
                 .is_some()
         };
