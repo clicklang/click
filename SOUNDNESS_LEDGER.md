@@ -3845,3 +3845,4 @@ generated in resource bodies. Speed not measured.
 - 17:26 (real, 12-27): 46/95 must land after item 1 (needs 78b56884ce, contained in 6619ef600e); lane 13 validates on 6619ef600e+master. 0 wrong accepted of 2,108; lookups never disagree.
 - 17:27 (real, 12-27): 405 f54377460d gate 11,340+5+Clippy OK (branch claude/soundness-03-405-stored-new-block), waits for lane 26's broad sets. Casts f80334c0ce docs check OK: ready but needs rename after item 1; lane 3 preparing on 6619ef600e. Lock set now 61 false (37 accepted on master), 49 twins, 124 everyday.
 - 17:30 (real, 12-27): NEW row 412. master 36dab3feaf (#8106, user's other session; no conflicts).
+- 17:30 (real, 12-27): equal pointer HELD: lookup linear in coverage facts of a class (new for many equal names); lane 12 designs an index; merged 399b16f830 ungated. Names attack 0/320 false, two-level 0/202 (118 real).
