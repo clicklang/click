@@ -3869,3 +3869,4 @@ generated in resource bodies. Speed not measured.
 - 18:27 (real, 12-27): loop speed A+B 6098ddaca9 (lane 21, on 752325403e) gate 11,344+5, Clippy; ints@128 359,955->65,294, arrays 658,896->458,825; old/new comparison + nightly scaling pending. Array index draft written, not compiled.
 - 18:29 (real, 12-27): 413 gives a wrong value (lane 26), needs an extern contract that omits the allocation; lane 3 asked.
 - 18:30 (real, 12-27): ITEMS 3 and 9 READY after item 1: casts 180d84a90b (gate 11,369+5, Clippy), +405 4dbadfe12b (11,370+5, Clippy); lane 3 pushing them to scratch branches. 413: refuse on evidence, 60-90 lines, trial after 407 count.
+- 18:30 (real, 12-27): 388 (2c260e4687) final random counts: 391 of 392 false refused (rest = 413), loses 54 of 2,255 correct (2.4%); hand 0 of 21 correct lost, 4 of 58 false (documented store limit).
