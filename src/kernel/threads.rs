@@ -1142,7 +1142,10 @@ impl ThreadHandle {
     }
 
     #[cfg(test)]
-    fn resolve_program_value(value: &ProgramValue, assumptions: &PureFactContext) -> Option<Self> {
+    pub(super) fn resolve_program_value(
+        value: &ProgramValue,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
         let (MachineIntegerType::UInt64, word) = value.numeric_value().written_integer_operand()?
         else {
             return None;
