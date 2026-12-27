@@ -304,8 +304,8 @@ impl<'a> Proof<'a> {
             // here creates an equal resource context with different mutation
             // ancestry, so a later checked resource exchange rejects it.
             let resolved_state = arm_execution.core.reached_state().clone();
-            resolved_state.resources().publish_memory_changes_from(
-                current_state.resources(),
+            resolved_state.publish_condition_resources_from(
+                &current_state,
                 transition.pure_facts.assumptions(),
             );
             arm_execution
@@ -4633,6 +4633,11 @@ mod scaling_tests {
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
+        );
+    }
+    mod joined_resources {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/joined_resource_tests.rs"
         );
     }
     mod terminal_route {
