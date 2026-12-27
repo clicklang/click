@@ -3793,3 +3793,4 @@ generated in resource bodies. Speed not measured.
 - 15:40 (real, 12-27): 403 5df53b70b4 loses 0 of 498+34 loops (lane 17) -> ITEM 10 READY. Six rows also 0; but without 24147cb608 75 exit-separation programs refused -> LAND 24147cb608 WITH six rows. 46/95 old hash loses 386 of 498 (being repaired).
 - 15:42 (real, 12-27): USER YES: items 1-8 (item 3 = f2ecaffa9c two fixes) + 403, 401 documented.
 - 15:46 (real, 12-27): OPENED: 8097 (#8073 repair a36cf99360), 8098 (403 5df53b70b4), 8099 (402 d3da015e36), 8100 (empty frames), 8101 (footprint), 8102 (returned halves), 8103 (halves docs); auto-merge on. NEXT: item 7 rbtree edits aef7dfb08a after 8097; item 3 when lane 20 sends its merged hash.
+- 15:47 (real, 12-27): lane 13 growth fix written (calls flat; unfold+fold 6/clause, fixed 25k); reminded of moving-piece loops. 388 = 7f4a61fbc1 (local at lane 23, gate running), 7 hand + 8 generated lost, shapes listed.
