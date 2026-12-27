@@ -3947,3 +3947,4 @@ generated in resource bodies. Speed not measured.
 - 21:47 (real, 12-27): 388 b57ba92e7a hand sets pass (4 false at documented limit; 0 of 34 correct lost), 3,200 random running. 414 also at C++ try/catch (any join). 412 refuses 6 try/catch programs.
 - 21:50 (real, 12-27): lock fix 41bc1f1838 cleared by lane 17 (0 of 61, 14, 180) but loses 15 more correct: 12 own an array inside the locked struct (elements after the first), 3 only view a cell; lane 14 tries a cheap repair + updates page. Page's 'none found' OUTDATED.
 - 21:51 (real, 12-27): 388 now a38d7eb003, FROZEN; gate running; lanes 26, 12 rerun. Row 416 added (413 holes, 353 fixed).
+- 21:52 (real, 12-27): private #7710 merge 4d303c6f89 (local, lane 14; first list + 377) builds, gate running. Lock fix: array loss reproduced, repair under way.
