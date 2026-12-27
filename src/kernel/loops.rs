@@ -3,10 +3,16 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+pub use overwritten_locals::LocalsLeftFreed;
+pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
+use overwritten_locals::{
+    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
+};
 
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
+mod overwritten_locals;
 
 #[cfg(test)]
 mod empty_loop_rule_tests;
@@ -1096,6 +1102,7 @@ fn loop_state_components_match_at_back_edge_inner(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
+        maybe_freed: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1722,6 +1729,10 @@ fn join_loop_exits(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> Option<StatementExecutionPath> {
+    let mut exits = exits;
+    for (state, ..) in &mut exits {
+        head.settled_marks.apply(head, state);
+    }
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
@@ -2055,6 +2066,9 @@ fn abstract_loop_exit_states(
         binders.is_empty(),
     )?;
     let mut successor = rebound[0].clone();
+    for state in &rebound[1..] {
+        successor.keep_maybe_freed_of(state);
+    }
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
     // initialization in the successor. Keep the changed names in binding
@@ -2070,6 +2084,8 @@ fn abstract_loop_exit_states(
         &mut successor,
         &rebound,
         changed_locals,
+        &contexts,
+        assumptions,
         &mut restatements,
         variables,
         budget,
@@ -3243,6 +3259,8 @@ fn abstract_loop_exit_locals(
     successor: &mut ExecutionState,
     exits: &[ExecutionState],
     changed_locals: BTreeSet<BindingName>,
+    contexts: &[PureFactContext],
+    assumptions: &PureFactContext,
     restatements: &mut [LoopExitRestatement],
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
@@ -3318,6 +3336,19 @@ fn abstract_loop_exit_locals(
             }
             _ => fresh,
         };
+        if let Some(pointer) = fresh.pointer()
+            && let Some(mark) = exits
+                .iter()
+                .enumerate()
+                .filter_map(|(index, state)| {
+                    local_freed_mark(state, &name, contexts.get(index).unwrap_or(assumptions))
+                })
+                .reduce(|left, right| FreedMark::either(Some(left), right))
+        {
+            successor
+                .maybe_freed
+                .insert(pointer.address().base.clone(), mark);
+        }
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
@@ -3777,6 +3808,7 @@ fn loop_exit_state_difference(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
+        maybe_freed: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -3953,7 +3985,12 @@ fn execute_program_loop_exit_paths(
             // The head's identities were invented before this rule; what it
             // invents now comes after them.
             budget.continue_past_mark(proof.next_kernel_variable);
-            (*proof.head).clone()
+            let mut head = (*proof.head).clone();
+            // Only a local some pass, or the entry, leaves freed stays
+            // unusable once the loop is done.
+            let passes = back_edges.iter().map(|proof| &proof.freed_locals);
+            settle_marks(&mut head, passes, state, assumptions);
+            head
         }
         None => prepare_loop_top_state(
             state,
@@ -5205,6 +5242,9 @@ pub(super) fn collect_loop_preservation_summary(
                                 composite_resource_definitions,
                             )
                             .err()
+                            .or_else(|| {
+                                freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                            })
                         };
                         if let Some(message) = join_failure {
                             state_obligations.push(
@@ -5475,6 +5515,11 @@ pub(super) struct LoopHead {
     /// The memory the head forgot: the loop's write set with the automatic
     /// objects its body may write. `None` when it forgot all memory.
     pub(super) forgotten: Option<Vec<MemoryRange>>,
+    /// The locals a pass may end with freed, by the block of the head's
+    /// unknown value of each: every pass assigns them before reading them.
+    overwritten: BTreeMap<BindingName, AddressBase>,
+    /// What became of these marks once every pass was checked.
+    settled_marks: overwritten_locals::SettledMarks,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -5810,6 +5855,41 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()),
     )?;
+    let mut overwritten = BTreeMap::new();
+    for name in pointers_overwritten_before_read(
+        entry_state,
+        body,
+        &escaped,
+        invariant_checks,
+        resource_specs,
+        &effect_checks,
+    ) {
+        if let Some(block) = top_state
+            .locals
+            .get(&name)
+            .and_then(|value| value.pointer())
+        {
+            let block = block.address().base.clone();
+            top_state
+                .maybe_freed
+                .insert(block.clone(), FreedMark::of_head(&block));
+            overwritten.insert(name, block);
+        }
+    }
+    // The first pass may read a local that was freed before the loop.
+    if !entry_state.has_no_stale_pointers() {
+        let mut names = BTreeSet::new();
+        collect_loop_modified_locals(body, &mut names);
+        names.extend(escaped.iter().cloned());
+        for name in names.iter().filter(|name| !overwritten.contains_key(*name)) {
+            if let Some(pointer) = top_state.locals.get(name).and_then(|value| value.pointer())
+                && let Some(mark) = local_freed_mark(entry_state, name, assumptions)
+            {
+                let block = pointer.address().base.clone();
+                top_state.maybe_freed.insert(block, mark);
+            }
+        }
+    }
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();
         resources.havoc_owned_structural_witnesses();
@@ -6233,6 +6313,8 @@ pub(super) fn prepare_loop_top_state(
         borrow_requirements,
         effect_checks,
         forgotten: loop_havoc_ranges,
+        overwritten,
+        settled_marks: Default::default(),
     })
 }
 
@@ -7394,6 +7476,9 @@ pub(super) fn unabstracted_loop_write(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+        return Some(refusal);
+    }
     let entry_locals = &head.entry.locals;
     let points = std::cell::LazyCell::new(|| (head.body.program_point(), state.program_point()));
     for name in head.body.locals.differing_names(&state.locals) {

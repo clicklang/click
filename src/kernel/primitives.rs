@@ -10127,6 +10127,34 @@ impl AllocationSize {
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }
+
+    /// Whether a displacement of `by` bytes is known to be this signed count.
+    pub(in crate::kernel) fn is_displacement(
+        &self,
+        by: &AddressOffset,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.kind == AllocationSizeKind::Int32
+            && crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(by).is_some_and(
+                |by| {
+                    crate::kernel::quantity_comparison_holds_views(
+                        assumptions,
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [by.operand_view(), self.bytes.operand_view()],
+                    )
+                },
+            )
+    }
+}
+
+/// What is known of a pointer's place in a freed block: that it is the block's
+/// first byte, or its end. Neither is set for a place inside it, or for one
+/// that could be.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::kernel) struct FreedPlace {
+    pub(in crate::kernel) start: bool,
+    pub(in crate::kernel) end: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -12074,6 +12102,9 @@ pub struct ExecutionState {
         program_point::ProgramPointId,
         Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
     >,
+    /// Blocks standing for a pointer some loop pass may have left freed: the
+    /// head's or the exit's unknown value of a local. Using one is refused.
+    pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12201,6 +12232,7 @@ impl ExecutionState {
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
+            maybe_freed: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
