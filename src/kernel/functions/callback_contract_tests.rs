@@ -1344,6 +1344,7 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
             std::slice::from_ref(&declared),
             &[],
             std::slice::from_ref(&spec),
+            &crate::kernel::ExecutionEnvironment::new(),
             definitions,
             &ProgramStatement::Skip,
             &assumptions,
