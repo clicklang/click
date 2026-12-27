@@ -2877,7 +2877,33 @@ pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
             || rest.owned_units().next().is_none()
     };
     if left.owned_units().next().is_none() && only_extra(&right) {
-        return true;
+        // Only memory is left, and the first comparison let a named resource
+        // answer for a range beside answering for itself. Each owned range has
+        // to come out of what the other side has left, and is used up there.
+        let supplies_ranges = |available: &ResourceContext, required: &ResourceContext, at| {
+            required
+                .facts()
+                .iter()
+                .filter(|fact| fact.memory_own_range().is_some())
+                .try_fold(available.clone(), |rest, range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    // A call may have split the range it borrowed from.
+                    rest.clone()
+                        .without_fact_incrementally(range, assumptions)
+                        .or_else(|| {
+                            crate::kernel::functions::consume_resource_fact_definitionally(
+                                &rest,
+                                range,
+                                definitions,
+                                at,
+                                assumptions,
+                            )
+                        })
+                })
+                .is_some()
+        };
+        return supplies_ranges(&right, &left, right_point)
+            && (right_may_hold_more || supplies_ranges(&left, &right, left_point));
     }
     if !supplies(&right, &left, left_point) {
         return false;
