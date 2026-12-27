@@ -18,6 +18,41 @@ use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_cla
 use super::*;
 use std::borrow::Cow;
 
+/// Spell the same expression used by the expiry companion, preserving
+/// operand grouping even when a helper substituted another calculation.
+fn loan_argument(
+    input: &crate::languages::rust::LoanInput,
+    parameters: &[String],
+    position: &SourcePosition,
+    tokens: &mut Vec<Token>,
+) -> Result<(), ClickError> {
+    use crate::languages::rust::{LoanInput, LoanOperator};
+    crate::instrumentation::record_deterministic_work(1);
+    match input {
+        LoanInput::Parameter(index) => tokens.push(Token::Ident(
+            parameters
+                .get(*index)
+                .ok_or_else(|| error_at(position, "missing returned loan parameter"))?
+                .clone(),
+        )),
+        LoanInput::Usize(value) => tokens.push(Token::UInt64Number(*value)),
+        LoanInput::Computed(expr) => {
+            tokens.push(Token::LParen);
+            loan_argument(&expr.left, parameters, position, tokens)?;
+            tokens.push(match expr.operator {
+                LoanOperator::Add => Token::Plus,
+                LoanOperator::Subtract => Token::Minus,
+                LoanOperator::Multiply => Token::Star,
+                LoanOperator::Divide => Token::Slash,
+                LoanOperator::Remainder => Token::Percent,
+            });
+            loan_argument(&expr.right, parameters, position, tokens)?;
+            tokens.push(Token::RParen);
+        }
+    }
+    Ok(())
+}
+
 /// Write the resources of a returned loan into the *definition*, before
 /// specialization. Parameter names come from the user's head. Reuse the
 /// originating interface's type substitution and leave the user's own
@@ -115,19 +150,12 @@ pub(super) fn write_returned_loans(
                 continue;
             }
             let mut bindings = BTreeMap::new();
-            for (name, &input) in block.parameters_named.iter().zip(&loan.inputs) {
+            for (name, input) in block.parameters_named.iter().zip(&loan.inputs) {
                 let name = name
                     .as_deref()
                     .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
-                let value = match input {
-                    LoanInput::Parameter(index) => Token::Ident(
-                        parameters
-                            .get(index)
-                            .ok_or_else(|| error_at(position, "missing returned loan parameter"))?
-                            .clone(),
-                    ),
-                    LoanInput::Usize(value) => Token::UInt64Number(value),
-                };
+                let mut value = Vec::new();
+                loan_argument(input, &parameters, position, &mut value)?;
                 bindings.insert(name, value);
             }
             let mut contract = Vec::new();
@@ -773,7 +801,7 @@ fn instance(
                 generic
                     .as_ref()
                     .filter(|generic| *generic != instance)
-                    .map(|generic| (generic.as_str(), Token::Ident(instance.clone())))
+                    .map(|generic| (generic.as_str(), vec![Token::Ident(instance.clone())]))
             })
             .collect::<BTreeMap<_, _>>()
     } else {
@@ -799,13 +827,13 @@ fn instance(
 
 /// Substitute the types and argument bindings into the proof-free
 /// contract. An ordinary instance renames parameters. A returned loan
-/// can also supply a constant argument or permute the parameters.
+/// can also supply an expression over the parameters.
 fn write_specialized_contract(
     tokens: &mut Vec<Spanned>,
     block: &Block<'_>,
     arguments: &[String],
     parameters: &[String],
-    renaming: BTreeMap<&str, Token>,
+    renaming: BTreeMap<&str, Vec<Token>>,
 ) -> Result<(), ClickError> {
     let substitution = block
         .names
@@ -814,6 +842,7 @@ fn write_specialized_contract(
         .collect::<BTreeMap<_, _>>();
     let reserved = renaming
         .values()
+        .flatten()
         .filter_map(|value| match value {
             Token::Ident(name) => Some(name.as_str()),
             _ => None,
@@ -866,7 +895,10 @@ fn write_specialized_contract(
                 (Token::Ident(substitution[word].clone()), position.clone())
             }
             Token::Ident(word) if !member && renaming.contains_key(word.as_str()) => {
-                (renaming[word.as_str()].clone(), position.clone())
+                let value = &renaming[word.as_str()];
+                crate::instrumentation::record_deterministic_work(value.len());
+                tokens.extend(value.iter().cloned().map(|token| (token, position.clone())));
+                continue;
             }
             Token::Ident(word) if !member && reserved.contains(word.as_str()) => {
                 return Err(error_at(

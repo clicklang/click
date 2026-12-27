@@ -24157,10 +24157,26 @@ fn evaluate_function_declared_resource_spec(
                     "resource `{name}` argument {index} requires a single value"
                 ))));
             };
-            if !path.obligations.is_empty() || !path.facts.is_empty() {
-                return Ok(Err(RuntimeError::FunctionContract(format!(
+            // Checked specification arithmetic retains its requirements
+            // even when the contract states them. Use only the incoming
+            // context, never facts from the value's own evaluation path. A
+            // read's own equation, such as the value last stored there, is no
+            // condition on the argument.
+            if path.facts.has_path_conditions()
+                || path.obligations.iter().any(|obligation| {
+                    !super::loops::held_body_defines_read(obligation, assumptions)
+                        && !ProofObligation::evaluation_requirement_is_established(
+                        assumptions,
+                        obligation.proposition(),
+                    )
+                })
+            {
+                return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
+            }
+            for fact in &path.facts {
+                fact.retain_pointer_read_definition(assumptions);
             }
             computed = ProgramExpression::value(path.value.clone());
             &computed
