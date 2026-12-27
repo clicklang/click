@@ -1522,8 +1522,10 @@ A completion is one owned unit. Counts and duplicable views are unavailable
 (`mdtests/completion_no_quantity.md`, `mdtests/completion_no_view.md`).
 Passing the same handle twice cannot supply two inputs
 (`mdtests/completion_alias_inputs.md`). A folded resource can hold the unit.
-Unfold it before joining, as in `mdtests/completion_package.md`. A proof name from
-before the fold cannot reach inside the package
+This works both for a fieldless wrapper (`mdtests/completion_plain_package.md`)
+and for a named instance with fields (`mdtests/completion_package.md`).
+Unfold the resource before joining. A proof name from before the fold
+cannot reach inside the package
 (`mdtests/completion_folded_join.md`). The unique parent keeps custody of
 the worker. The runtime requires null options and a resolved creation
 status before a second launch.
