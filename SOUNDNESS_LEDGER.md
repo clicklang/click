@@ -3539,3 +3539,4 @@ generated in resource bodies. Speed not measured.
 - 05:18 (real, 12-27): follow-up on top of 372: 72133bc0f6 (claude/soundness-23-places-on-372), gate 11,308+5 + Clippy OK. After 372 merges (squash), cherry-pick this ONE commit on master for the PR. 402 building.
 - 05:19 (real, 12-27): #8077 in += n repair READY 569055355a (+10/-6 change, 75 total), zlib 16/16 + adler OK, no slowdown; pr8077.md -> USER item 6 (regression repair).
 - 05:19 (real, 12-27): master 7d4cbb6d1c (#8083-#8086). All ready heads merge without text conflicts. Lanes 12/17, 14, 16, 19, 20 told.
+- 05:20 (real, 12-27): lane 20: #8083 CLEAN (0 of 792 false; 248 of 260 true). 6 correct multi-write nested-split proofs not closing, cause unclear. Now #8086, #8085 on 7d4cbb6d1c.
