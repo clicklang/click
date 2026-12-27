@@ -6399,6 +6399,24 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn what_a_returned_unwritten_resource_contains_round_trips() {
+        // The call marks the bytes its resource may hold unwritten. What the
+        // resource contains is described at the point the call reaches.
+        let records = round_trip_records(
+            "a_write_does_not_survive_a_call_that_takes_its_resource.md",
+            include_str!(
+                "../../../mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md"
+            ),
+        );
+        let returned = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "step")
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
     fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
         // The ensure was lowered before the caller's memory marked what the
         // returned resource holds unwritten, so it named a memory that its
