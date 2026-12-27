@@ -3496,6 +3496,16 @@ impl ResourceContext {
     }
 
     fn remove_entry(&mut self, entry: ResourceEntryId) -> ResourceFact {
+        self.remove_entry_preparing_footprint(entry, true)
+    }
+
+    /// Without `prepare_footprint`, a caller removing several entries must
+    /// call `prepare_boundary_footprints` once after the last change.
+    fn remove_entry_preparing_footprint(
+        &mut self,
+        entry: ResourceEntryId,
+        prepare_footprint: bool,
+    ) -> ResourceFact {
         // Remove the complete support-descendant closure. An explicit stack
         // keeps work proportional to affected output, and the visited set
         // makes malformed cyclic evidence harmless.
@@ -3509,7 +3519,7 @@ impl ResourceContext {
             if leaving {
                 if self.storage.facts.contains_key(&current) {
                     removed_occurrences.push(self.occurrence(current));
-                    self.remove_entry_only(current);
+                    self.remove_entry_only_preparing_footprint(current, prepare_footprint);
                 }
                 continue;
             }
@@ -3546,10 +3556,6 @@ impl ResourceContext {
             self.borrow_dependencies = self.borrow_dependencies.updated(map, removed_occurrences);
         }
         fact
-    }
-
-    fn remove_entry_only(&mut self, entry: ResourceEntryId) -> ResourceFact {
-        self.remove_entry_only_preparing_footprint(entry, true)
     }
 
     fn remove_entry_only_preparing_footprint(
@@ -11075,7 +11081,7 @@ impl ResourceContext {
         }
         if !removed.is_empty() {
             for entry in removed {
-                self.remove_entry(entry);
+                self.remove_entry_preparing_footprint(entry, false);
             }
             // Retain the first position of each coalesced run, but give
             // its final result a fresh occurrence. Intermediate merges
