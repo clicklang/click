@@ -3757,3 +3757,4 @@ generated in resource bodies. Speed not measured.
 - 14:07 (real, 12-27): nightly complete: 81 slow tests failed.
 - 14:07 (real, 12-27): loop-in-with 87e379eb7b ready (gate, Clippy), lane 20 to attack; expand fix d6def94b16 (gate running); lane 7's six-rows fix 283a196283 exists.
 - 14:07 (real, 12-27): six rows cost FIXED 283a196283 (6 lines, gate 11,341; flat; calls giving up a list 421 vs 349). Comparison of 1,914 verdicts running; then merge master, lend + covering owner rebased; three hashes to come.
+- 14:08 (real, 12-27): widen-index law PROVED (no axioms): 5fb8b10609 (gate 11,328+5, Clippy) -> next list, needs PR text. Lane 19 running nightly list.
