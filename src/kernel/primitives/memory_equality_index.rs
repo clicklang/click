@@ -528,7 +528,15 @@ impl MemoryAddresses {
 /// frames in flight (for example a caller and a contract). Neither a
 /// resource clone nor a lookup can transplant another graph's class IDs.
 #[derive(Clone, Default)]
-pub(in crate::kernel) struct MemoryFrames(PersistentMap<usize, std::sync::Arc<RegisteredFrame>>);
+pub(in crate::kernel) struct MemoryFrames(
+    PersistentMap<usize, std::sync::Arc<RegisteredFrame>>,
+    EarliestRevisions,
+);
+
+/// The depth of the earliest registered revision of each input, by input. A
+/// lookup of a later revision looks back no further, and one of an input
+/// the graph never registered does not look back at all.
+type EarliestRevisions = PersistentMap<usize, (std::sync::Weak<()>, usize)>;
 
 struct RegisteredFrame {
     // Keep the revision's address reserved without retaining its history.
@@ -545,7 +553,14 @@ impl MemoryFrames {
         graph: &EqualityGraph,
         storage: &ResourceContextStorage,
     ) -> Option<std::sync::Arc<RegisteredFrame>> {
-        let key = std::sync::Arc::as_ptr(storage.history.as_ref()?) as usize;
+        Self::at(graph, storage.history.as_ref()?)
+    }
+
+    fn at(
+        graph: &EqualityGraph,
+        revision: &std::sync::Arc<ResourceContextChange>,
+    ) -> Option<std::sync::Arc<RegisteredFrame>> {
+        let key = std::sync::Arc::as_ptr(revision) as usize;
         graph.with_memory_frames(|frames| frames.0.get(&key).cloned())
     }
 
@@ -565,8 +580,24 @@ impl MemoryFrames {
             frames.0.insert(
                 std::sync::Arc::as_ptr(revision) as usize,
                 std::sync::Arc::new(frame),
-            )
+            );
+            let origin = &index.resources.origin;
+            let input = std::sync::Arc::as_ptr(origin) as usize;
+            if frames
+                .1
+                .get(&input)
+                .is_none_or(|(_, depth)| revision.depth < *depth)
+            {
+                let origin = std::sync::Arc::downgrade(origin);
+                frames.1.insert(input, (origin, revision.depth));
+            }
         });
+    }
+
+    /// The depth of the earliest registered revision of this input.
+    fn earliest(graph: &EqualityGraph, storage: &ResourceContextStorage) -> Option<usize> {
+        let input = std::sync::Arc::as_ptr(&storage.origin) as usize;
+        graph.with_memory_frames(|frames| frames.1.get(&input).map(|(_, depth)| *depth))
     }
 }
 
@@ -668,7 +699,7 @@ struct EntryUpdate<'a> {
 }
 
 enum Registration {
-    Memory(RangeClasses),
+    Memory(RangeClasses, symbolic::EdgeClasses),
     Shape(shape_points::RegisteredShape),
 }
 
@@ -684,7 +715,14 @@ impl<'a> EntryUpdate<'a> {
 
     fn register(&mut self, graph: &EqualityGraph, symbolic: &mut symbolic::RangeSupports) {
         self.registered = if let Some(range) = self.fact.memory_range() {
-            Some(Registration::Memory(symbolic.register(range, graph)))
+            let classes = symbolic.register(range, graph);
+            // A removal finds the edges it was filed under.
+            let edges = if self.insert && self.fact.is_own() {
+                symbolic::EdgeClasses::register(range, graph)
+            } else {
+                Default::default()
+            };
+            Some(Registration::Memory(classes, edges))
         } else {
             shape_points::ShapePoints::register(self.fact, graph).map(Registration::Shape)
         };
@@ -704,7 +742,8 @@ impl<'a> EntryUpdate<'a> {
             registered,
         } = self;
         match registered {
-            Some(Registration::Memory(classes)) => {
+            Some(Registration::Memory(classes, edges)) => {
+                symbolic.update_edges(entry, insert, edges, graph);
                 points.update(entry, insert, fact, graph, &classes);
                 symbolic.update(entry, insert, fact, graph, classes);
             }
@@ -1347,14 +1386,16 @@ impl MemoryFactEntries {
         if !index.points_initialized {
             return None;
         }
-        self.sole_ordered_start_supplier().or_else(|| {
-            index
-                .query
-                .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
-                .or_else(|| {
-                    ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
-                })
-        })
+        self.sole_ordered_start_supplier()
+            .or_else(|| self.owner_by_edge())
+            .or_else(|| {
+                index
+                    .query
+                    .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
+                    .or_else(|| {
+                        ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+                    })
+            })
     }
 
     /// The one supplier that starts where `(x + i)[s..e]` does, spelled as one
@@ -1369,6 +1410,14 @@ impl MemoryFactEntries {
             &bucket.entries
         };
         (entries.len() == 1).then(|| *entries.iter().next().expect("one supplier"))
+    }
+
+    /// The owned piece beside a window taken at a symbolic index.
+    fn owner_by_edge(&self) -> Option<ResourceEntryId> {
+        let index = &self.index;
+        index
+            .symbolic
+            .owner_by_edge(&self.range, &index.graph, &index.resources.facts)
     }
 
     fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
@@ -1631,7 +1680,14 @@ impl MemoryFactEntries {
             None
         };
         let mut seen = BTreeSet::new();
-        Box::new(entries.chain(sole).filter(move |entry| {
+        let beside = std::iter::once_with(|| {
+            index
+                .points_initialized
+                .then(|| self.owner_by_edge())
+                .flatten()
+        })
+        .flatten();
+        Box::new(entries.chain(sole).chain(beside).filter(move |entry| {
             seen.insert(*entry)
                 && (!owned
                     || index.resources.facts.get(entry).is_some_and(|fact| {
@@ -1682,6 +1738,28 @@ impl MemoryFactCandidates {
         let class = self.index.graph.address_class(pointer)?;
         let owners = &self.index.points.classes.get(&class)?.owners;
         (owners.len() == 1).then(|| *owners.iter().next().expect("one owner"))
+    }
+
+    /// The one owned occurrence that starts at `pointer`, else at the same
+    /// place spelled with its constant apart: `(a + i)[1..2]` starts where
+    /// `a[0..i + 1]` ends. At most three lookups. The caller's join checks
+    /// that the two meet.
+    pub(super) fn sole_owned_start_beside(&self, pointer: &Address) -> Option<ResourceEntryId> {
+        self.sole_owned_start(pointer).or_else(|| {
+            if !self.index.points_initialized {
+                return None;
+            }
+            let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
+            let class = self.index.graph.address_class(&root)?;
+            self.index
+                .symbolic
+                .sole_start_edge(class, distance)
+                .or_else(|| {
+                    let distance = AddressOffset::constant(i64::try_from(distance).ok()?);
+                    let apart = AddressOffset::add(root.offset.clone(), distance);
+                    self.sole_owned_start(&root.with_offset(apart))
+                })
+        })
     }
 
     pub(super) fn requirement(
@@ -2487,6 +2565,9 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         pointer: &Address,
     ) -> std::sync::Arc<PairedMemoryIndex> {
+        // Bring the caller's own graph up to date first. A frame registered
+        // only in the query-local copy would be built again by every query.
+        self.memory_frame(&assumptions.equality_graph);
         let selected = graph_for_memory_query(assumptions, pointer);
         let graph = if selected.input_key() == assumptions.equality_graph.input_key() {
             &*assumptions.equality_graph
@@ -2506,7 +2587,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _query = crate::instrumentation::memory_index::query();
         let coordinates = query.register(graph);
-        let mut index = if let Some(frame) = MemoryFrames::get(graph, &self.storage) {
+        let mut index = if let Some(frame) = self.memory_frame(graph) {
             let cursor = frame.cursor;
             let index = self.apply_memory_updates(graph, Some(frame), Vec::new());
             if cursor != index.graph.class_cursor() {
@@ -2554,22 +2635,59 @@ impl ResourceContext {
         }
     }
 
+    /// This revision's frame in `graph`. When the graph holds only an
+    /// earlier revision of the same input, apply the changes since that one
+    /// and register the result, so the next lookup finds it. The cost is
+    /// those changes. An input the graph never registered gets no frame.
+    fn memory_frame(&self, graph: &EqualityGraph) -> Option<std::sync::Arc<RegisteredFrame>> {
+        if let Some(frame) = MemoryFrames::get(graph, &self.storage) {
+            return Some(frame);
+        }
+        let (frame, changed) = self.changes_since_registered_frame(graph)?;
+        let index = self.apply_memory_updates(graph, Some(frame), changed);
+        MemoryFrames::publish(graph, &index);
+        MemoryFrames::get(graph, &self.storage)
+    }
+
+    fn changes_since_registered_frame(
+        &self,
+        graph: &EqualityGraph,
+    ) -> Option<(std::sync::Arc<RegisteredFrame>, Vec<EntryUpdate<'_>>)> {
+        let earliest = MemoryFrames::earliest(graph, &self.storage)?;
+        let mut cursor = self.storage.history.as_ref();
+        let mut changed = Vec::new();
+        loop {
+            let change = cursor.filter(|change| change.depth >= earliest)?;
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(frame) = MemoryFrames::at(graph, change) {
+                changed.reverse();
+                return Some((frame, changed));
+            }
+            if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
+                changed.push(EntryUpdate::new(entry, inserted, &change.fact));
+            }
+            cursor = change.parent.as_ref();
+        }
+    }
+
+    /// The index of this revision for its producer. `old` is the revision
+    /// the producer changed; it matters only when it held no memory, since
+    /// an empty input has no frame to continue from.
     fn updated_memory_index(
         &self,
         old: &ResourceContextStorage,
         graph: &EqualityGraph,
     ) -> Option<PairedMemoryIndex> {
-        if let Some(frame) = MemoryFrames::get(graph, &self.storage) {
-            return Some(self.apply_memory_updates(graph, Some(frame), Vec::new()));
-        }
-        if !std::sync::Arc::ptr_eq(&old.origin, &self.storage.origin) {
-            return None;
-        }
         if shape_points::payload_is_empty(&self.storage) {
-            return Some(self.apply_memory_updates(graph, None, Vec::new()));
+            return std::sync::Arc::ptr_eq(&old.origin, &self.storage.origin)
+                .then(|| self.apply_memory_updates(graph, None, Vec::new()));
         }
-        let frame = MemoryFrames::get(graph, old);
-        if frame.is_none() && !shape_points::payload_is_empty(old) {
+        if let Some((frame, changed)) = self.changes_since_registered_frame(graph) {
+            return Some(self.apply_memory_updates(graph, Some(frame), changed));
+        }
+        if !shape_points::payload_is_empty(old)
+            || !std::sync::Arc::ptr_eq(&old.origin, &self.storage.origin)
+        {
             return None;
         }
         let depth = old.history.as_ref().map_or(0, |change| change.depth);
@@ -2584,7 +2702,7 @@ impl ResourceContext {
             cursor = change.parent.as_ref();
         }
         changed.reverse();
-        Some(self.apply_memory_updates(graph, frame, changed))
+        Some(self.apply_memory_updates(graph, None, changed))
     }
 
     /// Both the cursor and the buckets come from this graph. Register the

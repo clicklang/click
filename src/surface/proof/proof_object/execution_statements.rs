@@ -1587,18 +1587,6 @@ impl<'a> Proof<'a> {
                 .push(fact);
         }
         if prepared_fold || prepared_return_tactic {
-            // The facts continue the branch that proved the obligations. The
-            // candidate changed its resources on a separate fork, so this
-            // branch still needs that change. At function exit the focused
-            // outcome holds the resources, not the core.
-            execution
-                .core
-                .publish_memory_changes_from(&original.core, facts.assumptions());
-            if let Some(previous) = self.focused_resources()
-                && let Some(updated) = candidate.focused_resources()
-            {
-                updated.publish_memory_changes_from(previous, facts.assumptions());
-            }
             candidate.state = candidate
                 .state
                 .publish_checked_focused_transition(
