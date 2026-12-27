@@ -5845,6 +5845,19 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
     if !*ON.get_or_init(|| std::env::var_os("N413").is_some()) {
         return false;
     }
+    let mut steps = 4 * STORES_CHECKED_FOR_A_NEW_BLOCK;
+    may_have_read_a_freed_block(pointer, memory, 2, &mut steps, assumptions)
+}
+
+/// [`trial_413_reads_a_freed_block`], following up to `copies` copies of the
+/// pointer through other cells and taking the steps looked at from `remaining`.
+fn may_have_read_a_freed_block(
+    pointer: &Address,
+    memory: &SymbolicMemory,
+    copies: usize,
+    remaining: &mut usize,
+    assumptions: &PureFactContext,
+) -> bool {
     let AddressBase::Load(load) = &pointer.base else {
         return false;
     };
@@ -5882,7 +5895,11 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
         })
     };
     let steps = point.path_link().steps_back_from(&point.seen_memory());
-    for step in steps.take(4 * STORES_CHECKED_FOR_A_NEW_BLOCK) {
+    for step in steps {
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
         match &*step {
             MemoryDerivation::Store {
                 pointer: written,
@@ -5891,9 +5908,6 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
             } => {
                 if let Some(stored) = value.value().pointer()
                     && !overwritten.iter().any(|later| proven_equal(later, written))
-                    && memory
-                        .deallocated_heap_allocation_holding(stored.address(), assumptions)
-                        .is_some()
                     && assumptions.decide_boolean_operand(
                         StoredConditionTerm::address_equal(pointer, stored.address())
                             .producer_view(),
@@ -5903,23 +5917,22 @@ pub(in crate::kernel) fn trial_413_reads_a_freed_block(
                         cell,
                         assumptions,
                     )
+                    && (memory
+                        .deallocated_heap_allocation_holding(stored.address(), assumptions)
+                        .is_some()
+                        || copies > 0
+                            && may_have_read_a_freed_block(
+                                stored.address(),
+                                memory,
+                                copies - 1,
+                                remaining,
+                                assumptions,
+                            ))
                 {
                     return true;
                 }
                 if proven_equal(written, cell) {
                     return false;
-                }
-                // A pointer read from what may be the same place can be the one
-                // it replaces.
-                if let Some(stored) = value.value().pointer()
-                    && let AddressBase::Load(source) = &stored.address().base
-                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
-                        source.cell(),
-                        written,
-                        assumptions,
-                    )
-                {
-                    continue;
                 }
                 overwritten.push(written.clone());
                 if covered(&overwritten) {
