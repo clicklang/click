@@ -3969,3 +3969,4 @@ generated in resource bodies. Speed not measured.
 - 22:57 (real, 12-27): test-only + Clippy commit READY 4825307c2d (gate 11,356+5, Clippy clean; pr-nightly-setup.md). Three nightly scaling failures left: fold filing (#8087+#8106 double fix), store preparation (#8110), join among readers (#8087; growth?): user's yes for the first two.
 - 22:57 (real, 12-27): 388 a38d7eb003: hand sets pass (106 more false refused, 0 correct lost vs b57ba92e7a); 3,200 random running. Family set +196 everyday (126 correct all verify on master).
 - 23:11 (real, 12-27): 46/95 new head a61932e2cd (commit only): suite 11,411, Clippy ok; lanes 17, 20, 26 + own runs; page to be refreshed.
+- 23:17 (real, 12-27): lane 17 side find (tooling): call at symbolic offset beside a viewed 24-byte buffer exhausts one step's budget on master -> lane 21.
