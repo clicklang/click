@@ -3639,3 +3639,4 @@ generated in resource bodies. Speed not measured.
 - 08:50 (real, 12-27): 388 design (lane 23): marks at loop memory step for cells left freed; 54 of 84 bad programs accepted today; losses to measure (lists by offset). Prototype running.
 - 08:50 (real, 12-27): NEW rows 404 (lane 3, severe), 405 (lane 12). 403 now a69c7303b5: gate 11,329+5, Clippy OK; corpus rerunning, then texts.
 - 08:51 (real, 12-27): 404 = 228 family, #7710 REFUSES it (regression a_verified_callee_can_replace_the_block_a_resource_hides_rejected.md, private merge). Complete program without extern on master. Makes #7710 the most important open item. Count: 402 with 405 (not 404).
+- 08:52 (real, 12-27): lane 26 on 380 6b72d677cb: 528 false newly refused, 0 of ~4,500 correct lost, 10 gained; will rerun on lane 29's next head.
