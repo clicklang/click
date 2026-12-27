@@ -1946,7 +1946,7 @@ fn a_store_opens_only_the_folded_composites_that_name_a_cached_cell() {
         "cell",
         vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
-        true,
+        false,
         vec![ResourceSpec::owned_memory(MemorySegment {
             uninitialized: false,
             value_runs: Default::default(),
@@ -1958,8 +1958,11 @@ fn a_store_opens_only_the_folded_composites_that_name_a_cached_cell() {
         })],
         vec![],
     )];
-    crate::kernel::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
-    let _armed = crate::kernel::arm_frame_composite_definitions(definitions.into());
+    crate::kernel::owned_footprint_reach::propagate_footprint_reads(
+        &mut definitions,
+        &[Vec::new()],
+    );
+    let _armed = crate::kernel::arm_frame_composite_definitions(definitions);
     let cell = |parameter| {
         ResourceFact::own(Resource::Composite {
             name: "cell".into(),
