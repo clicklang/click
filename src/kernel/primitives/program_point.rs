@@ -2643,6 +2643,18 @@ impl ProgramPoint {
         self.path.node()
     }
 
+    /// The ends of the arms that rejoin at this point. `None` when it is not a
+    /// branch join, or an arm's end is not recorded.
+    pub(in crate::kernel) fn arms_joined_here(&self) -> Option<Vec<Self>> {
+        let arms = self.path.predecessors();
+        if arms.len() < 2 {
+            return None;
+        }
+        arms.iter()
+            .map(|arm| Some(Self::of_fact(arm.memory()?.memory(), arm)))
+            .collect()
+    }
+
     /// The point on a path a read through this point was made at: the
     /// point's own path. `None` for a point with no path.
     pub fn read_site(&self) -> Option<PathLink> {

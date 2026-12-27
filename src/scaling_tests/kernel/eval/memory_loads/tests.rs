@@ -2451,12 +2451,12 @@ fn a_boolean_byte_obligation_is_flat_in_other_stores() {
 }
 
 /// Whether a pointer read from memory the function kept is older than the
-/// calls since looks back over a fixed number of calls, and selects the folded
+/// calls since looks back over a fixed number of calls and joins, and selects the folded
 /// owner of its cell without visiting the others.
 #[test]
 fn reads_kept_across_calls_are_dated_in_bounded_work() {
     use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges, ProgramParameter};
-    let sample = |calls: u64, boxes: u64| {
+    let sample = |calls: u64, boxes: u64, in_an_arm: bool| {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
         let name = "bx";
@@ -2520,7 +2520,12 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
                 &facts,
                 Some(&kept),
             );
+            let before = state.clone();
             state = state.with_memory(next);
+            if in_an_arm {
+                let called = state.clone();
+                state.join_program_points(&called, &before, before.path_link());
+            }
         }
         let ProgramValue::Pointer(read) = canonicalized_symbolic_load_value_with_identity(
             state.memory(),
@@ -2540,15 +2545,22 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         })
     };
     let boxes = [2, 32, 128].map(|boxes| {
-        let (older, work) = sample(2, boxes);
+        let (older, work) = sample(2, boxes, false);
         assert!(older, "boxes={boxes}");
         work
     });
     assert!(boxes[2] <= boxes[0] + 32, "{boxes:?}");
-    let calls = [2, 32, 128].map(|calls| {
-        let (older, work) = sample(calls, 2);
-        assert_eq!(older, calls as usize <= KEPT_CALLS_CHECKED, "calls={calls}");
-        work
-    });
-    assert!(calls[2] <= calls[1] + 32, "{calls:?}");
+    // A call in an arm of an `if` takes two of the steps: the join, the call.
+    for (in_an_arm, steps) in [(false, 1), (true, 2)] {
+        let calls = [2, 32, 128].map(|calls| {
+            let (older, work) = sample(calls, 2, in_an_arm);
+            assert_eq!(
+                older,
+                calls as usize * steps <= KEPT_CALLS_CHECKED,
+                "calls={calls} in_an_arm={in_an_arm}"
+            );
+            work
+        });
+        assert!(calls[2] <= calls[1] + 32, "{calls:?}");
+    }
 }
