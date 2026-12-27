@@ -3461,3 +3461,4 @@ generated in resource bodies. Speed not measured.
 - 02:15 (real, 12-27): USER 'Ok' to the three. OPENED #8078 (399), #8079 (383) auto-merge on; #8080 (391) auto-merge OFF until lane 1's cJSON verdict.
 - 02:15 (real, 12-27): 391 cJSON 33/33 -> #8080 auto-merge ON.
 - 02:17 (real, 12-27): #8073 fix hash 852f5a1859 (lane 19), cJSON at lane 1 ~02:31. New #8073 regression (lane 16): r[i] with variable index after an if containing an owning call, 94/2,241 correct C programs -> lane 19. 322 head 1192fa929f gate+Clippy OK; merging fb810a79b5, then page.
+- 02:20 (real, 12-27): 398 head 6f09e1780b passes lane 20; final head (two type params) to come. Lane 20 attacks #8073 repair 852f5a1859.
