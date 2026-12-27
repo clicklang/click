@@ -6134,7 +6134,9 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
-    let guard_state = with_selected_arm_views_attached(
+    // The guard and the exit are both read at the head, so one decision
+    // serves them; only the guard goes on to add the remaining views.
+    let attached_top_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
         &entry_state,
@@ -6155,7 +6157,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     let guard_state = with_selected_arm_views(
-        &guard_state,
+        &attached_top_state,
         &top_state,
         &entry_state,
         invariant_checks,
@@ -6175,18 +6177,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     // The exit also keeps each observation attached to its owned instance.
-    let premise_state = top_state.clone();
-    let top_state = with_selected_arm_views_attached(
-        top_state,
-        &premise_state,
-        &entry_state,
-        invariant_checks,
-        &iterations,
-        definitions,
-        assumptions,
-        budget,
-    )?;
-    let mut top_state = top_state;
+    let mut top_state = attached_top_state;
     let mut body_state = body_state;
     let left_with_frame = if resource_specs.is_empty() {
         None

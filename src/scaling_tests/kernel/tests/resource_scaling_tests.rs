@@ -1513,6 +1513,79 @@ fn a_proved_parameter_separation_reads_only_the_nominated_members() {
     );
 }
 
+/// A cell a write misses is found by asking the two members that hold the
+/// write and the cell, however many other parameter objects share the block,
+/// and however many aliases the cell's address has. A stated condition
+/// names every parameter, so the conservative candidate index offers the
+/// whole block. A refused query asks that block
+/// once; the members asked first grant nothing.
+#[test]
+fn a_range_missing_a_cell_reads_only_the_members_at_their_roots() {
+    let run = |size: usize, aliases: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (frame, mut assumptions) = parameter_frame(size);
+        for index in 0..size as u64 {
+            assumptions = assumptions.assume_condition_field(
+                root_condition::signed_less_equal(
+                    int32_literal(0),
+                    int32_var(Variable(FIRST_PARAMETER + index)),
+                ),
+                true,
+            );
+        }
+        let last = FIRST_PARAMETER + size as u64 - 1;
+        for alias in 0..aliases {
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &parameter_base(last),
+                    &parameter_base(5 * FIRST_PARAMETER + alias),
+                ),
+                true,
+            );
+        }
+        let written = |identity: u64| {
+            crate::kernel::test_terms::int32_literal_range(parameter_base(identity), 1, 2)
+        };
+        let cell =
+            |identity: u64| parameter_base(identity).offset_by_elements(view(&int32_literal(1)), 4);
+        let ask = |frame: &ResourceContext, write: u64, read: u64| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                frame.proves_owned_range_separate_from_pointer_shallow(
+                    &written(write),
+                    &cell(read),
+                    &assumptions,
+                    crate::kernel::assumptions::pointer_in_memory_range_shallow,
+                )
+            })
+        };
+        let (separate, proved) = ask(&frame, last - 1, last);
+        assert!(separate, "two owned members hold the write and the cell");
+        let (unowned, refused) = ask(&frame, last - 1, 3 * FIRST_PARAMETER);
+        assert!(!unowned, "no member holds the cell");
+        assert!(!ask(&frame, last, last).0, "one member holds both");
+        let viewed =
+            ResourceContext::new().unchecked_with_facts(frame.facts().iter().map(|fact| {
+                match fact.memory_own_range() {
+                    Some(range) if *range.base() == parameter_base(last) => {
+                        ResourceFact::view_memory(range.clone())
+                    }
+                    _ => fact.clone(),
+                }
+            }));
+        assert!(!ask(&viewed, last - 1, last).0, "a view separates nothing");
+        (proved, refused)
+    };
+    let members = PARAMETER_SIZES.map(|size| (size, run(size, 0)));
+    let aliased = PARAMETER_SIZES.map(|aliases| run(8, aliases as u64).0);
+    let proved = members.map(|(_, (proved, _))| proved);
+    assert!(
+        proved.iter().chain(&aliased).all(|work| *work == proved[0]),
+        "members {proved:?}, aliases {aliased:?}"
+    );
+    let refused = members.map(|(size, (_, refused))| (size, refused));
+    assert_at_most_linear_growth("a refused range against a cell", &refused, 64);
+}
+
 /// Refusing a missing or overlapping field must be as local as proving a
 /// separation: the frame's other independent parameters are not candidates.
 #[test]
