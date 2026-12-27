@@ -3789,6 +3789,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -4680,12 +4681,21 @@ impl StableViewTransferPlan {
         partition: Option<super::functions::ReturnedEntryPartition>,
         assumptions: &PureFactContext,
     ) -> Result<StableViewRecovery, StableViewPlanError> {
-        let additions = resources
-            .new_owned_occurrences_from(&self.caller_resources_after_requirements)
-            .ok_or(StableViewPlanError::InvalidResidual)?;
-        let boundary =
-            crate::kernel::functions::EscrowRecoveryBoundary::from_raw_outputs(additions)
-                .with_entry_partition(partition);
+        use crate::kernel::functions::EscrowRecoveryBoundary;
+        let boundary = {
+            let additions = resources
+                .new_owned_occurrences_from(&self.caller_resources_after_requirements)
+                .ok_or(StableViewPlanError::InvalidResidual)?;
+            // A checked frame already accounts for every new owner. Walking
+            // the delta here would revisit every sibling launched since this
+            // worker, even though check_escrow_boundary needs no entries.
+            let boundary = EscrowRecoveryBoundary::default().with_entry_partition(partition);
+            if boundary.is_framed() {
+                boundary
+            } else {
+                EscrowRecoveryBoundary::from_raw_outputs(additions)
+            }
+        };
         self.ledger = ledger;
         self.caller_resources_after_requirements = resources;
         self.parent_view_bindings = bindings;
@@ -7121,6 +7131,7 @@ impl BorrowLedger {
                     | Resource::PopulationAuthority(_)
                     | Resource::Instance(_)
                     | Resource::ConditionalMutexGuard(_)
+                    | Resource::Completion(_)
                     | Resource::MutexGuard(_)
                     | Resource::MutexUse(_)
                     | Resource::Publication(_)

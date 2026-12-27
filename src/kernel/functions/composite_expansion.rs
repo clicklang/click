@@ -347,6 +347,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)

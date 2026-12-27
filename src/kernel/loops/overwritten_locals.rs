@@ -157,6 +157,7 @@ fn clause_reads(clause: &ResourceSpec, read: &mut BTreeSet<BindingName>) {
         ResourceTerm::PopulationAuthority { protected, .. } => {
             clause_reads(&protected.resource, read)
         }
+        ResourceTerm::Completion { handle, .. } => collect_variable_names(handle, read),
         ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
             collect_variable_names(mutex, read)
         }

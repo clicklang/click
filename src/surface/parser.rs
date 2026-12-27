@@ -11742,7 +11742,13 @@ impl Parser {
     /// A declared resource is an instance unless it names primitive
     /// authority. A memory segment chooses its sort directly at its clause.
     fn fresh_resource_identity(&mut self, family: Option<&str>) -> crate::kernel::ResourceBinder {
-        if matches!(family, Some("mutex_live" | "mutex_use" | "mutex_guard")) {
+        if matches!(family, Some("mutex_live" | "mutex_use" | "mutex_guard"))
+            || (family == Some("completion")
+                && (self.has_thread_contracts || self.deferred_types)
+                && !self
+                    .symbols
+                    .declares(names::DeclarationKind::Resource, "completion"))
+        {
             crate::kernel::ResourceBinder::Authority(self.resource_ids.authority())
         } else {
             crate::kernel::ResourceBinder::Instance(self.resource_ids.instance())
@@ -14056,8 +14062,9 @@ impl Parser {
     fn completion_result_follows(&self) -> bool {
         self.peek() == Some(&Token::Dot)
             && matches!(self.peek_next(), Some(Token::Ident(step)) if step == "completion")
-            && self.tokens.get(self.position + 2) == Some(&Token::Dot)
-            && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(step)) if step == "result")
+            && (self.tokens.get(self.position + 2) == Some(&Token::LParen)
+                || (self.tokens.get(self.position + 2) == Some(&Token::Dot)
+                    && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(step)) if step == "result")))
     }
 
     /// Refuses a reference parameter as an assignment's local: binding a
@@ -14189,7 +14196,15 @@ impl Parser {
             steps.push(SourcePathStep::ReadEvent(event));
         } else if self.completion_result_follows() {
             self.position += 2;
-            steps.push(SourcePathStep::Completion);
+            let slot = if self.peek() == Some(&Token::LParen) {
+                self.expect(Token::LParen)?;
+                let slot = self.expect_index("completion index")?;
+                self.expect(Token::RParen)?;
+                Some(slot)
+            } else {
+                None
+            };
+            steps.push(SourcePathStep::Completion(slot));
         }
         if matches!(steps.as_slice(), [SourcePathStep::Loop(_)]) {
             return Ok(CodeRegionRef::Loop(match steps[0] {

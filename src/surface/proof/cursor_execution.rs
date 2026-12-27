@@ -779,8 +779,8 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // outcomes. Retain that exact checked successor: recomputing from the
         // old state can lose the selected resources or their mutation ancestry.
         let resolved = execution.core.reached_state().clone();
-        resolved.resources().publish_memory_changes_from(
-            current_state.resources(),
+        resolved.publish_condition_resources_from(
+            &current_state,
             available_pure_facts.store().assumptions(),
         );
         execution
@@ -3725,16 +3725,14 @@ fn apply_certified_statement_successor(
             .presentation
             .recorded_states
             .record_read_events(statement_index, &execution_pure_facts);
-        if matches!(outcome, StatementOutcome::Normal(_))
-            && let Some(result) = &transition.call_result
-        {
+        if matches!(outcome, StatementOutcome::Normal(_)) {
             execution
                 .presentation
                 .recorded_states
                 .record_call_transition_result(
                     statement_index,
-                    result.clone(),
-                    transition.native_step.completion_result().cloned(),
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
                 );
         }
         if let Some(loop_index) = loop_index
