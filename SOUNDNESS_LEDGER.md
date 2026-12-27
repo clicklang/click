@@ -3694,3 +3694,4 @@ generated in resource bodies. Speed not measured.
 - 10:56 (real, 12-27): 380 PASS lane 26: 0 of 4,509 lost, +10, 558 false newly refused. Cost to list: list handed over for an abstract token. Lane 26 next 381 2b7272be39, 405 77c85115ff, then #7710.
 - 10:56 (real, 12-27): #7710 option 2 (names per box): 90-130 kernel lines; 129 lost/41 gained of 750; lane 20 sorting; prototype on private branch if it recovers >= half.
 - 10:57 (real, 12-27): USER LIST: surface scaling 668 run, only master's 2 fail. All scaling tests clean for 402,377,six rows,lend,403,three fixes.
+- 10:59 (real, 12-27): landing combination with 8cb32e374b: cJSON 33/33, json-c 16/16. Lane 1 next: 408 fix 5366558b4a.
