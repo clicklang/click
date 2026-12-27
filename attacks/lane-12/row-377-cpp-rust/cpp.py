@@ -116,6 +116,7 @@ for lp,(fk,(fr,fn)),(uk,us) in itertools.product(LOOP,FREE.items(),USE.items()):
     truth.write(f'{name} {1 if good or uk=="none" else 0} {lp} {fk} {uk}\n'); n+=1
 print(n)
 import re
+truth.close()
 MB="""        maintain by {
             FOLDstep_until(call(fail, 0).entry);
             outcomes {
@@ -151,3 +152,13 @@ for l in open('truth'):
     a=loopname(a)
     open(f'{name}/a.click','w').write(a)
     open(f'{name}/b.click','w').write(m(a,nul))
+    X={'next':'d == 0','carry':'e == 0','pair':'d == e'}.get(uk)
+    if X:
+        sp='if '+X+' { step(); } else { step(); }\n            '
+        if 'maintain by {' in a: c=a.replace('maintain by {','maintain by {\n            '+sp,1) if lp!='nested' else re.sub(r'(decreases 2 - j;\n\s*maintain by \{)',lambda q:q[1]+'\n                    '+sp,a) if 'dropc' in fk else a.replace('decreases 2 - j;','decreases 2 - j;\n                maintain by {\n                    '+sp+'}')
+        else: c=a.replace('decreases 3 - i;','decreases 3 - i;\n        maintain by {\n            '+sp+'}')
+        open(f'{name}/c.click','w').write(c)
+    Y={'after':'d == 0','copyafter':'d == 0','carryafter':'e == 0','deref':'d == 0'}.get(uk)
+    if Y:
+        k=a.rindex('    step_until(function.exit);'); T='step_until(function.exit); close();'
+        open(f'{name}/c.click','w').write(a[:k]+'    if '+Y+' { '+T+' } else { '+T+' }\n}\n')
