@@ -16,6 +16,7 @@ int32 f(int16* p, uint8* x, uint8* y) {
     requires x == (p as (uint8 *));
     ensures result == result;
 } by {
+    step();
     fold(box(p));
     unfold(box(p));
     step_until(function.exit);

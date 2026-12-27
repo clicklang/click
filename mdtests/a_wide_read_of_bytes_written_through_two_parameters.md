@@ -22,7 +22,7 @@ int through_a_result(unsigned char *x, unsigned char *y)
 
 ```click
 resource box(q: int16*) {
-    owns q[0..1];
+    owns uninitialized(q[0..1]);
 }
 verifying "t.c";
 int32 f(int16* p, uint8* x, uint8* y) {

@@ -4132,7 +4132,19 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
-                    ResourceFact::Own(Resource::Memory(range.with_carrier_of(source)), quantity)
+                    let range = range.with_carrier_of(source);
+                    // A window the source claims does not carry to a slice
+                    // named from another pointer. Where it holds the whole
+                    // slice, the slice claims all of its bytes instead.
+                    let claims_all = range.claimed_window().is_none()
+                        && owned
+                            .claims_written(&ResourceFact::view_memory(range.clone()), assumptions);
+                    let range = if claims_all {
+                        range.claimed_written(true)
+                    } else {
+                        range
+                    };
+                    ResourceFact::Own(Resource::Memory(range), quantity)
                 }
                 (selected, _) => selected,
             };

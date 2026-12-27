@@ -9,7 +9,7 @@ int f(struct s *p, struct s *z) { p->a = 1; return z->b; }
 ```
 
 ```click
-resource rec(q: struct s*) { owns *q; }
+resource rec(q: struct s*) { owns uninitialized(*q); }
 verifying "t.c";
 int32 f(struct s* p, struct s* z) {
     owns uninitialized(p[0..1]);

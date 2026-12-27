@@ -356,7 +356,11 @@ impl PureFactContext {
                 value_type,
             );
             crate::instrumentation::record_deterministic_work(1);
-            let Some(facts) = self.memory_read_defined_facts.get(&key) else {
+            let Some(DefinedReadFacts {
+                by_view: facts,
+                versions,
+            }) = self.memory_read_defined_facts.get(&key)
+            else {
                 return false;
             };
             let exact = Proposition::MemoryReadDefined {
@@ -403,6 +407,16 @@ impl PureFactContext {
                 {
                     return true;
                 }
+            }
+            // A cell whose recorded version is the same at both points was not
+            // written between them, so it still holds what it held.
+            if let Some(version) =
+                crate::kernel::memory_history::cell_version_at(memory, point, candidate, value_type)
+                && let Some(source) = versions.get(&version)
+                && !source.blocks_proven_distinct(pointer)
+                && self.pointers_known_equal(source, pointer)
+            {
+                return true;
             }
             // A state bucket is not a premise list. A selected source must
             // retain its type, address, lifetime, and value-preserving edge.

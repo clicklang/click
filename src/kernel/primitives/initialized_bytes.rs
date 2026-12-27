@@ -501,6 +501,16 @@ impl InitializedBytes {
     /// whose place among them is unknown. Visits that object's entries only.
     /// Returns whether the record changed.
     pub(crate) fn forget_in_object(&mut self, pointer: &Address, size: u32) -> bool {
+        self.forget_in_object_unless(pointer, size, |_, _| false)
+    }
+
+    /// [`Self::forget_in_object`], but an entry `keep` holds elsewhere stays.
+    pub(crate) fn forget_in_object_unless(
+        &mut self,
+        pointer: &Address,
+        size: u32,
+        mut keep: impl FnMut(&Address, u32) -> bool,
+    ) -> bool {
         let object = pointer.object_base();
         let (stem, start) = offset_stem_and_constant(&pointer.offset);
         let end = start.saturating_add(i64::from(size));
@@ -510,7 +520,7 @@ impl InitializedBytes {
             let (at_stem, at_start) = offset_stem_and_constant(&at.offset);
             let at_end = at_start.saturating_add(i64::from(*length));
             if at_stem == stem {
-                if at_end <= start || end <= at_start {
+                if at_end <= start || end <= at_start || keep(at, *length) {
                     continue;
                 }
                 for (low, high) in [(at_start, start), (end, at_end)] {
@@ -523,6 +533,8 @@ impl InitializedBytes {
                         ));
                     }
                 }
+            } else if keep(at, *length) {
+                continue;
             }
             forgotten.push(at.clone());
         }
@@ -545,6 +557,21 @@ impl InitializedBytes {
             self.record(at, *length);
         }
         !forgotten.is_empty() || !partial.is_empty()
+    }
+
+    /// Forgets the whole entries at `runs` and the partly written bytes at
+    /// `bits`. Removing whole entries keeps the run invariant.
+    pub(crate) fn forget_entries<'a>(
+        &mut self,
+        runs: impl IntoIterator<Item = &'a Address>,
+        bits: impl IntoIterator<Item = &'a Address>,
+    ) {
+        for at in runs {
+            self.entries.remove(at);
+        }
+        for at in bits {
+            self.partial.remove(at);
+        }
     }
 
     /// Forgets every entry of `block`: its object's lifetime ended, so a
