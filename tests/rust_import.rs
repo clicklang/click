@@ -4631,6 +4631,64 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay projections of the saved split result"]
+fn charon_split_loan_tuple_projections_replay() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "0u64, vec::get(old(*v), old(v.len()) - 1));\n    ensures v.len() == old(v.len());\n} ‸by {",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: disjoint generic slice bounds and exact writeback"]
+fn charon_split_loans_preserve_both_updates() {
+    let source = include_str!("../design/charon-trial/split-loans/halves.click");
+    let p = Project::from_fixture("design/charon-trial/split-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        ("exchange", "i < mid", "i <= mid"),
+        ("exchange", "j < v.len() - mid", "j < v.len()"),
+        ("exchange", "mid + j, old(v[i])", "j, old(v[i])"),
+        (
+            "swap_ends",
+            "vec::set(old(*v), old(v.len()) - 1, old(v[0u64]))",
+            "old(*v)",
+        ),
+        (
+            "swap_ends",
+            "0u64, vec::get(old(*v), old(v.len()) - 1)",
+            "0u64, old(v[0u64])",
+        ),
+        ("inspect", "mid < v.len()", "mid <= v.len()"),
+    ] {
+        let head = format!("fn halves::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("each index needs its own bound and each slot its own writeback");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function} changing {before}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: optional returned loans selected by a boolean argument"]
 fn charon_conditional_loans_write_back_only_the_selected_slot() {
     let source = include_str!("../design/charon-trial/conditional-loans/pick.click");

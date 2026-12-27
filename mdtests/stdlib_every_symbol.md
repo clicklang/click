@@ -2434,6 +2434,10 @@ theorem use_separation_empty(A: Resource) {
 }
 theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
     ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));
+    ensures vec::offset(s) >= 0u64;
+    ensures vec::width(s) >= 0u64;
+    ensures vec::offset_mut(m) >= 0u64;
+    ensures vec::width_mut(m) >= 0u64;
     ensures vec::len(vec::write_elements(m)) == vec::len(vec::write_elements(m));
     ensures vec::source(r) == vec::source(r);
     ensures vec::source_mut(w) == vec::source_mut(w);

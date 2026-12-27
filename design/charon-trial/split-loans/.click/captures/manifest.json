@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "units": {
+    "halves": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
+          },
+          "schema": 9,
+          "source": "1c4f7ab19ae6601b240efc2572023219ddc246f49f95c7d4eb9f71b2a0eebed7"
+        },
+        "sources": {
+          "halves.rs": {
+            "artifact": {
+              "bytes": 223812,
+              "path": ".click/captures/halves/halves.rs.ullbc",
+              "sha256": "32ff5a8703f4187bcdbe12ed696c879979f186871f90ab218875f1c4f7b87d53"
+            },
+            "identity": "779169cd1a1ef0772f116a90353bc623dbf28e9b9b3a78691d4cf7a67ebd4b0f",
+            "inputs": {
+              "halves.rs": "322aa58553a293f612eff37a03c64dcf96f453ca566071f239cbcaf4f5c55320"
+            }
+          }
+        },
+        "unit": "2776b76074721d0cd9a7dc78a8214f5df89b62f1e91f50b91165f79b73d2392f"
+      }
+    }
+  }
+}

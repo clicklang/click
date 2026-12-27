@@ -90,9 +90,8 @@ fn assumed_wide_pointer_equality_gives_count_equality() {
     );
 }
 
-/// A checkpoint replays inputs alone. An equality that names an address in
-/// another spelling is one, also where a query registered both addresses
-/// first and the counts already make them equal.
+/// A stated spelling advances the input checkpoint even if a query
+/// registered both addresses first and the counts already make them equal.
 #[test]
 fn a_stated_address_equality_is_an_input_after_its_addresses_are_queried() {
     let _session = crate::kernel::VerificationSession::enter();

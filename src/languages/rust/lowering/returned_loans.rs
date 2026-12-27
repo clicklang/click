@@ -33,7 +33,10 @@ impl<'a> ReturnedLoan<'a> {
                 inputs: if standard_library::detached_result(f) {
                     Vec::new()
                 } else {
-                    (0..f.parameters.len()).map(LoanInput::Parameter).collect()
+                    (0..f.parameters.len()
+                        - usize::from(standard_library::backing_input(f).is_some()))
+                        .map(LoanInput::Parameter)
+                        .collect()
                 },
                 transparent: true,
             },
@@ -184,6 +187,7 @@ impl<'a> FunctionIndex<'a> {
                         let mut source = ReturnedLoan::library(callee).ok_or(NO_ORIGIN)?;
                         if callee.return_type != f.return_type
                             || standard_library::detached_result(callee)
+                            || standard_library::backing_input(callee).is_some()
                         {
                             return Err(NO_ORIGIN.into());
                         }
@@ -308,7 +312,9 @@ impl<'a> FunctionIndex<'a> {
         let library = source.library;
         // A cursor's item also depends on the live range and its saved
         // cursor. A single forwarded call cannot export that second loan.
-        if standard_library::detached_result(library) {
+        if standard_library::detached_result(library)
+            || standard_library::backing_input(library).is_some()
+        {
             return Err("unsupported Rust construct: returning a loan inside a value with a detached backing".into());
         }
         let (generic, arguments) = names::split_type_arguments(&library.name);

@@ -33,7 +33,7 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
                 }
             }
             let store = PureFactStore::from_ordered(&aliases);
-            resources.synchronize_memory_equalities(store.assumptions());
+            resources.admit_memory_input(store.assumptions());
             let state = ExecutionState::new().with_resource_context(resources);
             let mut facts = ProofResourcePureFacts::new(store);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

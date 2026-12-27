@@ -158,7 +158,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     ResourceFact::own_memory(template.guard_range()),
                     ResourceFact::own(Resource::iterated(template.clone())),
                 ]);
-                resources.synchronize_memory_equalities(&facts);
+                resources.admit_memory_input(&facts);
                 let state = ExecutionState::new()
                     .with_memory(memory)
                     .with_resource_context(resources);
