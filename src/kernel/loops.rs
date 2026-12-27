@@ -5859,6 +5859,7 @@ pub(super) fn prepare_loop_top_state(
         entry_state,
         body,
         &escaped,
+        include_mutable_summaries,
         invariant_checks,
         resource_specs,
         &effect_checks,
