@@ -3976,3 +3976,4 @@ generated in resource bodies. Speed not measured.
 - 23:35 (real, 12-27): FOURTH TREE DONE: 0/642 C, 0/160 Rust false; examples 183/195 (12 known); fact-stability 1 old; raise-lower +16 lines = upstream's own new test. Final tree next: + c1eb54716e + 4825307c2d + lend (lane 7 to push).
 - 23:37 (real, 12-27): lend (J) = be6568ee06 on claude/soundness-07-lent-body-boundary (pushed; gate running). Arrays draft 11c152f9a6: lane 7 finds no lost proof (135 + 9,265 cross-checked).
 - 23:37 (real, 12-27): lock fix 9aef9f7507 (arrays + viewed cells kept; gate 11,360+5; lane 17 reruns; texts to be updated). #7710 private merge e9a4ad9b86: one refusal test's message changed (7c76c732b9 refuses earlier); gate rerun.
+- 23:41 (real, 12-27): B (loop speed) now ef311e34be (includes d072f3b1b0; gate 11,358+5); pr-loop-speed.md Tests refreshed.

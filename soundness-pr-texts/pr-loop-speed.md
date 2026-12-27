@@ -31,13 +31,18 @@ A call beside 128 arrays was refused at the 750,000-unit step limit and now take
 
 ## Tests
 
-Run on 6e7ea25faa, which includes master 48d9f78f1d:
+On ef311e34be, which includes master d072f3b1b0:
 
 - `scripts/check.sh` passes.
+- Clippy fails on one `let_and_return` in `src/kernel/tests/resource_tests.rs`, which master has too and this change does not touch. With that lint allowed, the workspace passes.
+
+On 6e7ea25faa, the same change on master 48d9f78f1d, and not rerun since:
+
 - All mdtests, including nightly ones, and the example projects pass with a temporary comparison of the old and new behavior, which reported no difference. The comparison is not part of this change.
 - Nightly scaling tests: 11 kernel and 2 verifier tests fail. The same 13 fail on master 48d9f78f1d.
-- Clippy fails on one `let_and_return` in `src/kernel/tests/resource_tests.rs`, which master has too and this change does not touch. With that lint allowed, the workspace passes.
-- The rest of the nightly suite was not run.
+- The cost table above was measured there.
+
+The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
