@@ -546,11 +546,6 @@ pub(super) struct TermClasses {
     non_affine_address_blocks: PersistentSet<AddressBase>,
     address_blocks: PersistentMap<u64, AddressBase>,
     history: Option<Arc<MergeHistory>>,
-    // Node IDs are local to a registration prefix. Its identity can advance
-    // in place until another snapshot observes it. Only a fork that grows
-    // past a shared prefix needs to remember the old identity at its length.
-    registration_tip: Arc<()>,
-    registration_prefixes: PersistentMap<usize, Arc<()>>,
     address_uses: PersistentMap<AddressBase, PersistentMap<u64, Arc<AddressOffset>>>,
     address_nodes: PersistentSet<u64>,
     // A displacement definition is permanent for one raw address spelling.
@@ -778,34 +773,22 @@ impl TermClasses {
 }
 
 impl TermClasses {
-    pub(super) fn merges_since(&self, ancestor: &Self) -> Option<Vec<TermClassMerge>> {
-        let prefix = if self.nodes.len() == ancestor.nodes.len() {
-            &self.registration_tip
-        } else {
-            self.registration_prefixes.get(&ancestor.nodes.len())?
-        };
-        if !Arc::ptr_eq(prefix, &ancestor.registration_tip) {
-            return None;
-        }
-        let mut cursor = self.history.clone();
-        let previous = &ancestor.history;
-        let previous_depth = previous.as_ref().map_or(0, |node| node.depth);
+    pub(super) fn merge_depth(&self) -> usize {
+        self.history.as_ref().map_or(0, |node| node.depth)
+    }
+
+    /// The cursor belongs to an index stored in this graph. It cannot
+    /// originate in a sibling, even if both forks assigned the same IDs.
+    pub(super) fn merges_after(&self, depth: usize) -> Vec<TermClassMerge> {
         let mut merges = Vec::new();
-        while !match (&cursor, previous) {
-            (None, None) => true,
-            (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
-            _ => false,
-        } {
-            let node = cursor.as_ref()?;
-            if node.depth <= previous_depth {
-                return None;
-            }
+        let mut cursor = self.history.as_deref();
+        while let Some(node) = cursor.filter(|node| node.depth > depth) {
             crate::instrumentation::record_deterministic_work(1);
             merges.push(node.merge);
-            cursor = node.parent.clone();
+            cursor = node.parent.as_deref();
         }
         merges.reverse();
-        Some(merges)
+        merges
     }
 
     pub(super) fn address(&mut self, block: AddressBase, offset: AddressOffset) -> (u64, bool) {
@@ -1785,13 +1768,6 @@ impl TermClasses {
         }
         #[cfg(test)]
         self.sorts.record(id, &node);
-        // A live copy or a descendant's saved prefix keeps this tip
-        // shared. Siblings must split even for identical new terms.
-        if Arc::get_mut(&mut self.registration_tip).is_none() {
-            let previous = std::mem::take(&mut self.registration_tip);
-            self.registration_prefixes
-                .insert(self.nodes.len(), previous);
-        }
         self.nodes.insert(node, id);
         if let Some(application) = application {
             self.register_application(id, application);

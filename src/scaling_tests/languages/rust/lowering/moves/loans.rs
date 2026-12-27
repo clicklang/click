@@ -28,11 +28,14 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
                     order: n - i,
                     parents: parent.into_iter().collect(),
                     captures: vec![],
-                    inputs: vec![],
                     slot: i as u32,
                     expiry_uses_slot: true,
-                    before: None,
-                    expiry: "release".into(),
+                    alternative: None,
+                    expiry: Expiry {
+                        function: "release".into(),
+                        inputs: vec![],
+                        before: None,
+                    },
                 },
             );
         }

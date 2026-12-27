@@ -3464,6 +3464,22 @@ id = "library.rust.Vec::get_mut::on_expiry"
 path = "reference/library/index.md#optional-vector-elements"
 
 [[item]]
+id = "library.rust.Vec::first_mut"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::first_mut::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last_mut"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last_mut::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
 id = "library.rust.Vec::first"
 path = "reference/library/index.md#optional-vector-elements"
 
