@@ -368,3 +368,64 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
         assert!(work >= n && work <= 8 * n + 12, "n={n}, work={work}");
     }
 }
+
+/// One mention index covers every explicit drop. A second use or an
+/// ended source lifetime must prevent substitution at just that site.
+#[test]
+fn explicit_enum_drops_bind_only_their_adjacent_moves() {
+    use crate::languages::rust::schema::ValueDrop;
+    for n in [16, 64, 256] {
+        let mut blocks = Vec::new();
+        let mut locals = Vec::new();
+        let mut temps = BTreeSet::new();
+        for i in 0..n {
+            let target = format!("operand{i}");
+            let source = format!("source{i}");
+            let mut statements = vec![assign(&target, local(&source))];
+            if i % 4 == 1 {
+                statements.push(S::EndStorage {
+                    local: source.as_str().into(),
+                });
+            } else if i % 4 == 2 {
+                statements.insert(0, assign(&target, local("extra")));
+            }
+            let temp = Place {
+                value_type: Type::Enum {
+                    name: "Choice".into(),
+                },
+                ..place(&target)
+            };
+            if i % 4 != 3 {
+                temps.insert(temp.name.clone());
+            }
+            blocks.push(block(
+                statements,
+                T::DropValue {
+                    local: temp.name.clone(),
+                    action: ValueDrop::Enum {
+                        name: "Choice".into(),
+                        destructor: Some("drop_choice".into()),
+                        variants: vec![("Empty".into(), Vec::new())],
+                    },
+                    target: i + 1,
+                },
+            ));
+            locals.push(temp);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::super::bind_enum_operands(&mut locals, &mut blocks, &temps);
+        });
+        assert_eq!(locals.len(), 3 * n / 4);
+        for (i, block) in blocks.iter().enumerate() {
+            let expected = if i % 4 == 0 {
+                format!("source{i}")
+            } else {
+                format!("operand{i}")
+            };
+            assert!(
+                matches!(&block.terminator, T::DropValue { local, .. } if local == expected.as_str())
+            );
+        }
+        assert!((n..=12 * n).contains(&work), "{work} for {n} drops");
+    }
+}
