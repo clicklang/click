@@ -541,6 +541,8 @@ local libc++ copy, which is not included.
 | 435 | 26 | a call frees `p` (`consumes p[0..4]; consumes allocation(p, 16);` written out), the caller's `a[0]` still holds `p`, and reading `a[0]` is accepted; closed by 381 when held through a resource | not traced | yes, and on all the fixes | open, lane 29 has the six-line version |
 | 436 | 23 | REGRESSION from #8141: a loop (or code after one) copies a new block's pointer as two int halves (union/void*), then comparing the target with an old pointer is accepted; no false value proved | `statement_may_store_a_pointer` (loops.rs) and the look-back in memory_loads.rs | yes; refused at 525f58ea37 | open, lane 23 fixes on b232aae854 |
 | 437 | 12 | a call lent `holder(b)` frees the block in `b->cell` and stores a new one; the caller's saved `p` can still be compared with null/copied; no loop | `blocks_left_unowned`: could own vs shown to own | yes | open, lane 12 measures the stricter rule |
+| 438 | 1 | REGRESSION from #7886: `g(q + 1)` where g requires `defined(&q->c)` and the caller holds `views q[0..2]`: internal error "could not express the requirement for implicit proof search" (correct code refused) | missing Surface form | false refusal | lane 1 fixes |
+| 439 | 1 | a freed pointer stays usable when only an `or`/`implies` fact says it points into the freed block (UB only) | equalities under a disjunction aren't looked at | yes, older than #8080 | open, not assigned |
 
 ## Large findings
 
@@ -4283,3 +4285,4 @@ generated in resource bodies. Speed not measured.
 - 15:29 (real, 12-28): ITEM 3: lane 7 done: 8 older sets (4,402) identical to master, none lost; fp 1,072 ok, 608 of 1,740 false left = follow-up. Only lane 26's cv, lc remain. bb43eea77f lane 7: 4 of 6 sets, 0 of 4,562 false.
 - 15:31 (real, 12-28): memcpy form (lane 19, on 423): first build false 343->232 of 1,500 (all left have an if; handled in final build), 1 correct lost; measuring.
 - 15:32 (real, 12-28): 437 trial 510f2bed96 (not for merge): closes all, 0 of 992 lost, 2 holder, 4 mdtests (deliberate rule for consumed blocks); narrower (lent only) next. 430's rule misses 4 programs with the same gap -> lane 23. 433/434 0 of 706 false.
+- 15:35 (real, 12-28): audit #7902/#7886/#7927/#8080 done (lane 1): no false newly accepted; rows 438 (regression, internal error), 439 (or-fact, UB only).
