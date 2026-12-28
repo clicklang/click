@@ -3987,3 +3987,4 @@ generated in resource bodies. Speed not measured.
 - 00:25 (real, 12-28): 46/95 a61932e2cd: lane 20 0 of ~16,500 false; correct lost 98 -> 17, gained 647 vs master. Lane 20 -> attacks user's #8120 (Rust loans; in queue).
 - 00:29 (real, 12-28): #8115 MERGED (B). #8111 being merged with master in scratchpad/m8111 (keep both tests), push then auto-merge again.
 - 00:31 (real, 12-28): #8112 MERGED (item 2). #8111 pushed 0cf43046b1 (merge). Item 4 opened from 4f31a8fe50 (merge of 46e527bda7).
+- 00:31 (real, 12-28): #8118 MERGED (Clippy+setup). #8121 = item 4 opened. #8111 push refused while queued (locked); push 0cf43046b1 when dropped. Lane 1: a61932e2cd passes cJSON/json-c, no edit needed; conflicts sent to lane 13.
