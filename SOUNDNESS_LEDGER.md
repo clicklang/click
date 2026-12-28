@@ -4007,3 +4007,4 @@ generated in resource bodies. Speed not measured.
 - 01:52 (real, 12-28): F follow-up READY for USER list: a43b8b2efd (on claude/soundness-19-floating-point, take the commit), text pr-undeclared-names.md; gate+Clippy pass on d8d828e413; loses only unused predicates/param types naming something undeclared. Lane 19 attacks #8122-#8124+405.
 - 01:55 (real, 12-28): lane 17 rediscovered row 410 (also on #8125, which adds one contract form take(c)); lane 14 weighs forgetting vs refusing old(...) of protected memory not owned at entry. Complete programs stay off branches.
 - 02:00 (real, 12-28): #8127 in queue. Lane 1: quotient argument fix found (asks the cached value, not the storage); needs invariant p[1]==old(p[1]) as plain arguments do; gate running.
+- 02:04 (real, 12-28): #8120 (user) CLEARED by lane 20: 0 of ~5,270 false Rust claims, nothing correct lost. Lane 20 next: known-exploit sets by row on master, struct-field loans, #8126 read change.
