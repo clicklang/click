@@ -4101,3 +4101,4 @@ generated in resource bodies. Speed not measured.
 - 06:54 (real, 12-28): 388 helper-call gap FIXED (lane 23): 34 of 34 wrong refused, 26 of 27 correct kept; 15 of 8,017 corpus verdicts, all its own; final gate running, new hash to come (don't use 2b866aa90d). Loses programs: goes on the NEXT LIST with page.
 - 06:54 (real, 12-28): #8137 queued. 388 helper set corrected: 22 of 23 correct kept, 34 of 34 wrong refused (master refused 2). 46/95: its own zero-count hole closed locally (uses has_proven_positive_quantity); lands after freed-pointer rows AND 425.
 - 07:05 (real, 12-28): SPEED ready for the NEXT LIST: 6ee9c65243 (both commits needed), pr-array-speed.md. Lane 21 builds an independent counted-resource set for 425. Join bound: two more lookups, not one, turn it red.
+- 07:11 (real, 12-28): #8137 merged (thread join).
