@@ -555,6 +555,7 @@ local libc++ copy, which is not included.
 | 449 | 27 | Rust `==` on an enum holding a Box (`Option<Box<u32>>`) compares only the address: `ensures result == o` proves for a function that changed the boxed value | by design per rust.md for fields, not stated for enums; no false number could be derived by a caller | older than #8146 | user's decision: one doc sentence (drafted by lane 27) or change |
 | 450 | 27 | a non-generic crate enum inside another enum can't be written in a crate unit's contract (`expects t::Bit, got t::Bit`), though rust.md says it can | tooling gap, not soundness | since cc60b92b06 (Dec 23), not #8146; also breaks `click expand` | cause: parser reads the crate enum as a program type, not the datatype; 15-25 lines in 3 places of parser.rs; user's decision |
 | 451 | 19 | an array with two names (`q == p`): `bor(q + 4, 1); return p[6];` refused | initialized bytes are looked up by the name used | not soundness; also at b4dd3bea1f | open, later list |
+| 452 | 21 | crash (`scalar cell read kind`) on `owns *this;` for a C++ template record with a plain array before the generic field | entry setup gives the array one value, not one per element | crash on master, not soundness | open; lane 21 writes ~10 lines after 319, user's yes needed |
 
 ## Large findings
 
@@ -4412,3 +4413,4 @@ generated in resource bodies. Speed not measured.
 - 20:55 (real, 12-28): ALL-IN 19f3afbc65 nightly Rust 680 of 681: slice_function_frames_scale_with_stores_and_not_with_length fails from 6721f5a5bb ALONE (item 6b): both forms cheaper (growth 82 vs 224), test compares a ratio. HOLD 6b until the user okays the test's limit. Speed flat; arena_cells +5% from 421's per-call check.
 - 20:56 (real, 12-28): OPENED #8162 = item 12 (one clean commit), auto-merge. Asked the user for the slice test limit (of_pointer + 500).
 - 21:03 (real, 12-28): 435 CLEAN on 11bbb1953e (0 of 9,614 files, 0 of 2,400 lost); on 89046a7d9c = 4078f24289 (local, rerun going): standing approval; needs the user's word in session 29.
+- 21:08 (real, 12-28): OPENED #8163 = 448 (standing approval, 0 lost), auto-merge. Row 452 crash.
