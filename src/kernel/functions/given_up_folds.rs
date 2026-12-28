@@ -79,6 +79,22 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
             .map(|(_, arms)| arms);
         let inside = in_every_case.then(PersistentMap::default);
         let mut pending = vec![(name, arguments, arms, !in_every_case, inside.clone())];
+        if in_every_case && std::env::var_os("TRIAL437").is_some() {
+            // TRIAL ONLY: a fold with cases that a body holds at a cell's pointer.
+            for child in matched_children_of_plain_bodies(fact, definitions, state, assumptions) {
+                if let Resource::Instance(child) = child.resource()
+                    && let Some(definition) = composite_definition(definitions, child.name())
+                {
+                    let arguments = child
+                        .arguments()
+                        .iter()
+                        .map(|argument| argument.as_program_value().cloned())
+                        .collect();
+                    let arms = matched_fold(child, definitions, assumptions).map(|(_, arms)| arms);
+                    pending.push((definition.name(), arguments, arms, false, inside.clone()));
+                }
+            }
+        }
         if in_every_case && instance.is_some() {
             for owned in instance_body_with_children(fact, definitions, state, assumptions) {
                 if let Some((pointer, bytes)) = owned.allocation_size() {
