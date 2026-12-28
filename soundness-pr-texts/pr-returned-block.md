@@ -6,7 +6,7 @@ Click refuses to compare a new allocation with a pointer that may have been kept
 - **It was in a returned record.** `w = wrap(n); w.p == q` was accepted.
 - **Its integer was read back at an unknown index.** `u[0] = (uintptr_t)n; u[k] == (uintptr_t)q` was accepted. A 64-bit read now counts as made from the pointers whose integers the last 16 memory steps may have left there.
 
-`undefined-behavior.md` now lists the forms that are still accepted. Among them: comparing the two after conversion to floating point, comparing each with a third integer, copying a pointer's bytes with `memcpy`, and converting such an integer back to a pointer when Click no longer sees where it came from. A `memcpy` form is known to give a wrong result with Clang.
+`undefined-behavior.md` now lists the forms that are still accepted. Among them: comparing the two after conversion to floating point, comparing each with a third integer, copying a pointer's bytes with `memcpy`, and converting such an integer back to a pointer when Click no longer sees where it came from. A `memcpy` form is known to give a wrong result with GCC.
 
 This also accepts correct comparisons that were refused, for pointers and for their integers. The older pointer is now shown live by a viewed folded resource, by any of several held resources that name it, and by `owns allocation(q, 4)`, directly or inside a resource. A resource held `k` times shows it only when `k` is known to be positive.
 
