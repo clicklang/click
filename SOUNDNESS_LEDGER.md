@@ -3993,3 +3993,4 @@ generated in resource bodies. Speed not measured.
 - 00:42 (real, 12-28): #8117 MERGED (E). 46/95 a61932e2cd HAS A HOLE (lane 26: memset + call borrowing resource with uninitialized -> unwritten cells count written; branch only) -> lane 13 fixes; NOT cleared. 388: a[j] losses 70 of 155 in an aimed set at a38d7eb003; f4dfa80278's rule should win back some.
 - 00:43 (real, 12-28): lock fix 9aef9f7507: 0 of 2,259 false; blocks calls to a function with mutex via pointer + views clause -> lane 14 repairs first. Lane 17 meanwhile attacks today's merges together.
 - 00:44 (real, 12-28): #8114 MERGED (row 377).
+- 00:51 (real, 12-28): #8116 MERGED (D). Prepared merges (scratchpad/w-*): casts c26d37e8da, ranges 0ec225e25c, lend a3d3ecd255, 405 f9a02ee978; Clippy+fmt ok; open after #8111. Join-among-readers nightly failure: logarithmic, +17 vs +12 per doubling since #8087; lane 21 looks for avoidable lookups. Viewed buffer: ~4,800 units per cell instead of 25,000.
