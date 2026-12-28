@@ -1008,7 +1008,8 @@ The same holds for its memory: C may read a cell of the body, and a proof may
 take it to be written, only where the count is known to be positive. A view of a
 wrapper likewise shows only the resources its body holds at least once. Where a
 C test shows the count positive inside a branch, `observe(amount of ...)` there
-exposes the body; it also needs `0 <= amount`
+exposes the body; it also needs `0 <= amount`. For an `authorized` member this
+needs no authority: only the total does
 ([`a_resource_held_at_least_once_shows_its_memory.md`](https://github.com/clicklang/click/blob/master/mdtests/a_resource_held_at_least_once_shows_its_memory.md)).
 With no proof written, a step in that branch opens one unit of an ordinary
 resource, and the end of the proof folds it back into the count
