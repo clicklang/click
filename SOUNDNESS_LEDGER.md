@@ -536,6 +536,7 @@ local libc++ copy, which is not included.
 | 430 | 20 | a loop that frees its block and gets a new one each pass, held in a resource with a `field` (`owns w: blk(c)`): afterwards the first pointer isn't known to be freed (`p == 0` on it verifies; reads refused); also WITHOUT a field | not traced | yes, also with a plain `free`; none of the fixes or trials closes it (9459801ea2 neither) | open, for the general rule (lanes 29, 23) |
 | 431 | 23 | REGRESSION from #8017: a `memcpy` longer than the bytes a call lost marks its other bytes written though the source bytes never were; a program that branches on unwritten memory verifies | `representation_copy_initialization` returns `Rewritten` before checking the rest of the copy | yes, a430638ab4; valgrind confirms | open, lane 23 fixes (claude/soundness-23-copy-longer-than-lost), standing approval if small and no loss |
 | 432 | 20 | CRASH / FALSE REFUSAL: after a loop calling something that returns bytes unwritten, the caller loses ownership of its other memory; a second loop panics ("missing resource registration at memory input admission") | thought: `restore_loop_exit_state` silently keeps the body's own set when changes can't be put back; soundness side being checked | yes, a430638ab4 | open, lane 20 fixes; needs user yes |
+| 433 | 7 | FALSE REFUSAL, old: after an unrelated loop, a folded list with `requires v != 0` and a separately owned node are no longer known to be different blocks ("resource would remain usable after its allocation is freed: `views *v`") | unknown | yes, e4eaa9afcd and 12 December | open, lane 12; needs user yes |
 
 ## Large findings
 
@@ -4224,3 +4225,4 @@ generated in resource bodies. Speed not measured.
 - 12:22 (real, 12-28): #7710 on 3068a49307 (397e3d0b32 local) gate/Clippy/scaling/audit ok; conflicts again with a430638ab4 (#8138), resolved, being rebuilt; attacks + integrations running; no hash yet.
 - 12:25 (real, 12-28): 423 92562c346d gate/Clippy ok; lane 17: 0 of 1,560 new false (280 refused for other reasons), no loss; 419 3722cbced3 gate running; then corpus + 4,000 random -> USER (419+423 together).
 - 12:31 (real, 12-28): 421: nothing newly accepted vs a7cd1655bc. Row 432 (lane 20).
+- 12:31 (real, 12-28): lane 7: 380+381 four older sets same as master (1,246); 419+423 first two sets: false 29 -> 3 (documented integer route), correct 171 -> 262, none lost.
