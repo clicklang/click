@@ -955,31 +955,76 @@ fn record_folded_body_initialization<'a>(
                     assumptions,
                 )
             }
-            // A guarded body claims nothing until its guard is known.
-            composite @ Resource::Composite { name, .. }
-                if definitions
-                    .binary_search_by(|definition| definition.name().cmp(name))
-                    .is_ok_and(|index| definitions[index].condition.is_none()) =>
-            {
-                let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
-                    composite,
-                    definitions,
-                    &state,
-                    &established,
-                ) else {
-                    continue;
-                };
-                super::composite_expansion::open_composite_memory_initialization(
-                    composite,
-                    definitions,
-                    &children,
-                    state.clone(),
-                    assumptions,
-                )
-                .unwrap_or(state)
-            }
+            composite @ Resource::Composite { .. } => record_composite_body_initialization(
+                state,
+                composite,
+                definitions,
+                returned.then_some(&mut Vec::new()),
+                &established,
+                assumptions,
+            ),
             _ => state,
         };
+    }
+    state
+}
+
+/// The body of one `composite`, and with `enclosing` also the bodies folded in
+/// it: the caller can read what any of them owns. `enclosing` holds the
+/// definitions being opened, and none is opened inside itself. So this visits
+/// clauses the body states, and never a recursive one's tail.
+fn record_composite_body_initialization(
+    state: ExecutionState,
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    enclosing: Option<&mut Vec<usize>>,
+    established: &PureFactContext,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let Resource::Composite { name, .. } = composite else {
+        return state;
+    };
+    let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name)) else {
+        return state;
+    };
+    // A guarded body claims nothing until its guard is known.
+    if definitions[index].condition.is_some()
+        || enclosing.as_ref().is_some_and(|open| open.contains(&index))
+    {
+        return state;
+    }
+    let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
+        composite,
+        definitions,
+        &state,
+        established,
+    ) else {
+        return state;
+    };
+    let mut state = super::composite_expansion::open_composite_memory_initialization(
+        composite,
+        definitions,
+        &children,
+        state.clone(),
+        assumptions,
+    )
+    .unwrap_or(state);
+    if let Some(enclosing) = enclosing {
+        enclosing.push(index);
+        for child in children
+            .iter()
+            .filter(|child| child.is_own() && child.has_proven_positive_quantity(assumptions))
+        {
+            state = record_composite_body_initialization(
+                state,
+                child.resource(),
+                definitions,
+                Some(&mut *enclosing),
+                established,
+                assumptions,
+            );
+        }
+        enclosing.pop();
     }
     state
 }
