@@ -693,6 +693,9 @@ pub(super) fn freed_local_read_next_pass(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    if crate::kernel::eval::reasons::next_pass_uses_freed([&head.top, &head.body, &head.guard], state, assumptions) {
+        return Some("the next pass of the loop may read a pointer cell that this pass leaves freed".to_owned());
+    }
     let name = head
         .body
         .locals

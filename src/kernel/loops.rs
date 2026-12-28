@@ -5909,6 +5909,7 @@ pub(super) fn prepare_loop_top_state(
             false => kept,
         },
     );
+    let first_variable = ExecutionBudget::KERNEL_VARIABLE_BASE + budget.next_kernel_variable();
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5919,6 +5920,7 @@ pub(super) fn prepare_loop_top_state(
         kept,
         may_leave_a_block,
     )?;
+    super::eval::reasons::entered(&top_state, first_variable);
     if super::eval::reasons::may_free(body, environment) {
         if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGF loop"); }
         super::eval::reasons::flag(&mut top_state);

@@ -1,5 +1,6 @@
 //! TRIAL ONLY: a use of a pointer Click lost track of needs a reason.
 use super::*;
+use crate::kernel::{MachineBinaryOp, OffsetView};
 use crate::kernel::primitives::{MemoryDerivation, ProgramPoint};
 use crate::kernel::program_point::ProgramPointId;
 use std::cell::{Cell, RefCell};
@@ -15,6 +16,9 @@ thread_local! {
     static WORK: Cell<[usize; 6]> = const { Cell::new([0; 6]) };
     /// What a `memcpy` copied: to, from, how many bytes, and the state before.
     static COPIES: RefCell<BTreeMap<Variable, Rc<(Address, Address, i64, ExecutionState)>>> = const { RefCell::new(BTreeMap::new()) };
+    /// The cells a pass read at each head still being checked.
+    static PENDING: RefCell<BTreeMap<ProgramPointId, BTreeSet<Address>>> = const { RefCell::new(BTreeMap::new()) };
+    static ENTERED: RefCell<BTreeMap<ProgramPointId, u64>> = const { RefCell::new(BTreeMap::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 pub(in crate::kernel) fn on() -> bool {
@@ -109,6 +113,88 @@ pub(in crate::kernel) fn pass_ended(heads: [&ExecutionState; 3], end: &Execution
             }
         }
     });
+}
+pub(in crate::kernel) fn entered(head: &ExecutionState, first_variable: u64) {
+    if on() && let Some(id) = head.program_point_id() {
+        ENTERED.with(|all| { all.borrow_mut().insert(id, first_variable); });
+    }
+}
+fn varies(first: u64, variable: Variable) -> bool {
+    (first..ExecutionBudget::KERNEL_VARIABLE_CEILING).contains(&variable.0) || LOAD_VARIABLE_RANGE.contains(&variable.0)
+}
+/// Whether `base` may be another block in another pass.
+fn base_varies(first: u64, base: &AddressBase) -> bool {
+    match base {
+        AddressBase::Symbolic(variable) | AddressBase::ExternalObject(variable) => varies(first, *variable),
+        AddressBase::Load(load) => !load.point().is_entry_read() && !load.point().is_cell_version_at_function_entry(),
+        AddressBase::SliceData(_) | AddressBase::PureFunctionApplication(_) => true,
+        _ => false,
+    }
+}
+/// `cell` as another pass names it, and whether that differs.
+fn in_another_pass(first: u64, cell: &Address) -> (Address, bool) {
+    let mut variables = BTreeSet::new();
+    crate::kernel::reasoning::collect_pointer_offset_bitvector_variables(&cell.offset, &mut variables);
+    let mut other = cell.clone();
+    let mut differs = base_varies(first, &cell.base);
+    for (at, variable) in variables.into_iter().filter(|variable| varies(first, *variable)).enumerate() {
+        differs = true;
+        other = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(&other, variable, &KernelTerm::variable(crate::kernel::KernelType::Program(crate::kernel::MachineIntegerType::Int32.program_type()), Variable(5_900_000_000 + at as u64)));
+    }
+    (other, differs)
+}
+/// Whether the next pass may use a cell this one leaves freed.
+pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: &ExecutionState, facts: &PureFactContext) -> bool {
+    if !flagged(end) {
+        return false;
+    }
+    let ids = heads.iter().filter_map(|head| head.program_point_id()).collect::<BTreeSet<_>>();
+    let read = PENDING.with(|all| ids.iter().filter_map(|id| all.borrow().get(id).cloned()).flatten().collect::<BTreeSet<_>>());
+    if read.is_empty() {
+        return false;
+    }
+    let first = ENTERED.with(|all| ids.iter().filter_map(|id| all.borrow().get(id).copied()).min()).unwrap_or(0);
+    let facts = &facts.clone();
+    let left_freed = |cell: &Address| {
+        BUSY.with(|busy| busy.set(true));
+        let mut search = Search { now: end, facts, visits: 0, open: Vec::new() };
+        let now = [Context { state: None, facts: facts.clone(), here: true, same: Vec::new() }];
+        let result = search.held(Some(end), &end.program_point(), cell, &now, false, 0);
+        BUSY.with(|busy| busy.set(false));
+        if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGP {cell:?} {result:?}"); }
+        result.is_err()
+    };
+    let mut left: Option<Vec<Address>> = None;
+    for cell in &read {
+        let (other, differs) = in_another_pass(first, cell);
+        if !differs {
+            if left_freed(cell) {
+                return true;
+            }
+            continue;
+        }
+        let left = left.get_or_insert_with(|| {
+            let Some(writes) = crate::kernel::RecordedWrites::between(heads[1].path_link(), end.path_link()) else { return vec![] };
+            let mut cells = writes.accesses.iter().map(|(cell, _)| cell.clone()).collect::<BTreeSet<_>>();
+            for (range, _) in &writes.ranges {
+                if range.element_width() >= 8 && let Some(bytes) = range.constant_byte_count().filter(|bytes| *bytes <= 512) {
+                    cells.extend((0..i64::from(bytes) / 8).map(|at| shifted(&range.start_pointer(), 8 * at)));
+                }
+            }
+            cells.extend(writes.ended.iter().filter_map(|(range, _)| Some(range.base().as_loaded_value()?.defining_address)));
+            cells.into_iter().filter(|cell| !cell.base.is_local_block()).filter(|cell| left_freed(cell)).collect()
+        });
+        let constant = |cell: &Address| match cell.offset.view() { crate::kernel::OffsetView::Constant(at) => Some(at), _ => None };
+        let apart = |left: &Address| {
+            neighbours_apart(left, &other) ||
+            crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(left, &other, facts)
+                || matches!((constant(left), constant(&other)), (Some(left), Some(other)) if (left - other).abs() >= 8)
+        };
+        if left.iter().any(|left| !apart(left)) {
+            return true;
+        }
+    }
+    false
 }
 fn takes_a_block(interface: &FunctionContractInterface) -> bool {
     interface.resource_requires().iter().any(|clause| {
@@ -209,6 +295,9 @@ fn equal(facts: &[Context], left: &Address, right: &Address) -> Option<bool> {
 fn equal_as_named(facts: &[Context], left: &Address, right: &Address) -> Option<bool> {
     if left == right {
         return Some(true);
+    }
+    if neighbours_apart(left, right) {
+        return Some(false);
     }
     let condition = StoredConditionTerm::address_equal(left, right);
     for context in facts.iter().filter(|context| context.here) {
@@ -446,6 +535,7 @@ impl Search<'_> {
                     }
                 }
                 MemoryDerivation::LoopHavoc { .. } => {
+                    PENDING.with(|all| { all.borrow_mut().entry(id).or_default().insert(cell.clone()); });
                     let passes = PASSES.with(|all| all.borrow().get(&id).cloned()).unwrap_or_default();
                     looped = true;
                     for at in passes {
@@ -498,4 +588,94 @@ pub(in crate::kernel) fn lacks_a_reason(state: &ExecutionState, pointer: &Addres
 }
 fn shifted(pointer: &Address, by: i64) -> Address {
     pointer.with_offset(AddressOffset::add(pointer.offset.clone(), AddressOffset::constant(by)))
+}
+
+/// `a[k]` and `a[k + 1]`, or two fields of them, lie apart.
+fn neighbours_apart(left: &Address, right: &Address) -> bool {
+    let parts = |offset: &AddressOffset| {
+        let (mut constant, mut others, mut open) = (0i64, Vec::new(), vec![offset.clone()]);
+        while let Some(part) = open.pop() {
+            match part.view() {
+                OffsetView::Add(left, right) => open.extend([left.clone(), right.clone()]),
+                OffsetView::Constant(by) => constant += by,
+                _ => others.push(part),
+            }
+        }
+        others.sort();
+        (constant, others)
+    };
+    let ((from, mut lefts), (to, mut rights)) = (parts(&left.offset), parts(&right.offset));
+    lefts.retain(|part| rights.iter().position(|other| other == part).map(|at| rights.remove(at)).is_none());
+    left.base == right.base
+        && matches!((&*lefts, &*rights), ([left], [right]) if shifted_element_apart(left, right, from - to))
+}
+/// Whether two pointers lie apart at `left` and `right` from one place, the
+/// first `by` bytes further, because their indexes are one term plus different
+/// constants, as in `a[k]` and `a[k + 1]`. It holds even where an index wraps.
+fn shifted_element_apart(left: &AddressOffset, right: &AddressOffset, by: i64) -> bool {
+    use crate::kernel::MachineOperandView;
+    let shift = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+        let ((left, more), (right, less)) = (index_and_constant(left), index_and_constant(right));
+        // An unsigned index is kept as the signed word of the same bits.
+        let same_variable = left
+            .variable()
+            .is_some_and(|variable| right.variable() == Some(variable));
+        (same_variable || left.root() == right.root()).then(|| more.wrapping_sub(less))
+    };
+    match (left.view(), right.view()) {
+        (
+            OffsetView::Int32Scaled { index, byte_width },
+            OffsetView::Int32Scaled {
+                index: other,
+                byte_width: width,
+            },
+        ) if byte_width == width => {
+            // The indexes differ by some number that is not 0.
+            shift(index.operand_view(), other.operand_view()).is_some_and(|by| by as u32 != 0)
+                && width.saturating_abs().saturating_sub(by.saturating_abs()) >= 8
+        }
+        (
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned,
+            },
+            OffsetView::Int64Scaled {
+                index: other,
+                byte_width: width,
+                unsigned: sign,
+            },
+        ) if (byte_width, unsigned) == (width, sign) => {
+            shift(index.operand_view(), other.operand_view()).is_some_and(|shift| {
+                let apart = shift.wrapping_mul(width).wrapping_add(by);
+                apart.unsigned_abs() >= 8
+            })
+        }
+        _ => false,
+    }
+}
+
+/// `index` without the literals it adds or subtracts, and their sum.
+fn index_and_constant(
+    mut index: crate::kernel::MachineOperandView<'_>,
+) -> (crate::kernel::MachineOperandView<'_>, i64) {
+    let mut sum = 0i64;
+    while let Some((format, op, [left, right])) = index.binary() {
+        crate::instrumentation::record_deterministic_work(1);
+        let literal = |term: crate::kernel::MachineOperandView<'_>| {
+            let (_, bits) = term.written_literal_bits()?;
+            match format.bits() {
+                32 => Some(i64::from(bits as u32 as i32)),
+                64 => Some(bits as u64 as i64),
+                _ => None,
+            }
+        };
+        (index, sum) = match (op, literal(left), literal(right)) {
+            (MachineBinaryOp::Add, _, Some(by)) => (left, sum.wrapping_add(by)),
+            (MachineBinaryOp::Add, Some(by), _) => (right, sum.wrapping_add(by)),
+            (MachineBinaryOp::Subtract, _, Some(by)) => (left, sum.wrapping_sub(by)),
+            _ => break,
+        };
+    }
+    (index, sum)
 }
