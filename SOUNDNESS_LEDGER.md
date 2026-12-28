@@ -4062,3 +4062,4 @@ generated in resource bodies. Speed not measured.
 - 05:35 (real, 12-28): row 422 opened (419 found). Panic fix 0f8ec9713 (lane 27, 13 lines; h = malloc into a global): 648 programs panicked, now 0; 0 false; needs USER yes.
 - 05:38 (real, 12-28): tree 9b2a88896c finished: lane 16's sets 0 of 642 C and 0 of 160 Rust false, 0 lost. Lane 7: times f193a69658 (ten proofs), then next tree.
 - 05:39 (real, 12-28): OPENED #8133 literal offset (da4f6cb5af), auto-merge.
+- 05:39 (real, 12-28): 867cc76af9 (419) and 817358a7ab (#8127 repair) CONFLICT in loops.rs (soundness guard): lane 19 merges keeping both guards after 817358a7ab, lane 3 confirms. Order: #8133, #8127 repair, 419; 388 after #8133.
