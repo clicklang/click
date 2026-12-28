@@ -5436,68 +5436,88 @@ fn held_range_membership(
     let object = pointer.object_base();
     // The stated compositions with owned memory in the pointer's block
     // (`CompositionMemberIndex`), not every composition the path stated.
-    for resources in std::iter::once(state.resources()).chain(
-        assumptions
-            .composition_members
-            .listed_under([], [&pointer.base]),
-    ) {
-        #[cfg(any(test, feature = "test-support"))]
-        HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(visits.get() + 1));
-        for fact in resources.memory_facts_in_block(&pointer.base) {
-            let Some(range) = fact.memory_range() else {
-                continue;
-            };
-            if range.element_width() != byte_width {
-                continue;
-            }
-            if let Some((start, end)) = range.wide_bound_operands() {
-                let Some(index) =
-                    pointer.shared_wide_element_index_from_base(range.base(), byte_width)
-                else {
-                    continue;
-                };
-                if survey.consider(
-                    assumptions,
-                    facts,
-                    start,
-                    index.operand_view(),
-                    end,
-                    range.base().object_base() == object,
-                    range.base() == operand,
-                    true,
-                    true,
-                ) {
-                    return HeldRangeMembership::Inside;
-                }
-                continue;
-            }
-            // A 64-bit index keeps its own form in the pointer. Against a
-            // range of 32-bit indices it is read as one where it is proved
-            // to fit.
-            let Some(index) =
-                pointer_index_from_base(pointer, range.base(), byte_width).or_else(|| {
-                    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
-                        &pointer.offset_from_base(range.base())?,
-                        byte_width,
-                        assumptions,
-                    )
-                })
+    let sources = || {
+        std::iter::once(state.resources())
+            .chain(
+                assumptions
+                    .composition_members
+                    .listed_under([], [&pointer.base]),
+            )
+            .inspect(|_| {
+                #[cfg(any(test, feature = "test-support"))]
+                HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(visits.get() + 1));
+            })
+    };
+    // One range that contains the pointer answers whatever the others say, so
+    // the ranges at the operand's own base and at its object's are asked
+    // first, by index. Only a pointer none of them contains asks the rest of
+    // the block, which for `ExternalArgument` is every parameter's ranges.
+    let own_bases = [Some(operand), (object != *operand).then_some(&object)];
+    let at_own_base = sources().flat_map(|resources| {
+        own_bases
+            .into_iter()
+            .flatten()
+            .flat_map(|base| resources.memory_facts_with_base(base))
+    });
+    let elsewhere = sources()
+        .flat_map(|resources| resources.memory_facts_in_block(&pointer.base))
+        .filter(|fact| {
+            fact.memory_range()
+                .is_some_and(|range| !own_bases.contains(&Some(range.base())))
+        });
+    for fact in at_own_base.chain(elsewhere) {
+        let Some(range) = fact.memory_range() else {
+            continue;
+        };
+        if range.element_width() != byte_width {
+            continue;
+        }
+        if let Some((start, end)) = range.wide_bound_operands() {
+            let Some(index) = pointer.shared_wide_element_index_from_base(range.base(), byte_width)
             else {
                 continue;
             };
             if survey.consider(
                 assumptions,
                 facts,
-                range.start_operand(),
+                start,
                 index.operand_view(),
-                range.end_operand(),
+                end,
                 range.base().object_base() == object,
                 range.base() == operand,
                 true,
-                false,
+                true,
             ) {
                 return HeldRangeMembership::Inside;
             }
+            continue;
+        }
+        // A 64-bit index keeps its own form in the pointer. Against a
+        // range of 32-bit indices it is read as one where it is proved
+        // to fit.
+        let Some(index) =
+            pointer_index_from_base(pointer, range.base(), byte_width).or_else(|| {
+                crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
+                    &pointer.offset_from_base(range.base())?,
+                    byte_width,
+                    assumptions,
+                )
+            })
+        else {
+            continue;
+        };
+        if survey.consider(
+            assumptions,
+            facts,
+            range.start_operand(),
+            index.operand_view(),
+            range.end_operand(),
+            range.base().object_base() == object,
+            range.base() == operand,
+            true,
+            false,
+        ) {
+            return HeldRangeMembership::Inside;
         }
     }
     for proposition in assumptions.memory_loadable_candidates_for_object(pointer) {
@@ -7716,7 +7736,7 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     values: [&ProgramValue; 2],
     assumptions: &PureFactContext,
 ) -> bool {
-    if SpecificationAccessScope::is_active() || !state.memory().heap_may_have_reused_a_block() {
+    if SpecificationAccessScope::is_active() || !state.heap_may_have_reused_a_block() {
         return false;
     }
     let mut integer = false;

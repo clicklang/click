@@ -461,7 +461,10 @@ exercise the exact derived facts.
 
 Some kernel propositions are checked context, not proof-state facts: a
 resource composition (resources held together) and a predicate with no Click
-name, such as subobject coverage or a volatile event. The kernel stores,
+name, such as subobject coverage or a volatile event. A quantifier over such a
+predicate is authority too: opening a resource with a hidden pointer holds its
+block's coverage as `exists (q: int32*) { .. }`. Coverage that
+`defined(...)` states stays a fact there. The kernel stores,
 transports, and validates them with every other fact, so a step's delta still
 justifies each one. No surface view presents or cites them: the census,
 proof traces, diagnostics, and premise raising all skip them, and a closing

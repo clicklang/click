@@ -4096,6 +4096,24 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
+    /// The facts [`Self::memory_facts_in_block`] gives whose range is based at
+    /// exactly `base`, from the base index. Charges one work unit for the
+    /// lookup and one per fact, whatever else the block holds.
+    pub(in crate::kernel) fn memory_facts_with_base<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .memory_by_base
+            .get(base)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     /// Owned memory at exactly one block, without visiting observations or
     /// suppliers based in other blocks. Selection does not infer aliases.
     pub(in crate::kernel) fn owned_memory_facts_in_block<'a>(
@@ -4478,20 +4496,27 @@ impl ResourceContext {
         &self,
         required: &ResourceFact,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
-        let mut entries = self
-            .storage
-            .index
-            .exact
-            .get(required)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .filter(|entry| self.fact(**entry).is_own())
-            .copied();
-        let entry = entries.next()?;
-        if entries.next().is_some() {
+        let entry = self.unique_owned_entry_for_fact(required)?;
+        Some((self.occurrence(entry), self.fact(entry)))
+    }
+
+    /// Whether exactly one owned occurrence of a fact is held, for a caller
+    /// that needs neither its identity nor the retained fact.
+    pub(in crate::kernel) fn holds_unique_owned_fact(&self, required: &ResourceFact) -> bool {
+        self.unique_owned_entry_for_fact(required).is_some()
+    }
+
+    /// One lookup: every entry listed under a fact holds an equal fact, so
+    /// the key already says whether they are owned.
+    fn unique_owned_entry_for_fact(&self, required: &ResourceFact) -> Option<ResourceEntryId> {
+        if !required.is_own() {
             return None;
         }
-        Some((self.occurrence(entry), self.fact(entry)))
+        let entries = self.storage.index.exact.get(required)?;
+        if entries.len() != 1 {
+            return None;
+        }
+        entries.iter().next().copied()
     }
 
     /// A read-only lend of a borrowing head temporarily removes its published
@@ -9137,6 +9162,31 @@ impl ResourceContext {
             start = u32::try_from(end).unwrap_or(u32::MAX);
         }
         Some(owners)
+    }
+
+    /// Whether independent owners here hold all of an unwritten object.
+    pub(in crate::kernel) fn owns_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            return self.owners_of_object(object, size, assumptions).is_some();
+        }
+        // No piece shows where a clause of unknown length ended, so the clause
+        // itself is still held.
+        self.unwritten_clauses(object).is_some_and(|(_, clauses)| {
+            clauses
+                .iter()
+                .any(|(_, range)| range.start_pointer() == *object || range.base() == object)
+                && clauses.iter().all(|(_, range)| {
+                    let own = ResourceFact::own_memory((*range).clone());
+                    let held = self.storage.index.exact.get(&own);
+                    held.and_then(|entries| entries.iter().next())
+                        .is_some_and(|entry| self.source_entry(*entry) == Some(*entry))
+                })
+        })
     }
 
     /// The owners that together supply `range`, where the facts decide them.
