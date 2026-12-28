@@ -3436,21 +3436,29 @@ int32 f(uint8* p, uint8* q, int32 i) {{
         .work
 }
 
+/// Each size is four times the last, so it takes two more halvings at each
+/// end: the same added work every time. Visiting the elements would add four
+/// times as much as the size before.
+fn assert_each_quadrupling_adds_the_same(work: &[usize]) {
+    let added = work
+        .windows(2)
+        .map(|pair| pair[1].saturating_sub(pair[0]))
+        .collect::<Vec<_>>();
+    assert!(
+        added
+            .iter()
+            .all(|added_at| *added_at <= added[0] + added[0] / 4),
+        "{work:?}"
+    );
+}
+
 /// A call that writes at an unknown offset asks about a run of cells as a
 /// whole, then halves it to find the few the write may reach.
 #[test]
 fn a_call_at_an_unknown_offset_does_not_visit_the_elements_of_a_run() {
-    let work = [16, 64, 256, 1024, 4096]
-        .map(|size| call_at_an_unknown_offset_work(size, "p + (i + 4)", 3));
-    // Four times the elements take two more halvings at each end.
-    let step = work[2].saturating_sub(work[1]);
-    assert!(step <= work[1] / 4, "{work:?}");
-    assert!(
-        work.windows(2)
-            .skip(2)
-            .all(|pair| pair[1] <= pair[0] + 2 * step + 64),
-        "{work:?}"
-    );
+    let work =
+        [64, 256, 1024, 4096].map(|size| call_at_an_unknown_offset_work(size, "p + (i + 4)", 3));
+    assert_each_quadrupling_adds_the_same(&work);
 }
 
 /// A write that may land anywhere in a long run drops all of it at once.
@@ -3458,10 +3466,7 @@ fn a_call_at_an_unknown_offset_does_not_visit_the_elements_of_a_run() {
 fn a_call_that_may_write_all_of_a_run_does_not_visit_its_elements() {
     let work = [64, 256, 1024, 4096, 16384]
         .map(|size| call_at_an_unknown_offset_work(size, "p + i", size - 2));
-    assert!(
-        work.iter().all(|work_at| *work_at <= work[0] + work[0] / 4),
-        "{work:?}"
-    );
+    assert_each_quadrupling_adds_the_same(&work);
 }
 
 /// The tactic work of an exit that returns `clauses` for each of `returned`
