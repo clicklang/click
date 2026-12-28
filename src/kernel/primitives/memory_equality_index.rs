@@ -1804,6 +1804,20 @@ impl MemoryFactCandidates {
         })
     }
 
+    /// The one owned occurrence whose symbolic end lies at `pointer`:
+    /// `a[0..i]` ends where a returned `(a + i)[0..1]` starts. One lookup.
+    /// The caller's join checks that the two meet.
+    pub(super) fn sole_owned_end_beside(&self, pointer: &Address) -> Option<ResourceEntryId> {
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.index.points_initialized {
+            return None;
+        }
+        let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
+        let address = self.index.graph.register_address(&root);
+        let class = self.index.graph.address_class(address);
+        self.index.symbolic.sole_end_edge(class, distance)
+    }
+
     pub(super) fn requirement(
         &self,
         entry: ResourceEntryId,
