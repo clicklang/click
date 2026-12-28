@@ -2519,6 +2519,12 @@ impl PureFactContext {
         pointer: &crate::kernel::Address,
         base: &crate::kernel::Address,
     ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        // A symbolic part both addresses share cancels, whatever its width.
+        if let Some(delta) = pointer.offset_from_base(base)
+            && matches!(delta.view(), crate::kernel::OffsetView::Constant(_))
+        {
+            return crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&delta);
+        }
         let distance =
             crate::kernel::reasoning::shared_pointer_byte_offset_from_base(pointer, base)?;
         self.rebuilt_distance_is_exact(pointer, base, 1, true)

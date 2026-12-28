@@ -236,6 +236,7 @@ pub use functions::evaluate_guarded_contract_condition_with_loop_entry;
 pub use functions::guard_contract_refusal;
 pub use functions::initialize_program_function_globals;
 pub use functions::initialize_program_program_storage;
+pub use functions::initialize_registered_program_storage;
 #[cfg(test)]
 pub(crate) use functions::measure_resource_clause_attempts;
 pub use functions::modified_by_value_aggregate_parameter_with_current_ensure_in_source;

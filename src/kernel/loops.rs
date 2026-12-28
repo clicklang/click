@@ -6158,9 +6158,12 @@ pub(super) fn prepare_loop_top_state(
             .into_iter()
             .filter(|fact| !body_state.resources().contains_exact_representation(fact))
             .collect::<Vec<_>>();
-        body_state = body_state
-            .clone()
-            .with_resource_context(body_state.resources().clone().unchecked_with_facts(missing));
+        body_state = body_state.clone().with_resource_context(
+            body_state
+                .resources()
+                .fork_with_equalities(assumptions)
+                .unchecked_with_facts(missing),
+        );
     }
     // A declaring loop's body does not hold the frame's iterated ownership
     // facts, so a guard cell it writes escapes the store rule; the frame
@@ -6186,7 +6189,9 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
-    let guard_state = with_selected_arm_views_attached(
+    // The guard and the exit are both read at the head, so one decision
+    // serves them; only the guard goes on to add the remaining views.
+    let attached_top_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
         &entry_state,
@@ -6196,6 +6201,7 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    let before_views = body_state.resources().clone();
     let body_state = with_selected_arm_views_attached(
         body_state,
         &top_state,
@@ -6207,7 +6213,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     let guard_state = with_selected_arm_views(
-        &guard_state,
+        &attached_top_state,
         &top_state,
         &entry_state,
         invariant_checks,
@@ -6226,19 +6232,13 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    // Carry just the selected views into the preservation fork, without
+    // importing the temporary invariant assumptions used to select them.
+    body_state
+        .resources()
+        .publish_memory_changes_from(&before_views, assumptions);
     // The exit also keeps each observation attached to its owned instance.
-    let premise_state = top_state.clone();
-    let top_state = with_selected_arm_views_attached(
-        top_state,
-        &premise_state,
-        &entry_state,
-        invariant_checks,
-        &iterations,
-        definitions,
-        assumptions,
-        budget,
-    )?;
-    let mut top_state = top_state;
+    let mut top_state = attached_top_state;
     let mut body_state = body_state;
     let left_with_frame = if resource_specs.is_empty() {
         None
@@ -6617,7 +6617,7 @@ fn with_loop_frame_resources(
             viewed
         };
         match body_resources
-            .clone()
+            .fork_with_equalities(assumptions)
             .install_established_partition(std::iter::once(supplied), assumptions)
         {
             Ok((composed, inserted)) => {
@@ -6656,7 +6656,7 @@ fn loop_body_resource_context(
         Err(failure) => return Ok((top_state.clone(), vec![failure])),
     };
     let mut body_resources = with_loop_frame_resources(
-        declared.clone(),
+        declared.fork_with_equalities(assumptions),
         &withheld,
         !resource_specs.iter().any(resource_spec_is_view),
         top_state,

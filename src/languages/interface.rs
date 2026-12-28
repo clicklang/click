@@ -79,9 +79,24 @@ impl ImportedFunction {
     }
 }
 
+pub(super) struct ProgramStartup(
+    crate::kernel::ExecutionState,
+    crate::kernel::SurfaceEntryRoot,
+);
+impl PartialEq for ProgramStartup {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.0 == rhs.0
+    }
+}
+impl Eq for ProgramStartup {}
+impl std::fmt::Debug for ProgramStartup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
-    pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    pub(super) program_entry_state: Option<std::sync::Arc<ProgramStartup>>,
     /// Another thread may use this function's static storage
     /// (`ProgramFunction::with_shared_static_storage`).
     pub(super) shared_static_storage: bool,
@@ -853,7 +868,10 @@ impl LinkedGlobals {
 
 impl ImportedFunction {
     pub fn program_entry_state(&self) -> Option<&crate::kernel::ExecutionState> {
-        self.program_entry_state.as_deref()
+        self.program_entry_state.as_ref().map(|e| &e.0)
+    }
+    pub fn program_entry_root(&self) -> Option<&crate::kernel::SurfaceEntryRoot> {
+        self.program_entry_state.as_ref().map(|e| &e.1)
     }
 
     /// Install only the state computed by the kernel from the linked definitions.
@@ -861,8 +879,8 @@ impl ImportedFunction {
         &mut self,
         functions: Vec<crate::kernel::ProgramFunction>,
     ) -> Option<()> {
-        let state = crate::kernel::initialize_program_program_storage(functions)?;
-        self.program_entry_state = Some(std::sync::Arc::new(state));
+        let (state, root) = crate::kernel::initialize_registered_program_storage(functions)?;
+        self.program_entry_state = Some(std::sync::Arc::new(ProgramStartup(state, root)));
         Some(())
     }
 

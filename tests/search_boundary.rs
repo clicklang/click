@@ -1742,7 +1742,7 @@ fn migrated_return_partitions_and_boundaries_cannot_restore_legacy_search() {
 }
 
 #[test]
-fn only_scope_producers_can_admit_a_full_memory_input() {
+fn only_scope_producers_can_bind_a_registered_memory_input() {
     let index = "src/kernel/primitives/memory_equality_index.rs";
     let entry = "src/kernel/api/contract_certification.rs";
     let call = "frame.admit_memory_input(facts);";
@@ -1750,6 +1750,7 @@ fn only_scope_producers_can_admit_a_full_memory_input() {
         (index, "memory_query_in_graph"),
         (index, "constant_owned_overlap"),
         (index, "apply_memory_updates"),
+        (index, "register_admitted_addresses"),
         (
             "src/kernel/primitives/resource_algebra.rs",
             "normalized_with_byte_endpoints",

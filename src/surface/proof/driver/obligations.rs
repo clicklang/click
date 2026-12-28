@@ -569,14 +569,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // With nothing recorded, the probe ran the ordinary checked step.
             return probe;
         }
-        if implicit_solve_disabled() {
-            return Err(unproved_step_requirement(
-                driver_proof,
-                &step,
-                &recorded.recorded[0],
-                recorded.refusals[0].clone(),
-            )?);
-        }
         // When the fast check needs a proof, prepare the same obligations
         // a written step proof will check during expansion replay. Keep the
         // bare fast-path requirements for refusal diagnostics when the step
@@ -584,8 +576,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let reprepare = can_write && !is_switch && !written_call;
         let bare_refusals = recorded.refusals;
         let bare_recorded = recorded.recorded;
-        let (probe, refusals, recorded) = if reprepare {
-            let (probe, recorded) = driver_proof.prepare_written_step(&step);
+        let written = reprepare.then(|| driver_proof.prepare_written_step(&step));
+        // The written list is what this step owes. The caller's resource
+        // partition can discharge an obligation the bare list still states,
+        // so without implicit proofs too, refuse only when one is written.
+        if implicit_solve_disabled() {
+            return match written {
+                Some((Ok(stepped), requirements)) if requirements.recorded.is_empty() => {
+                    Ok(stepped)
+                }
+                _ => Err(unproved_step_requirement(
+                    driver_proof,
+                    &step,
+                    &bare_recorded[0],
+                    bare_refusals[0].clone(),
+                )?),
+            };
+        }
+        let (probe, refusals, recorded) = if let Some((probe, recorded)) = written {
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded.refusals, recorded.recorded)
         } else {
