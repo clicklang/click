@@ -5643,6 +5643,30 @@ fn execute_verified_function_applications_with_suspension(
                 .map(ExecutionPureFact::certified),
             );
         }
+        // A fold the call takes and gives nothing back for may have been freed
+        // with it, whichever arm it was in. The ensures may show that a fold it
+        // gives back is empty.
+        let given_up = blocks_of_given_up_folds(
+            transfer
+                .consumed_inputs
+                .iter()
+                .filter(|input| !input.moves_intact(interface))
+                .map(|input| &input.fact),
+            interface.composite_resource_definitions(),
+            &entry_state,
+            &effective_assumptions,
+        );
+        if !given_up.is_empty() {
+            let unowned = blocks_left_unowned(
+                given_up,
+                output_resources.facts(),
+                caller_state.resources(),
+                interface.composite_resource_definitions(),
+                &post_state,
+                &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
+            );
+            post_state.note_possibly_freed(unowned);
+        }
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
         let mut population_ensure_lowerings = Vec::new();
@@ -12075,6 +12099,8 @@ fn allocation_continuity(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod given_up_folds;
+pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
@@ -14004,32 +14030,11 @@ fn spec_contains_mutex_authority(
 }
 
 pub(crate) fn preserves_mutex_protocols(interface: &FunctionContractInterface) -> bool {
-    interface
-        .resource_requires()
-        .iter()
-        .any(|spec| spec_contains_mutex_authority(interface, spec))
+    interface.resource_transfer_rule.guards.has_inputs
 }
 
 pub fn guard_contract_refusal(interface: &FunctionContractInterface) -> Option<&'static str> {
-    if let Some(message) = interface.resource_transfer_rule.guards.refusal {
-        return Some(message);
-    }
-    interface
-        .resource_requires()
-        .iter()
-        .chain(interface.resource_ensures())
-        .any(|spec| {
-            if spec.family() == ResourceFamily::MutexGuard {
-                return spec.is_view();
-            }
-            spec_contains_mutex_authority(interface, spec)
-                && (!matches!(
-                    spec.family(),
-                    ResourceFamily::Instance | ResourceFamily::MutexLive | ResourceFamily::MutexUse
-                ) || spec.role() != ResourceTransferRole::Borrow
-                    || spec.is_view())
-        })
-        .then_some("mutex authority contracts currently require preserving owned inputs")
+    interface.resource_transfer_rule.guards.refusal
 }
 
 fn private_aggregate_storage_owner(slot: Address, layout: &AggregateLayout) -> ResourceFact {
@@ -19364,17 +19369,36 @@ pub(super) fn expand_composite_resource_fact_with_children(
         context,
         composite,
         definitions,
-        at,
+        CompositeRead::Point(at),
         assumptions,
     )
     .ok()
+}
+
+/// A memory-only description can use its point alone. Opening an actual
+/// resource also needs the identities that its protocol ingredients denote.
+#[derive(Clone, Copy)]
+pub(super) enum CompositeRead<'a> {
+    Point(Option<&'a ProgramPoint>),
+    State(&'a ExecutionState),
+}
+
+impl CompositeRead<'_> {
+    fn evaluation(self) -> ExecutionState {
+        match self {
+            Self::Point(point) => {
+                point.map_or_else(ExecutionState::stateless, ExecutionState::at_point)
+            }
+            Self::State(source) => ExecutionState::at_resource_state(source),
+        }
+    }
 }
 
 pub(super) fn checked_expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<
     (ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>),
@@ -19384,11 +19408,10 @@ pub(super) fn checked_expand_composite_resource_fact_with_children(
         context,
         composite,
         definitions,
-        at,
         assumptions,
         None,
         None,
-        CompositeBodySource::Held,
+        CompositeBodySource::Held(at),
     )
     .map(|body| (body.expanded, body.children, body.raw_children))
 }
@@ -19453,11 +19476,10 @@ fn construct_composite_resource_body(
         context,
         composite,
         definitions,
-        Some(at),
         assumptions,
         selected,
         return_admission,
-        CompositeBodySource::Held,
+        CompositeBodySource::Held(CompositeRead::Point(Some(at))),
     )
     .ok()
 }
@@ -19475,7 +19497,6 @@ pub(super) fn expand_composite_resource_naming_cells(
         context,
         composite,
         definitions,
-        Some(&point),
         assumptions,
         None,
         None,
@@ -19487,20 +19508,18 @@ pub(super) fn expand_composite_resource_naming_cells(
 }
 
 enum CompositeBodySource<'a> {
-    Held,
-    Description,
+    Held(CompositeRead<'a>),
+    Description(&'a ExecutionState),
     Opening {
         named: &'a mut ExecutionState,
         point: &'a ProgramPoint,
     },
 }
 
-#[allow(clippy::too_many_arguments)]
 fn construct_composite_resource_body_with_source(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
     selected: Option<ResourceOccurrenceId>,
     mut return_admission: Option<&mut mixed_return_resources::ReturnFrontierAdmission>,
@@ -19554,10 +19573,13 @@ fn construct_composite_resource_body_with_source(
         .clone()
         .without_exact_representation_for_occurrence(source)
         .ok_or_else(|| internal("the selected occurrence is missing from the frame"))?;
-    // A body opened at no state reads none: it evaluates in a state with no
-    // memory or point.
-    let mut state = at
-        .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
+    let read = match &source_kind {
+        CompositeBodySource::Held(at) => *at,
+        CompositeBodySource::Opening { named, .. } => CompositeRead::State(named),
+        CompositeBodySource::Description(state) => CompositeRead::State(state),
+    };
+    let mut state = read
+        .evaluation()
         .with_resource_context(expansion_base.clone());
     state
         .locals
@@ -19674,7 +19696,7 @@ fn construct_composite_resource_body_with_source(
             .filter(|_| definition.witnesses().is_empty());
         match scaled {
             Some(scaled) => child_facts = scaled,
-            None if matches!(source_kind, CompositeBodySource::Description) => {}
+            None if matches!(source_kind, CompositeBodySource::Description(_)) => {}
             None => return Ok(CompositeBodyConstruction::opaque(context)),
         }
     }
@@ -19716,23 +19738,24 @@ fn construct_composite_resource_body_with_source(
     } else {
         children.clone()
     };
-    let (mut expanded, inserted) =
-        if matches!(source_kind, CompositeBodySource::Description) && return_admission.is_none() {
-            // This head is an unevidenced return description. Its producer must
-            // construct its body against the already emitted description frontier.
-            expansion_base
-                .install_established_partition(emitted, assumptions)
-                .map_err(|_| internal("could not compose the returned body"))?
-        } else {
-            ResourceContext::install_held_composite_body(
-                HeldCompositeBody {
-                    source,
-                    frame: expansion_base,
-                    children: emitted,
-                },
-                assumptions,
-            )
-        };
+    let (mut expanded, inserted) = if matches!(source_kind, CompositeBodySource::Description(_))
+        && return_admission.is_none()
+    {
+        // This head is an unevidenced return description. Its producer must
+        // construct its body against the already emitted description frontier.
+        expansion_base
+            .install_established_partition(emitted, assumptions)
+            .map_err(|_| internal("could not compose the returned body"))?
+    } else {
+        ResourceContext::install_held_composite_body(
+            HeldCompositeBody {
+                source,
+                frame: expansion_base,
+                children: emitted,
+            },
+            assumptions,
+        )
+    };
     if let Some(binding) = borrowed_parent {
         for (child, occurrence) in &inserted {
             if child.is_view() {
@@ -19937,7 +19960,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
     checked_expand_all_composite_resource_facts_with_composites(
         context,
         definitions,
-        at,
+        CompositeRead::Point(Some(at)),
         assumptions,
     )
     .ok()
@@ -19946,7 +19969,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
 fn checked_expand_all_composite_resource_facts_with_composites(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<ResourceFact>), crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
@@ -20083,7 +20106,7 @@ pub(super) fn checked_expand_all_composite_resource_facts_at_state(
     checked_expand_all_composite_resource_facts_with_composites(
         &expanded,
         definitions,
-        &state.program_point(),
+        CompositeRead::State(state),
         assumptions,
     )
     .map(|(resources, _)| resources)
@@ -20574,7 +20597,7 @@ fn resource_context_satisfies_definitional_fact(
     let Some((required, assembled)) = expand_composite_resource_context(
         &required_context,
         definitions,
-        at,
+        CompositeRead::Point(Some(at)),
         &assumptions.clone().owe_clause_places(),
     )
     .ok() else {
