@@ -17,6 +17,8 @@
 
 **The 63 lost programs.** All use a resource with a field. For 39 of them, master refuses the same program without the field too; they passed only because of the hole. The other 24 are real losses, all one pattern: a call that looks at a memory cell while taking a block. Click can't tell that the two are separate.
 
+Session 21 found three more unusual correct shapes lost, such as a block split at an unknown position `k` inside a resource with a field.
+
 **Ways round.** For that pattern, extra proof lines before the call, or a separation stated in the contract. For the 39, I found none in the few I tried.
 
 **Still accepted wrongly**

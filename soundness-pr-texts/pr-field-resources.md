@@ -34,7 +34,7 @@ Two refusals of correct programs are fixed with it: freeing a node beside a list
 
 ## Correct programs this refuses
 
-These use a resource with a field. A call that both views a cell and consumes a block (`views o[0..1]; consumes h: blk(x);`) now owes a separation it can't find while the block is folded. Before the call, write `unfold(h); have separate(memory(q[0..4]), memory(a[0])) by close(); let h2 = fold(blk(q), { m: old(h.m) });`, or state the separation in the contract. A caller that keeps a second resource with a field whose body only `views` memory is refused too.
+These use a resource with a field. A call that both views a cell and consumes a block (`views o[0..1]; consumes h: blk(x);`) now owes a separation it can't find while the block is folded. Before the call, write `unfold(h); have separate(memory(q[0..4]), memory(a[0])) by close(); let h2 = fold(blk(q), { m: old(h.m) });`, or state the separation in the contract. A caller that keeps a second resource with a field whose body only `views` memory is refused too. So are a few unusual shapes, such as a block split at a symbolic `k` inside a resource with a field.
 
 ## Tested
 
