@@ -3998,3 +3998,4 @@ generated in resource bodies. Speed not measured.
 - 01:06 (real, 12-28): LAST TREE 755a7883b8 (all 14 approved items) passes: gate 11,396+5, Clippy clean, 3 known scaling failures, 62-file expansion audit 0 of 9,652. Lane 16 PAUSED.
 - 01:15 (real, 12-28): #8111 MERGED (eight rows). Opened #8122 casts (item 3), #8123 joined range (C), #8124 lend (J). Then item 9 (scratchpad/w-405).
 - 01:15 (real, 12-28): equal pointer 0bfc77a3b1: lane 3 0 of ~550 false, 0 lost, 42 vs 12 of 132 random correct. Ready for USER once lane 12 has it on master (+ costs).
+- 01:18 (real, 12-28): 388 on master (#8111+#8114) gating at lane 23; two ways round found; per-statement cost fixed. Completeness bug: a[k]=0 with k==0 then call returning new block refused -> lane 3.
