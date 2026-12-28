@@ -4396,3 +4396,4 @@ generated in resource bodies. Speed not measured.
 - 20:08 (real, 12-28): #8145 ATTACKED (lane 1): ~350 programs, 0 false; newly refused correct: len(c ? "abc" : "a") with a viewed cstr_at (split first helps; message unhelpful), and 5 custom-resource shapes (write the length). Told the user.
 - 20:09 (real, 12-28): 449/450 are OLDER than #8146; 450 also makes click expand write a proof that fails (raise-lower defect): 15-25 lines, awaiting the user. Lanes 1 and 27 idle.
 - 20:17 (real, 12-28): 430 284640439d CLEARED by lane 12 (0 of 999 correct, 0 of 4,831 mdtests, 171 examples, kernel rbtree lost). 437 trial fea91b4432 on it: also 0 lost, 62 lines: lane 12 makes it a proper change for the later list. Combined with lane 26's 4 hand-written 430 losses.
+- 20:20 (real, 12-28): ITEM 21 NOW c64d5b945c (docs sentence; replaces 6fc3d1b2c8). 446: cause #8140 confirmed; repair v2: +93 correct, 0 of 1,548 false, 5 correct newly refused (1 a real loss, in work).

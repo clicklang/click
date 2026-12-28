@@ -23,6 +23,7 @@ Known gaps, listed in `undefined-behavior.md`:
 - An integer that one arm of an `if` overwrites, compared after the `if`. Click gives it a fresh unknown value there. All 128 wrong random programs that are still accepted have this form. It does not need `memcpy`: `if (k) { b = (uintptr_t)n; }` does it too.
 - Bytes copied one part at a time by the program, or by a called function, unless its contract states the copy the way `memcpy`'s does.
 - An integer's bytes copied into a pointer in an arm of an `if`, compared after the `if`.
+- A pointer converted back from the integer by a called function.
 - A copy more than 16 steps back.
 
 Design check
