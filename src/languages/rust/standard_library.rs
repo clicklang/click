@@ -163,6 +163,71 @@ pub(super) fn library_generic(function: &super::schema::Function) -> Option<Stri
     library_function(function).map(|(generic, _)| generic)
 }
 
+/// A read-only interface whose result is a total usize projection of
+/// the entry value. A shared signature alone does not establish this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LoanObserver {
+    method: &'static str,
+    parameter: &'static str,
+}
+
+impl LoanObserver {
+    pub const VEC_LEN: Self = Self {
+        method: "Vec::len",
+        parameter: "v",
+    };
+    pub const ALL: &[Self] = &[Self::VEC_LEN];
+
+    pub fn generic(self) -> String {
+        super::names::qualified_name(self.method.split("::"))
+    }
+
+    pub(super) fn resolve(function: &super::schema::Function) -> Option<Self> {
+        use super::schema::Type;
+        let [parameter] = function.parameters.as_slice() else {
+            return None;
+        };
+        let method = function.core_method.as_deref()?;
+        let observer = *Self::ALL.iter().find(|o| o.method == method)?;
+        (matches!(parameter.value_type, Type::Reference { mutable: false, .. })
+            && function.return_type == Type::Usize
+            && function.name == observer.instance(&parameter.value_type)?)
+        .then_some(observer)
+    }
+
+    pub(super) fn instance(self, receiver: &super::schema::Type) -> Option<String> {
+        use super::schema::Type;
+        let Type::Reference { pointee, .. } = receiver else {
+            return None;
+        };
+        let Type::Vec { element } = pointee.as_ref() else {
+            return None;
+        };
+        let mut name = self.generic();
+        super::names::push_type_argument(&mut name, &element.resource_type_name()?);
+        Some(name)
+    }
+
+    pub(super) fn declaration(
+        self,
+        name: &str,
+        receiver: &super::schema::Place,
+    ) -> super::schema::Function {
+        use super::schema::Type;
+        let mut shared = receiver.value_type.clone();
+        if let Type::Reference { mutable, .. } = &mut shared {
+            *mutable = false;
+        }
+        super::charon::core_declaration(
+            name,
+            Type::Usize,
+            [(self.parameter, shared)],
+            self.method.into(),
+            receiver.span.clone(),
+        )
+    }
+}
+
 /// A library operation returning a reference can also declare the
 /// transition at the end of that loan. Only a resolved library instance
 /// can have a companion. A similarly named crate item has no effect.
