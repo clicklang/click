@@ -4411,3 +4411,4 @@ generated in resource bodies. Speed not measured.
 - 20:51 (real, 12-28): 440 on 028ce2bd57 = b68d8612fd, gate running. 437: lane 7: closes box forms (94->0, 165->0), 0 correct lost; saved v->next after a borrowing call still accepted (48 of 60). Library theorem test 22-24 s on plain master (slow already).
 - 20:55 (real, 12-28): ALL-IN 19f3afbc65 nightly Rust 680 of 681: slice_function_frames_scale_with_stores_and_not_with_length fails from 6721f5a5bb ALONE (item 6b): both forms cheaper (growth 82 vs 224), test compares a ratio. HOLD 6b until the user okays the test's limit. Speed flat; arena_cells +5% from 421's per-call check.
 - 20:56 (real, 12-28): OPENED #8162 = item 12 (one clean commit), auto-merge. Asked the user for the slice test limit (of_pointer + 500).
+- 21:03 (real, 12-28): 435 CLEAN on 11bbb1953e (0 of 9,614 files, 0 of 2,400 lost); on 89046a7d9c = 4078f24289 (local, rerun going): standing approval; needs the user's word in session 29.
