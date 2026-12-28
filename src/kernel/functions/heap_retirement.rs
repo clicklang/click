@@ -9,6 +9,7 @@ enum Retirement<'a> {
     Call {
         lent: &'a ResourceContext,
         body_of: &'a dyn Fn(&ResourceFact) -> ResourceContext,
+        definitions: &'a [CompositeResourceDefinition],
     },
 }
 
@@ -54,8 +55,9 @@ pub(in crate::kernel) fn heap_retirement_refusal(
 /// whose cells a callee published as read authority) names only those owned
 /// bytes, so it is disjoint from the allocation for the same reason. So is a
 /// view of exactly the bytes the body of a kept, folded owner owns, which
-/// `body_of` reads for the one owner that supplies the view. That is
-/// all the partition speaks for: any other kept view, a kept composite, or any
+/// `body_of` reads for the one owner that supplies the view, and so is a kept
+/// composite that [`is_member_that_views_nothing`]. That is all the
+/// partition speaks for: any other kept view, any other composite, or any
 /// kept fact when the lent owners do not cover the whole allocation, still
 /// needs a separation the path facts prove (a stated `separate(memory(..),
 /// memory(..))` that contains both sides, distinct blocks, disjoint constant
@@ -72,9 +74,14 @@ pub(in crate::kernel) fn caller_resource_left_stale_by_retirement<'a>(
     base: &Address,
     bytes: &AllocationSize,
     body_of: &dyn Fn(&ResourceFact) -> ResourceContext,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<&'a ResourceFact> {
-    let retirement = Retirement::Call { lent, body_of };
+    let retirement = Retirement::Call {
+        lent,
+        body_of,
+        definitions,
+    };
     first_stale_resource(kept, base, bytes, assumptions, retirement)
 }
 
@@ -106,30 +113,36 @@ fn first_stale_resource<'a>(
             (&projected, element_width, None)
         }
         // Contract separation facts use the default int32 range.
-        Retirement::Call { lent, body_of } => (
+        Retirement::Call {
+            lent,
+            body_of,
+            definitions,
+        } => (
             assumptions,
             ProgramType::Int32.byte_width(),
-            Some((lent, body_of)),
+            Some((lent, body_of, definitions)),
         ),
     };
     let mut lent_owners_cover_allocation = None;
     let mut opened_owners = BTreeMap::new();
     for resource in std::iter::once(first).chain(candidates) {
-        if let Some((lent, body_of)) = lent {
-            let owned_by_the_caller = resource.memory_own_range().is_some()
-                && resource.has_proven_positive_quantity(assumptions)
-                || resource.memory_view_range().is_some_and(|range| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let owned = ResourceFact::own(Resource::Memory(range.clone()));
-                    kept.contains_exact_representation(&owned)
-                        || kept.owner_projecting_view(resource).is_some_and(|owner| {
-                            owner.has_proven_positive_quantity(assumptions)
-                                && opened_owners
-                                    .entry(owner.resource())
-                                    .or_insert_with(|| body_of(owner))
-                                    .is_independent_member(&owned)
-                        })
-                });
+        if let Some((lent, body_of, definitions)) = lent {
+            let owned_by_the_caller =
+                is_member_that_views_nothing(resource, kept, definitions, assumptions)
+                    || resource.memory_own_range().is_some()
+                        && resource.has_proven_positive_quantity(assumptions)
+                    || resource.memory_view_range().is_some_and(|range| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        let owned = ResourceFact::own(Resource::Memory(range.clone()));
+                        kept.contains_exact_representation(&owned)
+                            || kept.owner_projecting_view(resource).is_some_and(|owner| {
+                                owner.has_proven_positive_quantity(assumptions)
+                                    && opened_owners
+                                        .entry(owner.resource())
+                                        .or_insert_with(|| body_of(owner))
+                                        .is_independent_member(&owned)
+                            })
+                    });
             if owned_by_the_caller
                 && *lent_owners_cover_allocation.get_or_insert_with(|| {
                     lent_owned_memory_covers_allocation(lent, base, bytes, assumptions)
@@ -138,10 +151,9 @@ fn first_stale_resource<'a>(
                 continue;
             }
         }
-        if retired
-            .as_ref()
-            .is_some_and(|retired| retired.misses_kept_memory(resource, assumptions))
-        {
+        if retired.as_ref().is_some_and(|retired| {
+            retired.misses_kept_memory(resource, &mut opened_owners, assumptions)
+        }) {
             continue;
         }
         if !resource.is_proven_separate_from_allocation_with_element_width(
@@ -156,6 +168,29 @@ fn first_stale_resource<'a>(
     None
 }
 
+/// Whether `resource` is a folded member of the partition whose whole meaning
+/// is memory it owns: its definition views nothing, at any depth, and reads
+/// what it covers only from its own cells. The memory is then apart from every
+/// other member's, whether or not its body's condition is decided.
+fn is_member_that_views_nothing(
+    resource: &ResourceFact,
+    members: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    let ResourceFact::Own(Resource::Composite { name, .. }, _) = resource else {
+        return false;
+    };
+    resource_definition(definitions, name).is_some_and(|definition| {
+        !definition.has_a_view
+            && !definition.nests_a_view
+            && !definition.reaches_population
+            && !definition.contains_mutex_authority
+            && (!definition.footprint_reads_memory || definition.footprint_reads_only_owned_cells)
+    }) && resource.has_proven_positive_quantity(assumptions)
+        && members.is_independent_member(resource)
+}
+
 /// The block a `free` or `realloc` consumed from the partition that also held
 /// every kept resource. It was one owned range of that partition, so any other
 /// owned member misses it, whatever block its address is spelled in.
@@ -168,6 +203,8 @@ struct RetiredBlock {
     /// The state the block was held in: a containment fact about a resource
     /// whose footprint is read from memory names the state it describes.
     described: StateDescription,
+    /// The state itself, which a folded owner's body is read in.
+    entry: ExecutionState,
 }
 
 impl RetiredBlock {
@@ -188,6 +225,7 @@ impl RetiredBlock {
             )),
             settled: entry.owners_kept_outside_open_members(kept, assumptions),
             described: entry.description(),
+            entry: entry.clone(),
         })
     }
 
@@ -197,12 +235,19 @@ impl RetiredBlock {
     /// supplies it, once that owner is shown to contain the view. A range that path facts place in the block
     /// is not decided here. `false` proves nothing: the caller then asks for
     /// a separation in full.
-    fn misses_kept_memory(&self, resource: &ResourceFact, assumptions: &PureFactContext) -> bool {
+    fn misses_kept_memory<'a>(
+        &'a self,
+        resource: &ResourceFact,
+        opened_owners: &mut BTreeMap<&'a Resource, ResourceContext>,
+        assumptions: &PureFactContext,
+    ) -> bool {
         let Self {
             block,
             settled,
             described,
+            entry,
         } = self;
+        let definitions = entry.resource_definitions.as_deref().unwrap_or_default();
         let Resource::Memory(_) = resource.resource() else {
             return false;
         };
@@ -220,16 +265,26 @@ impl RetiredBlock {
             return false;
         }
         // An open member's own views are of memory its exposed body owns.
-        settled.is_independent_member(&ResourceFact::own(resource.resource().clone()))
+        let owned = ResourceFact::own(resource.resource().clone());
+        settled.is_independent_member(&owned)
             || settled
                 .owner_projecting_view(resource)
                 .is_some_and(|owner| {
                     owner.has_proven_positive_quantity(assumptions)
-                        && std::iter::once(owner.resource().clone())
+                        && (std::iter::once(owner.resource().clone())
                             .chain(owner.resource().descriptions_in(described))
                             .any(|owner| {
                                 assumptions.proves_resource_contains(&owner, resource.resource())
                             })
+                            || opened_owners
+                                .entry(owner.resource())
+                                .or_insert_with(|| {
+                                    let body =
+                                        held_owner_memory(owner, definitions, entry, assumptions);
+                                    ResourceContext::new_with_equalities(assumptions)
+                                        .unchecked_with_facts(body)
+                                })
+                                .is_independent_member(&owned))
                 })
     }
 }

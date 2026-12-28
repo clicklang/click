@@ -12897,7 +12897,7 @@ fn apply_verified_heap_allocation_delta(
     };
 
     let body_of_kept = |owner: &ResourceFact| {
-        let body = instance_body_with_children(
+        let body = held_owner_memory(
             owner,
             interface.composite_resource_definitions(),
             output_state,
@@ -13018,6 +13018,7 @@ fn apply_verified_heap_allocation_delta(
             &base,
             bytes,
             &body_of_kept,
+            interface.composite_resource_definitions(),
             &allocation_assumptions,
         ) {
             return Err(VerifiedAllocationDeltaError::Runtime(
@@ -22533,6 +22534,39 @@ pub(super) fn instance_arm_read_authority(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
+    instance_arm_memory(instance, definitions, state, assumptions, |_| true)
+}
+
+/// The memory a held, folded owner's body owns at `state`: that of a plain
+/// body and its named children, or of the arms its model leaves possible. What
+/// a body only views is not included. Costs one evaluation of the body.
+fn held_owner_memory(
+    owner: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<ResourceFact> {
+    let mut owned = instance_body_with_children(owner, definitions, state, assumptions);
+    if let Resource::Instance(instance) = owner.resource() {
+        let owns =
+            |fact: &ResourceFact| fact.is_own() && fact.has_proven_positive_quantity(assumptions);
+        owned.extend(
+            instance_arm_memory(instance, definitions, state, assumptions, owns)
+                .into_iter()
+                .map(|cell| ResourceFact::own(cell.resource().clone())),
+        );
+    }
+    owned
+}
+
+/// The memory of [`instance_arm_read_authority`] whose clauses `wanted` takes.
+fn instance_arm_memory(
+    instance: &ResourceInstance,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    wanted: impl Fn(&ResourceFact) -> bool,
+) -> Vec<ResourceFact> {
     let Ok(index) = definitions.binary_search_by(|definition| {
         crate::instrumentation::record_deterministic_work(1);
         definition.name().cmp(instance.name())
@@ -22564,9 +22598,13 @@ pub(super) fn instance_arm_read_authority(
         let Some(arm) = body.arms.iter().find(|arm| &arm.variant == variant) else {
             return Vec::new();
         };
-        let Some(views) =
-            resource_clause_memory_views(&evaluation, &arm.contains, definitions, assumptions)
-        else {
+        let Some(views) = resource_clause_memory_views(
+            &evaluation,
+            &arm.contains,
+            definitions,
+            assumptions,
+            &wanted,
+        ) else {
             return Vec::new();
         };
         common = Some(match common {
@@ -22631,13 +22669,20 @@ pub fn unmatched_instance_body_views(
     let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
         return Vec::new();
     };
-    resource_clause_memory_views(&evaluation, &definition.contains, definitions, assumptions)
-        .unwrap_or_default()
+    resource_clause_memory_views(
+        &evaluation,
+        &definition.contains,
+        definitions,
+        assumptions,
+        |_| true,
+    )
+    .unwrap_or_default()
 }
 
 /// The cells a body's own memory clauses own at `evaluation`, as views, or
-/// `None` when those clauses cannot be evaluated there. Shared by a match
-/// arm's clauses and an unmatched instance body's.
+/// `None` when those clauses cannot be evaluated there. Only the facts that
+/// `wanted` accepts are given. Shared by a match arm's clauses and an
+/// unmatched instance body's.
 ///
 /// A field-free composite the body owns, such as `arena_cells(...)` inside
 /// `arena_state`, owns its cells through the body as surely as a memory
@@ -22649,6 +22694,7 @@ fn resource_clause_memory_views(
     contains: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
+    wanted: impl Fn(&ResourceFact) -> bool,
 ) -> Option<Vec<ResourceFact>> {
     crate::instrumentation::record_deterministic_work(1);
     let evaluation_assumptions = assumptions
@@ -22690,6 +22736,7 @@ fn resource_clause_memory_views(
             .unwrap_or(&body_resources)
             .facts()
             .iter()
+            .filter(|fact| wanted(fact))
             .filter_map(|fact| match fact.resource() {
                 Resource::Memory(range) => Some(ResourceFact::view_memory(range.clone())),
                 _ => None,

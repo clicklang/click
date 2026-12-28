@@ -14281,6 +14281,67 @@ void f(struct node* p, int32* q, {}) {{
     }
 }
 
+/// A free after a loop asks each list beside the freed node whether it owns its
+/// published first node. A list's body is read once, however many fields it has.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 6.5s serial"]
+fn a_free_beside_folded_lists_is_linear_in_their_published_cells() {
+    let work = |lists: usize, fields: usize| {
+        let c = format!(
+            "struct node {{ struct node *next; {} }};\nvoid dropn(struct node *n);\nvoid f(struct node *y, {}) {{ int i = 0; while (i < 2) {{ i = i + 1; }} dropn(y); }}\n",
+            pointers(fields, " ", |i| format!("int v{i};")),
+            pointers(lists, ", ", |i| format!("struct node *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            owns p->next;
+            {}
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{ owns allocation(n, sizeof(struct node)); owns *n; fact n != 0; }}
+extern void dropn(struct node* n) {{ consumes one(n); }}
+void f(struct node* y, {}) {{
+    consumes one(y);
+    {}
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{ invariant 0 <= i and i <= 2; decreases 2 - i; }}
+    step();
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(fields, " ", |i| format!("owns p->v{i};")),
+            pointers(lists, ", ", |i| format!("struct node* u{i}")),
+            pointers(lists, "\n    ", |i| format!(
+                "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
+            )),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    for works in [
+        [2, 4, 8].map(|size| work(size, 1)),
+        [2, 4, 8].map(|size| work(1, size)),
+    ] {
+        let [first, second, third] = works;
+        assert!(
+            first > 0 && third - second <= 3 * (second - first) + 64,
+            "{works:?}"
+        );
+    }
+}
+
 /// A loop's head keeps the cells its writes miss, one question per cell. Each
 /// must read the owners of that cell and of the write, not every other owned
 /// cell the loop leaves alone.
