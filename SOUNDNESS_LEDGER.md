@@ -4135,3 +4135,4 @@ generated in resource bodies. Speed not measured.
 - 08:31 (real, 12-28): 425 attack by lane 21 CLEAN: 130 false on master, 0 with fix (C/C++/Rust), +45 new refused; 36 of 224 correct lost (13 k > 0 test, 21 implied counts, 2 Rust &i32 needing views *p; authorized no way round). Lane 20 still to report. Long 'or' fixed locally by lane 21 (113 s -> 2 s), gate running.
 - 08:32 (real, 12-28): 425 attack by lane 20: ONE hole left (wrapper viewing 0/unknown units still allows pointer arithmetic; held_range_membership), also on master, nothing new false; lane 17 adds it -> new hash; F waits.
 - 08:37 (real, 12-28): #8142 merged (quotient).
+- 08:41 (real, 12-28): tree f4f99fa3ce gate 11,433/11,433. Next tree: master e4eaa9afcd + 380 + stored/381 together (lane 7).
