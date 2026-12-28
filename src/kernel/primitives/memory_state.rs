@@ -14329,7 +14329,7 @@ impl ExecutionState {
             .place_read_version(cell, ProgramType::Void.ptr())
             .unwrap_or_else(|| before.pointer_read_point(cell));
         let earlier = crate::kernel::Load::at(version, cell).address();
-        Some(earlier.with_offset(AddressOffset::raw_add(
+        Some(earlier.with_offset(AddressOffset::add(
             earlier.offset.clone(),
             read.displacement,
         )))

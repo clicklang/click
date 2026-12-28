@@ -332,7 +332,7 @@ impl Search<'_> {
         self.stored(&value, contexts, looped, depth)
     }
     fn stored(&mut self, value: &ProgramValue, contexts: &[Context], looped: bool, depth: usize) -> Result<(), &'static str> {
-        let pointer = value.pointer().ok_or("bytes")?;
+        let pointer = value.pointer().ok_or_else(|| { if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGV {value:?}"); } "value" })?;
         self.reason(pointer.address(), contexts, looped, depth + 1)
     }
     /// What `cell` held at `point`, a place that may have changed it.
@@ -341,7 +341,7 @@ impl Search<'_> {
             // Steps past which a held member kept the cell are not choices.
             let mut member = None;
             let mut reached = read.clone();
-            while let Some(earlier) = self.now.read_before_kept(&reached, &mut member, &contexts[0].facts)
+            while let Some(earlier) = self.now.read_before_kept(&reached, &mut member, &contexts[0].facts).or_else(|| contexts.iter().skip(1).find_map(|context| context.state.as_ref()?.0.read_before_kept(&reached, &mut None, &context.facts)))
                 && earlier != reached
             {
                 WORK.with(|work| { let mut all = work.get(); all[4] += 1; work.set(all); });
