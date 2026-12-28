@@ -4208,3 +4208,4 @@ generated in resource bodies. Speed not measured.
 - 11:50 (real, 12-28): 427 fixed inside 46/95 (lane 13, ~120 lines, index with scaling test), suite running, new hash to lane 20; lane 7 0 of 3,141 on b602a7c6d3. Later list: initialized-byte lookup by class.
 - 11:52 (real, 12-28): 428 = 0d241440ce READY (pr-exit-initialization.md), gate ok; now SEVERE (proved 0/1, returns 90 at gcc -O0). Loses memset-then-one-exit-write reads (refused without a loop) -> ASK USER. Exit sweep: 230 programs, no other hole.
 - 11:53 (real, 12-28): COMBINED LIST SENT to user (items 1-13: 428; rbtree repair; 380+381; 421; 426; speed x3; 330 build a+c; cJSON access; 27 push; crash fix + 424; cJSON log + store-step test; label; 425). Awaiting answer.
+- 11:55 (real, 12-28): rbtree repair 863f9079ae READY (gate, Clippy, 199 examples same); worktrees w-rb, w-x428, w-step prepared; await yes.
