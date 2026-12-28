@@ -4455,3 +4455,4 @@ generated in resource bodies. Speed not measured.
 - 22:48 (real, 12-28): MERGED #8168 (410, lock rule, item 15).
 - 22:49 (real, 12-28): string fix b1d5faf789 gate ok (11,348+5), Rust import suite + Clippy running, then BRING BACK. 6b limit: plant check rerunning.
 - 22:54 (real, 12-28): MERGED #8159 (419, 447, item 17). OPENED item 18 (423), branch claude/soundness-loop-new-block.
+- 22:54 (real, 12-28): #8171 = item 18 testing. 425 follow-ups f7aac6d84c + 88b26caa91 on f0b41ea6d2: gate (11,454+5), Clippy ok; regain count running; NEXT LIST. Memory-comparison lead checked by lane 17 too: harmless (44 programs, 0).
