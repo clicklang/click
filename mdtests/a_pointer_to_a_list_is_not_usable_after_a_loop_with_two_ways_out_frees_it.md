@@ -1,0 +1,81 @@
+# a pointer to a list is not usable after a loop with two ways out frees it
+
+The loop ends at the end of the list or after two nodes. Only the first way out
+shows that nothing holds the first node any more, but after the loop it may be
+that one, and `q` still points to the node.
+
+```c filename=t.c
+#include <stdlib.h>
+struct node { struct node *next; int v; };
+void dropl(struct node *p);
+int f(struct node *p, struct node *q) {
+    int i = 0;
+    while (p != 0 && i < 2) {
+        struct node *next = p->next;
+        free(p);
+        p = next;
+        i = i + 1;
+    }
+    dropl(p);
+    return q == 0;
+}
+```
+
+```click
+verifying "t.c";
+spec enum Links { Nil, Cons(Links) }
+
+function links_len(m: Links) -> Integer
+    decreases m
+{
+    match m {
+        Links::Nil => 0,
+        Links::Cons(rest) => links_len(rest) + 1,
+    }
+}
+
+theorem links_len_is_nonnegative(m: Links) {
+    ensures 0 <= links_len(m) by {
+        let ih = induct(m);
+        match m {
+            Links::Nil => {
+                reveal(links_len(Links::Nil));
+                rewrite(links_len(Links::Nil()), (0 : Integer));
+                close();
+            }
+            Links::Cons(rest) => {
+                apply(ih(rest));
+                reveal(links_len(Links::Cons(rest)));
+                rewrite(links_len(Links::Cons(rest)), ((links_len(rest) + 1) : Integer));
+                deduce(0 <= links_len(rest));
+            }
+        }
+    }
+}
+
+resource list_at(p: struct node*) {
+    field model: Links;
+    match model {
+        Links::Nil => { fact p == 0; },
+        Links::Cons(rest_model) => {
+            owns allocation(p, sizeof(struct node));
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        },
+    }
+}
+
+extern void dropl(struct node* p) { consumes z: list_at(p); }
+int32 f(struct node* p, struct node* q) { consumes x: list_at(p); requires q == p;  ensures 0 == 0; } by { step(); step(); loop { invariant 0 <= i and i <= 2; owns x: list_at(p); decreases links_len(x.model); initialize by close(); maintain by { match x.model { Links::Nil => { close(); }, Links::Cons(rest_model) => {
+ apply(links_len_is_nonnegative(rest_model));
+ have links_len(x.model) == links_len(rest_model) + 1 by { rewrite(x.model, Links::Cons(rest_model)); reveal(links_len(Links::Cons(rest_model))); rewrite(links_len(Links::Cons(rest_model)), ((links_len(rest_model) + 1) : Integer)); close(); }
+ have links_len(rest_model) < links_len(x.model) by { deduce(links_len(x.model) == links_len(rest_model) + 1); }
+ let { rest: r0 } = unfold(x);
+ have 0 <= links_len(r0.model) by { rewrite(r0.model, rest_model); close(); }
+ step(); step(); step(); step(); step();  }, } } } step(dropl, { z: x }); step_until(function.exit); close(); }
+```
+```expect
+fail: use of a pointer into a freed allocation
+```
