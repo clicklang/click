@@ -26,7 +26,8 @@ No checked-in contract or proof had to change. `docs/internals/mutex-resource-co
 **Not covered**
 
 - A contract that is declared but not verified is trusted, as before.
-- A resource held zero times counts as held, so a false contract could pass that way. PR ___ (row 425) closes that and must merge first.
+
+This needs #8158, which is merged: before it, a resource held zero times counted as held and could cover a read.
 
 **Tests:** seven mdtests (five refused, two accepted), three unit tests with tables of accepted and refused contracts, and two scaling tests.
 
