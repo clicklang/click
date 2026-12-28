@@ -4453,3 +4453,4 @@ generated in resource bodies. Speed not measured.
 - 22:46 (real, 12-28): item 8 BLOCKED: session 21's permission check refuses attaching DaveGamble/cJSON; user must say it there ('You may read the public DaveGamble/cJSON repository.'). 452 committed locally, gate running.
 - 22:48 (real, 12-28): state-comparison LEAD WITHDRAWN by lane 13 (both fields derived from compared ones). 46/95 gate restarted.
 - 22:48 (real, 12-28): MERGED #8168 (410, lock rule, item 15).
+- 22:49 (real, 12-28): string fix b1d5faf789 gate ok (11,348+5), Rust import suite + Clippy running, then BRING BACK. 6b limit: plant check rerunning.
