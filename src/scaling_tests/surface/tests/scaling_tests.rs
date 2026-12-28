@@ -14365,7 +14365,7 @@ void f(int32* a{parameters}) {{
 /// it, whatever else is held.
 #[test]
 fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
-    let works = [4, 16, 32].map(|count| {
+    let works = [2, 16].map(|count| {
         let c = format!(
             "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
             pointers(count, "", |i| format!(", int *u{i}"))
@@ -14408,7 +14408,7 @@ int32 probe(int32* p{}) {{
     });
     eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
     assert!(
-        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        works[0] > 0 && works[1] <= works[0] + works[0] / 16,
         "{works:?}"
     );
 }
