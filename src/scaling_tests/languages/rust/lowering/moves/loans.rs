@@ -113,13 +113,21 @@ fn sibling_loans_expire_before_their_shared_parent() {
     }
 }
 
-/// One scalar can appear many times in a composed midpoint. Bind each
-/// occurrence in the final expression, but save the parameter only once.
+/// Both a scalar and an observation can appear many times in a composed
+/// midpoint. Bind each occurrence but capture each value only once.
 #[test]
 fn expiry_binding_visits_the_composed_inputs_once() {
     let method = tests::split_method();
     for leaves in [4_usize, 32, 256] {
-        let mut sum = LoanInput::Parameter(1);
+        let mut sum = LoanInput::binary(
+            LoanOperator::Add,
+            LoanInput::Parameter(1),
+            LoanInput::Observed {
+                receiver: 0,
+                observer: LoanObserver::VEC_LEN,
+            },
+        )
+        .unwrap();
         for _ in 0..leaves.ilog2() {
             sum = LoanInput::binary(LoanOperator::Add, sum.clone(), sum).unwrap();
         }
@@ -134,7 +142,8 @@ fn expiry_binding_visits_the_composed_inputs_once() {
             })
             .unwrap()
         });
-        assert_eq!(allocated, 3, "receiver, scalar, snapshot");
+        assert_eq!(allocated, 4, "receiver, scalar, observation, snapshot");
+        assert_eq!(bound.observations.len(), 1);
         assert_eq!(bound.snapshots.len(), 1);
         assert!(
             work >= 2 * leaves && work <= 4 * leaves,
