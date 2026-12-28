@@ -4096,6 +4096,24 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
+    /// The facts [`Self::memory_facts_in_block`] gives whose range is based at
+    /// exactly `base`, from the base index. Charges one work unit for the
+    /// lookup and one per fact, whatever else the block holds.
+    pub(in crate::kernel) fn memory_facts_with_base<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .memory_by_base
+            .get(base)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     /// Owned memory at exactly one block, without visiting observations or
     /// suppliers based in other blocks. Selection does not infer aliases.
     pub(in crate::kernel) fn owned_memory_facts_in_block<'a>(
