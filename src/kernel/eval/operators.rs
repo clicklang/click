@@ -7675,17 +7675,20 @@ fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool 
 /// The most terms of an integer's value looked at for addresses in it.
 const INTEGER_TERMS_CHECKED: usize = 256;
 
+/// The most reads of an integer followed to the stores they may read.
+const INTEGER_READS_FOLLOWED: usize = 16;
+
 /// Adds the addresses an integer value is computed from, as far as the first
-/// [`INTEGER_TERMS_CHECKED`] terms of it show them.
-fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
-    let value = value.numeric_value();
-    let Some(width) = scalar_width(value, value) else {
-        return;
+/// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
+/// resolve to one store may give what any of the last ones left there.
+fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
+    let term_of = |value: &ProgramValue| {
+        let value = value.numeric_value();
+        let width = scalar_width(value, value)?;
+        promote_program_path_root(value, width.format())
     };
-    let Some(root) = promote_program_path_root(value, width.format()) else {
-        return;
-    };
-    let mut pending = vec![root];
+    let mut pending: Vec<_> = term_of(value).into_iter().collect();
+    let mut reads = 0;
     let mut steps = 0;
     while let Some(term) = pending.pop() {
         steps += 1;
@@ -7700,8 +7703,22 @@ fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
             }
             continue;
         }
-        if term.owned_integer_read().is_none() {
+        let Some(read) = term.owned_integer_read() else {
             pending.extend(term.children().iter().cloned());
+            continue;
+        };
+        if matches!(
+            term.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        ) && reads < INTEGER_READS_FOLLOWED
+        {
+            reads += 1;
+            for stored in recent_values_possibly_read(&read, assumptions) {
+                match stored {
+                    ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
+                    stored => pending.extend(term_of(&stored)),
+                }
+            }
         }
     }
 }
@@ -7725,7 +7742,7 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
         if let ProgramValue::Pointer(pointer) = value {
             addresses.push(pointer.address().clone());
         } else {
-            addresses_in(value, &mut addresses);
+            addresses_in(value, assumptions, &mut addresses);
             integer |= !addresses.is_empty();
         }
         addresses
@@ -7783,8 +7800,9 @@ fn compares_with_possibly_stale_pointer(
     let as_new = |pointer: &Address| {
         let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
         if is_new(pointer)
-            || state.memory().may_be_an_unnamed_new_block(pointer)
-                && !read_predates_unnamed_blocks(pointer, assumptions)
+            || (state.memory().may_be_a_named_new_block(pointer)
+                || state.memory().may_be_an_unnamed_new_block(pointer)
+                    && !read_predates_unnamed_blocks(pointer, assumptions))
                 // Stated to be one pointer with one passed in, as by a loop's
                 // `invariant z == p`.
                 && assumptions

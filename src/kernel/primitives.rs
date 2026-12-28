@@ -6642,6 +6642,15 @@ impl AggregateLayout {
         self.program_type
     }
 
+    /// Whether a field is not a number or `bool`: a pointer, or a union, array or
+    /// record, which may hold one.
+    pub(in crate::kernel) fn may_hold_a_pointer(&self) -> bool {
+        !self.unions.is_empty()
+            || self.fields.iter().any(|field| {
+                !field.program_type.is_numeric_scalar() && field.program_type != ProgramType::Bool
+            })
+    }
+
     pub fn record_type(&self) -> Option<ProgramType> {
         self.program_type.record_name().map(|_| self.program_type)
     }
@@ -10255,6 +10264,10 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// Pointers a call returned that may be to a new block it was given, and the
+    /// records it returned that may hold one. Unlike a pointer in
+    /// `returned_allocations`, such a pointer may also be an older one.
+    pub(super) possibly_returned_arguments: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10281,6 +10294,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.returned_allocations.is_empty() {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
+        }
+        if !self.possibly_returned_arguments.is_empty() {
+            "possibly_returned_arguments".hash(state);
+            self.possibly_returned_arguments.hash(state);
         }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
@@ -10330,6 +10347,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
         } = self;
@@ -10392,6 +10410,10 @@ impl HeapMemory {
             && self
                 .returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
+            && self.possibly_returned_arguments.eq_relative_to(
+                &other.possibly_returned_arguments,
+                &base.possibly_returned_arguments,
+            )
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)

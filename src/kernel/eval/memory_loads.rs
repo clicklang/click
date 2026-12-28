@@ -5821,10 +5821,58 @@ fn recent_stores_kept_new_blocks_out_of(
     false
 }
 
+/// The values the last stores may have left in the integer cell `read` reads,
+/// when the read did not resolve to one of them. Looks at a fixed number of the
+/// last steps; a write of any other kind ends the search.
+pub(in crate::kernel) fn recent_values_possibly_read(
+    read: &crate::kernel::WrittenMachineRead,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
+    let (cell, point) = (read.address(), read.point());
+    let mut found = Vec::new();
+    let mut overwritten: Vec<Address> = Vec::new();
+    let steps = point.path_link().steps_back_from(&point.seen_memory());
+    for step in steps.take(STORES_CHECKED_FOR_A_NEW_BLOCK) {
+        match &*step {
+            MemoryDerivation::Store {
+                pointer: written,
+                value,
+                ..
+            } => {
+                if !overwritten.contains(written)
+                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                        written,
+                        cell,
+                        assumptions,
+                    )
+                {
+                    found.push(value.value().clone().into_native());
+                }
+                if written == cell {
+                    break;
+                }
+                overwritten.push(written.clone());
+            }
+            // None of these writes a byte.
+            MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellsForgotten { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::HeapFreed { .. } => {}
+            _ => break,
+        }
+    }
+    found
+}
+
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
 /// no new block was hidden is not.
 fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
-    if memory.is_new_heap_object(pointer) {
+    if memory.may_be_a_named_new_block(pointer) {
         return true;
     }
     if let AddressBase::Load(load) | AddressBase::SliceData(load) = &pointer.base

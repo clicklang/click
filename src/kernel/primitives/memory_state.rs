@@ -6742,6 +6742,20 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Whether `pointer` is formed from a pointer to a new block, or from one a
+    /// call returned, itself or in a record, that may be to a new block the call
+    /// was given. Two more keyed lookups than [`Self::is_new_heap_object`].
+    pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
+        let returned = &self.heap.possibly_returned_arguments;
+        self.is_new_heap_object(pointer)
+            || returned.contains(&pointer.object_base())
+            || matches!(&pointer.base, AddressBase::Load(load) | AddressBase::SliceData(load)
+            if returned.contains(&Address::new(
+                load.cell().base.clone(),
+                AddressOffset::constant(0),
+            )))
+    }
+
     /// Whether this function has made or received a block.
     pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
         !self.heap.returned_allocations.is_empty()
@@ -6758,7 +6772,7 @@ impl SymbolicMemory {
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_starts(vec![Self::some_unnamed_block()])
+        self.with_returned_pointers(vec![Self::some_unnamed_block()], None)
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
@@ -6805,18 +6819,26 @@ impl SymbolicMemory {
     }
 
     /// Records that each of `starts` may be the start of a block a call
-    /// returned. No byte changes.
-    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+    /// returned, and that `argument`, a pointer or record it returned, may be to
+    /// or hold a pointer to a new block it was given. No byte changes.
+    pub(in crate::kernel) fn with_returned_pointers(
+        mut self,
+        starts: Vec<Address>,
+        argument: Option<Address>,
+    ) -> Self {
         if starts
             .iter()
             .all(|start| self.heap.returned_allocations.contains(start))
+            && argument
+                .as_ref()
+                .is_none_or(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
         {
             return self;
         }
         let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .returned_allocations
-            .extend(starts);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations.extend(starts);
+        heap.possibly_returned_arguments.extend(argument);
         record_memory_derivation(
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
@@ -7905,6 +7927,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
         );
+        let possibly_returned_arguments = union_of_arm_sets(
+            &first.heap.possibly_returned_arguments,
+            others
+                .iter()
+                .map(|memory| &memory.heap.possibly_returned_arguments),
+        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -8163,6 +8191,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            possibly_returned_arguments,
             effective_types,
             sealed_allocations,
         });
@@ -10013,7 +10042,7 @@ impl SymbolicMemory {
         }
         // A read at a place not known to be this one may still give the block.
         if let Some(stored) = value.value().pointer()
-            && self.is_new_heap_object(stored.address())
+            && self.may_be_a_named_new_block(stored.address())
             && !self.may_have_an_unnamed_new_block()
             && !block_is_never_address_taken_local(&pointer.base)
         {

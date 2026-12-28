@@ -9194,7 +9194,7 @@ fn statement_may_store_a_new_block(
         | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
             matches!(argument, ProgramExpression::Variable(name)
             if entry_pointer(name).is_some_and(|pointer| {
-                entry_state.memory().is_new_heap_object(pointer.address())
+                entry_state.memory().may_be_a_named_new_block(pointer.address())
             }))
         }),
         _ => any_statement_child(statement, |child| {
