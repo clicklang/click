@@ -3418,8 +3418,8 @@ mod tests {
         let other = Address::symbolic(Variable(895_051));
         let alias = Address::symbolic(Variable(895_052));
         let mut graph = EqualityGraph::default();
-        graph.address_class(&base.with_offset(add(var(895_053), var(895_054))));
-        graph.address_class(&other.offset_by_bytes(8));
+        graph.register_address(&base.with_offset(add(var(895_053), var(895_054))));
+        graph.register_address(&other.offset_by_bytes(8));
         let sibling = graph.clone();
         graph.add_offset_equality(&var(895_053), &var(895_055));
         assert!(!graph.affine_addresses_complete(&base.base));
@@ -3427,7 +3427,7 @@ mod tests {
         assert!(sibling.affine_addresses_complete(&base.base));
         // A newly registered parent inherits the already-affected operand.
         let late = Address::symbolic(Variable(895_056));
-        graph.address_class(&late.with_offset(add(var(895_055), var(895_057))));
+        graph.register_address(&late.with_offset(add(var(895_055), var(895_057))));
         assert!(!graph.affine_addresses_complete(&late.base));
         graph.add_equality(&base, &alias);
         assert!(!graph.affine_addresses_complete(&alias.base));
