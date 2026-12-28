@@ -4237,3 +4237,4 @@ generated in resource bodies. Speed not measured.
 - 13:00 (real, 12-28): 431 = 6cb8a51495628419ec39bf493c021909e8582a16 READY (pr-longer-copy.md, w-x431), loses 43 correct of a targeted 1,000 (all refused before #8017) -> USER (item 14). Audit: #8093 #8111 #8139 #8123 clean. 380 has a test that expects a wrong program to pass (row 430): lane 29.
 - 13:00 (real, 12-28): ca28f209df gate ok (11,432+5); lists: 114 of 139 false refused, 0 of 241 correct lost. 380 needs a tests-only correction (lane 29) before its PR.
 - 13:02 (real, 12-28): 380 = 1e75dd016e (tests-only on 311d341cff). Follow-ups' gate past 9,700 of 11,432.
+- 13:15 (real, 12-28): lane 17: lock rule 29ee273e93+425: 0 of 11,055 + 6,355 false; READY for user once lane 14 sends PR text/lines (needs 425 first). 423 ok. bb43eea77f clean so far. 425 follow-ups: two local commits, gate queued.
