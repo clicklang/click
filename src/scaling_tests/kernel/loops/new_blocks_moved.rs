@@ -48,9 +48,7 @@ fn asking_whether_a_loop_moves_a_new_block_is_linear_in_the_body() {
             let assign = crate::kernel::program_assign(format!("z{index}"), next);
             body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(assign));
         }
-        crate::instrumentation::measure_deterministic_work(|| {
-            moved(&body, &entry)
-        })
+        crate::instrumentation::measure_deterministic_work(|| moved(&body, &entry))
     };
     let costs = [16, 64, 256].map(|links| {
         let (found, work) = search(links, block.clone());
@@ -107,13 +105,14 @@ fn asking_whether_a_loop_moves_parts_of_a_new_block_is_linear_in_the_body() {
             value: variable("t0"),
         };
         body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(store));
-        crate::instrumentation::measure_deterministic_work(|| {
-            moved(&body, &entry)
-        })
+        crate::instrumentation::measure_deterministic_work(|| moved(&body, &entry))
     };
     let costs = [16, 64, 256].map(|links| {
         let (found, work) = search(links, true);
-        assert!(!found.parts.is_empty() && found.assigned.is_empty(), "links={links}");
+        assert!(
+            !found.parts.is_empty() && found.assigned.is_empty(),
+            "links={links}"
+        );
         let (other, unmoved) = search(links, false);
         assert_eq!(other, NewBlocksMoved::default(), "links={links}");
         work.max(unmoved)
