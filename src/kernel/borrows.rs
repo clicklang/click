@@ -5473,7 +5473,7 @@ impl BorrowLedger {
         if !scope.holds.is_empty() {
             return Err(BorrowRefusal::ActiveDependency);
         }
-        if resources.unique_owned_occurrence_for_fact(&fact).is_none() {
+        if !resources.holds_unique_owned_fact(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
         Ok(())
@@ -5526,7 +5526,7 @@ impl BorrowLedger {
         if !scope.dependencies.is_empty() || !scope.holds.is_empty() {
             return Err(BorrowRefusal::ActiveDependency);
         }
-        if resources.unique_owned_occurrence_for_fact(&fact).is_none() {
+        if !resources.holds_unique_owned_fact(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
         Ok(())
