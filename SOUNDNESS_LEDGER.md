@@ -4196,3 +4196,4 @@ generated in resource bodies. Speed not measured.
 - 11:09 (real, 12-28): row 428 -> lane 21 fixes, standing approval if small and no loss. a[k] loss already fixed in trial 293a2fb733; lane 23's index = plan for the real version only.
 - 11:12 (real, 12-28): lock rule 29ee273e93: gate, strict Clippy, scaling 2,530, audit 0 of 1,013,046 all ok; last: lane 17's sets merged with 425. #7710 full run on 397e3d0b32 started.
 - 11:15 (real, 12-28): lane 3: of 1,800 nightly-only files exactly ONE broke since 66b03537ca (the rbtree one); linux-rbtree tests next.
+- 11:17 (real, 12-28): rbtree repair 863f9079ae (lane 12, not pushed; gate till ~11:50): coverage index no longer adds weight/registers ends; proof unedited. NEEDS USER YES. Older weakness: initialized lookup by name not class -> linked to 427 (lane 13).
