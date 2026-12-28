@@ -977,10 +977,16 @@ fn record_composite_body_initialization(
     let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name)) else {
         return state;
     };
+    if enclosing.as_ref().is_some_and(|open| open.contains(&index)) {
+        return state;
+    }
     // A guarded body claims nothing until its guard is known.
-    if definitions[index].condition.is_some()
-        || enclosing.as_ref().is_some_and(|open| open.contains(&index))
-    {
+    if !super::composite_expansion::composite_body_is_held(
+        composite,
+        definitions,
+        &state,
+        assumptions,
+    ) {
         return state;
     }
     let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
