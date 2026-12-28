@@ -5405,12 +5405,14 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
 }
 
 /// What a loop's iterations may do with pointers to new blocks.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct LoopNewBlocks {
     /// Leave one where nothing at the head names its block.
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// Leave one in these locals' values at the head.
+    pub(in crate::kernel) assigned: Vec<Address>,
 }
 
 impl SymbolicMemory {
@@ -6766,8 +6768,9 @@ impl SymbolicMemory {
     }
 
     /// Whether `pointer` is formed from a pointer to a new block, or from one
-    /// that may be: a call given a new block returned it, itself or in a record.
-    /// Two more keyed lookups than [`Self::is_new_heap_object`].
+    /// that may be: a call given a new block returned it, itself or in a record,
+    /// or a loop or an arm of a branch may have left it in a local. Two more
+    /// keyed lookups than [`Self::is_new_heap_object`].
     pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
         let returned = &self.heap.possibly_returned_arguments;
         self.is_new_heap_object(pointer)
@@ -6853,8 +6856,9 @@ impl SymbolicMemory {
     }
 
     /// Records that each of `starts` may be the start of a block a call
-    /// returned, and that each of `possibly_new`, a pointer or record it returned,
-    /// may be to or hold a pointer to a new block it was given. No byte changes.
+    /// returned, and that each of `possibly_new`, a pointer or record it returned
+    /// or a join left, may be to or hold a pointer to an earlier new block. No
+    /// byte changes.
     pub(in crate::kernel) fn with_returned_pointers(
         mut self,
         starts: Vec<Address>,
@@ -7786,6 +7790,11 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
                 .insert(marker);
+        }
+        if !new_blocks.assigned.is_empty() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .possibly_returned_arguments
+                .extend(new_blocks.assigned);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -14513,6 +14522,27 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Whether the pointer in local `name` may be to a new block, so that the
+    /// value a join puts in its place may be too.
+    pub(in crate::kernel) fn local_may_hold_a_new_block(&self, name: &BindingName) -> bool {
+        self.locals
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+            .is_some_and(|held| self.memory().may_be_a_named_new_block(held.address()))
+    }
+
+    /// Whether the pointer in `cell` may be, likewise.
+    pub(in crate::kernel) fn cell_may_hold_a_new_block(&self, cell: &Address) -> bool {
+        self.memory()
+            .known_value(cell)
+            .is_some_and(|value| match value {
+                ProgramValue::Pointer(held) => {
+                    self.memory().may_be_a_named_new_block(held.address())
+                }
+                _ => false,
+            })
     }
 
     /// Take the blocks that `other`, joined with this state, may hold freed.
