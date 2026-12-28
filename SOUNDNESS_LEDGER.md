@@ -4240,3 +4240,4 @@ generated in resource bodies. Speed not measured.
 - 13:15 (real, 12-28): lane 17: lock rule 29ee273e93+425: 0 of 11,055 + 6,355 false; READY for user once lane 14 sends PR text/lines (needs 425 first). 423 ok. bb43eea77f clean so far. 425 follow-ups: two local commits, gate queued.
 - 13:15 (real, 12-28): lock rule page complete; waiting for lane 14's PR text and line count. #7710: 13 linux-rbtree files verify.
 - 13:17 (real, 12-28): lock rule: USER CHOICE rule (1,700 lines, 35/49) vs forget (575, 46/49, port needed) = item 15; recommend the rule, close call.
+- 13:22 (real, 12-28): 380 = 64745dcb44 (tests+docs on 311d341cff); 381 merges cleanly. Follow-ups' hash will change (quadratic cost fixed); trial totals restarted. LIST: item 15 (lock rule A/B) sent 13:18.
