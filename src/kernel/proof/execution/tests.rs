@@ -2233,6 +2233,7 @@ fn case_joins_use_the_live_continuation_including_loop_and_try_context() {
         entry: ExceptionalEntry::Unwind(tail.clone()),
         handler: tail.clone(),
         tail_after_try: Some(tail.clone()),
+        caught: false,
     });
     let joined = join(&right).expect("normal try exit resumes its saved tail");
     assert_eq!(joined.evidence_source.as_ref(), Some(&tail));
@@ -2428,6 +2429,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
         entry: ExceptionalEntry::Catch("caught".into()),
         handler: Arc::new(ProgramStatement::Skip),
         tail_after_try: Some(Arc::new(ProgramStatement::Skip)),
+        caught: false,
     });
     let mut extra_handler = stale_handler.clone();
     extra_handler.evidence_try_stack.push(EvidenceTryFrame {

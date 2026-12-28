@@ -227,7 +227,8 @@ fn compares_with_null(
 }
 
 /// Whether owning `clauses` and `children` shows `parameter` live or null: a
-/// clause owns a byte of what it points to, or passes it to a family that shows it.
+/// clause owns a byte of what it points to or its allocation, or passes it to a
+/// family that shows it.
 fn body_shows(
     parameter: &super::BindingName,
     clauses: &[super::ResourceSpec],
@@ -257,6 +258,15 @@ fn body_shows(
             super::ResourceTerm::Composite {
                 name, arguments, ..
             } if passes(name, arguments) => return true,
+            super::ResourceTerm::Token {
+                name, arguments, ..
+            } if name == super::ResourceFact::ALLOCATION_RESOURCE_NAME
+                && arguments
+                    .first()
+                    .is_some_and(|start| is_parameter(start, parameter)) =>
+            {
+                return true;
+            }
             _ => {}
         }
     }

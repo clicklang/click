@@ -1939,6 +1939,9 @@ fn join_loop_exits(
 /// each exit's own facts and ownership separate it from the cells that exit
 /// holds, by the evidence a C store keeps a cell on.
 ///
+/// A cell not known to be initialized at every exit is not after the write
+/// either: only one exit may have written it.
+///
 /// Costs the invariants' terms, and one store per exit and differing cell.
 fn with_differing_exit_cells_written(
     state: ExecutionState,
@@ -1984,12 +1987,11 @@ fn with_differing_exit_cells_written(
             });
         observed.retain(|pointer, value| written.cells.get(pointer).as_ref() == Some(value));
     }
-    let mut memory =
-        differing_cells
-            .into_iter()
-            .fold(state.memory().clone(), |memory, (pointer, value)| {
-                memory.store_invalidating_with_context(pointer, value, assumptions)
-            });
+    let mut memory = differing_cells
+        .into_iter()
+        .fold(state.memory().clone(), |memory, (pointer, value)| {
+            memory.with_possible_write(pointer, value, assumptions)
+        });
     for (pointer, value) in observed {
         memory = memory.materialize_named_cell(pointer, value);
     }
@@ -2243,6 +2245,18 @@ fn abstract_loop_exit_states(
             };
             writes.push((pointer.clone(), value));
         }
+    }
+    // Every exit's record of the pointers calls returned still holds.
+    let (mut starts, mut possibly_new) = (Vec::new(), Vec::new());
+    for exit in &rebound[1..] {
+        let (more_starts, more_possibly_new) =
+            rebound[0].memory().returned_pointers_only_in(exit.memory());
+        starts.extend(more_starts);
+        possibly_new.extend(more_possibly_new);
+    }
+    if !starts.is_empty() || !possibly_new.is_empty() {
+        let memory = successor.memory().clone();
+        successor.set_memory(memory.with_returned_pointers(starts, possibly_new));
     }
     Ok((successor, restatements, writes))
 }
@@ -3712,6 +3726,10 @@ fn loop_exit_residual_difference(
         witness = witness.with_resource_context(resources.unchecked_with_fact(held_fact.clone()));
         seated = seated.with_resource_context(exit_resources.unchecked_with_fact(held_fact));
     }
+    // The successor takes every exit's record of the pointers calls returned.
+    witness
+        .memory_mut()
+        .take_returned_pointers_of(seated.memory());
     for name in uninitialized {
         // This exit's own binding, initialized or not, is what the successor
         // left without a value.
@@ -9277,7 +9295,7 @@ fn statement_may_store_a_new_block(
         | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
             matches!(argument, ProgramExpression::Variable(name)
             if entry_pointer(name).is_some_and(|pointer| {
-                entry_state.memory().is_new_heap_object(pointer.address())
+                entry_state.memory().may_be_a_named_new_block(pointer.address())
             }))
         }),
         _ => any_statement_child(statement, |child| {
