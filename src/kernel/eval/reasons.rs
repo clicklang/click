@@ -64,6 +64,26 @@ pub(in crate::kernel) fn merged(name: &ProgramValue, sources: Vec<(ProgramValue,
         .collect();
     MERGED.with(|all| all.borrow_mut().insert(name.address().base.clone(), sources));
 }
+/// The arms' facts for the values of locals merged at this join.
+pub(in crate::kernel) fn arms_learned(joined: &ExecutionState, arms: [&ExecutionState; 2], facts: [&PureFactContext; 2]) {
+    if !on() {
+        return;
+    }
+    MERGED.with(|all| {
+        let mut all = all.borrow_mut();
+        for (_, value) in joined.locals.object_values() {
+            if let Some(pointer) = value.native().pointer()
+                && let Some(sources) = all.get_mut(&pointer.address().base)
+                && sources.len() == 2
+                && sources.iter().all(|(_, at, pass)| !pass && at.as_ref().is_some_and(|at| at.1.pure_facts().is_empty()))
+            {
+                for (index, source) in sources.iter_mut().enumerate() {
+                    source.1 = Some(origin(arms[index], facts[index]));
+                }
+            }
+        }
+    });
+}
 pub(in crate::kernel) fn pass_ended(heads: [&ExecutionState; 3], end: &ExecutionState, facts: &PureFactContext) {
     if !on() {
         return;
@@ -267,9 +287,6 @@ impl Search<'_> {
         if points_into_live_object(self.now, pointer, Default::default(), &contexts[0].facts) || std::env::var_os("TRIALNO3").is_none() && self.named(pointer, contexts) {
             return Ok(());
         }
-        if !is_lost(pointer) {
-            return Ok(());
-        }
         // The whole class: a freed member refuses, a tracked one decides.
         let mut class = vec![pointer.clone()];
         let mut tracked = None;
@@ -290,6 +307,9 @@ impl Search<'_> {
                 }
             }
             next += 1;
+        }
+        if !is_lost(pointer) {
+            return Ok(());
         }
         if let Some(alias) = tracked {
             return self.reason(&alias, contexts, looped, depth + 1);

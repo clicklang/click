@@ -161,6 +161,7 @@ impl ExecutionState {
         if !reasons::on() && arms.iter().all(|arm| arm.has_no_stale_pointers()) {
             return;
         }
+        reasons::arms_learned(self, arms, facts);
         let before = &split.memory().cells;
         for changed in arms {
             let after = &changed.memory().cells;
