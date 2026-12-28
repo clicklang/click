@@ -2115,6 +2115,7 @@ fn program_function_contract_entry_facts(
             function.composite_resource_definitions(),
             &entry_state,
             &assumptions,
+            None,
         )?;
     let mut entry_resources =
         super::super::functions::checked_expand_all_composite_resource_facts_at_state(
@@ -2122,6 +2123,7 @@ fn program_function_contract_entry_facts(
             function.composite_resource_definitions(),
             &entry_state,
             &assumptions,
+            None,
         )?
         .normalized(&assumptions);
     let mut missing = Vec::new();

@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod aggregate_return_tests;
+mod call_footprints;
+use call_footprints::CallFootprints;
 mod construction_return;
 pub(crate) use construction_return::EntryBindingRefusal;
 #[cfg(test)]
@@ -13140,8 +13142,10 @@ struct CompositeViewAdapter {
     /// owned-composite form; in the materialized form the caller's covering
     /// owners have been replaced by the head below.
     resources: ResourceContext,
-    /// The owned composite the lend escrows.
+    /// The owned composite the lend escrows and the body just checked
+    /// for it. The planner still selects the actual support occurrence.
     head: ResourceFact,
+    frontier: (Vec<ResourceFact>, Vec<ResourceFact>),
     /// The viewed descriptions the borrow permits beside its own head.
     adapted: Vec<ResourceFact>,
     /// What recovery hands back instead of the head, when the head was
@@ -13179,22 +13183,16 @@ struct CompositeViewAdapter {
 fn candidate_composite_view_adapter(
     resources: &ResourceContext,
     required: &ResourceFact,
-    definitions: &[CompositeResourceDefinition],
+    footprints: &CallFootprints<'_>,
     caller_state: &ExecutionState,
-    assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     unestablished: &mut Option<UnestablishedCompositeFact>,
 ) -> ExecutionResult<Option<CompositeViewAdapter>> {
     let Resource::Composite { name, arguments } = required.resource() else {
         return Ok(None);
     };
-    let definition_for = |name: &str| {
-        definitions
-            .binary_search_by(|definition| definition.name().cmp(name))
-            .ok()
-            .map(|index| &definitions[index])
-    };
-    let Some(definition) = definition_for(name) else {
+    let assumptions = footprints.assumptions;
+    let Some(definition) = footprints.interface.composite_resource_definition(name) else {
         return Ok(None);
     };
     if definition.owns_population_authority()
@@ -13204,8 +13202,7 @@ fn candidate_composite_view_adapter(
         return Ok(None);
     }
     let head = ResourceFact::own(required.resource().clone());
-    let Some((frontier, written)) =
-        unheld_composite_frontier(&head, definitions, caller_state, assumptions)
+    let Some((frontier, written)) = unheld_composite_frontier(&head, footprints, caller_state)
     else {
         return Ok(None);
     };
@@ -13254,6 +13251,7 @@ fn candidate_composite_view_adapter(
         return Ok(Some(CompositeViewAdapter {
             resources: materialized,
             head,
+            frontier: (frontier, written),
             adapted: Vec::new(),
             restored,
         }));
@@ -13263,7 +13261,7 @@ fn candidate_composite_view_adapter(
         let Resource::Composite { name, .. } = owner.resource() else {
             return None;
         };
-        let owner_definition = definition_for(name)?;
+        let owner_definition = footprints.interface.composite_resource_definition(name)?;
         // Restore the exact escrowed occurrence with no authority exchange.
         if owner_definition.owns_population_authority()
             || owner_definition.is_recursive()
@@ -13275,10 +13273,14 @@ fn candidate_composite_view_adapter(
         {
             return None;
         }
-        let (owner_frontier, _) =
-            checked_one_level_frontier(owner, definitions, caller_state, assumptions)?;
-        checked_frontier_coverage(owner_frontier, &written, assumptions)?;
-        Some(owner.clone())
+        let frontier = checked_one_level_frontier(
+            owner,
+            footprints.interface.composite_resource_definitions(),
+            caller_state,
+            assumptions,
+        )?;
+        checked_frontier_coverage(frontier.0.clone(), &written, assumptions)?;
+        Some((owner.clone(), frontier))
     };
 
     // A positive memory span has at most one exclusive supplier in the
@@ -13302,7 +13304,7 @@ fn candidate_composite_view_adapter(
             .filter(|fact| fact.is_own())
             .find_map(|owner| checked_cover(owner, false))
     });
-    let Some(head) = selected else {
+    let Some((head, frontier)) = selected else {
         return Ok(None);
     };
     if !facts_hold {
@@ -13311,6 +13313,7 @@ fn candidate_composite_view_adapter(
     Ok(Some(CompositeViewAdapter {
         resources: resources.clone(),
         head,
+        frontier,
         adapted: vec![required.clone()],
         restored: Vec::new(),
     }))
@@ -13350,19 +13353,29 @@ pub(super) fn checked_one_level_frontier(
 /// supply every written piece. Empty pieces need no authority and are left out.
 fn unheld_composite_frontier(
     head: &ResourceFact,
-    definitions: &[CompositeResourceDefinition],
+    footprints: &CallFootprints<'_>,
     caller_state: &ExecutionState,
-    assumptions: &PureFactContext,
 ) -> Option<(Vec<ResourceFact>, Vec<ResourceFact>)> {
-    let (children, mut written) =
-        checked_one_level_frontier(head, definitions, caller_state, assumptions)?;
+    if let Some(body) = footprints.get(head) {
+        return Some((body.owned.clone(), body.written.clone()));
+    }
+    let (children, mut written) = checked_one_level_frontier(
+        head,
+        footprints.interface.composite_resource_definitions(),
+        caller_state,
+        footprints.assumptions,
+    )?;
+    retain_nonempty_pieces(&mut written, footprints.assumptions);
+    Some((children, written))
+}
+
+fn retain_nonempty_pieces(written: &mut Vec<ResourceFact>, assumptions: &PureFactContext) {
     written.retain(|piece| {
         piece.owned_quantity() != Some(0)
             && !piece.memory_own_range().is_some_and(|range| {
                 super::primitives::memory_range_is_proven_empty(range, assumptions)
             })
     });
-    Some((children, written))
 }
 
 /// Consume the requested frontier from the owner's checked expansion alone.
@@ -13419,8 +13432,9 @@ struct UnestablishedCompositeFact {
 /// Whether a composite definition's body facts already hold at the call.
 ///
 /// This mirrors what the surface `fold` requires of the facts it re-asserts:
-/// each fact is lowered at the state the definition's parameters are bound
-/// in and must be available by the kernel's exact routes. There is no search
+/// each fact must follow at the state the definition's parameters are
+/// bound in. Check concrete byte clauses there directly. Lower the rest
+/// for the kernel's exact routes and for diagnostics. There is no search
 /// here; a fact the caller has not established is a prompt refusal the proof
 /// can answer with an explicit step.
 /// The first missing fact keeps its lowered judgment and written clause,
@@ -13578,38 +13592,40 @@ enum LiteralCompositeView {
 /// literal's.
 fn string_literal_composite_view(
     fact: &ResourceFact,
-    definitions: &[CompositeResourceDefinition],
+    footprints: &CallFootprints<'_>,
     state: &ExecutionState,
-    assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<LiteralCompositeView>> {
     let Resource::Composite { name, arguments } = fact.resource() else {
         return Ok(None);
     };
-    let Some(definition) = definitions
-        .iter()
-        .find(|definition| definition.name() == name)
-    else {
+    let assumptions = footprints.assumptions;
+    let Some(definition) = footprints.implicit_definition(name) else {
         return Ok(None);
     };
-    if definition.is_recursive()
-        || definition.owns_population_authority()
-        || !definition.witnesses().is_empty()
-        || !definition.facts_are_borrow_stable()
-    {
-        return Ok(None);
-    }
     let Some(literal) = string_literal_instance_fields(arguments, assumptions) else {
         return Ok(None);
     };
-    let owned = ResourceFact::own(Resource::Composite {
-        name: name.clone(),
-        arguments: literal.as_ref().clone(),
+    let prepared = footprints.get(fact).and_then(|body| match &literal {
+        std::borrow::Cow::Borrowed(_) => Some(body.written.clone()),
+        std::borrow::Cow::Owned(fields) => body.at_literal_argument(arguments, fields),
     });
-    let Some((frontier, written)) =
-        unheld_composite_frontier(&owned, definitions, state, assumptions)
-    else {
-        return Ok(None);
+    let written = if let Some(pieces) = prepared {
+        pieces
+    } else {
+        // A displaced or state-dependent address may need evaluating at
+        // the literal spelling itself.
+        let owned = ResourceFact::own(Resource::Composite {
+            name: name.clone(),
+            arguments: literal.as_ref().clone(),
+        });
+        let Some((frontier, written)) = unheld_composite_frontier(&owned, footprints, state) else {
+            return Ok(None);
+        };
+        if frontier.is_empty() {
+            return Ok(None);
+        }
+        written
     };
     // Every written piece is spent from its literal's whole block, so the
     // bytes lie in the literal and are named once. A length may be a term the
@@ -13620,7 +13636,7 @@ fn string_literal_composite_view(
         }
         _ => None,
     };
-    if frontier.is_empty() {
+    if written.is_empty() {
         return Ok(None);
     }
     if names_two_string_literals(&written, assumptions) {
@@ -13718,31 +13734,19 @@ fn whole_blocks_cover_pieces(
 /// literal's view.
 fn local_storage_composite_pieces(
     fact: &ResourceFact,
-    definitions: &[CompositeResourceDefinition],
+    footprints: &CallFootprints<'_>,
     state: &ExecutionState,
-    assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<(Vec<ResourceFact>, Option<UnestablishedCompositeFact>)>> {
     let Resource::Composite { name, arguments } = fact.resource() else {
         return Ok(None);
     };
-    let Some(definition) = definitions
-        .iter()
-        .find(|definition| definition.name() == name)
-    else {
+    let assumptions = footprints.assumptions;
+    let Some(definition) = footprints.implicit_definition(name) else {
         return Ok(None);
     };
-    if definition.is_recursive()
-        || definition.owns_population_authority()
-        || !definition.witnesses().is_empty()
-        || !definition.facts_are_borrow_stable()
-    {
-        return Ok(None);
-    }
     let owned = ResourceFact::own(fact.resource().clone());
-    let Some((frontier, written)) =
-        unheld_composite_frontier(&owned, definitions, state, assumptions)
-    else {
+    let Some((frontier, written)) = unheld_composite_frontier(&owned, footprints, state) else {
         return Ok(None);
     };
     let mut pieces = Vec::with_capacity(frontier.len());
@@ -14608,7 +14612,11 @@ fn prepare_contract_resource_transfer_unexplained(
     // as `cstr_at` of a literal, is intrinsic read authority on the same
     // terms: the literal's bytes decide the body's facts, and nothing can
     // write them.
+    let mut footprints = CallFootprints::new(interface, assumptions);
     for requirement in &checked_required_resources {
+        if purpose.lends() {
+            footprints.prepare(&requirement.fact, callee_state);
+        }
         let unheld_view = requirement.fact.is_view()
             && !implicit_read_views.contains(requirement)
             && caller_state
@@ -14620,13 +14628,8 @@ fn prepare_contract_resource_transfer_unexplained(
                 .view_occurrences_for_fact(&requirement.fact, assumptions)
                 .is_empty();
         if unheld_view
-            && let Some(view) = string_literal_composite_view(
-                &requirement.fact,
-                interface.composite_resource_definitions(),
-                callee_state,
-                assumptions,
-                budget,
-            )?
+            && let Some(view) =
+                string_literal_composite_view(&requirement.fact, &footprints, callee_state, budget)?
         {
             match view {
                 LiteralCompositeView::Holds => {}
@@ -14654,9 +14657,8 @@ fn prepare_contract_resource_transfer_unexplained(
         if unheld_view
             && let Some((pieces, unestablished)) = local_storage_composite_pieces(
                 &requirement.fact,
-                interface.composite_resource_definitions(),
+                &footprints,
                 callee_state,
-                assumptions,
                 budget,
             )?
             && pieces.iter().all(|piece| {
@@ -14707,26 +14709,19 @@ fn prepare_contract_resource_transfer_unexplained(
     // recursive resource into a missing-backing refusal and hide the
     // structural validation that is the real verdict on such a call. Such a
     // requirement is discharged by definitional expansion instead.
-    let empty_composite_views = if purpose.lends() {
-        checked_required_resources
-            .iter()
-            .filter(|requirement| {
-                requirement.fact.is_view()
-                    && matches!(requirement.fact.resource(), Resource::Composite { .. })
-                    && expand_all_composite_resource_facts(
-                        &ResourceContext::new_with_equalities(assumptions)
-                            .unchecked_with_fact(requirement.fact.clone()),
-                        interface.composite_resource_definitions(),
-                        &callee_state.program_point(),
-                        assumptions,
-                    )
-                    .is_some_and(|expanded| expanded.facts().is_empty())
-            })
-            .cloned()
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    let mut empty_composite_views = Vec::new();
+    let mut definitionally_empty_owned = Vec::new();
+    if purpose.lends() {
+        for requirement in &checked_required_resources {
+            if footprints.is_empty_body(&requirement.fact, callee_state) {
+                if requirement.fact.is_view() {
+                    empty_composite_views.push(requirement.clone());
+                } else {
+                    definitionally_empty_owned.push(requirement.clone());
+                }
+            }
+        }
+    }
     // D9: effects cannot overlap checked views. Implicit locals and read-only
     // storage have no owned occurrence in the caller's partition, so their
     // ranges need arithmetic separation rather than the distinct-owner rule.
@@ -14763,42 +14758,6 @@ fn prepare_contract_resource_transfer_unexplained(
         checked_required_resources
             .iter()
             .filter(|requirement| requirement_is_population_quantity(requirement))
-            .cloned()
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    // A conditional composite whose guard the assumptions decide false has an
-    // empty body on this path: it names no bytes, holds no token, and is
-    // entailed by the empty context. That is why the definitional route
-    // discharges `owns owned_item(null)` under `if item != 0` with nothing at
-    // all, while the planner's exclusive reservation would demand a direct
-    // owned entry for it and refuse. This is not weaker than the reservation:
-    // only a decided guard collapses the body, and an undecided guard leaves
-    // the composite folded, so the expansion is not empty and the requirement
-    // keeps its entry. The caller residual is still consumed definitionally
-    // below.
-    let mut checked_owned_bodies = BTreeSet::new();
-    let definitionally_empty_owned = if purpose.lends() {
-        checked_required_resources
-            .iter()
-            .filter(|requirement| {
-                requirement.fact.is_own()
-                    && matches!(requirement.fact.resource(), Resource::Composite { .. })
-                    && {
-                        let body = expand_all_composite_resource_facts(
-                            &ResourceContext::new_with_equalities(assumptions)
-                                .unchecked_with_fact(requirement.fact.clone()),
-                            interface.composite_resource_definitions(),
-                            &callee_state.program_point(),
-                            assumptions,
-                        );
-                        if body.is_some() {
-                            checked_owned_bodies.insert(requirement.fact.clone());
-                        }
-                        body.is_some_and(|expanded| expanded.is_empty())
-                    }
-            })
             .cloned()
             .collect::<Vec<_>>()
     } else {
@@ -14874,6 +14833,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 let mut adapted = Vec::new();
                 let mut restored = Vec::new();
                 let mut selected = requirement.fact.clone();
+                let mut adapter_frontier = None;
                 if composite && planning_resources
                     .directly_supporting_owned_entry(&requirement.fact, assumptions)
                     .is_none()
@@ -14887,15 +14847,15 @@ fn prepare_contract_resource_transfer_unexplained(
                     match candidate_composite_view_adapter(
                         &planning_resources,
                         &requirement.fact,
-                        interface.composite_resource_definitions(),
+                        &footprints,
                         caller_state,
-                        assumptions,
                         budget,
                         &mut unestablished,
                     )? {
                         Some(adapter) => {
                             planning_resources = adapter.resources;
                             selected = adapter.head;
+                            adapter_frontier = Some(adapter.frontier);
                             adapted = adapter.adapted;
                             restored = adapter.restored;
                         }
@@ -14932,17 +14892,26 @@ fn prepare_contract_resource_transfer_unexplained(
                 // descriptions that projection can open later. The head's
                 // escrow protects everything under it, so nothing deeper
                 // needs enumerating.
-                let singleton = ResourceContext::new_with_equalities(assumptions)
-                    .unchecked_with_fact(owned.clone());
-                let Some((_, expanded_children, written)) =
-                    expand_composite_resource_fact_with_children(
-                        &singleton,
-                        owned,
-                        interface.composite_resource_definitions(),
-                        Some(&caller_state.program_point()),
-                        assumptions,
-                    )
-                else {
+                let frontier = adapter_frontier
+                    .filter(|_| owned == &selected)
+                    .or_else(|| {
+                        footprints
+                            .get(owned)
+                            .map(|body| (body.owned.clone(), body.written.clone()))
+                    })
+                    .or_else(|| {
+                        let singleton = ResourceContext::new_with_equalities(assumptions)
+                            .unchecked_with_fact(owned.clone());
+                        expand_composite_resource_fact_with_children(
+                            &singleton,
+                            owned,
+                            interface.composite_resource_definitions(),
+                            Some(&caller_state.program_point()),
+                            assumptions,
+                        )
+                        .map(|(_, children, written)| (children, written))
+                    });
+                let Some((expanded_children, written)) = frontier else {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "could not check the frontier of a composite view".to_string(),
                     )));
@@ -15187,15 +15156,9 @@ fn prepare_contract_resource_transfer_unexplained(
     let reservation_supplies_partition = stable_view_plan.as_ref().is_some_and(|plan| {
         plan.callee_resources
             .contains_exact_facts_of(&required_resources)
-            && required_resources.composite_facts().all(|fact| {
-                let Resource::Composite { name, .. } = fact.resource() else {
-                    unreachable!("composite index")
-                };
-                checked_owned_bodies.contains(fact)
-                    && interface
-                        .composite_resource_definition(name)
-                        .is_some_and(CompositeResourceDefinition::has_argument_direct_body)
-            })
+            && required_resources
+                .composite_facts()
+                .all(|fact| fact.is_own() && footprints.get(fact).is_some())
     });
     let canonical_resources = if reservation_supplies_partition {
         None
@@ -15203,11 +15166,12 @@ fn prepare_contract_resource_transfer_unexplained(
         let canonical_state = caller_state
             .clone()
             .with_resource_context(required_resources.clone());
-        let Some(canonical) = expand_all_composite_resource_facts_at_state(
+        let Ok(canonical) = checked_expand_all_composite_resource_facts_at_state(
             &required_resources,
             interface.composite_resource_definitions(),
             &canonical_state,
             assumptions,
+            Some(&footprints),
         ) else {
             return Ok(Err(RuntimeError::FunctionContract(format!(
                 "could not expand required composite resources before call ({})",
@@ -19930,6 +19894,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
         definitions,
         at,
         assumptions,
+        None,
     )
     .ok()
 }
@@ -19939,6 +19904,7 @@ fn checked_expand_all_composite_resource_facts_with_composites(
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
     assumptions: &PureFactContext,
+    footprints: Option<&CallFootprints<'_>>,
 ) -> Result<(ResourceContext, Vec<ResourceFact>), crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
     let mut opened = Vec::new();
@@ -19985,8 +19951,13 @@ fn checked_expand_all_composite_resource_facts_with_composites(
             })?
             .0;
     }
-    let (resources, composites) =
-        expand_composite_resource_context(&cached, definitions, at, assumptions)?;
+    let (resources, composites) = expand_composite_resource_context_with_footprints(
+        &cached,
+        definitions,
+        at,
+        assumptions,
+        footprints,
+    )?;
     opened.extend(composites);
     Ok((resources, opened))
 }
@@ -20059,8 +20030,14 @@ pub(super) fn expand_all_composite_resource_facts_at_state(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
-    checked_expand_all_composite_resource_facts_at_state(context, definitions, state, assumptions)
-        .ok()
+    checked_expand_all_composite_resource_facts_at_state(
+        context,
+        definitions,
+        state,
+        assumptions,
+        None,
+    )
+    .ok()
 }
 
 pub(super) fn checked_expand_all_composite_resource_facts_at_state(
@@ -20068,6 +20045,7 @@ pub(super) fn checked_expand_all_composite_resource_facts_at_state(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
+    footprints: Option<&CallFootprints<'_>>,
 ) -> Result<ResourceContext, crate::kernel::ContractEntryRefusal> {
     let (expanded, _) =
         expand_checked_authority_controls(context, definitions, state, assumptions)?;
@@ -20076,6 +20054,7 @@ pub(super) fn checked_expand_all_composite_resource_facts_at_state(
         definitions,
         &state.program_point(),
         assumptions,
+        footprints,
     )
     .map(|(resources, _)| resources)
 }
