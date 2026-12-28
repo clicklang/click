@@ -4299,3 +4299,4 @@ generated in resource bodies. Speed not measured.
 - 15:49 (real, 12-28): 435 FIX 2db5f7d2b7 (13 lines, on master a430638ab4, local): standing approval if corpus + random set lose nothing; lane 29 checks. Follow-ups c842144ac8/7981118177: 227/-43 lines, gate 11,432, Clippy, fact audit ok; user after 380/381.
 - 15:52 (real, 12-28): Charon live: master 360/360; 419+423 restarted, ~17:35 (62 of 62 finished passed before the time limit).
 - 15:57 (real, 12-28): 421 d0775df614 HELD: freed struct with field resource listing fields one by one refused beside a kept resource (112 of grid; true contracts). Lane 26 fixes. 442: no verified callee in ~20 tries (realloc, C++ dtors open). 437 narrow: 4 mdtests pass again.
+- 16:00 (real, 12-28): lock rule on master b768518bbe (local lane 14): gate 11,433+5, Clippy, 2,539 scaling, audit 0 of 1,013,996 ok. With 425 = 18d6515a34 next.

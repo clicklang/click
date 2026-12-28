@@ -30,7 +30,7 @@ No checked-in contract or proof had to change. `docs/internals/mutex-resource-co
 
 **Tests:** seven mdtests (five refused, two accepted), three unit tests with tables of accepted and refused contracts, and two scaling tests.
 
-Before the latest merge with master: `scripts/check.sh`, strict Clippy, all scaling tests, and `scripts/audit.sh fact-stability` (0 failing). The nightly suite was not run.
+Before the latest merge with master, on master a430638ab4: `scripts/check.sh` (11,433 tests), strict Clippy, all 2,539 scaling tests, and `scripts/audit.sh fact-stability` (0 failing). The nightly suite was not run.
 
 ```text
 Design check
