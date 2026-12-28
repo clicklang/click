@@ -215,3 +215,44 @@ fn copy_scopes_visit_each_declaration_and_its_uses_once() {
         );
     }
 }
+
+/// All arms have owners. Building a Boolean match for each one would
+/// re-emit every other arm for every payload.
+#[test]
+fn owning_variants_are_elaborated_once_per_arm() {
+    use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramType};
+    use std::fmt::Write;
+    let mut samples = Vec::new();
+    for count in [8, 32, 128] {
+        let ty = AlgebraicType::with_imports(
+            "Choice".into(),
+            vec![],
+            (0..count)
+                .map(|i| AlgebraicVariantType {
+                    name: format!("Arm{i}"),
+                    fields: vec![AlgebraicValueType::Program(ProgramType::UInt32)],
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            [],
+        )
+        .unwrap();
+        let mut source = String::from("resource slot(o: Choice) { match o {");
+        for i in 0..count {
+            writeln!(source, "Choice::Arm{i}(value) => {{ owns item(value); }},").unwrap();
+        }
+        source.push_str("} }");
+        let mut parser = enum_resource_parser(&source, &ty);
+        let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_resource_definition(false).unwrap()
+        });
+        let body = parsed.composite_body.as_ref().unwrap();
+        assert!(body.payloads.is_some());
+        assert_eq!(body.contains.len(), count);
+        assert!(work >= count);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}

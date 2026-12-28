@@ -6814,7 +6814,17 @@ pub(super) fn describe_program_value(
 ) -> String {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Parameter(term) => format!("{term:?}"),
+        value @ ProgramValue::Parameter(_) => {
+            // A captured enum argument still names the entry value. A
+            // resource projection spells it without its enclosing binding.
+            use crate::surface::proof_diagnostics::render;
+            let mut labels = if parameter_binding.parameters.is_empty() {
+                render::MemoryStateLabels::ambient()
+            } else {
+                render::MemoryStateLabels::naming(parameter_binding)
+            };
+            render::source_stored_value(&value.clone().into(), &mut labels)
+        }
         ProgramValue::Void => "void".to_string(),
         value @ ProgramValue::Int128(_) => {
             let (_, word) = value.written_integer_operand().expect("wide integer word");
