@@ -98,3 +98,9 @@ Contracts about memory held: 61 of 61 on both. Replace "The 2 lost contracts" by
 No checked way round: `q[n + k]` holding `q[0..n + i]`, a predicate as the guard, a condition nested in a second resource.
 
 Not covered: row 425 (zero-count resources), its own fix.
+
+Two more rows for the array-index table:
+| `2 * i < n implies q[2 * i] == 1` | Name the index: `forall (k: int32) { 0 <= k and k < n and k == 2 * i implies q[k] == 1 }` |
+| `u + h < 4u32`, then `q[u + h]` (unsigned) | Add `0u32 <= u + h` |
+
+Checks on f809e943d9: gate, Clippy, 2,530 scaling tests ok; repository programs broken: 0. Audit pending. Lane 21 found no hole on 6741c27c97; rerun on f809e943d9 pending.

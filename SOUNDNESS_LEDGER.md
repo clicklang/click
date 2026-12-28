@@ -4151,3 +4151,4 @@ generated in resource bodies. Speed not measured.
 - 09:29 (real, 12-28): #8143 queued. FREED-POINTER + 388 combined trial 05a9c9cb23 (TRIAL=8; +185 lines from lane 23). Pre-merge totals: lane 7's 60 of 1,176 lost, 64 -> 4 false; padded 12-24 of 160 lost (all at the step limit); totals restarted, a few hours.
 - 09:30 (real, 12-28): 425 eb96e7da88 audit 0 of 813,130; gate rerunning (OOM first); lane 17's 1,451 false vs 419/423: no new hole.
 - 09:30 (real, 12-28): 423 simple rule = f6d91a3dd6 on c29f19200d (227-line file); checks just started; lanes 3, 7, 17 attack.
+- 09:32 (real, 12-28): lock rule f809e943d9 gate ok; lane 21 no hole on the previous version; rerun of bounds + uncovered areas asked.
