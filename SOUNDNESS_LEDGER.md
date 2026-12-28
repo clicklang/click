@@ -4199,3 +4199,4 @@ generated in resource bodies. Speed not measured.
 - 11:15 (real, 12-28): lane 3: of 1,800 nightly-only files exactly ONE broke since 66b03537ca (the rbtree one); linux-rbtree tests next.
 - 11:17 (real, 12-28): rbtree repair 863f9079ae (lane 12, not pushed; gate till ~11:50): coverage index no longer adds weight/registers ends; proof unedited. NEEDS USER YES. Older weakness: initialized lookup by name not class -> linked to 427 (lane 13).
 - 11:28 (real, 12-28): lane 7: 46/95 b602a7c6d3 0 of 656 false (mixed widths); small 388 1ea53e3157 0 of 700 false loops so far.
+- 11:30 (real, 12-28): 421 = d21651306a gate ok (page421.md, pr-field-resources.md); lane 20 attacks, lane 26 merges it over 380+381 (9c5b76cb2e) + recount; lane 3 all-in.
