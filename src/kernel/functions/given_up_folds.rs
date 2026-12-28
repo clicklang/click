@@ -261,6 +261,47 @@ fn read_fold<'a>(
     }
 }
 
+/// Whether every block a fold owns is a definite allocation at a parameter of
+/// its definition, with no case to choose and no resource inside. A call that
+/// takes such a fold frees those blocks, so they need no record. The work is the
+/// clauses of the definition.
+pub(in crate::kernel) fn owns_only_definite_blocks(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let name = match fact.resource() {
+        Resource::Composite { name, .. } => name.as_str(),
+        Resource::Instance(instance) => instance.name(),
+        _ => return false,
+    };
+    let at_a_parameter = |definition: &CompositeResourceDefinition,
+                          argument: Option<&SpecExpression>| {
+        matches!(
+            argument,
+            Some(SpecExpression::ProgramExpression(ProgramExpression::Variable(name)))
+                if definition.parameters.iter().any(|parameter| parameter.binding_name() == name)
+        )
+    };
+    composite_definition(definitions, name).is_some_and(|definition| {
+        definition.matched.is_none()
+            && definition.condition.is_none()
+            && definition.children.is_empty()
+            && definition.contains.iter().all(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                match clause.term() {
+                    ResourceTerm::Memory(_) => true,
+                    ResourceTerm::Token {
+                        name, arguments, ..
+                    } => {
+                        name != ResourceFact::ALLOCATION_RESOURCE_NAME
+                            || at_a_parameter(definition, arguments.first())
+                    }
+                    _ => false,
+                }
+            })
+    })
+}
+
 /// The folds a call was `lent`, and those it `consumed` and `returned` at the
 /// same arguments, which is as good as lent. One lookup for each fold.
 pub(in crate::kernel) fn folds_given_back<'a>(

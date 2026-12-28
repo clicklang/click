@@ -5641,7 +5641,8 @@ fn execute_verified_function_applications_with_suspension(
                 .consumed_inputs
                 .iter()
                 .filter(|input| !input.moves_intact(interface))
-                .map(|input| &input.fact),
+                .map(|input| &input.fact)
+                .filter(|fact| !owns_only_definite_blocks(fact, definitions)),
             definitions,
             &entry_state,
             &effective_assumptions,
@@ -12307,7 +12308,7 @@ mod allocation_continuity_tests;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, folds_given_back,
-    with_fold_facts,
+    owns_only_definite_blocks, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
