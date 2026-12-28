@@ -7716,7 +7716,7 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     values: [&ProgramValue; 2],
     assumptions: &PureFactContext,
 ) -> bool {
-    if SpecificationAccessScope::is_active() || !state.memory().heap_may_have_reused_a_block() {
+    if SpecificationAccessScope::is_active() || !state.heap_may_have_reused_a_block() {
         return false;
     }
     let mut integer = false;

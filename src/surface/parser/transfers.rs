@@ -59,13 +59,24 @@ pub(in crate::surface) fn runtime_binding() -> Result<ThreadRuntimeBinding, Clic
     Ok(runtime_interface()?.binding.clone())
 }
 
-pub(in crate::surface) fn transfer_runtime(
-    transfers: &[DependentTransfer],
-) -> Result<Option<&'static ThreadRuntimeBinding>, ClickError> {
-    if transfers.iter().any(|t| t.source.is_invocation()) {
-        Ok(Some(&runtime_interface()?.binding))
-    } else {
-        Ok(None)
+impl FunctionBlock {
+    pub(in crate::surface) fn apply_dependent_transfers(
+        &self,
+        function: ProgramFunction,
+    ) -> Result<ProgramFunction, ClickError> {
+        let transfers = &self.dependent_transfers;
+        let runtime = if transfers.iter().any(|t| t.source.is_invocation()) {
+            Some(&runtime_interface()?.binding)
+        } else {
+            None
+        };
+        function
+            .with_dependent_transfers(transfers, runtime)
+            .map_err(|message| {
+                ClickError::new(message)
+                    .at_declaration(self.signature().name())
+                    .with_proof_refusal(ProofRefusal::Contract)
+            })
     }
 }
 
@@ -527,8 +538,12 @@ impl Parser {
     ) -> Result<(), ClickError> {
         // A deposited assertion supplies the associated type on the
         // resulting lifetime. Keep its syntax for typing future calls only.
+        let supplied = supplied
+            .iter()
+            .map(|b| (b.binder_identity, b))
+            .collect::<BTreeMap<_, _>>();
         let actual = |id: ResourceBinder| {
-            let argument = supplied.iter().find(|b| b.binder_identity == id)?;
+            let argument = supplied.get(&id)?;
             let ResourceClause::Named { resource, .. } =
                 self.names.resource_targets.get(&argument.instance)?
             else {

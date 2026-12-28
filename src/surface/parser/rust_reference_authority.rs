@@ -535,7 +535,15 @@ pub(super) fn derive_reference_authority(
         copy(&mut output, &mut moved, index);
         index += 1;
     }
-    let (tokens, positions) = output.into_iter().unzip();
+    // Leave receiver identifiers visible to parameter renaming, but
+    // distinguish reads in inferred loan selectors until this pass.
+    let (tokens, positions) = output
+        .into_iter()
+        .map(|(token, position)| match token {
+            Token::RustLoanRead => (Token::Star, position),
+            token => (token, position),
+        })
+        .unzip();
     Ok((tokens, positions, moved))
 }
 
@@ -1040,15 +1048,16 @@ pub(super) fn states_authority(clause: &[Spanned], parameter: &str) -> bool {
     }) && names(clause, parameter)
 }
 
-/// Whether `clause` names `parameter` anywhere. A field or path segment of
-/// the same spelling, `result.value` for a parameter `value`, is not it.
+/// A field or path segment of the same spelling does not name the
+/// parameter. Reading a selector in an inferred loan, like the length
+/// of another vector, also states no authority over that parameter.
 fn names(clause: &[Spanned], parameter: &str) -> bool {
     clause.iter().enumerate().any(|(at, (token, _))| {
         matches!(token, Token::Ident(word) if word == parameter)
             && !(at > 0
                 && matches!(
                     clause[at - 1].0,
-                    Token::Dot | Token::Arrow | Token::ColonColon
+                    Token::Dot | Token::Arrow | Token::ColonColon | Token::RustLoanRead
                 ))
     })
 }

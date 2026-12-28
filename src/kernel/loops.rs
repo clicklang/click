@@ -3820,9 +3820,9 @@ fn loop_exit_state_difference(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
-        maybe_freed: _,
         // The function's own, the same on every path.
         resource_definitions: _,
+        maybe_freed: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -6293,7 +6293,9 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
-    let guard_state = with_selected_arm_views_attached(
+    // The guard and the exit are both read at the head, so one decision
+    // serves them; only the guard goes on to add the remaining views.
+    let attached_top_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
         &entry_state,
@@ -6315,7 +6317,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     let guard_state = with_selected_arm_views(
-        &guard_state,
+        &attached_top_state,
         &top_state,
         &entry_state,
         invariant_checks,
@@ -6340,18 +6342,7 @@ pub(super) fn prepare_loop_top_state(
         .resources()
         .publish_memory_changes_from(&before_views, assumptions);
     // The exit also keeps each observation attached to its owned instance.
-    let premise_state = top_state.clone();
-    let top_state = with_selected_arm_views_attached(
-        top_state,
-        &premise_state,
-        &entry_state,
-        invariant_checks,
-        &iterations,
-        definitions,
-        assumptions,
-        budget,
-    )?;
-    let mut top_state = top_state;
+    let mut top_state = attached_top_state;
     let mut body_state = body_state;
     let left_with_frame = if resource_specs.is_empty() {
         None
@@ -8189,6 +8180,22 @@ pub(super) fn evaluate_loop_effect_segment_value_retained(
     .map(|(value, _)| value))
 }
 
+/// Whether an operand's obligation is that a cell it reads was written, and
+/// the operand belongs to a held body. The fold of that body read the cell, so
+/// it was written, and it cannot change while the body is held. This covers
+/// what the operand reads and no other cell of the body, which a fold does not
+/// read. A division's own domain stays owed.
+pub(super) fn held_body_defines_read(
+    obligation: &ProofObligation,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.should_assume_held_resource_domains()
+        && matches!(
+            obligation.proposition(),
+            Proposition::MemoryReadDefined { .. }
+        )
+}
+
 fn evaluate_loop_effect_segment_value_retained_capturing(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -8240,17 +8247,8 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
             "{label} had no evaluation path"
         ))));
     };
-    // The fold of a held body read this cell, so it was written, and it cannot
-    // change while the body is held. This covers what the operand reads and
-    // no other cell of the body, which a fold does not read.
-    if assumptions.should_assume_held_resource_domains() {
-        path.obligations.retain(|obligation| {
-            !matches!(
-                obligation.proposition(),
-                Proposition::MemoryReadDefined { .. }
-            )
-        });
-    }
+    path.obligations
+        .retain(|obligation| !held_body_defines_read(obligation, assumptions));
     if !path.obligations.is_empty() {
         // Named by the sentences their lowering wrote; the kernel has no
         // source spelling of the conditions themselves.

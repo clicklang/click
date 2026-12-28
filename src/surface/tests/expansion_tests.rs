@@ -679,24 +679,6 @@ fn a_finishing_match_arm_replays_at_the_return_state_join() {
     }
 }
 
-/// A `loop` written directly in a `with` body expands there, and the expanded
-/// proof still restores the resource at the end of the body.
-#[test]
-fn a_loop_in_a_with_body_expands_in_its_written_scope() {
-    let c = "int f(int *p) { p[0] = 3; while (1) { p[0] = 2; break; } return 0; }";
-    let source = "verifying \"t.c\";\n\
-        resource two(p: int32*) { owns *p; fact *p == 2; }\n\
-        int32 f(int32* p) { owns two(p); ensures result == 0; } by {\n\
-        with(two(p)) {\nstep();\nloop { decreases 1; }\n}\n\
-        step_until(function.exit);\nclose();\n}\n";
-    let sources = [("t.c", c)];
-    let position = expansion::position_at_offset(source, source.find("loop {").expect("the loop"));
-    let expanded = expand_c_tactic_source_at(source, &sources, position.line, position.column)
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    assert_ne!(expanded, source);
-    verify_c_sources(&expanded, &sources).unwrap_or_else(|error| panic!("{expanded}: {error}"));
-}
-
 /// A closer written inside a `have` of a `with` body expands alone, in one
 /// scope and in two.
 #[test]
@@ -737,6 +719,24 @@ fn a_nested_closer_in_a_with_body_expands_alone() {
         assert_ne!(expanded, source);
         verify_c_sources(&expanded, &sources).unwrap_or_else(|error| panic!("{expanded}: {error}"));
     }
+}
+
+/// A `loop` written directly in a `with` body expands there, and the expanded
+/// proof still restores the resource at the end of the body.
+#[test]
+fn a_loop_in_a_with_body_expands_in_its_written_scope() {
+    let c = "int f(int *p) { p[0] = 3; while (1) { p[0] = 2; break; } return 0; }";
+    let source = "verifying \"t.c\";\n\
+        resource two(p: int32*) { owns *p; fact *p == 2; }\n\
+        int32 f(int32* p) { owns two(p); ensures result == 0; } by {\n\
+        with(two(p)) {\nstep();\nloop { decreases 1; }\n}\n\
+        step_until(function.exit);\nclose();\n}\n";
+    let sources = [("t.c", c)];
+    let position = expansion::position_at_offset(source, source.find("loop {").expect("the loop"));
+    let expanded = expand_c_tactic_source_at(source, &sources, position.line, position.column)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert_ne!(expanded, source);
+    verify_c_sources(&expanded, &sources).unwrap_or_else(|error| panic!("{expanded}: {error}"));
 }
 
 #[test]

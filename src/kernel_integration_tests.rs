@@ -133,3 +133,23 @@ fn direct_loop_guard_has_the_existing_conditional_clause_spelling() {
         "{source}"
     );
 }
+
+/// An equality puts unwritten bytes inside the eight-byte field read here. The
+/// cell those facts select is too narrow for the read, so the read stays at
+/// its written address, as it does without them.
+#[test]
+fn a_narrow_cell_only_facts_select_does_not_refuse_a_wide_read() {
+    let fixture = crate::inputs::parse_mdtest(
+        std::path::Path::new("unfolding.md"),
+        include_str!(
+            "../mdtests/unfolding_a_struct_does_not_write_bytes_inside_an_eight_byte_field.md"
+        ),
+    )
+    .unwrap();
+    let sources = crate::source::source_refs(&fixture.c_sources);
+    let lines = capture(|| {
+        crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
+            .unwrap_err();
+    });
+    assert!(lines.is_empty(), "{lines:#?}");
+}

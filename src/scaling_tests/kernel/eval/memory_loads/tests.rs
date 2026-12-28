@@ -1126,9 +1126,10 @@ fn logical_pointer_read_queries_do_not_scan_unrelated_definitions() {
         let application = Address::loaded_value(&intern_memory_ref(&memory), &address);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let class = branch.equality_graph.address_class(&value).unwrap();
-                let other = branch.equality_graph.address_class(&application).unwrap();
-                assert_eq!(branch.equality_graph.address_class_root(class), other);
+                let graph = &branch.equality_graph;
+                let a = graph.register_address(&value);
+                let b = graph.register_address(&application);
+                assert_eq!(graph.address_class(a), graph.address_class(b));
             })
         });
         assert!(work < 100, "size={size}, work={work}");

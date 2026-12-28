@@ -2338,7 +2338,7 @@ impl ClauseLowering<'_> {
                     resource_arguments.iter().zip(parameter_types).enumerate()
                 {
                     let (inner, source) = resource_argument_source(argument);
-                    let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                    let value = if resource_argument_has_call(inner) {
                         let selected = match source {
                             crate::kernel::ResourceStateSource::Entry => entry_state,
                             crate::kernel::ResourceStateSource::Current
@@ -2348,6 +2348,7 @@ impl ClauseLowering<'_> {
                             inner,
                             &assumptions,
                             ContractEnvironment::new(values, array_refs),
+                            entry_state,
                             selected,
                             result,
                             true,
@@ -2694,6 +2695,25 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
     resource_argument_to_program_expression(argument)
 }
 
+/// A pure function can supply an operand of a machine calculation just
+/// as it can supply the entire argument. Keep the calculation together
+/// for specification lowering at both definition and call sites.
+pub(in crate::surface) fn resource_argument_has_call(argument: &SyntaxTerm) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match argument {
+        SyntaxTerm::Call { .. } => true,
+        SyntaxTerm::Old(inner) => resource_argument_has_call(inner),
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right) => {
+            resource_argument_has_call(left) || resource_argument_has_call(right)
+        }
+        _ => false,
+    }
+}
+
 /// A quotient in a resource argument has the total specification semantics
 /// of an ensures clause, even under another operation. Sending it through
 /// the C evaluator would impose a spurious nonzero-divisor obligation.
@@ -2894,7 +2914,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         | SyntaxTerm::RangeFold { .. }
         | SyntaxTerm::Call { .. }
         | SyntaxTerm::MethodCall { .. } => Err(ClickError::new(
-            "this resource argument requires a C expression; a specification call must be a complete argument of a declared resource in a function contract",
+            "this resource argument requires a C expression; a function contract also accepts a specification call or arithmetic on its result",
         ).with_kind(crate::surface::ClickErrorKind::Unsupported)),
         SyntaxTerm::Exact(_) => Err(ClickError::new(
             "a declared resource argument is a C expression and has no `exact` read; read the place as ordinary C",
@@ -3971,7 +3991,9 @@ pub(in crate::surface) fn array_refs_for_values(
 
 /// The parameter names explicitly read by a resource clause. Iterated clauses
 /// retain their existing environment construction until their binders are handled.
-fn resource_clause_referenced_names(resource: &ResourceClause) -> Option<BTreeSet<String>> {
+pub(in crate::surface) fn resource_clause_referenced_names(
+    resource: &ResourceClause,
+) -> Option<BTreeSet<String>> {
     match resource {
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => Some(
             super::source_layout::contract_segment_referenced_names(segment),

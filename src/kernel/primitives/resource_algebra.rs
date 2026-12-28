@@ -711,20 +711,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = insert_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer.clone(),
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = insert_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
             }
         }
         if let Resource::Iterated(iterated) = fact.resource() {
@@ -1115,20 +1115,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = remove_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer,
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = remove_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer,
+                    entry,
+                );
             }
         }
         for block in prepared_argument_resource_blocks(fact) {
@@ -1988,6 +1988,31 @@ impl ResourceContext {
             .get(&identity)
             .is_some_and(|entries| entries.len() == 1);
         (!valid).then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(fact.clone()))
+    }
+
+    /// Implicit call bindings require exactly one owned occurrence. Read
+    /// the cardinality of that shape's index before inspecting any fact.
+    pub(crate) fn unique_owned_instance_of_shape(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> Option<&ResourceInstance> {
+        let entries = self
+            .storage
+            .index
+            .instance_shapes
+            .get(&(name.to_string(), arity))?;
+        if entries.len() != 1 {
+            return None;
+        }
+        match self.fact(*entries.iter().next()?) {
+            ResourceFact::Own(Resource::Instance(instance), quantity)
+                if quantity.as_const() == Some(1) =>
+            {
+                Some(instance)
+            }
+            _ => None,
+        }
     }
 
     /// The owned instances of one resource family and arity.
@@ -7181,6 +7206,65 @@ impl ResourceContext {
         if string_literal_blocks_may_alias(&range.base().base, &pointer.base) {
             return false;
         }
+        // Every candidate below is an owned member of the operand's own
+        // block, and the two operands need distinct members. Most small
+        // compositions a cell is asked against cannot supply them.
+        crate::instrumentation::record_deterministic_work(1);
+        let (range_block, pointer_block) = (&range.base().base, &pointer.base);
+        let index = &self.storage.index;
+        let may_hold_both = if range_block == pointer_block {
+            index.shared_owned_memory_blocks.contains_key(range_block)
+        } else {
+            index.owned_memory_by_block.contains_key(range_block)
+                && index.owned_memory_by_block.contains_key(pointer_block)
+        };
+        if !may_hold_both {
+            return false;
+        }
+        let mut range_answers = BTreeMap::<ResourceEntryId, bool>::new();
+        let mut holds_range = |entry: &ResourceEntryId| {
+            *range_answers.entry(*entry).or_insert_with(|| {
+                self.fact(*entry)
+                    .memory_own_range()
+                    .is_some_and(|available| range_contained(range, available))
+            })
+        };
+        let mut pointer_answers = BTreeMap::<ResourceEntryId, bool>::new();
+        let mut holds_pointer = |entry: &ResourceEntryId| {
+            *pointer_answers.entry(*entry).or_insert_with(|| {
+                self.fact(*entry)
+                    .memory_own_range()
+                    .is_some_and(|available| contains_pointer(pointer, available))
+            })
+        };
+        // Any fact that relates the queried scalar to another widens the
+        // conservative indexes below to the whole block. Ask the members
+        // filed under the two written roots first: a distinct pair of them
+        // that holds the operands already decides the query. A constant
+        // base has no root to key on.
+        let written_root_members = |base: &Address| {
+            let root = memory_base_root(base);
+            root.1.as_ref()?;
+            crate::instrumentation::record_deterministic_work(1);
+            self.storage.index.owned_memory_by_root.get(&root)
+        };
+        if let Some(owner) = written_root_members(range.base()).and_then(|members| {
+            members
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .find(|entry| holds_range(entry))
+        }) && written_root_members(pointer).is_some_and(|members| {
+            members
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .any(|entry| {
+                    entry != owner
+                        && !self.members_are_string_literals(*entry, *owner)
+                        && holds_pointer(entry)
+                })
+        }) {
+            return true;
+        }
         // A failed separation query must not ask every other parameter
         // object in the shared block. These conservative containment indexes
         // select the same possible owners as the full scan; the caller's
@@ -7190,12 +7274,7 @@ impl ResourceContext {
         self.cross_check_owned_candidates(&range.base().base, &range_candidates, |available| {
             range_contained(range, available)
         });
-        let range_position = range_candidates.into_iter().find(|entry| {
-            self.fact(*entry)
-                .memory_own_range()
-                .is_some_and(|available| range_contained(range, available))
-        });
-        let Some(range_position) = range_position else {
+        let Some(range_position) = range_candidates.into_iter().find(&mut holds_range) else {
             return false;
         };
         let pointer_candidates =
@@ -7207,10 +7286,7 @@ impl ResourceContext {
         pointer_candidates.into_iter().any(|entry| {
             entry != range_position
                 && !self.members_are_string_literals(entry, range_position)
-                && self
-                    .fact(entry)
-                    .memory_own_range()
-                    .is_some_and(|available| contains_pointer(pointer, available))
+                && holds_pointer(&entry)
         })
     }
 
@@ -9290,6 +9366,31 @@ impl ResourceContext {
         Some(owners)
     }
 
+    /// Whether independent owners here hold all of an unwritten object.
+    pub(in crate::kernel) fn owns_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            return self.owners_of_object(object, size, assumptions).is_some();
+        }
+        // No piece shows where a clause of unknown length ended, so the clause
+        // itself is still held.
+        self.unwritten_clauses(object).is_some_and(|(_, clauses)| {
+            clauses
+                .iter()
+                .any(|(_, range)| range.start_pointer() == *object || range.base() == object)
+                && clauses.iter().all(|(_, range)| {
+                    let own = ResourceFact::own_memory((*range).clone());
+                    let held = self.storage.index.exact.get(&own);
+                    held.and_then(|entries| entries.iter().next())
+                        .is_some_and(|entry| self.source_entry(*entry) == Some(*entry))
+                })
+        })
+    }
+
     /// The owners that together supply `range`, where the facts decide them.
     pub(in crate::kernel) fn owners_of_range<'a>(
         &'a self,
@@ -10425,7 +10526,7 @@ impl ResourceContext {
                 return None;
             }
             let combined = match joined {
-                None => piece,
+                None => piece.clone(),
                 Some(ref prior) => {
                     // The part joined so far stays inside this walk. Only the
                     // request reaches a holder, so only it has to be proved to
@@ -10447,7 +10548,20 @@ impl ResourceContext {
             // Do not continue a chain outside the footprint the query names.
             // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
-                return None;
+                // Two owners that met inside this piece can have been joined
+                // past the request's end. The walk ends with the part of the
+                // piece the request still needs.
+                let prior = joined.as_ref()?.memory_own_range()?;
+                let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
+                let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                // The holder gives up the part under its own name for the
+                // block, so taking it needs no further alias reasoning.
+                let given = available
+                    .memory_own_range()
+                    .and_then(|held| last_piece_as_held(held, piece_range, &last))
+                    .unwrap_or(last);
+                return resource_fact_entails(&whole, required, assumptions)
+                    .then(|| visit(next, &ResourceFact::own_memory(given)))?;
             }
             if !in_parts {
                 visit(next, available)?;
@@ -17216,6 +17330,67 @@ fn join_chain_prefix(
     )
 }
 
+/// The part of `piece` from the end of `prefix` to the end of `request`, when
+/// `piece` starts where `prefix` ends and holds all of that part.
+fn last_piece_of_request(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    request: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(piece)
+        || !plain(request)
+        || piece.element_width() != request.element_width()
+        || piece.base() != request.base()
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (piece.stored_bounds(), request.stored_bounds());
+    let last = MemoryRange::from_bound_operands(
+        piece.base().clone(),
+        start.clone(),
+        end.clone(),
+        piece.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(piece);
+    memory_range_covers(piece, &last, assumptions).then_some(last)
+}
+
+/// `last`, the end part of `piece`, at the base of `held`, when `piece` is
+/// `held` with only its base respelled.
+fn last_piece_as_held(
+    held: &MemoryRange,
+    piece: &MemoryRange,
+    last: &MemoryRange,
+) -> Option<MemoryRange> {
+    if held.base() == piece.base()
+        || held.has_wide_bounds()
+        || held.has_holes()
+        || held.element_width() != piece.element_width()
+        || held.stored_bounds() != piece.stored_bounds()
+    {
+        return None;
+    }
+    let [start, end] = last.stored_bounds();
+    Some(
+        MemoryRange::from_bound_operands(
+            held.base().clone(),
+            start.clone(),
+            end.clone(),
+            held.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(held),
+    )
+}
+
 /// Whether two ranges are named through one provenance.
 fn ranges_share_a_carrier(
     left: &MemoryRange,
@@ -18407,6 +18582,7 @@ mod shared_wide_bound_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
         include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/last_piece_cut.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );

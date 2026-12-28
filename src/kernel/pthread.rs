@@ -160,13 +160,14 @@ fn freshen_shared_mutex_payload(
     {
         return Ok((state.clone(), Vec::new()));
     }
-    let description = state
-        .mutex_ledger
-        .as_ref()
-        .and_then(|ledger| ledger.protected_type(mutex))
-        .ok_or_else(|| RuntimeError::MissingMutexUse {
-            mutex: mutex.clone(),
-        })?;
+    let missing = || RuntimeError::MissingMutexUse {
+        mutex: mutex.clone(),
+    };
+    let ledger = state.mutex_ledger.as_ref().ok_or_else(missing)?;
+    if ledger.is_empty_unlocked(mutex) {
+        return Ok((state.clone(), Vec::new()));
+    }
+    let description = ledger.protected_type(mutex).ok_or_else(missing)?;
     let definition = environment
         .modeled_mutex_definitions
         .get(description.family())
@@ -328,6 +329,7 @@ fn mutex_paths(
                     selected_authority(ResourceFamily::MutexUse),
                     selected_authority(ResourceFamily::MutexGuard),
                     selected_state,
+                    &mut path.obligations,
                     &current,
                     environment,
                     budget,
@@ -420,6 +422,7 @@ fn mutex_exchange(
     access: Option<super::AuthorityId>,
     guard: Option<super::AuthorityId>,
     payload: Option<super::InstanceId>,
+    obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
@@ -500,7 +503,7 @@ fn mutex_exchange(
             payload,
             budget,
             source,
-            super::mutexes::ProtocolSite::Own,
+            obligations,
         )
         .map_err(|error| error.into_runtime_error(mutex))?
     } else {
