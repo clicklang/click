@@ -29,7 +29,7 @@ Design check
 
 ## Checks
 
-`scripts/check.sh` (11,410 + 5 fixture tests), all 359 expansion tests and Clippy passed before the latest merge with master. Of 1,296 generated programs, 648 panicked before and none do now; no program that misuses a freed pointer was accepted. Not run: nightly, cJSON.
+`scripts/check.sh` (11,415 + 5 fixture tests), all 359 expansion tests and Clippy passed before the latest merge with master. Of 1,296 generated programs, 648 panicked before and none do now; no program that misuses a freed pointer was accepted. Not run: nightly, cJSON.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

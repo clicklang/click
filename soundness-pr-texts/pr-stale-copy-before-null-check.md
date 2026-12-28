@@ -31,7 +31,7 @@ Design check
 
 ## Checks
 
-`scripts/check.sh` (11,410 + 5 fixture tests), all 359 expansion tests and Clippy passed before the latest merge with master. In 834 generated programs that store the pointer and free the block in one function, no misuse is accepted any more and no correct program was lost. Not run: nightly, cJSON, the audits.
+`scripts/check.sh` (11,415 + 5 fixture tests), all 359 expansion tests and Clippy passed before the latest merge with master. In 834 generated programs that store the pointer and free the block in one function, no misuse is accepted any more and no correct program was lost. Not run: nightly, cJSON, the audits.
 
 ## Not covered
 
