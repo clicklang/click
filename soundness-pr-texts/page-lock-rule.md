@@ -79,3 +79,22 @@ Both verify. Each is refused if it states the other value without the `views` li
 
 - A contract that is declared but not verified is trusted, as today.
 - A proof body can still state a stale value. No false result has come from that.
+
+
+## UPDATE for f809e943d9 (merge into the page before sending; hold until gate + lane 21's attack)
+
+Contracts about memory held: 61 of 61 on both. Replace "The 2 lost contracts" by:
+
+**Array indexes.** Click follows one stated comparison, so `forall (k: int32) { 0 <= k and k < n - 1 implies q[k] <= q[k + 1] }` works with `q[0..n]` held. No further arithmetic. Refused until the bound is stated:
+
+| Refused | Way round, checked |
+|---|---|
+| `0 <= i and i < n implies q[n - 1 - i] == 1` | Add `defined(n - 1 - i) and 0 <= n - 1 - i and n - 1 - i < n` before `implies` |
+| `i == 1 or i == 2 implies q[i] == 1`, holding `q[0..4]` | Parenthesise the `or`, add `and 0 <= i and i < 4` |
+| `0 <= i and i <= n - 1 and n <= 4 implies q[i] == 1`, holding `q[0..4]` | Add `and i < 4` |
+| `q[n / 2] == 1` | Add `requires 0 <= n / 2 and n / 2 < n` |
+| `m == q + 3`, then `m[-1]` | Write `q[2]` |
+
+No checked way round: `q[n + k]` holding `q[0..n + i]`, a predicate as the guard, a condition nested in a second resource.
+
+Not covered: row 425 (zero-count resources), its own fix.
