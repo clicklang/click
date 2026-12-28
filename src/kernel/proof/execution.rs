@@ -9320,6 +9320,21 @@ impl ExecutionProofCore {
         Ok(())
     }
 
+    /// Keep the frontier's whole source in the trace before the frontier
+    /// moves into a `try` body, which holds neither the `try`'s handler nor
+    /// the statements after it. A trace with evidence already keeps it.
+    pub fn retain_frontier_source(
+        &mut self,
+        function: &ProgramFunction,
+    ) -> Result<(), &'static str> {
+        self.materialize_function_entry()?;
+        if self.evidence_state.is_none() {
+            self.evidence_source = self.current_source_shared(function);
+            self.evidence_state = Some((*self.state).clone());
+        }
+        Ok(())
+    }
+
     /// A proof at its original checked entry already owns the argument-bound
     /// state. Start its retained trace there when it opens the C frontier.
     pub fn materialize_original_entry(&mut self) {
@@ -9350,9 +9365,23 @@ impl ExecutionProofCore {
         arguments: &[ProgramExpression],
     ) -> Result<LoopControlSources, EvidenceRefusal> {
         let state = self.running_state(function, arguments)?.into_owned();
-        let Some((next, tail)) = self.next_source_statement_and_tail(function) else {
+        let Some((next, mut tail)) = self.next_source_statement_and_tail(function) else {
             return Err("loop entry has no source loop".into());
         };
+        let mut next = Arc::new(next.into_owned());
+        // A `try` whose body starts with this loop is entered by the same
+        // step. Its handler frame opens before the loop's own phases.
+        let mut entered_tries = Vec::new();
+        while let Some((try_body, entry, handler)) = exceptional_region(&next) {
+            let (head, body_tail) = split_shared_source(try_body);
+            entered_tries.push(EvidenceTryFrame {
+                entry,
+                handler,
+                tail_after_try: tail,
+            });
+            tail = body_tail;
+            next = Arc::new(head.into_owned());
+        }
         let ProgramStatement::Loop {
             test,
             update,
@@ -9364,7 +9393,7 @@ impl ExecutionProofCore {
         else {
             return Err("loop entry does not name a structured source loop".into());
         };
-        let repeat = prepend_shared_source(Arc::new(next.clone().into_owned()), tail.clone());
+        let repeat = prepend_shared_source(next.clone(), tail.clone());
         let (pass, continuation) =
             crate::kernel::program_loop_pass_and_continuation(body, update.as_deref(), Some(test));
         let entered = prepend_shared_source(Arc::new(pass), Some(repeat.clone()));
@@ -9373,11 +9402,12 @@ impl ExecutionProofCore {
             exit: tail,
             continuation,
             test_position: test.position,
-            try_depth: self.evidence_try_stack.len(),
+            try_depth: self.evidence_try_stack.len() + entered_tries.len(),
         };
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::LoopEntry);
         }
+        self.evidence_try_stack.extend(entered_tries);
         self.evidence_state = Some(state);
         self.evidence_source = Some(entered);
         Ok(sources)

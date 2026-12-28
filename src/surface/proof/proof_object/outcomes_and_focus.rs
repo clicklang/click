@@ -1386,6 +1386,20 @@ impl<'a> Proof<'a> {
             .then_some(execution.core.frontier.next_statement_index))
     }
 
+    /// Whether the frontier is at a `try` whose body starts with the loop at
+    /// region `target`. No statement runs between the two, so this frontier
+    /// is that loop's entry; `loop` and `step()` enter the `try` themselves.
+    pub(in crate::surface::proof) fn is_at_try_starting_with_loop(&self, target: usize) -> bool {
+        let (Some(execution), Some(context)) = (self.execution(), self.execution_context()) else {
+            return false;
+        };
+        !execution.core.frontier.is_at_function_exit()
+            && crate::surface::proof::cursor_execution::loop_starting_try_body(
+                &context.constants.source_layout,
+                execution.core.frontier.next_statement_index,
+            ) == Some(target)
+    }
+
     /// Returns the current source-layout frontier node, including the
     /// function-exit node used to attribute terminal effect tactics.
     pub(in crate::surface::proof) fn execution_frontier_index(&self) -> Result<usize, ClickError> {
