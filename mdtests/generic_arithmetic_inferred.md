@@ -65,7 +65,7 @@ theorem scopes(a: uint8, flag: int32) {
         Option::None => 0,
     }, a)) == type(uint8);
     ensures type_of(first(a + 1, let flag = a; flag)) == type(uint8);
-    ensures type_of(first(flag + 1, identity(1 + 2))) == type(int32);
+    ensures type_of(first(flag + 1, identity<int32>(1 + 2))) == type(int32);
     ensures type_of(Option<uint8>::Some(a + 1)) == type(Option<uint8>);
     ensures type_of(first(Option::Some(a + 1), Option::Some(a))) == type(Option<uint8>);
     ensures type_of(first(1 + 2, flag as uint8)) == type(uint8);

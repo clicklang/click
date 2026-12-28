@@ -7,14 +7,21 @@ theorem separate_restrict(A: Resource, B: Resource, a: Resource, b: Resource) {
 }
 
 // Unequal indices describe disjoint complete elements, including padding.
+// Addresses repeat after 2^64 bytes, so both elements must lie within that
+// span. It holds for every int32 index and for the elements of any owned or
+// viewed range.
 theorem separate_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[i]), memory(p[j]));
 }
 
-// Unequal indices give unequal element addresses.
+// Unequal indices give unequal element addresses, within the same span.
 theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures &p[i] != &p[j];
 }
 
@@ -86,10 +93,12 @@ theorem contains_rebase<T, I>(p: T*, lo: I, hi: I) {
     ensures contains(memory(p[lo..hi]), memory((p + lo)[0..hi-lo]));
 }
 
-// Adjacent half-open intervals share no elements, including at empty endpoints.
+// Adjacent half-open intervals share no elements, including at empty endpoints,
+// when together they span at most the 2^64 bytes after which addresses repeat.
 theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
     requires lo <= mid;
     requires mid <= hi;
+    requires (to_integer(hi) - to_integer(lo)) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[lo..mid]), memory(p[mid..hi]));
 }
 

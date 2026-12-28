@@ -497,8 +497,9 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
             assert!(context.contains_proposition_fact(&view));
         });
         samples.push(work);
-        context.clear_proposition_facts();
-        assert!(!context.contains_proposition_fact(&view));
+        let empty = context.restricted_to_stored_facts(&[], &[]);
+        assert!(!empty.contains_proposition_fact(&view));
+        assert!(context.contains_proposition_fact(&view));
     }
     assert!(
         samples.iter().all(|work| *work <= samples[0] + 32),

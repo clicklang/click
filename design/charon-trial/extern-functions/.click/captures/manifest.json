@@ -23,11 +23,11 @@
         "sources": {
           "ffi.rs": {
             "artifact": {
-              "bytes": 20096,
+              "bytes": 20161,
               "path": ".click/captures/extern_functions/ffi.rs.ullbc",
-              "sha256": "389aacc7bf054a4df404ace351c7dc70cfb91773b768758f2e6b1d10062e6cb0"
+              "sha256": "9c0e83e2b56b9257de7e1c9613d0d82b5bac1fd20ef325f2851824fc9164a574"
             },
-            "identity": "781861f6dd8c669fc7bf45f5c46f112b583d22a6582b5c471437d0847f49fc89",
+            "identity": "a8429cb9db7000782751ec38c6b1351294c8ade40d8e8766395febb6b11e9bfa",
             "inputs": {
               "ffi.rs": "45316a185e6cea83c3f3a766f8348532d75394783e8512ce3c9a3b78453d057f"
             }

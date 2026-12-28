@@ -174,6 +174,13 @@ fn and64(left: KernelTerm, right: KernelTerm) -> KernelTerm {
 
 pub(super) fn not(value: &SpecValue) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
+    if source == MachineIntegerType::UInt128 {
+        return Some(KernelTerm::machine_unary_folded(
+            source,
+            MachineUnaryOp::BitwiseNot,
+            operand.into(),
+        ));
+    }
     if source.bits() > 64 {
         return None;
     }

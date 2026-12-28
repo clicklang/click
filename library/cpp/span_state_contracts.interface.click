@@ -1,19 +1,14 @@
-import click::cpp::span_state::{span_state};
-
-// The catalog currently selects these contracts for dynamic std::span<int>.
 template<class T> std::span<T>::span(const std::span<T>& source) {
-    owns input: span_state(&source as (uint8*));
-    produces copy: span_state(this as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures copy.data == input.data;
-    ensures copy.count == input.count;
+    views std_span_data(source);
+    views std_span_size(source);
+    consumes uninitialized(this[0..1]);
+    produces this[0..1];
+    ensures std_span_data(this) == std_span_data(source);
+    ensures std_span_size(this) == std_span_size(source);
 }
 
 template<class T> bool std::span<T>::empty() const {
-    owns state: span_state(this as (uint8*));
-    ensures state.data == old(state.data);
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(this);
+    ensures std_span_size(this) == 0u64 implies result;
+    ensures std_span_size(this) != 0u64 implies not result;
 }

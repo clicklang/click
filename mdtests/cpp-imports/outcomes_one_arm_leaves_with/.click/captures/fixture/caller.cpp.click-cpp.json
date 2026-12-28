@@ -163,6 +163,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerb",
       "name": "caller",
       "parameter_type_spellings": [
         "bool"
@@ -346,6 +347,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6helperb",
       "name": "helper",
       "parameter_type_spellings": [
         "bool"

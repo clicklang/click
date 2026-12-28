@@ -11,6 +11,7 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
+use super::standard_macros::{standard_macro_origin, standard_values};
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -310,7 +311,8 @@ pub fn expand_includes_for_target<'a>(
     })?;
     let mut dependencies = BTreeSet::new();
     let mut stack = Vec::new();
-    let mut expanded_once = BTreeSet::new();
+    // The path of each `#pragma once` file expanded so far, by its text.
+    let mut expanded_once = BTreeMap::new();
     let mut macros = target_macros(target);
     let mut expanded = String::new();
     let mut line_map = ExpandedLineMap::empty();
@@ -465,7 +467,7 @@ fn expand_source<'a>(
     target: super::target::CTarget,
     stack: &mut Vec<String>,
     dependencies: &mut BTreeSet<String>,
-    expanded_once: &mut BTreeSet<String>,
+    expanded_once: &mut BTreeMap<String, String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
     include_site: Option<(&str, usize)>,
     builtin_pthread: bool,
@@ -475,8 +477,20 @@ fn expand_source<'a>(
 ) -> Result<(), CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    if expanded_once.contains(source_path) {
-        return Ok(());
+    // Compilers skip a second name of the same file, and GCC a copy of it.
+    match expanded_once.get(&source) {
+        Some(first) if first == source_path => return Ok(()),
+        Some(first) => {
+            let (error_path, error_line) = include_site.unwrap_or((source_path, 1));
+            return Err(CSourceError::new(
+                error_path,
+                error_line,
+                format!(
+                    "`{source_path}` has the same text as `{first}`, whose `#pragma once` may make a compiler skip it; include the header by one name"
+                ),
+            ));
+        }
+        None => {}
     }
     if let Some(cycle_start) = stack.iter().position(|path| path == source_path) {
         let mut cycle = stack[cycle_start..].to_vec();
@@ -546,7 +560,14 @@ fn expand_source<'a>(
                     active,
                     source_path,
                     line_number,
-                    |condition, name| evaluate_condition(condition, name, macros),
+                    |condition, name| {
+                        // Click's own headers ask what Click defines.
+                        if source_path.starts_with('<') {
+                            Ok(evaluate_condition_for_discovery(condition, macros, false))
+                        } else {
+                            evaluate_condition(condition, name, macros)
+                        }
+                    },
                 )?;
             }
             _ if active == ConditionalTruth::False => {}
@@ -582,6 +603,16 @@ fn expand_source<'a>(
                 continue;
             }
             SourceDirective::SystemInclude(header) => {
+                if !source_path.starts_with('<') {
+                    let first = macros
+                        .insert(included_marker(header), MacroDefinition::HeaderGuard)
+                        .is_none();
+                    if first {
+                        for (name, value) in standard_values(header) {
+                            macros.insert(name.into(), MacroDefinition::ObjectLike(value.into()));
+                        }
+                    }
+                }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
                     (super::target::CTarget::X86_64LinuxUserspace, "stddef.h") => {
@@ -665,7 +696,7 @@ fn expand_source<'a>(
                 }
             }
             SourceDirective::PragmaOnce => {
-                expanded_once.insert(source_path.to_string());
+                expanded_once.insert(source.to_string(), source_path.to_string());
             }
             SourceDirective::Unsupported(message) => {
                 return Err(CSourceError::unsupported(source_path, line_number, message));
@@ -772,7 +803,7 @@ fn collect_local_include_paths(
                                 target,
                                 &mut Vec::new(),
                                 &mut BTreeSet::new(),
-                                &mut BTreeSet::new(),
+                                &mut BTreeMap::new(),
                                 &mut macros,
                                 Some((source_path, line_number)),
                                 false,
@@ -901,6 +932,30 @@ fn defined_truth(defined: bool, may_have_external_macros: bool) -> ConditionalTr
     }
 }
 
+/// Whether `name` is defined here. A standard macro that a compiler defines at
+/// this point and Click leaves out is refused: Click cannot say it is
+/// undefined without selecting a branch the compiler does not.
+fn condition_defines(
+    name: &str,
+    macros: &BTreeMap<String, MacroDefinition>,
+) -> Result<bool, String> {
+    if macros.contains_key(name) {
+        return Ok(true);
+    }
+    match standard_macro_origin(name, |header| macros.contains_key(&included_marker(header))) {
+        Some(origin) => Err(format!(
+            "a conditional cannot test the standard macro `{name}`: {origin}, but Click does not"
+        )),
+        None => Ok(false),
+    }
+}
+
+/// The key that records in a macro table that `<header>` has been read. No
+/// macro can have this name.
+fn included_marker(header: &str) -> String {
+    format!("<{header}>")
+}
+
 fn evaluate_condition(
     condition: &Conditional,
     directive_name: &str,
@@ -916,7 +971,7 @@ fn evaluate_condition(
             "unsupported conditional expression `#{directive_name} {value}`; expected `0` or `1`, or a supported comparison"
         )),
         Conditional::Macro(name) => {
-            if !macros.contains_key(name) {
+            if !condition_defines(name, macros)? {
                 return Ok(ConditionalTruth::False);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -931,10 +986,10 @@ fn evaluate_condition(
             })
         }
         Conditional::Ifdef(name) | Conditional::Defined(name) => {
-            Ok(defined_truth(macros.contains_key(name), false))
+            Ok(defined_truth(condition_defines(name, macros)?, false))
         }
         Conditional::Ifndef(name) => Ok(negate_truth(defined_truth(
-            macros.contains_key(name),
+            condition_defines(name, macros)?,
             false,
         ))),
         Conditional::Not(condition) => {
@@ -1044,7 +1099,7 @@ fn evaluate_comparison_operand(
             )
         }),
         Conditional::Macro(name) => {
-            if !macros.contains_key(name) {
+            if !condition_defines(name, macros)? {
                 return Ok(0);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -1058,7 +1113,7 @@ fn evaluate_comparison_operand(
                 )
             })
         }
-        Conditional::Defined(name) => Ok(u64::from(macros.contains_key(name))),
+        Conditional::Defined(name) => Ok(u64::from(condition_defines(name, macros)?)),
         _ => Err(format!(
             "unsupported conditional expression `#{directive_name}`; comparison operands must be literal values or macro names"
         )),
@@ -1142,6 +1197,21 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
     let (mut first, mut second, mut last) = (None, None, None);
     let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
+        // `-std=c11` replaces these before anything else, and GNU modes do not.
+        if let Some(trigraph) = line
+            .as_bytes()
+            .windows(3)
+            .find(|bytes| bytes.starts_with(b"??") && b"=/'()!<>-".contains(&bytes[2]))
+        {
+            return Err(CSourceError::unsupported(
+                source_path,
+                index + 1,
+                format!(
+                    "the trigraph `??{}` is not supported",
+                    char::from(trigraph[2])
+                ),
+            ));
+        }
         let Some(content) = leading_content(line, &mut in_comment) else {
             continue;
         };
@@ -1698,11 +1768,16 @@ const READ_ONCE_HELPER_CALL: &str = "__READ_ONCE(x)";
 const WRITE_ONCE_HELPER_CALL: &str = "__WRITE_ONCE(x, value)";
 const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
 const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
-const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
+const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })";
 
-/// The local variable the recognized `READ_ONCE`, `WRITE_ONCE` and
-/// `rcu_assign_pointer` bodies declare.
-const KERNEL_PRIMITIVE_LOCAL: &str = "__value";
+/// The local variables the recognized body of `name`, and the `WRITE_ONCE` an
+/// `rcu_assign_pointer` calls, declare.
+fn kernel_primitive_locals(name: &str) -> &'static [&'static str] {
+    match name {
+        "rcu_assign_pointer" => &["__new", "__value"],
+        _ => &["__value"],
+    }
+}
 
 /// Whether `text` has `name` as an ordinary identifier. The name of a member
 /// after `.` or `->` is not one.
@@ -2112,9 +2187,9 @@ fn expand_macro_text(
                 // means that local in C, so the body is expanded as written.
                 let modeled = grounded
                     && (arguments.len() != parameters.len()
-                        || !arguments
+                        || !kernel_primitive_locals(&name)
                             .iter()
-                            .any(|a| mentions_identifier(a, KERNEL_PRIMITIVE_LOCAL)));
+                            .any(|local| arguments.iter().any(|a| mentions_identifier(a, local))));
                 // The replacement is scanned again with the expanded
                 // arguments in it, which would replace a kept name.
                 if state.kept_name && !modeled {
@@ -2618,6 +2693,29 @@ mod tests {
         }
     }
 
+    /// Compilers apply `#pragma once` to the file, whatever name reaches it.
+    #[test]
+    fn a_pragma_once_header_is_included_by_one_name() {
+        let root = "#include \"x.h\"\n#undef V\n#define V 5\n#include \"y.h\"\nint f(void) { return V; }\n";
+        let once = "#pragma once\n#undef V\n#define V 7\n";
+        let expand = |x, y| {
+            expand_includes(
+                "main.c",
+                &BTreeMap::from([("main.c", root), ("x.h", x), ("y.h", y)]),
+            )
+        };
+        let error = expand(once, once).unwrap_err().to_string();
+        assert!(
+            error.contains("`y.h` has the same text as `x.h`"),
+            "{error}"
+        );
+        let other = "#pragma once\n#undef V\n#define V 9\n";
+        assert!(expand(once, other).unwrap().source().contains("return 9;"));
+        let unguarded = "#undef V\n#define V 7\n";
+        let expanded = expand(unguarded, unguarded).unwrap();
+        assert!(expanded.source().contains("return 7;"));
+    }
+
     #[test]
     fn pragma_once_requires_separate_words_and_no_extra_tokens() {
         for directive in [
@@ -2763,7 +2861,7 @@ mod tests {
 #define WRITE_ONCE(x, value) __WRITE_ONCE(x, value)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -3365,6 +3463,71 @@ int32 wrong_not_defined_branch(void) { return 0; }
     }
 
     #[test]
+    fn conditions_refuse_standard_macros_that_click_leaves_out() {
+        let expand = |source: &str| {
+            expand_includes("main.c", &BTreeMap::from([("main.c", source)]))
+                .map(|expanded| expanded.source().to_string())
+                .map_err(|error| error.to_string())
+        };
+        for (header, name) in [
+            ("stdint.h", "INT32_C"),
+            ("inttypes.h", "UINT64_C"),
+            ("inttypes.h", "PRIuLEAST16"),
+            ("stdbool.h", "bool"),
+            ("limits.h", "PATH_MAX"),
+            ("unistd.h", "_SC_NPROCESSORS_ONLN"),
+            ("unistd.h", "NULL"),
+            ("errno.h", "EACCES"),
+        ] {
+            let test = format!("#ifdef {name}\nint yes;\n#else\nint no;\n#endif\n");
+            // Without the header the name is undefined in C too.
+            assert!(expand(&test).expect(name).contains("int no;"));
+            for test in [
+                test,
+                format!("#ifndef {name}\n#define {name} 1\n#endif\n"),
+                format!("#if {name}\n#endif\n"),
+                format!("#if 1 && !defined({name})\n#endif\n"),
+                format!("#if {name} == 0\n#endif\n"),
+            ] {
+                let error = expand(&format!("#include <{header}>\n{test}")).unwrap_err();
+                assert!(
+                    error.contains(&format!("cannot test the standard macro `{name}`"))
+                        && error.contains(&format!("<{header}>")),
+                    "{test}: {error}"
+                );
+            }
+            // The program's own definition answers the test.
+            let own =
+                format!("#define {name} 1\n#include <{header}>\n#ifdef {name}\nint yes;\n#endif\n");
+            assert!(expand(&own).expect(name).contains("int yes;"));
+        }
+        for name in ["__STDC__", "__STDC_VERSION__", "__LINE__"] {
+            let error = expand(&format!("#ifdef {name}\n#endif\n")).unwrap_err();
+            assert!(
+                error.contains(&format!("standard macro `{name}`")),
+                "{error}"
+            );
+        }
+        // Click defines these, the compiler does not, or they are not standard.
+        let answered = expand(
+            "#include <stdlib.h>\n#include <unistd.h>\n#include <stdlib.h>\n#include <limits.h>\n#include <stdint.h>\n\
+             #if !defined(NULL) || !defined(INT_MAX) || !defined(STDIN_FILENO)\nint wrong;\n#endif\n\
+             #if defined(__cplusplus) || defined(__STDC_NO_ATOMICS__) || defined(__GNUC__) || defined(INT32_LIMIT)\nint wrong;\n#endif\n\
+             #if 0 && defined(INT32_MAX)\nint wrong;\n#endif\n",
+        )
+        .expect("answered conditions");
+        assert!(!answered.contains("wrong"), "{answered}");
+        // Their values do not depend on the C library, so Click has them.
+        let valued = expand(
+            "#include <inttypes.h>\n#include <stdbool.h>\n#include <limits.h>\n\
+             #ifndef INT32_MAX\n#define INT32_MAX 7\n#endif\n\
+             #if defined(true) && defined(_POSIX_PATH_MAX)\nint x = INT32_MAX;\n#endif\n",
+        )
+        .expect("valued macros");
+        assert!(valued.contains("int x = (2147483647);"), "{valued}");
+    }
+
+    #[test]
     fn boolean_conditions_respect_precedence_and_short_circuit_includes() {
         let sources = BTreeMap::from([
             (
@@ -3716,6 +3879,24 @@ int selected_if;
         ]);
         let error = expand_includes("main.c", &cycle).unwrap_err();
         assert!(error.to_string().contains("include cycle"));
+    }
+
+    /// `??/` continues the comment over the assignment in standard C only.
+    #[test]
+    fn trigraphs_are_refused() {
+        for (line, source) in [
+            (1, "int n = 7; // why??/\nint m = 5;\n"),
+            (2, "int n;\nchar *s = \"???!\";\n"),
+        ] {
+            let error = local_include_paths("main.c", source).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("main.c:{line}: the trigraph `??"))
+            );
+        }
+        let accepted = "char *s = \"why?? é??é\"; // ok??\nint m = s ? 1 : 2;\n";
+        assert!(local_include_paths("main.c", accepted).unwrap().is_empty());
     }
 
     #[test]

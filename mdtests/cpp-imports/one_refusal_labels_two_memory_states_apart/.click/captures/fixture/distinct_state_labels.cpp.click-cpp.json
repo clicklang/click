@@ -163,6 +163,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerP4Cell",
       "name": "caller",
       "parameter_type_spellings": [
         "Cell *"
@@ -382,6 +383,7 @@
         "record_declaration_id": "c:@S@Guard",
         "record_name": "Guard"
       },
+      "link_symbol": "_ZN5GuardD1Ev",
       "name": "Guard_destructor",
       "parameter_type_spellings": [],
       "parameters": [

@@ -241,23 +241,24 @@ the trusted implementation settles that question.
 ### Built-in arithmetic theorems
 
 The machine-integer kernel standard theorems of `library/integer.click` are
-`int32_remainder_to_integer`; the `uint32` and `uint64` divide and remainder
-observation laws; the seven 16-bit packing
-laws; and `uint32_from_le_bytes`. Each is a kernel axiom built by a `prove_*`
-operation that constructs only the fixed implication documented in the
-standard library. Standard-library verification (`verify_standard_library`,
-run by the gate) checks each parsed declaration against its exact
-proposition. No certificate rule relates a machine `/` or `%` with a
-symbolic divisor to its `Integer` value, so those laws remain axioms. The
-eight `to_*_round_trip` laws are proved: `integer_cast_identity` reads
-`to_integer(to_T(z))` as `z` from `z`'s two bounds inside `T`'s range, once
-for every format (`conversion::integer_conversion`). The `int32` increment,
+`int32_remainder_to_integer`, the seven 16-bit packing laws and
+`uint32_from_le_bytes`. Each kernel builder constructs the fixed implication
+documented in the standard library. The gate runs `verify_standard_library`,
+which checks each parsed declaration against that proposition.
+
+For unsigned division and remainder, `check_uintn` can relate a machine
+operation to the corresponding truncating Integer operation. It checks
+the same ordered pair of operands and requires a positive divisor.
+The `uint32` and `uint64` laws apply these generic theorems.
+The eight `to_*_round_trip` laws use `integer_cast_identity`, which reads
+`to_integer(to_T(z))` as `z` given both bounds on `z` at each format
+(`conversion::integer_conversion`). The `int32` increment,
 predecessor, order and definedness lemmas, the in-range `+`, `-` and `*`
 observation laws, the `uint32` product-guard, remainder and
 wrapping-difference laws and the `uint64` order transitivities are proved
-library theorems instead, with pinned explicit proofs (the `uint32` product,
-guard and remainder laws apply the division observation axioms and the
-truncating-division lemmas), and add no kernel operation. The prelude and the kernel ship in one executable, so
+library theorems. The `uint32` product, guard and remainder proofs use
+the division observation theorems and truncating-division lemmas.
+The prelude and the kernel ship in one executable, so
 ordinary verifications apply these declarations as dependencies without
 re-checking them; expanded user proofs use the ordinary simple
 `apply(...)` tactic.
@@ -812,6 +813,15 @@ Scalar `int64` and `uint64` retain their signedness through arithmetic,
 comparisons, shifts, and bitwise operations; both occupy eight bytes in the
 modeled LP64 ABI.
 
+An unsigned 64-bit shift in a C expression can have an `int64` count
+where a generic law uses a `uint64` count. For a literal in 0 through
+63 the equality graph relates the two results at the same operation
+and left operand. It keeps the original shift, the types of both
+counts and the source language's evaluation obligations. The rule
+in `equality_graph/terms/shared_machine.rs` checks only the count of
+the shift being registered. See `mdtests/uintn_word_operations.md`
+and `mdtests/unsigned_wide_narrowing.md`.
+
 `PureFactContext` reconstructs a conservative signed interval for a term over
 the term's own structure, using it to decide overflow and exact equality. A
 pure conditional denotes one of its two arms, so its interval is the hull of
@@ -871,7 +881,7 @@ binders. Rules select the supported widths in this module
 | `Bool` unfolding (L-Unfold) | `reveal` lowers `f(args) == body` to Boolean equality | unfolding a `-> Bool` function's application files `application == body` |
 | `Bool` to integer (C1) | `KernelTermNode::BoolCast`, `KernelTerm::bool_cast`, `link_bool_cast`, `cast_value_truth`, `cast_disequality_truth` and `program_bool_cast_range_facts` | The cast produces 1 for true and 0 for false. A decided Boolean joins the cast to that constant. Equality or disequality with either constant decides the Boolean. Any other constant in the cast class contradicts the rule. Equal casts imply equal Booleans and unequal casts imply unequal Booleans. C1c keeps the word canonical at every format. C1b files `0 <= b as int32 <= 1` and `b as int32 == 0 or b as int32 == 1` at the introduction of a C Boolean. |
 | Integer to `Bool` | `StoredConditionTerm::nonzero_test` and `StoredConditionTerm::negated` | An integer or pointer conversion to `bool` tests the integer for nonzero or the pointer for non-null. The integer test negates `x == 0` at the input width. Testing a supported Boolean cast `b as F` for nonzero recovers `b`. |
-| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`; no write of another kind and no byte view reaches a `bool` cell |
+| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`, and a C read owes `β <= 1` unless a `Bool` store wrote it; a `uint8` store reaches a `bool` cell only while its test still shows `β` |
 | Rust `Bool` values (D5) | `IntegerCastMode::BoolValue`, `program_expression::bool_value`; `eval::expression::ConditionValueScope` | a Rust comparison, `!`, or connective of a local or a value is the `Bool` it tests, carried as its C1 cast, with no path split; a branch or loop condition stays the comparison it tests |
 
 The kernel represents a conditional with one `KernelTermNode::If`. Its
@@ -990,10 +1000,10 @@ Conditions carry their format (`Compare`, `Overflows`), but the term arena
 still represents each width with its own operator nodes, so one file,
 `machine_integer/representation.rs`, maps a format and an operation,
 comparison or overflow test to its node, and a node back to its format and
-operation. It is the only place a rule's width dispatch lives. Where a
-format has no node the rule is unavailable there: no 128-bit operators and
-no narrow quotient (C computes it on promoted `int` words). Those are
-representation gaps that Stage 3 of the design removes.
+operation. The unsigned 128-bit format has word operators. A signed
+128-bit product uses checked mathematical arithmetic. Narrow unsigned
+specification quotients use unsigned 32-bit operands and convert back
+to the selected width. C division retains its integer promotions.
 
 Three choices keep each fact's representation where the kernel's reasoning reads
 it:
@@ -1182,6 +1192,21 @@ program's layout and does not depend on what the process saw first.
 `layout_term_spelling` is the one place the key is dropped: Surface writes
 `sizeof(Cell<T>)`, which the parser reads through the declaring program's own
 record (`struct_layouts`) back to that program's layout.
+
+### Sizes of datatype values
+
+A value of a program datatype, a Rust enum or tuple or a library's `Vec<u32>`,
+is one cell of the size and alignment its compiler gave it. The import supplies
+them (`PreparedExecution::value_layouts`), and `ValueLayouts`
+(`src/kernel/types/value_layouts.rs`) binds them on the thread while the
+program is lowered and verified. A size belongs to one program, not to the
+type's identity: two programs can declare one enum with different `repr`s. A
+type with no recorded layout, a zero-sized one, or one above
+`MAX_VALUE_CELL_BYTES` takes `sizeof` bytes, as a type parameter does. The
+kernel never assumes a width for one. `widest_access_bytes()` is the widest
+access of the bound program, which a caller that cannot name its access
+width stands in; it is a scalar's 16 bytes unless the program has a wider
+datatype.
 
 A read at `base + offsetof(L, f)` raises as the field read `base->f` through
 any base synthesis can spell, not only a parameter or local: the field is

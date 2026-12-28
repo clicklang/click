@@ -23,11 +23,13 @@ uint64 copy_r(char* dst, const char* src, uint64 n) {
     views src[0u64..n];
     owns dst[0u64..n + 1u64];
     requires n < 32u64;
+    requires n == 0u64 implies dst != 0;
+    requires n == 0u64 implies src != 0;
     requires separate(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]));
     ensures bytes::equal(dst, 0u64, src, 0u64, result);
 }
 ```
 
 ```expect
-fail: checked outcome `implicit tail` search did not retain a complete proof for `8:5 (in copy_r)`
+fail: checked outcome `implicit tail` search did not retain a complete proof for `10:5 (in copy_r)`
 ```

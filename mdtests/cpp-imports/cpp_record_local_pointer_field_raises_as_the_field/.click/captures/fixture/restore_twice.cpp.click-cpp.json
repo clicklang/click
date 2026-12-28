@@ -465,6 +465,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13restore_twicebRi",
       "name": "restore_twice",
       "parameter_type_spellings": [
         "bool",
@@ -669,6 +670,7 @@
         "record_declaration_id": "c:@S@Restore",
         "record_name": "Restore"
       },
+      "link_symbol": "_ZN7RestoreD1Ev",
       "name": "Restore_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -934,6 +936,7 @@
         "record_declaration_id": "c:@S@Restore",
         "record_name": "Restore"
       },
+      "link_symbol": "_ZN7RestoreC1EPi",
       "name": "Restore_constructor",
       "parameter_type_spellings": [
         "int *"

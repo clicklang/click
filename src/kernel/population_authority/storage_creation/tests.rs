@@ -314,9 +314,12 @@ fn actual_stack_declaration_grants_one_lifetime_creation_event() {
     assert!(!entry.population_storage_created_here(&slot));
     assert!(!declared.population_storage_created_here(&slot.offset_by_bytes(1)));
 
-    let ended =
-        crate::kernel::eval::end_scope_automatic_lifetimes(declared, &[("x".to_owned()).into()])
-            .expect("scope exit");
+    let ended = crate::kernel::eval::end_scope_automatic_lifetimes(
+        declared,
+        &[("x".to_owned()).into()],
+        &crate::kernel::PureFactContext::default(),
+    )
+    .expect("scope exit");
     assert!(!ended.population_storage_created_here(&slot));
     let second = execute_execution_statement_paths(
         &ended,
@@ -4074,11 +4077,14 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
     let member_only_function = function
         .clone()
         .with_resource_summary(vec![member_spec], vec![]);
+    let arguments = [ProgramExpression::value(pointer.clone())];
     for tracked_quantity in [0, 1] {
+        let root = crate::kernel::SurfaceEntryRoot::empty();
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_resource_context(
-                ResourceContext::new().unchecked_with_facts([authority.clone(), member.clone()]),
+                ResourceContext::new_with_equalities(root.context())
+                    .unchecked_with_facts([authority.clone(), member.clone()]),
             )
             .import_opaque_population(&authority, tracked_quantity)
             .unwrap();
@@ -4091,10 +4097,12 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
             .unwrap()
             .written_entry_count()
             .clone();
-        let entry = program_function_contract_entry(
+        let root = root.register_surface_entry(state.resources());
+        let (entry, _) = crate::kernel::program_function_contract_entry_with_refusal(
             &state,
             &function,
-            &[ProgramExpression::value(pointer.clone())],
+            &arguments,
+            Some(&root),
         )
         .unwrap();
         let lower_bound = Proposition::condition_is(
@@ -4111,14 +4119,20 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
             )),
             "one locally owned member does not imply an exact global count"
         );
-        let without_authority =
-            state.with_resource_context(ResourceContext::new().unchecked_with_fact(member.clone()));
-        let entry_without_authority = program_function_contract_entry(
-            &without_authority,
-            &member_only_function,
-            &[ProgramExpression::value(pointer.clone())],
-        )
-        .unwrap();
+        let member_root = crate::kernel::SurfaceEntryRoot::empty();
+        let without_authority = state.with_resource_context(
+            ResourceContext::new_with_equalities(member_root.context())
+                .unchecked_with_fact(member.clone()),
+        );
+        let member_root = member_root.register_surface_entry(without_authority.resources());
+        let (entry_without_authority, _) =
+            crate::kernel::program_function_contract_entry_with_refusal(
+                &without_authority,
+                &member_only_function,
+                &arguments,
+                Some(&member_root),
+            )
+            .unwrap();
         assert!(
             !entry_without_authority.states(&lower_bound),
             "ledger membership without owned authority does not authorize a count fact"

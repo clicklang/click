@@ -13,7 +13,7 @@ cells of an array-ref parameter:
 <!-- verified-example: mdtests/pure_click_functions.md -->
 ```click
 function count3(p: int32[], x: int32) -> int32 {
-    let initial = 0;
+    let initial = (0 : int32);
     (0..3).fold(initial, |acc, k| {
         acc + if p[k] == x { 1 } else { 0 }
     })
@@ -34,11 +34,13 @@ function inc_with_let(x: int32) -> int32 {
 }
 ```
 
-The annotation is optional when the value's type is already clear:
+An inferred binding takes its type from the initializer. Write the
+accumulator type here to keep this fold at machine width. A plain
+`let initial = 0;` would bind an `Integer`.
 
 <!-- verified-example: mdtests/pure_click_functions.md -->
 ```click
-let initial = 0;
+let initial = (0 : int32);
 ```
 
 ## Pointer results

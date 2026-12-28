@@ -1,11 +1,11 @@
 # Definedness of an unsupported operation is refused
 
-`a & a` is defined for every `uint128` value. The kernel has no `uint128`
+`a & a` is defined for every `int128` value. The kernel has no `int128`
 bitwise `&`, so it can neither prove nor refute that, and
 `not defined(a & a)` must not be provable.
 
 ```click
-theorem conjunction_is_undefined(a: uint128) {
+theorem conjunction_is_undefined(a: int128) {
     ensures not defined(a & a) by { close(); }
 }
 ```

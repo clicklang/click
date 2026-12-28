@@ -1,10 +1,8 @@
 # An untyped `let` binds a fold's initial value
 
-A pure function may bind a value with `let` and no type annotation, here the
-initial accumulator of a fold, as `count3` in `pure_click_functions.md` does.
-Elaboration does not know the type of `initial`, but lowering binds it, so
-unfolding `count1` lowers its defining equation with `initial` bound rather
-than refusing it as an unbound name.
+A pure function can use an inferred binding as the initial accumulator of
+a fold. The initializer supplies the `int32` domain and the binding itself
+has no annotation. Unfolding `count1` must keep `initial` in scope.
 
 ```c filename=count_first.c
 int count_first(int p[1], int x) {
@@ -21,7 +19,7 @@ int count_first(int p[1], int x) {
 verifying "count_first.c";
 
 function count1(p: int32[], x: int32) -> int32 {
-    let initial = 0;
+    let initial = (0 : int32);
     (0..1).fold(initial, |acc, k| {
         acc + if p[k] == x { 1 } else { 0 }
     })
@@ -37,7 +35,7 @@ int32 count_first(int32 p[1], int32 x) {
         step_until(function.exit);
         have (if p[0] == x { 1 } else { 0 }) == 1 by close();
         have result == count1(p, x) by {
-            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = 0; (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
+            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = (0 : int32); (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
             rewrite(if p[0] == x { 1 } else { 0 }, 1);
             close();
         }
@@ -46,7 +44,7 @@ int32 count_first(int32 p[1], int32 x) {
         step_until(function.exit);
         have (if p[0] == x { 1 } else { 0 }) == 0 by close();
         have result == count1(p, x) by {
-            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = 0; (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
+            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = (0 : int32); (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
             rewrite(if p[0] == x { 1 } else { 0 }, 0);
             close();
         }

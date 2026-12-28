@@ -84,6 +84,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR4Pair",
       "name": "caller",
       "parameter_type_spellings": [
         "Pair &"
@@ -273,6 +274,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5reachR4PairRi",
       "name": "reach",
       "parameter_type_spellings": [
         "Pair &",

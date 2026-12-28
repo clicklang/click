@@ -440,7 +440,7 @@ impl TermClasses {
             None if op == SignFree::ShiftLeft => *self.int32_constants.get(&right)? as u32,
             None => return None,
         };
-        op.binary()?.evaluate_narrow(format, a, u128::from(b))
+        op.binary()?.evaluate_modular(format, a, u128::from(b))
     }
 
     /// Indexes `id` if it is a machine operator or conversion, and fires the

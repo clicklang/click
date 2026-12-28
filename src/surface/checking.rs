@@ -86,47 +86,71 @@ impl CheckedResourceClaim<'_> {
 }
 
 /// A plain produced memory clause hands the caller initialized bytes, so the
-/// function must have written every byte of it that holds a value. The first
-/// range it has not, rendered for a diagnostic.
-fn produced_range_left_uninitialized(
+/// function must have written every byte of it that holds a value. One that
+/// only borrows `uninitialized(...)` memory must have written again what a
+/// call it made took away, since its caller may have written there before. The
+/// first range it has not, rendered for a diagnostic.
+fn returned_range_left_uninitialized(
+    function: &crate::kernel::ProgramFunction,
+    borrowed: bool,
     resource: &ResourceClause,
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
-    post_state: &ExecutionState,
+    [entry_state, post_state]: [&ExecutionState; 2],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    let segments = match resource {
+    let segments = match resource.without_name() {
         ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
         ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
         _ => return None,
     };
-    if segments.iter().any(ContractSegment::is_uninitialized) {
+    let unwritten = segments.iter().any(ContractSegment::is_uninitialized);
+    if unwritten
+        && !(borrowed
+            && function
+                .contract_interface()
+                .borrows_memory_its_caller_may_have_written())
+    {
         return None;
     }
     expected.iter().enumerate().find_map(|(index, fact)| {
         let Resource::Memory(range) = fact.resource() else {
             return None;
         };
-        let runs = (expected.len() == segments.len())
-            .then(|| {
-                crate::surface::lowering::contract_segment_value_runs(
-                    parameter_binding.parameters,
-                    &segments[index],
-                )
-            })
-            .flatten();
-        (!crate::kernel::memory_range_is_initialized(
-            post_state.memory(),
-            &post_state.memory_point(),
-            range,
-            runs.as_deref(),
-            assumptions,
-        ))
-        .then(|| {
+        let segment = (expected.len() == segments.len()).then(|| &segments[index]);
+        let runs = segment.and_then(|segment| {
+            crate::surface::lowering::contract_segment_value_runs(
+                parameter_binding.parameters,
+                segment,
+            )
+        });
+        let initialized = if unwritten {
+            crate::kernel::borrowed_range_keeps_initialization(
+                entry_state,
+                post_state,
+                range,
+                runs.as_deref(),
+                assumptions,
+            )
+        } else {
+            let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
+            crate::kernel::returned_range_is_initialized(
+                entry_state,
+                post_state,
+                range,
+                runs.as_deref(),
+                padding.as_ref(),
+                assumptions,
+            )
+        };
+        (!initialized).then(|| {
             let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
-            rendered
-                .strip_prefix("owns ")
-                .map_or(rendered.clone(), str::to_string)
+            let range = rendered.strip_prefix("owns ").unwrap_or(&rendered);
+            if unwritten {
+                format!("uninitialized({range})")
+            } else {
+                range.to_owned()
+            }
         })
     })
 }
@@ -211,8 +235,14 @@ pub(super) fn prove_ensure_resource<'e>(
             ));
         }
         // A borrowed resource is returned as it was lent: its clause is read at
-        // entry, where address expressions still see the caller's values.
-        let clause_state = if borrowed && !matches!(resource, ResourceClause::Named { .. }) {
+        // entry, where address expressions still see the caller's values. A
+        // name does not change that for memory. A named instance is found by
+        // its identity at exit.
+        let reads_places_at_exit = matches!(
+            resource,
+            ResourceClause::Named { resource, .. } if !resource.names_memory()
+        );
+        let clause_state = if borrowed && !reads_places_at_exit {
             pre_state
         } else {
             post_state
@@ -291,15 +321,20 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
-            if !borrowed
-                && let Some(uninitialized) = produced_range_left_uninitialized(
-                    resource,
-                    &expected,
-                    parameter_binding,
-                    post_state,
-                    &assumptions,
-                )
-            {
+            if let Some(uninitialized) = returned_range_left_uninitialized(
+                checked_execution.function(),
+                borrowed,
+                resource,
+                &expected,
+                parameter_binding,
+                [entry_state, post_state],
+                &assumptions,
+            ) {
+                if uninitialized.starts_with("uninitialized(") {
+                    return Err(ClickError::new(format!(
+                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning, or say that they may come back unwritten with `consumes {uninitialized}; produces {uninitialized};`"
+                    )));
+                }
                 requirement = Some(uninitialized.clone());
                 return Err(ClickError::new(format!(
                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"
@@ -331,12 +366,7 @@ pub(super) fn prove_ensure_resource<'e>(
                     .satisfies_fact(expected, &assumptions)
             })
             .expect("resource ensure has an unsatisfied fact");
-        if matches!(
-            resource,
-            ResourceClause::OwnMemory(_)
-                | ResourceClause::ViewMemory(_)
-                | ResourceClause::MemoryAggregate { .. }
-        ) {
+        if resource.without_name().names_memory() {
             requirement = Some(render_resource_fact_diagnostic(expected, parameter_binding));
         }
         Err(ClickError::new(format!(
@@ -369,40 +399,6 @@ pub(super) fn prove_ensure_resource<'e>(
             }
         }
     })
-}
-
-pub(super) fn evaluate_witness_tactic_value(
-    witness: &ProofWitness,
-    claim_label: &str,
-    path_index: usize,
-    tactic_index: usize,
-    contract_environment: ContractEnvironment<'_>,
-    pre_state: &ExecutionState,
-    post_state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    assumptions: &PureFactContext,
-    spec_definitions: SpecDefinitions<'_>,
-    recorded_states: &RecordedStates,
-) -> Result<crate::kernel::ExecutionValue, ClickError> {
-    let mut active_functions = BTreeSet::new();
-    let value = evaluate_contract_expression_with_environment(
-        contract_environment.values,
-        contract_environment.array_refs,
-        pre_state,
-        post_state,
-        result,
-        assumptions,
-        witness.value(),
-        spec_definitions,
-        recorded_states,
-        &mut active_functions,
-    )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: could not evaluate witness value: {message}"
-        ))
-    })?;
-    Ok(value)
 }
 
 pub(super) fn apply_witness_tactic(

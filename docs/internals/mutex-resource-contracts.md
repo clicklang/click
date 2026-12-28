@@ -1,37 +1,323 @@
 # Mutex operations as resource contracts
 
-This design describes mutex operations as ordinary Click resource contracts:
-initialization, locking, unlocking, and destruction.
+A caller should be able to replace a call to a verified locking helper with
+a direct library call and use the same proof steps. The contract determines
+which resources move. The runtime establishes when the transfer is safe.
 
-Status: named lifecycle operations, typed protected-state transport, and
-same-thread acquiring/releasing helpers are implemented for the subset below.
-Named storage transfer and destruction's named state output remain proposals.
-See the [concurrency model](concurrency-contracts-and-diagnostics.md#remaining-gaps)
-for the synchronization boundary.
-
-Mutexes should behave like resources described by ordinary Click contracts.
-Their runtime implementation needs trusted rules, but their proof inputs and
-outputs should not need a separate naming convention or special `step` syntax.
-This document specifies initialization, acquisition, release, and destruction
-together so that one operation's outputs fit the next operation's inputs.
+The [selected interface](../reference/library/index.md#pthread-contracts)
+declares the four mutex operations and both thread operations. A mutex
+contract can name its storage and transfer protected state across the full
+lifetime. Synchronous helpers can forward an abstract payload. A
+[thread contract](#threads-as-deferred-calls) can name the pending worker
+call and select it again at join.
+See [the implementation boundary](#current-boundary-and-implementation-sequence)
+and [the concurrency model](concurrency-contracts-and-diagnostics.md#remaining-gaps).
 
 This refines [Concurrency contracts and failure explanations](concurrency-contracts-and-diagnostics.md).
-For the public contract design, it supersedes the hard-coded initialization
-binder `invariant` and the tentative lock output names `invariant` and
-`protected`.
+
+## Ordinary library contracts
+
+### Verifier design check
+
+This changes the fast part of [verification](verifier-design.md). Every
+explicit call must check its transfers, including calls replayed by expansion.
+There is no new tactic or search. Resolve a declaration once by callee identity.
+At a call, index the supplied map by formal binder ID and the ownership context
+by the selected actual ID. Read the associated type from that authority.
+Look up protocol state by initialization ID, a hold by acquisition ID and a
+completion by creation ID. Maintain outstanding borrow counts on the affected
+owner so destruction need not enumerate borrowers. Check equality of supplied
+arguments through the existing equality index.
+
+Charge for the instantiated clauses, selected footprints and actual state
+delta. Never walk all instances of a resource family, all aliases of a mutex,
+or all children of a parent to fill in an argument. Measure deterministic work
+for lock, rejected unlock and join at 1, 16 and 256 unrelated live objects,
+then vary sibling shares of the same mutex and outstanding invocations of the
+same worker. Hold the selected transfer fixed. Include missing and stale IDs
+and replay the expanded proof with search disabled.
+
+### One declaration for callers and execution
+
+The runtime loads `library/c/pthread.interface.click` against its declaration-only
+header. Like the standard library, this interface expands its resource clauses
+from its own declarations. Loading it needs no client imports. A client still
+resolves its selected library and checks its own resource families and fields.
+
+The C name table resolves the call. The interface supplies parameter types,
+status guarantees and named transfers. The selected ABI supplies storage size
+and alignment. The dependency identity includes the interface and the
+synchronization specification.
+
+A resource type can come from an earlier named input. `type_of(before)`
+copies its resource family and captured arguments. A permission has an
+associated type `payload`. The projection `type_of(access.payload)` denotes
+that assertion. Neither projection reads protected memory.
+
+```text
+int pthread_mutex_lock(pthread_mutex_t *mu) {
+    owns access: mutex_use(mu);
+    produces guard: mutex_guard(mu);
+    produces state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_unlock(pthread_mutex_t *mu) {
+    owns access: mutex_use(mu);
+    consumes guard: mutex_guard(mu);
+    consumes state: type_of(access.payload);
+    ensures result == 0;
+}
+```
+
+The caller selects the permission. The associated type comes from its
+authenticated initialization. Inside a unary helper the type stays abstract.
+The helper can forward it with the guard. A helper that needs the fields
+declares a concrete `mutex_use(mu, counter_state(p))`. An ordinary resource
+can declare an association with an unconditional named child. The parser
+indexes its family and argument positions by parent family and slot name.
+`type_of(container.element)` reads only the selected parameters. The type
+is available while the parent is folded. Using the child still requires
+the proof to establish its ownership. See `mdtests/type_of_child.md`.
+Generic resource instantiation resolves the family before projection.
+In `mdtests/type_of_nested_child.md`, projecting `packet<int>`'s inner
+envelope and opening it yields `ticket<Option<Option<int32>>>()`.
+
+Resolve the projection in two steps.
+
+1. At declaration time resolve the input binder and association to stable IDs.
+   Reject unknown associations, dependencies on outputs and cyclic definitions.
+   The input type must declare the association. Renaming the binder changes
+   neither the dependency nor the transition.
+2. At application time authenticate the selected input, then substitute its
+   resource declaration and captured arguments into every dependent clause.
+   Capture them once at entry, including for a consumed input. A projection
+   carries no occurrence ID, observed fields or ownership. Check each actual
+   instance against the resulting type by ordinary resource matching.
+
+For example, lock with `u: mutex_use(&a->mu, counter_state(a))` produces
+`counter_state(a)`. Unfolding, incrementing and folding can produce a different
+instance of that type. Unlock accepts that replacement. Supplying
+`counter_state(b)` requires establishing that the arguments agree. Even if
+two mutexes protect the same type with equal arguments, their guards cannot
+be exchanged. The type answers *what must be returned*. The acquisition
+answers *which hold can be ended*.
+
+Initialization derives the association from the selected folded input and
+records it on the fresh lifetime. A use borrow inherits it. Destruction
+projects it from the consumed lifetime before retiring the initialization.
+Keep three cases distinct.
+
+- **Known payload.** A typed permission exposes the authenticated type. A
+  lifecycle owner can supply it through the usual checked borrow.
+- **Opaque payload.** A separately checked unary helper cannot inspect the
+  payload. Balanced calls may carry it abstractly with the hold and return it
+  unchanged. Omitting a name cannot discard ownership or prove emptiness.
+- **Empty payload.** Initialization without a deposit selects the empty
+  assertion. Its transfer has no instance to bind. Preserve existing guard-only
+  proofs. An explicit empty resource with its own identity still transfers
+  normally.
+
+### What a trusted transition contributes
+
+A declaration describes the public transfer. A selected runtime rule justifies
+it. Link the rule to the checked declaration by operation and formal IDs.
+Only the trusted interface can introduce such a rule. A user writing the same
+clauses must prove them. The rule and ordinary call machinery construct one
+successor together. Applying a postcondition after the rule has already minted
+its outputs would duplicate ownership.
+
+| Ordinary call machinery | Synchronization rule |
+| --- | --- |
+| Check argument types, storage and named transfers. | Establish a fresh initialization and retain its storage dependency. |
+| Instantiate the state type and bind the produced instances. | Establish a fresh hold and expose the protected instance with valid observations. |
+| Check the folded replacement and consume the selected inputs. | End that exact hold, deposit the replacement and forget released memory. |
+| Bind the returned storage and state. | Require complete recovery of use authority and retire the initialization. |
+
+Keep the existing release-time memory effect. Derive the footprint while the
+releasing thread still owns the payload. A helper summary must preserve the
+same forgetting at its call effect point. Acquiring a fresh instance cannot
+make an old read current. A projection alone never authorizes depositing a
+borrow, extending a storage lifetime, or manufacturing a guard.
+
+## Threads as deferred calls
+
+Consider two successful calls of the same worker followed by joins in reverse
+order. Each call has its own inputs, entry observations and eventual outputs.
+The parent may use the second result after the first join. It still owes a
+join for the first child. A contract indexed just by worker name, argument
+address or handle slot cannot express this distinction.
+
+In `src/kernel/functions.rs`, `suspend_verified_worker` prepares the worker
+through ordinary verified function application. A deferred application
+keeps its checked resource partition even when the worker takes no inputs.
+Passing a pointer alone then grants no memory access, and the parent can
+update its cell while the worker runs (`mdtests/worker_empty_input.md`).
+In `src/kernel/threads.rs`, `PreparedThreadCreate::success_as` adds one
+`Resource::Completion` to the parent’s resource context. The handle word
+contains the fresh creation ID. The ordinary authority table binds an
+optional name to this exact owned occurrence. The thread ledger retains
+the suspended application by creation ID, including termination evidence,
+captured arguments, outstanding loans and the checked outputs. This record
+alone cannot authorize a join.
+
+While the status is undecided, keep the exact frame left after reserving
+the worker inputs. The success branch adds the completion to this frame.
+The failure branch starts with the original caller resources. A declaration
+between the call and the test is replayed on each outcome. Both outcomes
+publish their changes from the common pre-create resources so an indexed
+read can still use an alias of a local (`mdtests/completion_delayed_alias.md`).
+
+A direct join takes the selected occurrence. A verified collecting call
+uses the same input partition as other contracts. Both paths then recover
+the deferred result in the current parent. Checking a copied argument may
+use an established handle equality. Lowering keeps the written argument.
+
+The handle identifies the invocation. Ownership of its completion authorizes
+collection. Copying the handle leaves exactly one right. Reusing the output
+slot cannot retarget an earlier right.
+
+| Outcome | Effect on the parent |
+| --- | --- |
+| Create returns zero | Store the handle, transfer the worker's inputs, retain the parent's shares and produce one completion right. |
+| Create returns nonzero | Leave task ownership and earlier children unchanged, issue no right and forget the old contents of the handle slot. |
+| Join succeeds | Consume the matching right, return that child's loans and apply its checked output delta and postconditions once. |
+
+The [interface](../reference/library/index.md#pthread-contracts) uses
+`if result == 0` to guard creation's output. At a call the proof may select
+`child` in the ordinary output pattern. The status split guards *ownership*
+of that output. Keeping the spelling in scope is harmless on the failure
+path, where the parent owns no such right. A join uses the saved call
+without evaluating the worker again. Its status and the worker's return
+value are distinct. At the collecting call `R`, `R.result` names the status
+and `R.completion.result` names the worker's C return. A verified helper
+keeps its own C return type, including void. For multiple workers,
+`R.completion(i).result` indexes the consumed completion inputs from zero
+in declaration order, independently of the helper's join order. Worker
+returns remain available even if the C code discards them.
+
+Keep the return with the facts that mention it. The verified call constructs
+`WorkerReturn` once, and the suspended call holds it until collection. The successful
+path records the values at the same source call, including at a verified
+collector. The recorded call table copies or replaces them together.
+Branch intersections keep only the slots on which both paths agree. Raising
+a pointer uses the recorded address and collection index. It needs neither
+a traversal of prior calls nor an equality such as `result == p` to recover a
+spelling. No launch or preserving helper publishes this result, and the
+projection creates no program point or memory permission.
+
+For example, the worker in `examples/concurrency-fork-join/fork_join.click`
+consumes an output range and produces a folded `filled_range`. In the
+following transfer sketch, `A` and `B` stand for disjoint jobs. The table
+tracks only their output resources and completion rights.
+
+| Program point | Parent owns |
+| --- | --- |
+| Before either call | Writable ranges A and B |
+| Create A succeeds | Completion A and writable range B |
+| Create B succeeds | Completion A and completion B |
+| Join B | Completion A and `filled_range` for B |
+| Join A | `filled_range` for A and `filled_range` for B |
+
+If create B fails, the parent instead keeps completion A and writable range
+B. It can fill B itself while A runs. Joining A must preserve those writes.
+A helper that accepts only a C handle cannot justify either join. Its
+contract must also receive the corresponding completion.
+
+Two general contract operations are needed here.
+
+1. **Choose transfers by result.** Evaluate the C arguments once and check
+   the worker preconditions and writable, disjoint handle slot before the
+   call. Until the status is known, allow only effects valid in both outcomes.
+   A named success output becomes usable only on the success path. Preserve
+   changes to unrelated locals made before the branch. Failure of a second
+   create never cancels the first.
+2. **Defer and collect a checked invocation.** Use ordinary worker contract
+   application to prepare the transfer. On success reserve the child's
+   resources and withhold its postconditions. At join apply the selected
+   delta to the *current* parent. Restoring the creation-time snapshot would
+   undo intervening parent writes and could resurrect another child's loans.
+   Keep shared observations subject to interference. Recovering all shares
+   permits destruction but proves no particular final counter value.
+
+### Launching, preserving and collecting a completion
+
+In `mdtests/completion_helpers.md` the launch and
+join helpers choose their own binders. The launch helper names the deferred
+call. The collecting helper needs just the handle parameter and its right.
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    if result == 0 {
+        produces pending: completion(*out, worker(job));
+    }
+```
+
+<!-- verified-example: mdtests/completion_helpers.md -->
+```click
+    consumes task: completion(h);
+    ensures result == 0;
+```
+
+The kernel checks the statements in each helper. An independent proof of
+a launcher records the declared slot, worker and argument at entry. A
+checked suspension supplies a fresh status for that application. All
+returns must equal that status. This covers a saved local and a zero return
+on a proven success branch (`mdtests/completion_launch_branch.md`).
+At the call site the parent supplies the worker inputs and receives the
+two ordinary create outcomes.
+
+A preserving helper uses `owns right: completion(h)`. Its body receives
+the unit and must return it. A collecting helper takes `consumes`. Its body
+must discharge the corresponding abstract join obligation on every
+returning path, directly or through a verified collector. Only the parent
+has the actual worker’s resources and return value. In
+`mdtests/completion_nested.md` the collector writes another cell and calls
+a second helper. The caller gets both the write and the worker’s result.
+`mdtests/completion_multiple.md` preserves one child while collecting another.
+
+The right can be folded into a resource, preserved and unfolded
+(`mdtests/completion_package.md`). While hidden, even a previously
+bound name cannot authorize collection (`mdtests/completion_folded_join.md`).
+The suspended worker still counts at loop boundaries and function exit.
+The [runtime restrictions](https://github.com/clicklang/click/blob/master/src/languages/c/modeled_pthread_spec.md)
+include a direct verified terminating worker, null attributes, a null join
+result slot and a unique joining parent. Only creation guards a new
+completion on its status. A launch summary has no additional resource
+effects. There is no progress or deadlock guarantee.
+
+## Migration and acceptance tests
+
+1. **Shared binders.** The parser builds the runtime declarations once in
+   `src/surface/parser/transfers.rs`. Both call paths use
+   `FunctionContractInterface::explicit_call_bindings`. The parser tests
+   rename inputs and outputs and reject invalid dependencies, signature
+   changes and transfers incompatible with the selected operation.
+2. **Acquire and release.** The original typed and unary helpers coexist
+   with `mdtests/type_of_abstract_forwarder.md`. The caller may replace
+   the folded instance. `mdtests/type_of_input_transfer.md` exercises the
+   same type projection outside the mutex protocol. The expansion tests
+   replay the explicit selections with search disabled.
+3. **Lifecycle.** `mdtests/named_memory.md` uses named memory in ordinary
+   functions. `mdtests/named_storage.md` selects the returned storage for
+   another initialization. `mdtests/type_of_lifecycle.md` carries a
+   replacement through destruction and then uses an empty mutex.
+4. **Deferred calls.** The unchanged unnamed regressions include
+   `mdtests/modeled_pthread_second_failure_requires_join.md`,
+   `mdtests/modeled_pthread_copied_handle_join_twice.md` and
+   `mdtests/modeled_pthread_two_create_reverse_join.md`.
+   `mdtests/completion_reverse.md` selects the two names explicitly.
+   `mdtests/completion_wrong_handle.md` and `mdtests/completion_failed_create.md`
+   reject mismatched selections. `mdtests/completion_across_loop.md` carries
+   the right through a loop. The kernel scaling test measures one join
+   with 1, 4 and 16 other readers of the same cell in the gate. The
+   nightly test applies the same checks with 1, 16 and 256 other readers.
 
 ## Ordinary contracts determine the proof interface
 
-`pthread_mutex_lock` is a pthread library function, not a C language builtin.
-Click's selected runtime gives it a trusted specification. That specification
-should expose a contract with ordinary named resource binders, just as a
-user-defined function's sidecar does.
-
-In an ordinary contract, `produces item: R` lets a caller write
-`let { item: x } = step(...)`. The name `item` belongs to the contract; `x` is
-chosen by the caller. The produced resource is independent of the function's C
-return value. A mutex operation should follow exactly that rule: `step` must
-not invent an output because it recognizes a word such as `protected`.
+The public name of an output comes from its contract. If the contract
+says `produces item: R`, a proof can say `let { item: x } = step(...)`.
+The caller chooses `x`. The C result has a separate slot.
 
 The standard runtime contracts choose the names below. User-defined contracts
 may choose different binder names for the same resource types.
@@ -42,51 +328,31 @@ may choose different binder names for the same resource types.
 | `access` | `mutex_use(mu)` | Permission to use that initialization while its lifetime is guaranteed. |
 | `guard` | `mutex_guard(mu)` | Ownership of one particular acquisition. |
 | `state` | The user-defined protected resource | Ownership of the protected data and its currently observed values. |
+| `child` | `completion(h)` | The right to collect one successful invocation and recover its outputs. |
 | `storage` | Existing exclusive memory authority for the mutex representation | Storage consumed by initialization and recovered by destruction. |
 
-The last row names an ordinary memory input/output, not a proposed
-`mutex_storage` resource. Its exact range syntax and support for naming raw
-memory authority must follow the general memory-resource interface.
-
-An *invariant* is the assertion that must hold whenever the mutex is unlocked.
-A `state` instance owns resources satisfying that assertion. Locking returns
-ownership of such an instance; it does not return an assertion as a value.
-The invariant is not a C argument, a mutable field state, or a new kind of
-ownership clause.
+The last row uses the ordinary memory clause `storage: *mu`. It requires
+one selected owned segment covering the representation. A caller can also
+leave that selection implicit.
 
 ## The invariant association
 
-Write `P` in the sketches below for a resource assertion such as
-`counter_state(counter)`: the resource family and its parameters, without an
-instance binder or observed field values. `P` is explanatory notation, not an
-accepted Click type parameter or a new resource named `P`.
+An *invariant* is the assertion that must hold whenever the mutex is unlocked.
+A `state` instance owns resources satisfying that assertion. For example,
+`counter_state(counter)` specifies the family and arguments of the protected
+resource. Its observed fields belong to a particular instance.
 
-Initialization binds one `P` to one fresh mutex initialization. Both lifecycle
-authority and borrowed use authority retain that association. A helper checked
-independently of its callers must know this association before it can acquire
-protected state. A call must check the association against the supplied
-initialization; matching the printed mutex address is insufficient.
-
-The revised direction is described in
-[Resource arguments and mutex associations](resource-parameters.md). Pass
-resources using existing proof arguments and named call maps. Derive the
-protected assertion from the checked input authority; do not require a
-separate description argument or add angle-bracket resource parameters.
-
-In the sketches below, `P` remains explanatory notation for that recorded
-assertion. The unary `mutex_live(mu)` and `mutex_use(mu)` forms retain the
-association internally. An independent helper uses
-`mutex_use(mu, counter_state(p))` to identify its protected resource type.
-An opaque unary input must not be treated as a known concrete payload.
+The unary `mutex_live(mu)` and `mutex_use(mu)` forms retain this association
+internally. An independent helper can use `mutex_use(mu, counter_state(p))`
+to describe a payload it will inspect. See
+[Resource arguments and mutex associations](resource-parameters.md).
 
 ## The four runtime contracts
 
-These are semantic sketches, not parser-ready declarations. `Storage(mu)`
-denotes the existing memory authority for the complete modeled mutex
-representation. Its size and alignment come from the selected runtime ABI.
-`P` is the assertion associated with the initialization in question. The table
-states the full transfer; the subsequent sketches emphasize ordinary contract
-clauses.
+The [interface](../reference/library/index.md#pthread-contracts) gives
+the declarations. In this table `P` stands for the associated resource
+assertion. If initialization deposited nothing, `P` is empty and there
+is no separate `state` transfer.
 
 | Operation | Required inputs | Produced outputs |
 | --- | --- | --- |
@@ -97,13 +363,7 @@ clauses.
 
 ### Initialization
 
-```text
-consumes storage: Storage(mu);
-consumes state: P;
-produces lifetime: mutex_live(mu);
-```
-
-The caller must actually own the folded state, with a schema matching its
+When depositing a resource, the caller must own the folded state matching its
 checked resource declaration. Initialization establishes the association from
 that input and the selected mutex, and gives it a fresh initialization identity.
 A resource definition or an association alone supplies no ownership. An
@@ -116,9 +376,9 @@ representation. It does not consume ownership of the surrounding allocation
 or unrelated fields. The lifecycle resource retains the storage dependency;
 it cannot outlive the allocation or local object containing the mutex.
 
-The implementation consumes explicit ownership of the storage bytes at
-initialization and returns it at destruction; storage cannot yet be named as a
-binder. While the mutex is live nobody owns those bytes, so ownership alone keeps
+A named segment selects its exact owned occurrence at initialization.
+Destruction can bind the returned storage under a new name. While the
+mutex is live, exclusive ownership of those bytes is unavailable. This keeps
 every write and every transferred footprint off them, in this thread and in
 any thread the mutex is shared with. A worker writing protected memory reached
 through a pointer into another object therefore needs no separation premise
@@ -136,12 +396,6 @@ refusals, and scope-end checks are unchanged for both kinds.
 
 ### Acquisition
 
-```text
-owns access: mutex_use(mu);
-produces guard: mutex_guard(mu);
-produces state: P;
-```
-
 The guard records a fresh acquisition of this initialization. The state grants
 payload ownership; the guard by itself does not grant access to the payload.
 The pair carries a checked association with the same protocol and acquisition.
@@ -157,12 +411,6 @@ contract transfer, not a source-level continuity witness.
 
 ### Release
 
-```text
-owns access: mutex_use(mu);
-consumes guard: mutex_guard(mu);
-consumes state: P;
-```
-
 Release requires the actual acquisition authority and a restored folded
 instance of the associated assertion. Values may have changed while held;
 they must satisfy the resource's invariant when returned. A same-address guard
@@ -175,12 +423,6 @@ Likewise, renaming a local binder has no effect on acquisition identity.
 
 ### Destruction
 
-```text
-consumes lifetime: mutex_live(mu);
-produces storage: Storage(mu);
-produces state: P;
-```
-
 Lifecycle authority is exclusive. All borrows and guard holds must be discharged
 before it can be consumed. Destruction returns the protected resource and raw
 mutex storage; freeing the allocation is a separate operation.
@@ -191,14 +433,13 @@ and any separately established guarantees, not by stale observations.
 Reinitializing the same address creates a different initialization.
 
 An empty mutex follows the same protocol with the empty protected assertion.
-There is no payload ownership to expose. The exact surface treatment of the
-trivial `state` binder must be specified together with ordinary empty-resource
-contracts; it should not introduce another mutex-specific output convention.
+There is no payload ownership to expose. The empty assertion has no
+instance binder. A declared resource with an empty body remains an instance.
 
 ## Call syntax follows from those contracts
 
 With an available named use instance `u`, ordinary named input and output
-transport gives the following proposed proof steps:
+transport follows the library declaration.
 
 ```text
 let { guard: g, state: s } =
@@ -213,38 +454,25 @@ step(pthread_mutex_unlock, {
 });
 ```
 
-The input map names resources already owned; the output pattern introduces
-new instances. `guard` and `state` are declared contract outputs, not reserved
-keys understood only by the mutex dispatcher. The C call still returns its
-ordinary status code. Its proof resources do not become additional C results.
+The input map names owned resources. The output pattern names produced
+occurrences. The interface supplies the formal names `guard` and `state`.
+The C result has its own slot.
 
-Once ordinary storage binders are supported, initialization and destruction
-would have the corresponding shape:
+For initialization, `owns bytes: *p` names an ordinary segment. This
+excerpt from `mdtests/named_storage.md` shows the same returned storage
+selected again.
 
-```text
-let { lifetime: life } = step(pthread_mutex_init, {
-    storage: bytes,
-    state: initial
-});
-
-// Checked borrowing of life supplies use authority for calls.
-
-let { storage: bytes_after, state: final } =
-    step(pthread_mutex_destroy, { lifetime: life });
+<!-- verified-example: mdtests/named_storage.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes });
+    let { storage: released } = step(pthread_mutex_destroy, { lifetime: live });
+    let { lifetime: second } = step(pthread_mutex_init, { storage: released });
 ```
 
-These examples do not establish new syntax for introducing `u` or `bytes`.
-Those introductions need general borrow and memory binding rules. The existing
-checked conversion from lifecycle authority to a synchronous use borrow should
-remain available, but its interaction with explicit named input maps must be
-specified. It must select supplied authority rather than search for a
-convenient matching instance, and an escaping guard must retain the borrow.
-
-The former initialization syntax
-`step(pthread_mutex_init, { invariant: initial })` was a hard-coded
-selection hook. It has been replaced by schema-declared state input and lifetime
-output transport. The complete storage transfer and protected-state association
-remain pending; renaming the key alone would not complete the migration.
+For a typed deposit, `mdtests/type_of_lifecycle.md` names the state when
+the mutex is destroyed. Both storage and state can be selected in the same
+output pattern. The use borrow from a named lifecycle selects that exact
+initialization. An exported guard keeps the borrow outstanding.
 
 ## Preserving, replacing, and packaging resources
 
@@ -263,12 +491,10 @@ use the same clauses and binding machinery. Trusted code remains responsible
 for the actual mutex transition, fresh identities, interference, and storage
 effects; it must not bypass ordinary resource input/output validation.
 
-The current modeled runtime assumes successful valid operations under its
-checked preconditions. These sketches do not prove the operating system's
-implementation, absence of deadlock, or termination. A runtime profile that
-models failure or a future try-lock operation needs outcome-dependent resource
-contracts: failure cannot produce a successful acquisition's guard or state.
-The status result and resource outputs must describe the same outcome.
+The modeled runtime assumes that valid mutex operations and joins succeed.
+Creation can fail, so its contract guards the completion with the return
+status. A future try-lock operation would need a similar condition on both
+the guard and the state. The model gives no deadlock or scheduling guarantee.
 
 ## Failures should name the missing requirement
 
@@ -299,13 +525,16 @@ not expose those implementation structures.
 
 ## Current boundary and implementation sequence
 
-The runtime now declares one shared binder schema for all four operations.
-Implemented projections pass through the ordinary parser's supplied/produced
-binder checks. Initialization's named form is:
+`ThreadRuntimeBinding::declare` links the lowered contract to the selected
+transition. Runtime declarations cannot run as opaque extern contracts. A
+projection names a formal binder ID. The application retrieves the family and
+captured arguments from the selected occurrence. The transition establishes
+the actual ownership and records the acquisition or initialization.
 
-```text
-let { lifetime: life } = step(pthread_mutex_init, { state: initial });
-step(pthread_mutex_destroy, { lifetime: life });
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes, state: before });
+    let { guard: g, state: prior } = step(pthread_mutex_lock, { access: live });
 ```
 
 For an empty mutex, initialization has no state input:
@@ -318,7 +547,7 @@ let { lifetime: lifetime } = step(pthread_mutex_init);
 An omitted state input initializes an empty mutex; it does not infer or deposit
 an owned resource from any declaration.
 
-The kernel independently checks those maps and binds the output to the actual
+The kernel applies those maps and binds the output to the actual
 owned initialization. Named preserving `owns life: mutex_live(mu)` and
 `owns g: mutex_guard(mu)` helpers are implemented. Names select exact authority;
 they have no fields or body to unfold. Checked preserving calls reconnect each
@@ -337,22 +566,22 @@ Typed permissions also identify the protected resource with
 `mutex_use(mu, counter_state(p))`. Their runtime acquisition returns a fresh
 state, and release accepts a restored replacement instance of that same type.
 
-Unlocking forgets the memory the released instance owns, so that a thread
-caches nothing about protected memory while it does not hold it. The
-footprint is derived at release, while the thread still owns the instance and
-its memory names the footprint exactly. Inside a contract call, a helper's
-release and a typed use's forgetting derive it at the call's entry, which the
-callee's effects leave the protected footprint unchanged at, and their memory
-is a step of the call's one effect point
-(`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`); a footprint the derivation cannot name
-forgets every cell the thread does not keep owning. Acquisition then changes
-no memory: it mints the fresh instance, and its unfolding names the protected
-memory again. The protected resource may own named children, and its
-footprint may depend on memory, such as a vector reached through a pointer
-cell. Field schemas must not be matched, conditional, recursive or
-witness-bearing. `mdtests/mutex_protected_named_child.md` acquires a named
-child, and `mdtests/mutex_protected_pointer_footprint_stale_read_rejected.md`
-refuses a value read through a pointer in an earlier critical section.
+At unlock the thread forgets the memory the released instance owns. The
+runtime derives the footprint before the thread gives it up. A verified call
+uses the ordinary write effects of its consumed inputs, evaluated at entry.
+This matters when one of those inputs owns both a pointer cell and the
+memory reached through it. A later write to the pointer cannot hide the old
+footprint. If the footprint cannot be named, the call forgets everything
+outside retained ownership. See
+`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`.
+
+An opaque acquisition starts with no cached observations of protected
+memory. For a concrete mutex a call opening the escrow also invalidates the
+old escrow's footprint at the call's effect point. The verifier mints fresh
+model fields for returned instances by the ordinary output rule. Protected
+resources may have named children and memory-dependent footprints.
+Matched, conditional, recursive and witness-bearing protected definitions
+remain unsupported for typed acquisition.
 
 ### Acquiring and releasing helpers
 
@@ -389,35 +618,72 @@ must establish the real acquisition and the owned protected state. The
 releasing body must discharge the acquisition's lifetime hold by unlocking;
 dropping its visible guard resource does not establish `consumes`.
 
-Independent helper entry ties permission to one rooted input use authority.
-Return checks tie the exported guard to that exact root and initialization.
-A caller summary applies the checked acquire/release exchange in the caller's
-scope, preserving its original use or lifecycle source. This keeps an exported
-guard's lifetime dependency alive across nested synchronous calls. A preserving
-`owns guard` contract still returns the exact entry acquisition; unlock followed
-by relock cannot satisfy that promise.
+Each direct `consumes mutex_guard` or `produces mutex_guard` clause
+depends on a preserved `mutex_use` for the same mutex expression. Both
+the guard and this use must be unconditional. The contract records the
+clause indices once. It does not pair a guard with a resource family.
+Ordinary input reservation and output construction move the other resources
+just as they do for any verified call.
 
-The initial helper subset has one directly named preserved use input, one
-produced or consumed guard, and, for typed use, one matching protected-state
-transfer. Viewed or conditional resource clauses and additional mutex protocol
-transfers are outside this subset. Empty-mutex helpers can use unary
-`mutex_use(mu)` without a state clause; they cannot stand in for a typed
-transfer that must restore exposed protected state. Helper transfers accept
-only unconditional leaf resources with fixed memory footprints; runtime typed
-use also accepts named children and memory-dependent footprints. These
-transfers are synchronous and stay on the same thread. They do not permit moving pthread guard ownership to a worker.
+At independent entry a consumed guard already holds its use share. Returning
+a guard requires a live acquisition on the exact input share and initialization.
+Every other use must be recovered normally. A preserving `owns guard`
+promise requires the original acquisition. Consuming a guard and producing
+one on the same use instead requires a new acquisition. Neither operation
+can substitute a sibling share at the same address.
 
-A worker created with `pthread_create` under `runtime "modeled-pthread"`
-receives its preserved `mutex_use` the same way, as a borrow split from the
-parent's `mutex_live` or retained use share, so the parent keeps a retained
-share and may lock while the worker is pending. `pthread_join` returns only
-that borrow: it ends the worker's scope, rejoins the shares, and restores the
-parent's source, `mutex_live` once the last worker has joined. The worker's
-preserved use fact is a borrow of that source and is not composed into the
-parent's frame, so after join the parent holds exactly what it held before
-the create, and a plain lock, a further create, or destroy proceeds with no
-use fact left behind. `mdtests/modeled_pthread_lock_after_join.md` is the
-regression.
+At a synchronous call the selected owner or share backs the guard's lifetime
+hold across the call. The protocol ledger accounts for the holds and mutex
+storage effects. The ordinary call partition accounts for ownership. In
+particular the verifier never grants an extra folded instance just because a
+guard crosses the boundary. If one consumed instance has exactly the
+deposited type, the next unnamed lock or destroy can continue its binder.
+Only the name carries over. The helper may have replaced every field.
+
+For a preserved guard, permission, lifetime or completion, a caller's name
+follows the checked input occurrence even when the callee leaves that input
+unnamed. A reborrow restores the name on the caller's original authority.
+An equal resource reintroduced elsewhere cannot revive the name.
+
+* `mdtests/mutex_unlock_named_child.md` passes a folded instance with a
+  named child to an extracted unlock.
+* `mdtests/mutex_guard_open_payload.md` passes just the writable field.
+  The first helper unfolds the instance and the second folds the replacement.
+* `mdtests/mutex_guard_handoff.md` replaces one guard, then hands off to
+  another mutex alongside a view and a third use borrow.
+* `mdtests/mutex_guard_implicit_unlock.md` alternates verified and runtime
+  operations. With no explicit input name, unlock can continue the acquired
+  instance or take the single owned instance of the right family and arity.
+  It still checks the captured arguments. An independent view must be
+  separate from the released footprint.
+* `mdtests/mutex_guard_ordinary_clauses.md` transfers an unnamed guard next
+  to a conditional memory output. The caller proves that unlocking preserves
+  the value the function wrote.
+* `mdtests/mutex_guard_two_payloads.md` projects two deposits of the same
+  family from different permissions. The binder identities determine which
+  arguments to use even when the clauses are reordered. The caller also
+  releases and reacquires one guard while retaining the other.
+
+A unary `mutex_use(mu)` with no payload projection can transfer a guard for
+an empty mutex. A typed mutex requires a concrete type or the projection
+below. All these transfers stay on the same thread.
+`mdtests/mutex_guard_worker_boundary.md` rejects an attempt to return a
+worker's acquisition to the parent through `pthread_create`.
+
+Creating a worker splits a use share from the parent's `mutex_live` or
+`mutex_use`. The parent may lock with the retained share. Joining ends that
+worker's scope and merges the returned share with available siblings. The
+last join restores the original owner or input share. The worker's use
+does not leave an extra fact in the parent frame.
+See `mdtests/modeled_pthread_lock_after_join.md`.
+
+A collecting call can return a guard for that same mutex. The guard and
+the parent's proof name follow the exact share exchanged by the join.
+Partial recovery keeps the hold on the joined share. When the parent gets
+its `mutex_live` back, that owner backs the acquisition directly. The guard
+keeps its epoch throughout, and destruction still requires unlock.
+`mdtests/mutex_guard_collect_worker.md` covers both kinds of caller and
+a helper that consumes a guard alongside a completion.
 
 A releasing helper can modify the payload and deposit a replacement instance.
 Its summary must forget earlier field and memory observations consistently
@@ -426,13 +692,13 @@ because the proof reuses a resource type or name.
 
 ### Remaining boundary
 
-General lifecycle-consuming/producing helper contracts, named storage, and
-named destruction outputs remain unfinished. The four runtime sketches above
-include those future projections; the implemented acquire/release subset does
-not imply all four operations have a fully ordinary source-level contract.
-Direct `pthread_mutex_t *` parameters also remain unsupported by the sidecar
-parser; the frozen `mdtests/mutex_helper_transfers_empty.md` regression
-records that limitation without rewriting its C.
+A helper can forward `type_of(access.payload)` once per transferred guard
+in the same direction. Its body uses the opaque permission and its caller
+instantiates an ordinary instance clause from the selected authority. A
+relock forwarding the type projects both the input and the output. See
+`mdtests/type_of_abstract_forwarder.md`. Lifecycle creation and retirement
+still belong to the runtime. Direct `pthread_mutex_t *` parameters work in
+`mdtests/mutex_helper_transfers_empty.md`.
 
 The acceptance boundary includes independently checked bodies and call
 certificates, missing lock/unlock rejection, stale acquisition and observation
@@ -500,12 +766,10 @@ The regressions are `authority_mutex_control_deposit.md`,
 `authority_mutex_control_stale_initialization_rejected.md`, and
 `authority_control_instance_duplicate_authority_rejected.md`.
 
-The acquiring and releasing helpers described earlier on this page also carry
-an authority-bearing control. Click admits exactly that contract shape: one preserved typed `mutex_use`, one produced or consumed guard, and
-the matching protected state, with no other clause. The caller applies the
-checked runtime exchange, so the control moves between the mutex and the
-caller without any population change. Each acquisition returns a fresh
-instance whose fields are unknown. The control's facts tie it to the current
+A guard transfer can accompany an authority-bearing control. Moving the
+control as an ordinary resource leaves the population unchanged. The other
+clauses still have to satisfy the population rules. Each acquisition returns
+a fresh instance whose fields are unknown. The control's facts tie it to the current
 population total, so a count observed before an earlier critical section
 remains historical. The regressions are `authority_mutex_control_helpers.md`,
 `authority_mutex_control_helper_stale_count_rejected.md`,

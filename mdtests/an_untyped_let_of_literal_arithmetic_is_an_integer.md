@@ -29,6 +29,8 @@ int nine() {
 theorem literal_products(a: int32) {
     let k = 8;
     let m = 2 * 4;
+    ensures type_of(k) == type(Integer);
+    ensures type_of(m) == type_of(k);
     ensures k == m;
 }
 ```

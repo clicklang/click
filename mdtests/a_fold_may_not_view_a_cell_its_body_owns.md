@@ -51,5 +51,5 @@ int32 f(int32* p, int32* q) {
 ```
 
 ```expect
-fail: missing resource fact
+fail: `fold(pair(p, q))` body views memory no borrow holds
 ```

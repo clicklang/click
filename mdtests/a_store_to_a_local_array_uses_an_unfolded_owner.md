@@ -20,7 +20,7 @@ int32 check(int32* p) { owns seven(p); ensures result == 7; } by {
 
 int32 use() { ensures result == 7; } by {
     step(); step(); fold(cell(a)); unfold(cell(a)); step(); fold(seven(a));
-    step_until(function.exit); close();
+    step(); unfold(seven(a)); step_until(function.exit); close();
 }
 ```
 

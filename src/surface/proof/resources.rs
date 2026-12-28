@@ -601,6 +601,7 @@ fn name_folded_composite_resource_cells(
             | Resource::Token { .. }
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -610,6 +611,11 @@ fn name_folded_composite_resource_cells(
                 continue;
             }
         };
+        // A named cell counts as written. Only a resource held at least once
+        // has cells to name.
+        if resource.core_with_assumptions(assumptions).is_none() {
+            continue;
+        }
         let Some(definition) = resource_environment.get(name) else {
             continue;
         };
@@ -841,6 +847,10 @@ pub(super) fn project_initial_composite_resource_cores(
             );
             continue;
         }
+        // Only a resource held at least once shows the memory of its body.
+        if resource.core_with_assumptions(&assumptions).is_none() {
+            continue;
+        }
         let head = resource.clone();
         let (name, is_owned) = match resource {
             ResourceFact::View(Resource::Composite { name, .. }) => (name, false),
@@ -1021,6 +1031,7 @@ fn project_instance_body_cells(
             clause,
             &child,
             body.names_plain_scalar_body_at_entry(),
+            assumptions,
         ) else {
             return state;
         };
@@ -1131,10 +1142,7 @@ fn append_state_resource_context_observable_facts_with_store<F: ResourcePureFact
 ) {
     // Entry admission and subsequent proof operations construct the partition.
     // Observe its retained composition, without admitting the held owners again.
-    for fact in state
-        .resources()
-        .observable_facts_assuming_valid(available_pure_facts.assumptions())
-    {
+    for fact in state.observable_facts_assuming_valid(available_pure_facts.assumptions()) {
         available_pure_facts.insert(fact);
     }
 }
@@ -1663,6 +1671,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     if !active {
         return Ok(());
     }
+    let state = fact_state.description();
+    let described = |resource: &Resource| Box::new(resource.described_in(compiled, &state));
     let parent_subject = resource_clause_subject(resource);
     let mut owned_children = Vec::new();
     // The children are the compiled definition's at the instance's
@@ -1671,7 +1681,12 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parent.resource(),
         compiled,
         fact_state,
-        available_pure_facts.assumptions(),
+        // The parent is held, so its fold showed the body.
+        &available_pure_facts
+            .assumptions()
+            .clone()
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains(),
     )?;
     for (contained, lowered) in composite_body.contains().iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
@@ -1689,8 +1704,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         if let Some(child) = lowered.owned_resource() {
             let child_subject = resource_clause_subject(&contained);
             let containment = Proposition::ResourceContains {
-                parent: Box::new(parent.resource().clone()),
-                child: Box::new(child.clone()),
+                parent: described(parent.resource()),
+                child: described(child),
             };
             if available_pure_facts
                 .assumptions()
@@ -1741,8 +1756,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
                         right: right_subject.clone(),
                     },
                     &Proposition::ResourceSeparate {
-                        left: Box::new(left.clone()),
-                        right: Box::new(right.clone()),
+                        left: described(left),
+                        right: described(right),
                     },
                 )
                 .map_err(|error| error.raw_summary().to_string())?;
@@ -1912,6 +1927,7 @@ fn project_held_resource_observable_facts(
         | Resource::Token { .. }
         | Resource::Instance(_)
         | Resource::ConditionalMutexGuard(_)
+        | Resource::Completion(_)
         | Resource::MutexGuard(_)
         | Resource::MutexLive(_)
         | Resource::MutexUse(_)
@@ -2049,14 +2065,16 @@ fn composite_resource_body_is_active_with_assumptions(
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<bool, String> {
-    try_select_composite_resource_body(definition, composite, compiled, state, assumptions)?
-    .ok_or_else(|| {
-        format!(
-            "resource `{}` condition is undecided: prove it or its negation before using its body",
-            definition.name()
-        )
-    })
+) -> Result<bool, ClickError> {
+    try_select_composite_resource_body(definition, composite, compiled, state, assumptions)
+        .map_err(ClickError::new)?
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "resource `{}` condition is undecided: prove it or its negation before using its body",
+                definition.name()
+            ))
+            .with_proof_refusal(ProofRefusal::Tactic)
+        })
 }
 
 enum CompositeObservation<'a> {
@@ -2230,6 +2248,8 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
             CompositeObservation::Explicit(_, prepared) => Some(prepared),
             CompositeObservation::Implicit => None,
         },
+        compiled_definitions.unwrap_or(&[]),
+        fact_state,
     );
 
     append_composite_resource_loadable_facts(contained_resources, fact_state, propositions);
@@ -2260,31 +2280,53 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     Ok(())
 }
 
+/// That `parent` contains each owner in `body`, its body at `state`.
+fn body_containment_facts(
+    parent: &Resource,
+    body: &[ResourceFact],
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+) -> Vec<Proposition> {
+    let state = state.description();
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
+    body.iter()
+        .filter_map(ResourceFact::owned_resource)
+        .map(|child| Proposition::ResourceContains {
+            parent: described(parent),
+            child: described(child),
+        })
+        .collect()
+}
+
 fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     parent_resource: &Resource,
     contained_resources: &ResourceContext,
     propositions: &mut F,
     observation: Option<&crate::kernel::proof::PreparedResourceObservation>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
 ) {
-    let owned_children = contained_resources
-        .facts()
-        .iter()
-        .filter_map(ResourceFact::owned_resource)
-        .cloned()
-        .collect::<Vec<_>>();
     if let Some(observation) = observation {
         for containment in observation.containment_facts() {
             propositions.insert(containment.clone());
         }
     } else {
-        for child in &owned_children {
-            propositions.insert(Proposition::ResourceContains {
-                parent: Box::new(parent_resource.clone()),
-                child: Box::new(child.clone()),
-            });
+        for containment in body_containment_facts(
+            parent_resource,
+            contained_resources.facts(),
+            definitions,
+            state,
+        ) {
+            propositions.insert(containment);
         }
     }
-    if owned_children.len() >= 2 {
+    if contained_resources
+        .facts()
+        .iter()
+        .filter(|fact| fact.is_own())
+        .nth(1)
+        .is_some()
+    {
         // Keep ownership-derived separation lazy. The compact carrier is
         // checked by the kernel when a particular member pair is requested;
         // publishing every pair here makes one composite unfold quadratic.
@@ -2410,8 +2452,14 @@ fn instantiate_composite_resource_body_from_definition(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<(SymbolicMemory, ResourceContext), String> {
+    // The composite is held, so its fold showed the body's clauses and read
+    // the cells their arguments name.
+    let established = assumptions
+        .clone()
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     let children =
-        crate::kernel::lower_composite_resource_contained(composite, compiled, state, assumptions)
+        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &established)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
     let naming_point = state.program_point();
     let mut memory = state.memory().clone();
@@ -2423,6 +2471,7 @@ fn instantiate_composite_resource_body_from_definition(
             source,
             &child,
             composite_body.names_plain_scalar_body_at_entry(),
+            assumptions,
         )
         .map_err(|error| error.message)?;
         resources = resources.unchecked_with_fact(child);
@@ -2485,6 +2534,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             source,
             &lowered,
             composite_body.names_plain_scalar_body_at_entry(),
+            assumptions,
         )
         .map_err(|error| error.message)?;
         // This composite-body instantiation path has no fact assumptions yet.
@@ -2594,8 +2644,9 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     materialize_memory: bool,
 ) -> Result<CheckedResourceUnfold, ClickError> {
     let before_facts = facts.clone();
+    let before_state = state.clone();
     let mut facts = ProofResourcePureFacts::new(facts);
-    let unfolded = unfold_composite_resource_with_facts(
+    let mut unfolded = unfold_composite_resource_with_facts(
         resource_environment,
         kernel_source.map(|(function, before)| (function, before, &before_facts)),
         resource,
@@ -2612,6 +2663,16 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         witness_names,
         materialize_memory,
     )?;
+    crate::kernel::remember_opened_composite(
+        &unfolded.selected,
+        crate::surface::verification::compiled_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+        &before_state,
+        &mut unfolded.state,
+        facts.assumptions(),
+    );
     Ok(CheckedResourceUnfold {
         witnesses: unfolded.witnesses,
         published_facts: facts.published,
@@ -2664,6 +2725,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
+    let folded_state = state.clone();
     let definition = composite_resource_law_definition(
         resource_environment,
         resource,
@@ -2713,10 +2775,10 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &state,
         available_pure_facts.assumptions(),
     )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body: {message}",
-            describe_resource_clause(resource)
+    .map_err(|error| {
+        error.with_context(format!(
+            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body",
+            describe_resource_clause(source_resource)
         ))
     })?;
     // A witness the proof names here, `let { w: name } = unfold(...)`, is
@@ -2768,7 +2830,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .flatten()
         })
     {
-        abstract_resource = authority.clone();
+        // `unfold` opens the units it names out of those held.
+        abstract_resource = match (authority, requested_quantity.as_ref(), access) {
+            (ResourceFact::Own(held, _), Some(units), ResourceBodyAccess::Finalize) => {
+                ResourceFact::own_quantity(held.clone(), units.clone())
+            }
+            _ => authority.clone(),
+        };
     }
     let opening_view = abstract_resource.is_view();
     let borrowed_parent_binding = if opening_view {
@@ -2808,6 +2876,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             Resource::Memory(_) => unreachable!("a declared resource lowered to memory"),
             Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -2857,7 +2926,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .map_err(|message| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `unfold({})` {message}",
-                        describe_resource_clause(resource)
+                        describe_resource_clause(source_resource)
                     ))
                 })?,
         )
@@ -2869,7 +2938,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     if authority_projection.is_none() && body_reads_counts {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` reads a population count its body owns no authority for",
-            describe_resource_clause(resource)
+            describe_resource_clause(source_resource)
         )));
     }
     let (population_name, population_arguments, population_count) = (
@@ -2902,7 +2971,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         if !final_by_constant && !holds_by_lookup_or_decision(&assumptions, &final_unit) {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` Requires count({}) == {}",
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
                 describe_resource_clause(match resource {
                     ResourceClause::Quantified { resource, .. } => resource,
                     _ => resource,
@@ -2926,10 +2995,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         // Opening exposes the population body but does not consume one of its
         // units. Keeping the folded unit in the context is also essential for
         // certifying execution against the enclosing function contract.
+        // What was read through the folded unit is read through the body now.
         state
             .resources()
             .satisfies_fact(&abstract_resource, &assumptions)
-            .then(|| state.resources().clone())
+            .then(|| {
+                state
+                    .resources()
+                    .clone()
+                    .without_projections_of_opened_member(&abstract_resource, &assumptions)
+            })
     } else {
         state
             .resources()
@@ -2946,13 +3021,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     if already_unfolded && access == ResourceBodyAccess::Open {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `with({})` Requires {} {}",
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
             if abstract_resource.is_view() {
                 "views"
             } else {
                 "owns"
             },
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
         ))
         .with_proof_refusal(ProofRefusal::Tactic)
         .with_failed_tactic("with"));
@@ -2966,7 +3041,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 instantiate_resource_clause(contained, &substitutions).map_err(|message| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: could not inspect canonical `unfold({})`: {message}",
-                        describe_resource_clause(resource)
+                        describe_resource_clause(source_resource)
                     ))
                 })?;
             let lowered = lower_resource_clause_at_state_with_assumptions(
@@ -2980,7 +3055,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             let Some(next) = remaining.without_fact(&lowered, &assumptions) else {
                 return Err(ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
-                    describe_resource_clause(resource),
+                    describe_resource_clause(source_resource),
                     describe_missing_resource_fact(
                         &abstract_resource,
                         &available_pure_facts.materialize(),
@@ -2994,12 +3069,14 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         }
         state.resources().clone()
     };
+    // The other resources held own none of what an owned one opens to.
+    let beside = (!already_unfolded && !opening_view).then(|| resources.clone());
     state = state.with_resource_context(resources);
 
     if already_unfolded && contained_clauses.is_empty() {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
             describe_missing_resource_fact(
                 &abstract_resource,
                 &available_pure_facts.materialize(),
@@ -3047,7 +3124,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not lower `unfold({})` body: {message}",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             ))
         })?
     };
@@ -3063,12 +3140,14 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         // receives loadability and symbolic loads without modifying the
         // certified program memory by installing cached cells into it.
         if materialize_memory && opening.is_none() {
-            let memory = materialize_composite_resource_cells_from_state(
+            let memory = materialize_composite_resource_cells_beside(
+                beside.as_ref(),
                 state.memory().clone(),
                 &naming_point,
                 contained_source,
                 &lowered,
                 composite_body.names_plain_scalar_body_at_entry(),
+                &body_assumptions,
             )?;
             // Keep the program point and unrelated memory-backed views when
             // the proof rewrite gives cells names.
@@ -3091,6 +3170,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                     .record_lowering(&SyntaxProposition::Loadable { segment }, &loadable)?;
             }
             available_pure_facts.insert(loadable);
+            // The held head's fold showed its children's bounds. Entry
+            // publishes them only for a guard it can already decide.
+            if !already_unfolded {
+                for guard in crate::kernel::admitted_memory_range_span_facts(range) {
+                    available_pure_facts.insert(guard);
+                }
+            }
         }
     }
 
@@ -3155,7 +3241,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .map_err(|error| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `unfold({})` produced {}",
-                        describe_resource_clause(resource),
+                        describe_resource_clause(source_resource),
                         describe_resource_context_validity_error(error, parameter_binding)
                     ))
                 })?,
@@ -3209,7 +3295,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .ok_or_else(|| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})` facts\n{}",
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
                 describe_proof_context(
                     &available_pure_facts.materialize(),
                     state.resources().facts(),
@@ -3243,7 +3329,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         let fact = substitute_click_proposition(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})` fact: {message}",
-                    describe_resource_clause(resource)
+                    describe_resource_clause(source_resource)
                 ))
             })?;
         let temporary_views = borrowed_parent_binding
@@ -3286,7 +3372,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` rejected dynamic body dependency: {message}",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             ))
         })?
             && borrowed_parent_binding
@@ -3295,7 +3381,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` cannot publish a current viewed-memory fact without its parent borrow",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             )));
         }
         // Without the folded resource, only its pieces are held: its body
@@ -3310,8 +3396,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` requires owns {}; its pieces are held, but its fact `{}` is not established",
-                describe_resource_clause(resource),
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
+                describe_resource_clause(source_resource),
                 describe_click_proposition(&fact),
             )));
         }
@@ -3460,9 +3546,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &unfolded_resources,
         available_pure_facts,
         None,
+        crate::surface::verification::compiled_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+        &state,
     );
-
-    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
 
     // `unfold` changes the proof representation of the final visible unit;
     // it does not itself perform the function contract's logical consumption.
@@ -3470,9 +3559,21 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // eventual resource effect can check that transition exactly.
     if access == ResourceBodyAccess::Open {
         state = state
-            .open_population_body(population_name, population_arguments)
+            .open_population_body(
+                population_name,
+                population_arguments,
+                &folded_state,
+                available_pure_facts.assumptions(),
+            )
             .map_err(ClickError::new)?;
     }
+    // An opened member stays listed beside its body, so the partition is
+    // observed once the state says which it is.
+    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
+
+    // Published once the body counts as open, so that its head is not observed
+    // as a member beside it.
+    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
 
     Ok(UnfoldedCompositeResource {
         witnesses,
@@ -3501,6 +3602,9 @@ fn fold_composite_resources_on_outcome_with_facts(
 ) -> Result<FoldedOutcome, ClickError> {
     let mut selections = Vec::with_capacity(resource_folds.len());
     let mut borrow_holds = Vec::new();
+    // What closed scopes contain, and what folds keep of the bytes their
+    // resources covered when last opened.
+    let mut contained = Vec::new();
     for resource in resource_folds {
         let definition = composite_resource_law_definition(
             resource_environment,
@@ -3601,9 +3705,9 @@ fn fold_composite_resources_on_outcome_with_facts(
             state,
             pure_facts.assumptions(),
         )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` path {path_index}: could not select `fold({})` body: {message}",
+        .map_err(|error| {
+            error.with_context(format!(
+                "`{claim_label}` path {path_index}: could not select `fold({})` body",
                 describe_resource_clause(resource)
             ))
         })?;
@@ -3615,6 +3719,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut authority_control_definition = None;
         let mut folded_representation_already_present = false;
         let mut folded_authority_occurrence = None;
+        let mut folded_quantity = None;
         let authority_control_body = composite_body.contains().iter().any(|contained| {
                 matches!(contained, ResourceClause::Declared { name, .. } if name == "authority")
             });
@@ -3631,6 +3736,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 .owned_quantity_stored()
                 .expect("fold requires owned composite authority")
                 .clone();
+            folded_quantity = Some(quantity.clone());
             let name = match population.resource() {
                 Resource::Footprint(_)
                 | Resource::Parameter(_)
@@ -3644,6 +3750,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Resource::Memory(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -3746,6 +3853,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Resource::Memory(_) => unreachable!("declared resource lowered to memory"),
                 Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -3826,6 +3934,33 @@ fn fold_composite_resources_on_outcome_with_facts(
                 ))
             })?
         };
+        // The children are one instance's; `fold(n of r(..))` takes `n` of each.
+        let units = folded_quantity
+            .as_ref()
+            .filter(|units| units.as_const() != Some(1));
+        // Units already held stand for this one only where its body is not in
+        // hand. Taking an owned body makes a further unit, whose facts and
+        // views the held units do not support.
+        let mut owned_body = guard_children
+            .iter()
+            .filter(|child| child.is_own())
+            .peekable();
+        if folded_representation_already_present
+            && !authority_control_body
+            && owned_body.peek().is_some()
+            && owned_body.all(|child| {
+                let needed = units.map_or_else(
+                    || Some(child.clone()),
+                    |units| child.in_units(units, &body_assumptions),
+                );
+                needed.is_some_and(|needed| {
+                    state.resources().satisfies_fact(&needed, &body_assumptions)
+                })
+            })
+        {
+            folded_representation_already_present = false;
+            opened_owner = None;
+        }
         for lowered in guard_children {
             if lowered.is_view()
                 && state.fold_view_dependency(&lowered, &body_assumptions)
@@ -4086,6 +4221,18 @@ fn fold_composite_resources_on_outcome_with_facts(
         // execution's store effect facts alongside the pure facts.
         let assumptions = pure_facts.assumptions().clone();
         let _assumptions_id_scope = crate::kernel::PureFactContextIdScope::enter(&assumptions);
+        let closing_action = || {
+            let target = describe_resource_clause(resource);
+            match closure {
+                ResourceBodyClosure::Initialize => {
+                    (format!("`fold({target})`"), ProofRefusal::Tactic)
+                }
+                ResourceBodyClosure::CloseOpen { .. } => (
+                    format!("closing `with({target})`"),
+                    ProofRefusal::IncompleteProof,
+                ),
+            }
+        };
         let mut lowered_contained = Vec::new();
         let mut witness_fold_children = Vec::new();
         let mut body_has_unbound_view = false;
@@ -4157,7 +4304,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         };
         let mut written_contained = Vec::new();
         for (source, mut lowered) in contained_clauses.iter().zip(children) {
-            let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
+            let mut written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
                     "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
                     describe_resource_clause(resource)
@@ -4167,6 +4314,24 @@ fn fold_composite_resources_on_outcome_with_facts(
             // including when this fold describes them through views.
             if lowered.is_own() {
                 witness_fold_children.push(lowered.clone());
+            }
+            if let Some(units) = units {
+                lowered = lowered.in_units(units, &assumptions).ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` path {path_index}: `fold({})` needs its body `{}` once for each instance, and no count of it can be stated",
+                        describe_resource_clause(resource),
+                        describe_resource_clause(&written)
+                    ))
+                    .with_proof_refusal(ProofRefusal::IncompleteProof)
+                })?;
+                if lowered.is_own()
+                    && let ResourceClause::Quantified { quantity, .. } = resource
+                {
+                    written = ResourceClause::Quantified {
+                        quantity: quantity.clone(),
+                        resource: Box::new(written),
+                    };
+                }
             }
             if lowered.is_view() {
                 let binding = post_state.fold_view_dependency(&lowered, &assumptions)
@@ -4231,29 +4396,31 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 .directly_supporting_owned_entry(&lowered, assumptions)
                                 .is_some()
                         {
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
-                                describe_resource_clause(resource),
+                                "`{claim_label}` path {path_index}: {action} body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
-                            )));
+                            ))
+                            .with_proof_refusal(refusal));
                         }
-                        // A loop body reads what the function kept through
-                        // views no borrow backs, however deep the owner is
-                        // folded. It may store only a view it owns the memory
-                        // of, or one a resource it opened already held.
-                        let assumptions = pure_facts.assumptions();
-                        let resources = post_state.resources();
-                        if post_state.is_inside_withholding_loop()
-                            && resources
-                                .owner_supplying_view(&lowered, assumptions)
-                                .is_none()
-                            && !post_state.opened_resource_held_view(&lowered, assumptions)
+                        // Nothing keeps any other view with no borrow stable
+                        // either: its owner is somewhere in this function,
+                        // however deep it is folded or whichever loop keeps
+                        // it, and can write or free the memory after the
+                        // fold. A view may be stored without a borrow only if
+                        // an owned resource this path opened already held it,
+                        // if its memory is a static constant or a literal,
+                        // which nothing can write or free, or if its range is
+                        // proved empty.
+                        if !post_state.unborrowed_view_is_stable(&lowered, assumptions)
+                            && post_state.resources().satisfies_fact(&lowered, assumptions)
                         {
                             let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this loop only reads: no borrow keeps `{view}` live, so the function around the loop could write or free that memory while the resource still views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
-                                describe_resource_clause(resource),
-                            )));
+                                "`{claim_label}` path {path_index}: {action} body views memory no borrow holds: no borrow keeps `{view}` live, so this function could still write or free that memory while the resource views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                            ))
+                            .with_proof_refusal(refusal));
                         }
                         body_has_unbound_view = true;
                     }
@@ -4290,6 +4457,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut witness_fold = post_state
             .resources()
             .prepare_structural_witness_fold(&witness_fold_children, &assumptions);
+        let pre_fold_state = post_state.clone();
         let pre_fold_resources = post_state.resources().clone();
         // The kernel checks the selected exchange, with its frame intact.
         let resources = match post_state
@@ -4303,16 +4471,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 let written = &written_contained[missing];
                 let diagnostic_facts = resources.facts().to_vec();
                 let available_pure_facts = pure_facts.materialize();
-                let target = describe_resource_clause(resource);
-                let (action, refusal) = match closure {
-                    ResourceBodyClosure::Initialize => {
-                        (format!("`fold({target})`"), ProofRefusal::Tactic)
-                    }
-                    ResourceBodyClosure::CloseOpen { .. } => (
-                        format!("closing `with({target})`"),
-                        ProofRefusal::IncompleteProof,
-                    ),
-                };
+                let (action, refusal) = closing_action();
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: {action} failed: {}",
                     describe_missing_written_resource_fact(
@@ -4528,32 +4687,74 @@ fn fold_composite_resources_on_outcome_with_facts(
                     &selected,
                     pure_facts.assumptions(),
                 );
+            let resources = if preserve_exposed_body || selected.is_view() {
+                resources
+            } else {
+                resources.with_projections_of_closed_member(
+                    &selected,
+                    &lowered_contained,
+                    post_state.memory(),
+                    pure_facts.assumptions(),
+                )
+            };
             post_state = Box::new(post_state.with_resource_context(resources));
             if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
                 selected.resource()
             {
                 post_state = Box::new(
                     post_state
-                        .close_population_body(name.clone(), arguments.clone())
+                        .close_population_body(
+                            name.clone(),
+                            arguments.clone(),
+                            &pre_fold_state,
+                            &lowered_contained,
+                            crate::surface::verification::compiled_composite_resource_definitions(
+                                resource_environment,
+                                spec_definitions,
+                            )?,
+                        )
                         .map_err(ClickError::new)?,
                 );
+            }
+            // A step in the scope can end what its opening published.
+            if !selected.is_view() {
+                contained.extend(body_containment_facts(
+                    selected.resource(),
+                    &lowered_contained,
+                    crate::surface::verification::compiled_composite_resource_definitions(
+                        resource_environment,
+                        spec_definitions,
+                    )?,
+                    &post_state,
+                ));
             }
         }
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source
         // operand with a different state or normalization context.
-        selections.push(lower_resource_clause_at_state_with_assumptions(
+        let selected = lower_resource_clause_at_state_with_assumptions(
             resource,
             parameter_binding,
             &post_state,
             result,
             pure_facts.assumptions(),
             Some(spec_definitions),
-        )?);
+        )?;
+        contained.extend(crate::kernel::composite_extents_kept_since_opened(
+            &selected,
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            current,
+            &mut post_state,
+            pure_facts.assumptions(),
+        ));
+        selections.push(selected);
         *current = post_state;
     }
 
-    Ok((outcome, selections, borrow_holds))
+    Ok((outcome, selections, borrow_holds, contained))
 }
 
 pub(super) struct CheckedResourceFold {
@@ -4565,12 +4766,15 @@ pub(super) struct CheckedResourceFold {
     pub(super) borrow_holds: Vec<crate::kernel::CheckedBorrowTransition>,
 }
 
-/// A folded outcome, the resources it selected, and the borrow holds its
-/// borrowing folds placed.
+/// A folded outcome, the resources it selected, the borrow holds its
+/// borrowing folds placed, and the containments its folds publish: what the
+/// resources of closed scopes contain, and what a fold keeps of the bytes its
+/// resource covered when last opened.
 type FoldedOutcome = (
     FunctionOutcome,
     Vec<ResourceFact>,
     Vec<crate::kernel::CheckedBorrowTransition>,
+    Vec<Proposition>,
 );
 
 pub(super) struct CheckedOutcomeResourceFold {
@@ -4634,7 +4838,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
     let mut facts = ProofResourcePureFacts::new(facts);
     // A return fold's ledger change, if any, is not presented to the kernel
     // as a hold: the return rewrite check keeps refusing it.
-    let (outcome, mut selections, _) = fold_composite_resources_on_outcome_with_facts(
+    let (outcome, mut selections, _, contained) = fold_composite_resources_on_outcome_with_facts(
         resource_environment,
         std::slice::from_ref(resource),
         None,
@@ -4652,6 +4856,9 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
     let selected = selections
         .pop()
         .expect("one fold has one selected resource");
+    for fact in contained {
+        facts.insert(fact);
+    }
     // A scope close exposes only its restored composite's observations.
     // Unrelated resources and their observation laws are unchanged; do not
     // scan/reproject the whole outcome for each closed scope.
@@ -4739,29 +4946,33 @@ fn fold_composite_resource_for_proof_with_closure(
     closure: ResourceBodyClosure,
     family_reaches_population: bool,
 ) -> Result<CheckedResourceFold, ClickError> {
-    let facts = ProofResourcePureFacts::new(facts);
+    let mut facts = ProofResourcePureFacts::new(facts);
     let outcome = FunctionOutcome::Return {
         value: crate::kernel::int32(0).into(),
         state: Box::new(state),
     };
-    let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(
-        resource_environment,
-        std::slice::from_ref(resource),
-        Some(source_resource),
-        claim_label,
-        tactic_index,
-        &[],
-        &facts,
-        parameter_binding,
-        pre_state,
-        outcome,
-        spec_definitions,
-        closure,
-        family_reaches_population,
-    )?;
+    let (outcome, mut selections, borrow_holds, contained) =
+        fold_composite_resources_on_outcome_with_facts(
+            resource_environment,
+            std::slice::from_ref(resource),
+            Some(source_resource),
+            claim_label,
+            tactic_index,
+            &[],
+            &facts,
+            parameter_binding,
+            pre_state,
+            outcome,
+            spec_definitions,
+            closure,
+            family_reaches_population,
+        )?;
     let FunctionOutcome::Return { state, .. } = outcome else {
         unreachable!("folding a synthetic return outcome preserves its outcome kind")
     };
+    for fact in contained {
+        facts.insert(fact);
+    }
     Ok(CheckedResourceFold {
         selected: selections
             .pop()
@@ -5082,6 +5293,28 @@ fn materialize_composite_resource_cells_from_state(
     resource_clause: &ResourceClause,
     lowered: &ResourceFact,
     name_at_entry: bool,
+    assumptions: &PureFactContext,
+) -> Result<SymbolicMemory, ClickError> {
+    materialize_composite_resource_cells_beside(
+        None,
+        memory,
+        naming_point,
+        resource_clause,
+        lowered,
+        name_at_entry,
+        assumptions,
+    )
+}
+
+/// The same for a clause of a resource owned `beside` these resources.
+fn materialize_composite_resource_cells_beside(
+    beside: Option<&ResourceContext>,
+    memory: SymbolicMemory,
+    naming_point: &crate::kernel::ProgramPoint,
+    resource_clause: &ResourceClause,
+    lowered: &ResourceFact,
+    name_at_entry: bool,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, ClickError> {
     let Some((segment, range)) = (match resource_clause {
         ResourceClause::Conditional { .. } => None,
@@ -5100,7 +5333,7 @@ fn materialize_composite_resource_cells_from_state(
         return Ok(memory);
     };
     let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
-    Ok(layout.name_range(memory, naming_point, range))
+    Ok(layout.name_range_beside(beside, memory, naming_point, range, assumptions))
 }
 
 #[cfg(test)]
@@ -5680,6 +5913,7 @@ mod wide_range_reader_tests {
             &ResourceClause::OwnMemory(segment),
             &ResourceFact::own_memory(wide),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
@@ -5710,6 +5944,7 @@ mod wide_range_reader_tests {
             &clause,
             &ResourceFact::own_memory(tagged),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
@@ -6398,6 +6633,7 @@ mod declared_scalar_field_observation_tests {
                         &clause,
                         &fact,
                         false,
+                        &PureFactContext::new(),
                     )
                     .expect("cells are named")
                 });
@@ -6440,6 +6676,7 @@ mod declared_scalar_field_observation_tests {
                 2,
             )),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         let ExpressionOutcome::Value(value) = named.load(&base) else {
@@ -6488,6 +6725,7 @@ mod declared_scalar_field_observation_tests {
                 2,
             )),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         let ExpressionOutcome::Value(ProgramValue::Pointer(named)) = named.load(&base) else {
@@ -6522,6 +6760,7 @@ mod declared_scalar_field_observation_tests {
                     2,
                 )),
                 false,
+                &PureFactContext::new(),
             )
             .expect("cells are named");
             let ExpressionOutcome::Value(value) = named.load(&base) else {
@@ -6559,6 +6798,7 @@ mod declared_scalar_field_observation_tests {
                 &ResourceClause::OwnMemory(segment),
                 &ResourceFact::own_memory(range),
                 false,
+                &PureFactContext::new(),
             )
             .expect("cells are named");
             if count > 0 {

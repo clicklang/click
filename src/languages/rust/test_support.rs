@@ -55,6 +55,7 @@ pub(super) fn mir_function(
         external: false,
         captures: 0,
         implements: None,
+        copy_parameters: Default::default(),
         instance_of: None,
         core_method: None,
         mir: Some(MirBody {

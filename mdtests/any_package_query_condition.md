@@ -3,7 +3,7 @@
 ```click
 theorem undeclared_guard(i: int32) {
     ensures i == i by {
-        have type_of(if missing(i) { 2 } else { 3 }) == type(int32);
+        have type_of((if missing(i) { 2 } else { 3 } : int32)) == type(int32);
         close();
     }
 }

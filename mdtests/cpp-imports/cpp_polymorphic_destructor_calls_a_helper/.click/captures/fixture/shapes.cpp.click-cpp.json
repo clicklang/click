@@ -137,6 +137,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerRi",
       "name": "caller",
       "parameter_type_spellings": [
         "int &"
@@ -377,6 +378,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZN5ShapeD1Ev",
       "name": "Shape_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -470,6 +472,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6SquareD1Ev",
       "name": "Square_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -579,6 +582,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6SquareC1ERi",
       "name": "Square_constructor",
       "parameter_type_spellings": [
         "int &"
@@ -697,6 +701,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4lastEv",
       "name": "Shape_last",
       "parameter_type_spellings": [],
       "parameters": [
@@ -814,6 +819,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZN5ShapeC1ERi",
       "name": "Shape_constructor",
       "parameter_type_spellings": [
         "int &"
@@ -916,6 +922,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4kindEv",
       "name": "Shape_kind",
       "parameter_type_spellings": [],
       "parameters": [

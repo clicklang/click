@@ -1,6 +1,7 @@
 //! Which symbols a crate's sources define. Rust mangles an item's name unless
-//! `#[no_mangle]` or `#[export_name]` says otherwise. The extracted program
-//! holds only what the crate's roots reach, so this reads every source file.
+//! `#[no_mangle]` or `#[export_name]` says otherwise, and assembly can define
+//! any symbol. The extracted program holds only what the crate's roots reach, so
+//! this reads every source file.
 use super::crate_inputs::SourceFiles;
 use crate::languages::c::syntax::compiler_builtins::takes_unwritten_calls;
 use proc_macro2::{Delimiter, Ident, Span, TokenStream, TokenTree};
@@ -8,6 +9,24 @@ use std::collections::BTreeSet;
 
 const NO_MANGLE: &str = "no_mangle";
 const EXPORT_NAME: &str = "export_name";
+const ASSEMBLY: [&str; 3] = ["asm", "global_asm", "naked_asm"];
+/// The directives that only place bytes or describe the stack.
+const HARMLESS_DIRECTIVES: [&str; 14] = [
+    "align",
+    "balign",
+    "p2align",
+    "byte",
+    "2byte",
+    "4byte",
+    "8byte",
+    "short",
+    "word",
+    "long",
+    "quad",
+    "zero",
+    "att_syntax",
+    "intel_syntax",
+];
 
 fn spelling(ident: &Ident) -> String {
     let text = ident.to_string();
@@ -19,22 +38,19 @@ fn is_punct(token: &TokenTree, expected: char) -> bool {
 }
 
 /// Refuse a crate that links an item under a symbol whose calls it does not
-/// write, or that does so through a macro of its own that hides the symbol.
+/// write, or that does so through a macro of its own or assembly that hides the
+/// symbol.
 pub(super) fn check<'a>(
     files: impl Iterator<Item = (&'a str, &'a [u8])> + Clone,
 ) -> Result<(), String> {
-    // Most crates hold neither word.
-    if !files
-        .clone()
-        .any(|(_, bytes)| holds(bytes, NO_MANGLE) || holds(bytes, EXPORT_NAME))
-    {
+    // Most crates hold none of these words.
+    if !files.clone().any(|(_, bytes)| holds_word(bytes)) {
         return Ok(());
     }
     let mut own_macros = BTreeSet::new();
     let mut scanned = Vec::new();
     for (name, bytes) in files {
-        let attributes = holds(bytes, NO_MANGLE) || holds(bytes, EXPORT_NAME);
-        if !attributes && !holds(bytes, "macro_rules") {
+        if !holds_word(bytes) && !holds(bytes, "macro_rules") {
             continue;
         }
         match lex(bytes) {
@@ -66,6 +82,12 @@ pub(super) fn check_files(files: &SourceFiles) -> Result<(), String> {
 
 fn holds(bytes: &[u8], word: &str) -> bool {
     bytes.windows(word.len()).any(|w| w == word.as_bytes())
+}
+
+fn holds_word(bytes: &[u8]) -> bool {
+    [NO_MANGLE, EXPORT_NAME, "asm"]
+        .into_iter()
+        .any(|word| holds(bytes, word))
 }
 
 fn lex(bytes: &[u8]) -> Option<TokenStream> {
@@ -118,6 +140,28 @@ fn scan(
                 if in_own_macro && matches!(spelling(ident).as_str(), NO_MANGLE | EXPORT_NAME) =>
             {
                 return Err((ident.span(), unreadable(&spelling(ident))));
+            }
+            TokenTree::Ident(ident) if ASSEMBLY.contains(&spelling(ident).as_str()) => {
+                let harmless = match &tokens[at + 1..] {
+                    [bang, TokenTree::Group(group), ..] if is_punct(bang, '!') => {
+                        defines_no_symbol(group.stream())
+                    }
+                    // Under another name its calls would not be seen.
+                    [TokenTree::Ident(rename), ..] => spelling(rename) != "as",
+                    _ => true,
+                };
+                if !harmless {
+                    return Err((
+                        ident.span(),
+                        format!(
+                            "this `{}!` is not supported: assembly that defines a symbol can take \
+                             calls that compiled code makes to a function of that name; only \
+                             instructions, numbered labels and data in plain string literals are \
+                             accepted",
+                            spelling(ident)
+                        ),
+                    ));
+                }
             }
             TokenTree::Group(group) => {
                 let before = &tokens[..at];
@@ -226,6 +270,72 @@ fn literal(after: &[TokenTree]) -> Option<String> {
     Some(symbol.split('@').next().unwrap_or(symbol).to_owned())
 }
 
+/// Whether the arguments of an assembly macro are templates that only run
+/// instructions. Anything not plainly so counts as defining a symbol.
+fn defines_no_symbol(arguments: TokenStream) -> bool {
+    let arguments: Vec<TokenTree> = arguments.into_iter().collect();
+    let mut text = String::new();
+    for argument in arguments.split(|token| is_punct(token, ',')) {
+        match argument {
+            [TokenTree::Literal(literal)] => {
+                let Ok(template) = syn::parse_str::<syn::LitStr>(&literal.to_string()) else {
+                    return false;
+                };
+                text.push_str(&template.value());
+                text.push('\n');
+            }
+            // The templates come first, then `in(reg) x`, `options(...)`.
+            _ if text.is_empty() => return false,
+            [TokenTree::Ident(_), rest @ ..] if !rest.first().is_some_and(|t| is_punct(t, '!')) => {
+                break;
+            }
+            [] => {}
+            _ => return false,
+        }
+    }
+    runs_only_instructions(&text)
+}
+
+fn runs_only_instructions(text: &str) -> bool {
+    // `=` assigns a symbol, `"` quotes one, and a comment or a continued line
+    // hides where a statement starts.
+    if text.contains(['=', '"', '\\']) || text.contains("/*") {
+        return false;
+    }
+    // An operand `{0:e}` holds a colon that is no label's.
+    let mut plain = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth > 0 => {
+                depth -= 1;
+                plain.push('}');
+            }
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let is_name = |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "_.$@?}".contains(c);
+    let names_no_label = plain.match_indices(':').all(|(at, _)| {
+        let before = plain[..at].trim_end();
+        let start = before.rfind(|c| !is_name(c)).map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let word = &before[start..];
+        // `2:` can only be jumped to from here, and `fs:` selects a segment.
+        !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit())
+            || matches!(word, "cs" | "ds" | "es" | "fs" | "gs" | "ss")
+    });
+    let words = plain.split(|c| !is_name(c));
+    names_no_label
+        && words
+            .filter_map(|word| word.strip_prefix('.'))
+            .all(|directive| {
+                HARMLESS_DIRECTIVES.contains(&directive) || directive.starts_with("cfi_")
+            })
+}
+
 fn unreadable(word: &str) -> String {
     format!(
         "this `{word}` is not supported: the symbol it gives an item cannot be read here, and one \
@@ -297,6 +407,39 @@ fn symbols_that_take_unwritten_calls_are_refused_wherever_they_are_written() {
         "fn f(x: bool) { if !x { #[no_mangle] fn checked_step() {} } }",
     ] {
         check(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+    for assembly in [
+        r#"global_asm!(".globl memcpy", "memcpy:", "ret")"#,
+        r#"global_asm!("memcpy : ret")"#,
+        r#"global_asm!("nop; memcpy: ret")"#,
+        r#"global_asm!("{}: ret", sym own)"#,
+        r#"global_asm!("\"memcpy\": ret")"#,
+        r#"global_asm!(".set memcpy, own")"#,
+        r#"global_asm!("memcpy = own")"#,
+        r#"global_asm!(".weak memcpy")"#,
+        r#"global_asm!(".comm memcpy, 4")"#,
+        r#"global_asm!(".macro m", ".endm")"#,
+        r#"global_asm!(".section .init_array")"#,
+        r#"global_asm!(".2byte 1", ".include \"x\"")"#,
+        r#"global_asm!(include_str!("x.s"))"#,
+        r#"global_asm!("nop", concat!("memcpy", ":"))"#,
+        r#"macro_rules! m { ($t:literal) => { core::arch::global_asm!($t); } }"#,
+        r#"use core::arch::global_asm as other;"#,
+        r#"fn f() { unsafe { asm!("nop", "memcpy:", in(reg) x) } }"#,
+        r#"#[naked] fn f() { naked_asm!("memcpy: ret") }"#,
+    ] {
+        let error = check(assembly).expect_err(assembly);
+        assert!(error.contains("defines a symbol"), "{assembly}: {error}");
+    }
+    for assembly in [
+        r#"use core::arch::{asm, global_asm}; fn wasm(asm: i32) -> i32 { asm }"#,
+        r#"fn f() { unsafe { asm!("cpuid", in("eax") 1, lateout("ebx") _, options(nostack)) } }"#,
+        r#"fn f() { asm!("2: dec {0:e}", "jnz 2b", inout(reg) n => _) }"#,
+        r#"fn f() { asm!("mov {}, qword ptr fs:[0]", out(reg) p); }"#,
+        r#"global_asm!(".p2align 4", ".byte 0x90",);"#,
+        r#"naked_asm!(".cfi_startproc", "ret", ".cfi_endproc")"#,
+    ] {
+        check(assembly).unwrap_or_else(|error| panic!("{assembly}: {error}"));
     }
     // A macro defined in another file of the crate.
     let files = [

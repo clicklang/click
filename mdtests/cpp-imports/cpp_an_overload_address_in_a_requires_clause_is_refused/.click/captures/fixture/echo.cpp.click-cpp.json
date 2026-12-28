@@ -188,6 +188,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4pickv",
       "name": "pick",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -285,6 +286,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4echol",
       "name": "echo",
       "parameter_type_spellings": [
         "long"
@@ -398,6 +400,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5applyPDoFilEl",
       "name": "apply",
       "parameter_type_spellings": [
         "int (*)(long) noexcept",
@@ -511,6 +514,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4echoi",
       "name": "echo",
       "parameter_type_spellings": [
         "int"

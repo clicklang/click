@@ -128,15 +128,42 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 }
 
 // The C library's byte functions, with C's `size_t` counts. memset converts
-// its int fill value to unsigned char, reducing it modulo 256.
+// its int fill value to unsigned char, reducing it modulo 256. Each pointer is
+// non-null even when the count is zero (C11 7.24.1p2): compilers assume it.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
-    views source[0..bytes];
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+}
+
+// The ranges may overlap. The call owns the destination and views only the
+// source bytes outside it: `before` of them from the start of the source and
+// `after` of them from the end of the destination. Ranges that are apart have
+// the whole source `before`.
+uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
+    let before: uint64;
+    let after: uint64;
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    requires before <= bytes and after <= bytes;
+    requires (before == bytes and after == 0u64) or
+        (after == 0u64 and destination == source + before) or
+        (before == 0u64 and source == destination + after);
+    views uninitialized(source[0..before]);
+    views uninitialized(destination[bytes..bytes + after]);
+    owns uninitialized(destination[0..bytes]);
+    ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
+    requires bytes == 0u64 implies left != 0;
+    requires bytes == 0u64 implies right != 0;
     views left[0..bytes];
     views right[0..bytes];
     requires forall (k: uint64) { k < bytes implies defined(left[k]) and defined(right[k]) };
@@ -144,6 +171,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 }
 
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {

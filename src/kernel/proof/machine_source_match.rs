@@ -145,7 +145,11 @@ impl<'a> MachineSourceMatcher<'a> {
         }
     }
 
-    fn matches_roots(&mut self, source: &KernelTerm, other: &KernelTerm) -> Option<bool> {
+    pub(super) fn matches_roots(
+        &mut self,
+        source: &KernelTerm,
+        other: &KernelTerm,
+    ) -> Option<bool> {
         use KernelTermNode as N;
         // A direct call already has an exact key. Only a retained
         // observation or written input can hide that head. Those still

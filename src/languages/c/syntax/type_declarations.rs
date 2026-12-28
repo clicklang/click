@@ -461,7 +461,7 @@ impl Parser {
                             enum_name: same_type.then(|| field_type.enum_name.clone()).flatten(),
                             offset: offset_bytes.into(),
                             byte_width: field_size,
-                            boxed: None,
+                            rust_type: None,
                         },
                     )
                     .is_some()
@@ -502,6 +502,7 @@ impl Parser {
             fields,
             aggregate_fields,
             aggregate_unions,
+            rust_drop_glue: false,
             size: size_bytes.into(),
             alignment_bytes: struct_alignment,
             class: Some(class),

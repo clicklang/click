@@ -57,7 +57,7 @@ mod planned_steps;
 pub(in crate::surface) use planned_steps::PlannedStep;
 pub(in crate::surface) mod program_termination;
 mod pure_theorems;
-pub(in crate::surface) use pure_theorems::kernel_law_index_types;
+pub(in crate::surface) use pure_theorems::{kernel_law_index_types, same_law_statement};
 mod raise_lower_audit;
 #[cfg(test)]
 pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;
@@ -1716,6 +1716,7 @@ impl SharedOpenedClaimEntry {
 
 #[derive(Clone)]
 pub(super) struct InitialClaimContext {
+    pub(super) surface_root: Arc<crate::kernel::SurfaceEntryRoot>,
     pub(super) opened_entry: SharedOpenedClaimEntry,
     pub(super) state: ExecutionState,
     pub(super) arguments: Vec<ProgramExpression>,
@@ -1877,6 +1878,10 @@ pub(super) fn initial_claim_context_with_caller_owner(
     claim_label: &str,
     caller_owner: Option<&CallerSourceOwnerId>,
 ) -> Result<InitialClaimContext, ClickError> {
+    let mut registration = parsed_function
+        .program_entry_root()
+        .cloned()
+        .unwrap_or_else(crate::kernel::SurfaceEntryRoot::empty);
     let (mut state, arguments, entry_assumptions) =
         if let Some(startup) = parsed_function.program_entry_state() {
             let state = crate::kernel::initialize_program_function_globals(
@@ -1913,6 +1918,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
                 "function entry setup",
                 || {
                     initial_call_state(
+                        &mut registration,
                         function_block.requires(),
                         parsed_function.parameters(),
                         &parsed_function.global_declarations(),
@@ -1923,6 +1929,12 @@ pub(super) fn initial_claim_context_with_caller_owner(
                 },
             )?
         };
+    state = state.with_resource_definitions(
+        crate::surface::verification::prepared_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+    );
     // The entry lowers its requirements one at a time; the index lets each
     // read only the parameters it names.
     let parameter_index = crate::surface::ParameterIndex::new(parsed_function.parameters());
@@ -2332,6 +2344,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &entry_authority_state.resources().clone(),
         &entry_authority_state,
         &mut entry_separation_sources,
+        &mut registration,
     )?;
     // The entry partition facts are entry assumptions of this contract, on the
     // same footing as the `viewable(..)` fact a clause yields: they are
@@ -2351,7 +2364,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     // From here the entry facts only grow, so every context read of them
     // below extends one built context.
-    let mut requirement_pure_facts = PureFactList::from(requirement_pure_facts);
+    let surface_root = Arc::new(registration.register_surface_entry(state.resources()));
+    let mut requirement_pure_facts =
+        PureFactList::from_produced_store(surface_root.surface_facts(&requirement_pure_facts));
     for requirement in function_block.requires() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -2403,22 +2418,16 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // Publishing an arm fact can also materialize consequences of entry
     // requirements. Both the published facts and their consequences are derived.
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
-    // Export the selected function-entry input in the final execution lineage.
-    // Clause evaluation used a separate context with projection-derived read
-    // facts excluded; its prepared index cannot stand in for this one. Entry
-    // construction owns this whole-input boundary, once before proof steps.
-    // Permission lookup must only advance its checked resource/equality deltas.
-    state
-        .resources()
-        .synchronize_memory_equalities(&requirement_pure_facts.context());
     refuse_overlapping_returned_places(
         function_block,
         parsed_function,
         &state,
         &arguments,
-        &requirement_pure_facts.context(),
+        requirement_pure_facts.store().assumptions(),
     )?;
+    state.settle_held_since_at_entry();
     Ok(InitialClaimContext {
+        surface_root,
         opened_entry: SharedOpenedClaimEntry::default(),
         state,
         arguments,
@@ -2456,8 +2465,11 @@ fn refuse_overlapping_returned_places(
         if clause.condition().is_some() {
             continue;
         }
-        let Ensure::Resource(resource @ ResourceClause::OwnMemory(segment)) = clause.ensure()
-        else {
+        let Ensure::Resource(resource) = clause.ensure() else {
+            continue;
+        };
+        let resource = resource.without_name();
+        let ResourceClause::OwnMemory(segment) = resource else {
             continue;
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]
@@ -2657,6 +2669,7 @@ fn evaluate_entry_resource_context(
     entry_resources: &ResourceContext,
     entry_memory_state: &ExecutionState,
     separation_sources: &mut EntrySeparationSources,
+    registration: &mut crate::kernel::SurfaceEntryRoot,
 ) -> Result<(ExecutionState, Vec<Proposition>), ClickError> {
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), arguments);
     let mut range_sources = BTreeMap::new();
@@ -2791,8 +2804,8 @@ fn evaluate_entry_resource_context(
     for proposition in &quantity_assumptions {
         assumptions = assumptions.assume_proposition(proposition.clone());
     }
-    let (evaluated, entry_clauses) =
-        crate::kernel::evaluate_function_resource_context_with_metadata(
+    let (evaluated, entry_clauses) = registration
+        .evaluate_surface_resources(
             &evaluation_state,
             &resource_specs,
             definitions,
@@ -2852,9 +2865,13 @@ fn evaluate_entry_resource_context(
     // same facts from the same clause list, so the two entry contexts agree.
     separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
     for clause in &entry_clauses {
-        if let Some((index, range)) = clause.memory_section()
-            && let Some(source) = range_sources.remove(&index)
-        {
+        let Some((index, range)) = clause.memory_section() else {
+            continue;
+        };
+        if let Some((name, _)) = resource_specs[index].authority_binding() {
+            separation_sources.named_ranges.push((name, range.clone()));
+        }
+        if let Some(source) = range_sources.remove(&index) {
             separation_sources.ranges.insert(range.clone(), source);
         }
     }

@@ -18,6 +18,7 @@ fn outside(owned: Vec<MemoryRange>, required: MemoryRange) -> Vec<StorageWriteOu
         ranges: owned,
         evidence_facts: ExecutionFacts::new(),
         range_sources: Vec::new(),
+        consumed_ranges: Vec::new(),
     };
     storage_writes_outside_owned_footprint(
         &function,
@@ -29,6 +30,26 @@ fn outside(owned: Vec<MemoryRange>, required: MemoryRange) -> Vec<StorageWriteOu
     )
     .unwrap()
     .unwrap()
+}
+
+#[test]
+fn joined_storage_uses_the_alias_of_its_own_branch_only() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = SymbolicMemory::global_pointer("pair");
+    let alias = Address::symbolic(crate::kernel::Variable(990_004));
+    let memory = SymbolicMemory::new().with_uninitialized_block(base.base.clone(), 8);
+    let bare = PureFactContext::new();
+    let branch = bare.clone().assume_condition_field(
+        crate::kernel::StoredConditionTerm::address_equal(&alias, &base),
+        true,
+    );
+    let range = crate::kernel::test_terms::int32_literal_range;
+    let owned = [range(alias, 0, 1), range(base.clone(), 1, 2)];
+    let whole = range(base.clone(), 0, 2);
+    let joined = JoinedFootprint::new(&owned, &memory, &branch);
+    assert!(joined.covers(&whole));
+    assert!(!joined.covers(&range(base, 0, 3)));
+    assert!(!JoinedFootprint::new(&owned, &memory, &bare).covers(&whole));
 }
 
 #[test]

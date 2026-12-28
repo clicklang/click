@@ -121,22 +121,20 @@ pub(super) fn apply_values(
         return None;
     }
     let operator = operator?;
+    let (a, x) = left.machine()?;
+    let (b, y) = right.machine()?;
+    if a.bits() == 128 || b.bits() == 128 {
+        return wide::apply(operator, a, x.into(), b, y.into(), budget);
+    }
     if matches!(
         operator,
         MachineBinaryOp::BitwiseAnd | MachineBinaryOp::BitwiseOr | MachineBinaryOp::BitwiseXor
     ) {
         return bitwise::apply(operator, left, right);
     }
-    let (a, left) = left.machine()?;
-    let (b, right) = right.machine()?;
-    if matches!(
-        operator,
-        MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-    ) {
+    let (left, right) = (x, y);
+    if operator.is_shift() {
         return shifts::apply(operator, (a, left), (b, right));
-    }
-    if a.bits() == 128 || b.bits() == 128 {
-        return wide::apply(operator, a, left.into(), b, right.into(), budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
     Some(apply(

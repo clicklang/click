@@ -16,7 +16,7 @@ import click::separation;
 theorem first<T>(links: T*, frame: Resource) {
     ensures contains(memory(links[0..2]) * frame, memory(links[0])) by {
         apply(separation::contains_left(memory(links[0..2]), frame));
-        apply(separation::contains_element(links, 0, 2, 0));
+        apply(separation::contains_element(links, (0 : int32), 2, 0));
         apply(separation::contains_trans(memory(links[0..2]) * frame,
             memory(links[0..2]), memory(links[0])));
         close();

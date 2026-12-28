@@ -47,7 +47,7 @@ pub(in crate::kernel) fn owes_read_definedness(obligations: &[ProofObligation]) 
     })
 }
 
-/// Instantiate the explicit elements law and discharge its written premise.
+/// Instantiate the explicit elements law and discharge its written premises.
 pub(in crate::kernel) fn explicit_signed_elements(
     base: Address,
     ty: ProgramType,
@@ -62,13 +62,24 @@ pub(in crate::kernel) fn explicit_signed_elements(
         crate::kernel::test_terms::view(&i),
         crate::kernel::test_terms::view(&j),
     );
-    let Proposition::Implies(premise, conclusion) = law.proposition() else {
-        panic!("elements law has one premise");
+    let Proposition::Implies(premise, body) = law.proposition() else {
+        panic!("elements law has an index premise");
     };
     assert!(
         facts.proves_exact(premise),
         "elements requires unequal indices"
     );
+    let mut conclusion = body;
+    while let Proposition::Implies(span, body) = conclusion.as_ref() {
+        let Proposition::ConditionIs(span, true) = span.as_ref() else {
+            panic!("an element span is a comparison");
+        };
+        assert!(
+            crate::kernel::machine_integer::range::order_holds_at_every_value(span.operand_view()),
+            "int32 indices lie within one address space"
+        );
+        conclusion = body;
+    }
     facts.assume_proposition(
         crate::kernel::region_footprint::byte_premise(conclusion)
             .expect("element separation has byte coordinates"),
@@ -127,12 +138,9 @@ fn explicit_frame_in_view(
         &entry,
         &exit,
     ));
-    let kept = Resource::Memory(crate::kernel::test_terms::int32_width_range(
-        address.clone(),
-        0,
-        1,
-        ty.byte_width(),
-    ));
+    // Preserve exactly the selected typed read. An abstract value needs
+    // its whole sizeof(T) range, even when its model has a fixed width.
+    let kept = Resource::Memory(MemoryRange::access(address.clone(), ty));
     // Establish each explicitly selected member's separation, then apply the
     // footprint rule to those facts, as normalize(using: [...]) does.
     let Resource::Footprint(region) = &footprint else {

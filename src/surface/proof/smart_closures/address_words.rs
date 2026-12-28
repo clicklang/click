@@ -1333,6 +1333,7 @@ mod tests {
                 e if binding(e) == Some("x") => BigInt::from(x),
                 e if binding(e) == Some("k") => BigInt::from(k),
                 E::IntegerLiteral(n) => n.parse().unwrap(),
+                E::IntegerContext(inner) => integer(inner, x, k, bits),
                 E::ShiftLeft(a, b) => {
                     operands(a, b);
                     BigInt::from(word(x << k))

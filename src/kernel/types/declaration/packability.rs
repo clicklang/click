@@ -74,10 +74,10 @@ pub(super) fn summarize(declarations: &mut BTreeMap<String, Declaration>) {
                 }
                 match &schemas[id].nodes[slot] {
                     Operation::Argument(i) => work.push((id, Need::Parameter(*i))),
-                    Operation::Apply(name, args) => {
+                    Operation::Apply { name, children, .. } => {
                         let target = indices[name.as_str()];
                         invalid[target].subscribe(&mut work, (id, Need::Ineligible));
-                        for (position, &slot) in positions[target].iter_mut().zip(args) {
+                        for (position, &slot) in positions[target].iter_mut().zip(children) {
                             position.subscribe(&mut work, (id, Need::Field(slot)));
                         }
                     }

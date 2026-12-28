@@ -13,7 +13,7 @@ resource leaf_callbacks(augment: const struct rb_augment_callbacks*) {
 }
 
 resource leaf_root(root: struct rb_root*) {
-    field identity: int32*;
+    field identity: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == identity;
 }

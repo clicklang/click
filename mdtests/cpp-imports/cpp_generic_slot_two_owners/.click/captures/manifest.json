@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "slot.cpp": {
+              "compilation_database_sha256": "7c09e8647e3b82de06964c655aa9b05e1762e54d16fda1a0616189410ee1dc92",
+              "dependencies": {},
+              "logical_source_sha256": "cc39d557d27362064dc65b9fbc3416f7b02fb87f72e7e5acd87d1ec6a45f66cd",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "slot.cpp",
+                  "-o",
+                  "slot.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "slot.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "cc39d557d27362064dc65b9fbc3416f7b02fb87f72e7e5acd87d1ec6a45f66cd"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "slot.cpp": {
+            "artifact": {
+              "bytes": 28480,
+              "path": ".click/captures/fixture/slot.cpp.click-cpp.json",
+              "sha256": "7b60417c83af6b7ef1ce6781f09545aae6a3a3e929fa2019a1301fa4c99a9431"
+            },
+            "identity": "8a471037424d7b052597ec08a9459bc09632177e1114570d6e2f2ef412c78482",
+            "inputs": {
+              "$unit/slot.cpp": "cc39d557d27362064dc65b9fbc3416f7b02fb87f72e7e5acd87d1ec6a45f66cd"
+            }
+          }
+        },
+        "unit": "380afda65d706a97eaf0a47bf8a13d38f6446963597d7fd9a0d938fb2a901af3"
+      }
+    }
+  }
+}

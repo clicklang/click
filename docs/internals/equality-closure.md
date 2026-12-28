@@ -397,9 +397,9 @@ class, never the destination type's class. A bare address remains unclassified,
 and unavailable origin evidence cannot supply a class. Loop
 object-class joins and incompatible-access checks remain in force.
 
-A `Bits64` read uses its selected version and numeric cell address,
+A `Bits64` read uses its selected version and structured cell address,
 with an eight-byte producer-width check for named scalar reads. It is a
-separate application sort from pointer reads and int32 values. Equal addresses
+separate application sort from pointer reads and int32 values. Equal pointers
 at that state therefore produce equal words, and the ordinary parent-use
 index propagates that equality through surrounding expressions. Different
 states are not unified by this registration; existing checked frame or
@@ -454,20 +454,19 @@ interface above uses the same closure. `pointer_is_classed` and
 `pointer_spellings` serve pointer-specific consumers.
 
 `terms/reads.rs` identifies an observation by its version point, decoding
-and cell. Scalar, floating-point and algebraic reads and the address of a
-loaded pointer use the numeric cell address, `UInt64Address(address class)`.
-Provenance and bounds use the structured source cell. A slice count
+and cell. Every read uses the structured source cell, that is, the
+class of the pointer it goes through, never its integer address. A slice count
 observes the entire sixteen-byte record. A descriptor that can also name
 a pointer-sized access needs width evidence to enter the four-byte scalar
-index. A numerical comparison of C pointers can therefore identify reads
-of the same kind at the same version. It supplies neither provenance nor
-access rights. Equal pointers have equal numeric addresses by congruence.
+index. A numerical comparison of C pointers therefore identifies no reads: a
+freed block's address can be a later block's, and frames keep the two blocks'
+cells apart, so merging their reads carries a value across a write to one of
+them. Equal pointers have equal numeric addresses by congruence.
 For a displaced address `AddressShift(base, k)`, its numeric observation
-has the equation `UInt64Address(base) + k`. Equal numerical bases therefore
-relate reads of the same field. Regressions include
-`reads_at_equal_addresses_are_equal_without_equal_pointers`,
-`mdtests/pointer_loads_equal_after_late_address_equality.md` and
-`mdtests/pointer_field_loads_equal_after_late_address_equality.md`.
+has the equation `UInt64Address(base) + k`. Regressions include
+`mdtests/equal_addresses_do_not_give_equal_contents.md`,
+`mdtests/a_reused_blocks_contents_are_not_a_freed_pointers.md` and
+`mdtests/pointer_loads_equal_after_late_address_equality.md`.
 
 Term interning and affine decomposition run under the graph mutex and do not
 canonicalize memory or traverse its history. Public scalar and offset equality
@@ -1021,8 +1020,8 @@ uses the graph's explicit loaded-pointer node as the C execution value, its
 constructor, decoder, substitution, provenance, and rendering consumers must
 be reviewed together. The current equality query requires none of that.
 
-Equal addresses at one state imply equal compatible loads. This must hold
-whether the loads were registered before or after the integer address equality, and
+Equal pointers at one state imply equal compatible loads. This must hold
+whether the loads were registered before or after the pointer equality, and
 whether either load already belongs to another explicit class. For example:
 
 ```text
@@ -1037,7 +1036,7 @@ The answer must survive extra facts and all insertion orders. Nested loads
 must obey the same rule without a fixed nesting-depth limit.
 
 For 8-, 16-, 32-, and 64-bit integer reads, a recorded store equation
-`load(M, p) == value` and the integer address equality `p == id` establish
+`load(M, p) == value` and the pointer equality `p == id` establish
 `load(M, id) == value` by ordinary congruence. Registering the read alone
 supplies no cached value. Lowering keeps the read's own term and does not
 respell the address through the equality (lowering is fact-stable,
@@ -1280,7 +1279,10 @@ judgments still decide whether the selected occurrence supplies the access.
 
 Interval completeness is local to the registered affine address block class.
 The graph maintains whether non-affine offset equivalences reach that class
-through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. This metadata is persistent, follows
+through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. A literal
+offset is exact as written: `k == 0` joins `4 * k` to offset 0, and affects
+only the blocks with an address at `4 * k`
+(`mdtests/a_write_at_a_known_index_leaves_a_new_block_separate.md`). This metadata is persistent, follows
 late merges and block relabels, and applies to subsequently registered parents.
 Affected classes report unknown coverage; exact whole-cell evidence remains
 usable independently. Concrete loaded pointers use the interval contract after their retained
@@ -1355,10 +1357,14 @@ disequality. The existing logical pointer-cell width
 rule is preserved for both access judgments. Input registration remains a
 proof-boundary operation, not a scan performed by a cold lookup.
 
-Address-class queries register the same retained logical-pointer definitions
-as pointer-equality queries. Registration visits only the requested term and
-its recorded producer dependencies, then closes them against the current
-branch's equalities. A resource lookup therefore needs no preliminary equality
+`EqualityGraph::register_address` registers the same retained logical-pointer
+definitions as pointer-equality queries. It visits only the requested term and
+its recorded producer dependencies, closes them against the current branch's
+equalities and returns a graph-local `RegisteredAddress`. The handle is valid
+in that graph and its descendants. `address_class` takes a handle and returns
+its current class without registering any terms. Resolve handles after all
+inputs have been registered, since even the last one can merge earlier classes.
+A resource lookup therefore needs no preliminary equality
 query to recognize `load(a)` and `load(b)` after proving `a = b`. It registers
 no unrelated reads or resources and introduces no premise or access authority.
 The regression asks the read and write indexes directly before any equality
@@ -1476,7 +1482,12 @@ Concrete whole-cell and interval selection remain in their existing indexes.
 Concrete ranges do not register every end address as a new graph dependency:
 that would make merging a cell base visit all differently sized concrete spans.
 Payload updates occur at publication and resource/class deltas, with smaller
-payload merging. Simple queries register only their explicit footprint.
+payload merging. `MemoryQuery::Footprint` registers each distinct requested
+address and selected offset part once. It passes the two endpoint handles
+to `register_footprint`. After synchronizing the resource index, the query
+resolves these handles and the footprint to current classes. Exact bucket
+lookup takes just the footprint class and ownership mode. A miss leaves
+the graph unchanged and says nothing about disjointness.
 
 Evidence reaches source verification through existing checked resource
 requirements and footprints, rather than serialized graph class IDs. A
@@ -2023,8 +2034,8 @@ This does not recover a provenance, bounds, or memory permission from numbers.
 A logical word cast names its address as `$integer-address(bits)`. Registering
 that constructor joins its numeric address to `bits` in the uint64 classes,
 using the existing iterative dependency worklist once per constructor. Byte
-displacements and compatible same-state reads therefore use the same
-classes as the original word. Complete pointer-value applications use the numeric
+displacements therefore use the same classes as the original word. Reads do
+not: they are keyed by the pointer. Complete pointer-value applications use the numeric
 address as one operand, alongside independent provenance and bounds operands;
 integer address equality cannot merge those other operands. Complete-value comparisons whose provenance and
 bounds already match reduce the remaining zero-offset constructor comparison to

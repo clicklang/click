@@ -183,6 +183,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z12read_literalv",
       "name": "read_literal",
       "parameter_type_spellings": [],
       "parameters": [],

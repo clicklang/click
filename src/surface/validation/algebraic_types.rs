@@ -1,5 +1,7 @@
 use super::*;
-use crate::surface::integer_inference::{is_bare_numeral, is_literal_expression, numeral_default};
+use crate::surface::integer_inference::{
+    is_bare_numeral, is_literal_expression, native_numeral_type,
+};
 use crate::surface::parser::algebraic_field_c_type_supported;
 use crate::surface::scoped_names::Scope;
 
@@ -10,7 +12,11 @@ struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
     nominal_types: ScopedBinders<ClickType>,
     checking_observation: bool,
-    explicit_integer_context: bool,
+    // In an instantiated proof, a calculated T and a variable of T
+    // both denote the rigid algebraic parameter. In a declaration
+    // they are still lexical and available for substitution.
+    rigid_parameters: bool,
+    check_integer_observations: bool,
 }
 
 impl std::ops::Deref for AlgebraicVariables {
@@ -46,6 +52,15 @@ impl AlgebraicVariables {
                 .copied()
                 .map(ClickType::Program)
         })
+    }
+
+    // A definition can go unused. Check its integer observations now,
+    // even when there is no explicit calculation or static query.
+    fn definition(parameters: &[FunctionParameter]) -> Self {
+        Self {
+            check_integer_observations: true,
+            ..Self::parameters(parameters)
+        }
     }
 
     fn parameters(parameters: &[FunctionParameter]) -> Self {
@@ -134,6 +149,13 @@ impl AlgebraicVariables {
             return Ok(Some(cast_type));
         }
         match expression {
+            SyntaxTerm::MachineContext(ty, _) => {
+                return Ok(Some(if self.rigid_parameters {
+                    machine_context::rigid_type(*ty)
+                } else {
+                    machine_context::lexical_type(*ty)
+                }));
+            }
             SyntaxTerm::Lambda {
                 parameters, result, ..
             } => return Ok(Some(lambdas::signature(parameters, result))),
@@ -784,18 +806,65 @@ pub(super) fn validate_algebraic_type_declarations(
     crate::surface::datatype_declarations::compile(definitions).map_err(ClickError::new)
 }
 
-/// Checks each resource definition's field names, field types, witnesses and
-/// parameter types. Declaration expansion runs this before it resolves field
-/// schemas, so a malformed field reports its own cause.
+/// Checks each resource definition's field names, field types, witnesses,
+/// parameter types and the names it reads, and the names each predicate reads.
+/// Declaration expansion runs this before it resolves field schemas, so a
+/// malformed field reports its own cause.
 pub(super) fn validate_resource_fields(
     file: &ClickFile,
     algebraic_definitions: &[AlgebraicTypeDefinition],
+    program_functions: impl Fn(&str) -> bool,
 ) -> Result<(), ClickError> {
     let definitions = algebraic_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
-    validate_resource_field_declarations(file, &definitions)
+    validate_resource_field_declarations(file, &definitions)?;
+    for definition in file.resource_definitions() {
+        crate::surface::enter_ambient_declaration(definition.name());
+        let parameters = definition
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.name())
+            .collect();
+        // A resource parameter's type is written over the ordinary parameters.
+        for parameter in definition.resource_parameters() {
+            refuse_unbound_resource_name(
+                crate::surface::lowering::resource_clause_referenced_names(parameter)
+                    .unwrap_or_default(),
+                &parameters,
+                &program_functions,
+                &|| describe_resource_clause(parameter),
+                &format!("resource `{}` parameter", definition.name()),
+            )?;
+        }
+        if let Some(body) = definition.composite_body() {
+            validate_resource_body_names(definition.name(), body, &parameters, &program_functions)?;
+        }
+    }
+    for definition in file.predicate_definitions() {
+        crate::surface::enter_ambient_declaration(definition.name());
+        let mut names = BTreeSet::new();
+        crate::surface::lowering::collect_click_proposition_referenced_names(
+            definition.body(),
+            &mut names,
+        );
+        for parameter in definition.parameters() {
+            names.remove(parameter.name());
+        }
+        if let Some(name) = names
+            .iter()
+            .find(|name| !name.contains("::") && !program_functions(name))
+        {
+            return Err(crate::surface::pure_body_reads_c_object(
+                "predicate",
+                definition.name(),
+                name,
+            ));
+        }
+    }
+    crate::surface::clear_ambient_proof_source();
+    Ok(())
 }
 
 fn validate_resource_field_declarations(
@@ -856,7 +925,95 @@ fn validate_resource_field_declarations(
     Ok(())
 }
 
+/// Refuses the first of `names` that is neither in `scope` nor a program
+/// function's; `clause` describes where it is written, only when refused.
+fn refuse_unbound_resource_name(
+    names: BTreeSet<String>,
+    scope: &BTreeSet<&str>,
+    program_function: &impl Fn(&str) -> bool,
+    clause: &dyn Fn() -> String,
+    context: &str,
+) -> Result<(), ClickError> {
+    match names.into_iter().find(|name| {
+        !scope.contains(name.as_str()) && !name.contains("::") && !program_function(name)
+    }) {
+        Some(name) => Err(ClickError::new(format!(
+            "unknown name `{name}` in `{}` ({context})",
+            clause()
+        ))
+        .with_kind(crate::surface::ClickErrorKind::Type)),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a name in a resource body that the declaration does not bind: a
+/// parameter, a field, a witness, a match arm's constructor binding or a
+/// clause's own binder. A body means the same thing wherever it is folded, so
+/// it cannot read a variable of the function that folds it. A program
+/// function's name is a constant, which `Contract(&f)` may name. The work is
+/// the body as written.
+fn validate_resource_body_names(
+    resource: &str,
+    body: &CompositeResourceBody,
+    outer: &BTreeSet<&str>,
+    program_function: &impl Fn(&str) -> bool,
+) -> Result<(), ClickError> {
+    use crate::surface::diagnostics::describe_click_proposition;
+    use crate::surface::lowering::{
+        collect_click_proposition_referenced_names, contract_segment_referenced_names,
+        describe_iterated_clause, resource_clause_referenced_names,
+    };
+    let context = format!("resource `{resource}` body");
+    let refuse = |names, scope: &BTreeSet<&str>, clause: &dyn Fn() -> String| {
+        refuse_unbound_resource_name(names, scope, program_function, clause, &context)
+    };
+    let proposition_names = |proposition: &SyntaxProposition| {
+        let mut names = BTreeSet::new();
+        collect_click_proposition_referenced_names(proposition, &mut names);
+        names
+    };
+    let mut scope = outer.clone();
+    scope.extend(body.fields.iter().map(|field| field.name()));
+    if let Some(matched) = &body.matched {
+        for arm in &matched.arms {
+            let mut scope = scope.clone();
+            scope.extend(arm.bindings.iter().map(String::as_str));
+            validate_resource_body_names(resource, &arm.body, &scope, program_function)?;
+        }
+    }
+    // The guard decides whether the witnesses exist, so it cannot name one.
+    if let Some(condition) = &body.condition {
+        refuse(proposition_names(condition), &scope, &|| {
+            format!("if {}", describe_click_proposition(condition))
+        })?;
+    }
+    scope.extend(body.witnesses.iter().map(|witness| witness.name()));
+    for clause in &body.contains {
+        if let ResourceClause::Iterated(iterated) = clause {
+            let mut names = proposition_names(&iterated.range);
+            if let Some(guard) = &iterated.guard {
+                names.extend(proposition_names(guard));
+            }
+            names.extend(contract_segment_referenced_names(&iterated.element));
+            if let Some(binder) = iterated.binder.written() {
+                names.remove(binder);
+            }
+            refuse(names, &scope, &|| describe_iterated_clause(iterated))?;
+        } else if let Some(names) = resource_clause_referenced_names(clause) {
+            refuse(names, &scope, &|| describe_resource_clause(clause))?;
+        }
+    }
+    for fact in &body.facts {
+        refuse(proposition_names(fact), &scope, &|| {
+            format!("fact {}", describe_click_proposition(fact))
+        })?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_algebraic_type_uses(
+    catalog: &bounds::Catalog,
     local: &ClickFile,
     library: &ClickFile,
     algebraic_definitions: &[AlgebraicTypeDefinition],
@@ -881,6 +1038,24 @@ pub(super) fn validate_algebraic_type_uses(
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
+
+    for table in local.bounds.instances.values() {
+        for instance in table.values() {
+            let ty = &instance.ty;
+            match ty {
+                ClickType::Algebraic(app) => {
+                    validate_type_application(app, &definitions, "bound instance")?
+                }
+                ClickType::Integer => {}
+                ClickType::Program(program) if program.to_kernel_type().is_model_value() => {}
+                _ => {
+                    return Err(ClickError::new(
+                        "a bound instance requires a concrete value type",
+                    ));
+                }
+            }
+        }
+    }
 
     for (kind, name, type_parameters, parameters) in predicates
         .clone()
@@ -932,12 +1107,13 @@ pub(super) fn validate_algebraic_type_uses(
     }
     validate_resource_field_declarations(local, &definitions)?;
 
-    let no_bounds = BTreeSet::new();
+    let no_bounds = TypeBounds::new();
     for definition in predicates {
-        let mut variables = AlgebraicVariables::parameters(definition.parameters());
+        let mut variables = AlgebraicVariables::definition(definition.parameters());
         AlgebraicValidator {
+            catalog,
             datatypes,
-            packable_parameters: &definition.packable_parameters,
+            type_bounds: &definition.type_bounds,
             click_functions,
             predicates: predicate_types,
             definitions: &definitions,
@@ -952,7 +1128,7 @@ pub(super) fn validate_algebraic_type_uses(
                 .collect();
             GenericValidator {
                 datatypes,
-                packable_parameters: &definition.packable_parameters,
+                type_bounds: &definition.type_bounds,
                 click_functions,
                 definitions: &definitions,
                 context: &format!("predicate `{}`", definition.name()),
@@ -974,10 +1150,11 @@ pub(super) fn validate_algebraic_type_uses(
             definition.parameters(),
             click_functions,
             |click_functions| {
-                let mut variables = AlgebraicVariables::parameters(definition.parameters());
+                let mut variables = AlgebraicVariables::definition(definition.parameters());
                 let body_type = AlgebraicValidator {
+                    catalog,
                     datatypes,
-                    packable_parameters: &definition.packable_parameters,
+                    type_bounds: &definition.type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1011,15 +1188,16 @@ pub(super) fn validate_algebraic_type_uses(
                         .iter()
                         .find(|name| !click_variables.contains_key(*name))
                     {
-                        return Err(ClickError::new(format!(
-                    "pure function `{}` reads the C object `{object}` by name; a pure function body may read only its parameters, so pass the object's value as an argument",
-                    definition.name()
-                )).with_kind(ClickErrorKind::Type));
+                        return Err(crate::surface::pure_body_reads_c_object(
+                            "pure function",
+                            definition.name(),
+                            object,
+                        ));
                     }
                     if definition.return_type() != &ClickType::Proposition {
                         GenericValidator {
                             datatypes,
-                            packable_parameters: &definition.packable_parameters,
+                            type_bounds: &definition.type_bounds,
                             click_functions,
                             definitions: &definitions,
                             context: &format!("function `{}`", definition.name()),
@@ -1108,7 +1286,7 @@ pub(super) fn validate_algebraic_type_uses(
                         .collect();
                     let actual = GenericValidator {
                         datatypes,
-                        packable_parameters: &definition.packable_parameters,
+                        type_bounds: &definition.type_bounds,
                         click_functions,
                         definitions: &definitions,
                         context: &format!("function `{}`", definition.name()),
@@ -1174,8 +1352,9 @@ pub(super) fn validate_algebraic_type_uses(
                     .filter_map(Requirement::proposition)
                 {
                     AlgebraicValidator {
+                        catalog,
                         datatypes,
-                        packable_parameters: &theorem.packable_parameters,
+                        type_bounds: &theorem.type_bounds,
                         click_functions,
                         predicates: predicate_types,
                         definitions: &definitions,
@@ -1185,7 +1364,7 @@ pub(super) fn validate_algebraic_type_uses(
                     if !theorem.type_parameters().is_empty() {
                         GenericValidator {
                             datatypes,
-                            packable_parameters: &theorem.packable_parameters,
+                            type_bounds: &theorem.type_bounds,
                             click_functions,
                             definitions: &definitions,
                             context: &format!("theorem `{}` requirement", theorem.name()),
@@ -1200,8 +1379,9 @@ pub(super) fn validate_algebraic_type_uses(
                 for ensure in theorem.ensures() {
                     if let Ensure::Proposition(proposition) = ensure.ensure() {
                         AlgebraicValidator {
+                            catalog,
                             datatypes,
-                            packable_parameters: &theorem.packable_parameters,
+                            type_bounds: &theorem.type_bounds,
                             click_functions,
                             predicates: predicate_types,
                             definitions: &definitions,
@@ -1211,7 +1391,7 @@ pub(super) fn validate_algebraic_type_uses(
                         if !theorem.type_parameters().is_empty() {
                             GenericValidator {
                                 datatypes,
-                                packable_parameters: &theorem.packable_parameters,
+                                type_bounds: &theorem.type_bounds,
                                 click_functions,
                                 definitions: &definitions,
                                 context: &format!("theorem `{}` ensure", theorem.name()),
@@ -1229,6 +1409,7 @@ pub(super) fn validate_algebraic_type_uses(
         })?;
     }
     for definition in local.resource_definitions() {
+        let type_bounds = local.bounds.resource_scope(definition.name());
         let Some(body) = definition.composite_body() else {
             continue;
         };
@@ -1244,8 +1425,9 @@ pub(super) fn validate_algebraic_type_uses(
             let mut variables = AlgebraicVariables::parameters(definition.parameters());
             if let Some(condition) = body.condition() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
-                    packable_parameters: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1255,8 +1437,9 @@ pub(super) fn validate_algebraic_type_uses(
             }
             for fact in body.facts() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
-                    packable_parameters: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1280,8 +1463,9 @@ pub(super) fn validate_algebraic_type_uses(
             .filter_map(Requirement::proposition)
         {
             AlgebraicValidator {
+                catalog,
                 datatypes,
-                packable_parameters: &no_bounds,
+                type_bounds: &no_bounds,
                 click_functions,
                 predicates: predicate_types,
                 definitions: &definitions,
@@ -1292,8 +1476,9 @@ pub(super) fn validate_algebraic_type_uses(
         for ensure in function.ensures() {
             if let Ensure::Proposition(proposition) = ensure.ensure() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
-                    packable_parameters: &no_bounds,
+                    type_bounds: &no_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1401,9 +1586,11 @@ pub(in crate::surface) fn validate_query(
     // Free names have just been checked. Inner binders are accounted for
     // by the validator as it enters their scopes.
     variables.checking_observation = true;
+    variables.rigid_parameters = true;
     AlgebraicValidator {
+        catalog: &definitions.functions.bounds,
         datatypes: definitions.functions.datatypes()?,
-        packable_parameters: definitions.packable_parameters,
+        type_bounds: definitions.type_bounds,
         click_functions: &functions,
         predicates: &definitions.predicates.definitions,
         definitions: definitions.functions.algebraic_type_definitions.as_ref(),
@@ -1414,8 +1601,9 @@ pub(in crate::surface) fn validate_query(
 }
 
 struct AlgebraicValidator<'a> {
+    catalog: &'a bounds::Catalog,
     datatypes: &'a crate::kernel::DatatypeDeclarations,
-    packable_parameters: &'a BTreeSet<String>,
+    type_bounds: &'a TypeBounds,
     click_functions: &'a BinderMap<ClickFunctionType>,
     predicates: &'a dyn DeclarationMap<PredicateDefinition>,
     definitions: &'a dyn DeclarationMap<AlgebraicTypeDefinition>,
@@ -1673,17 +1861,14 @@ impl AlgebraicValidator<'_> {
             } => {
                 self.expression(start, variables)?;
                 self.expression(end, variables)?;
-                // The variable has the bounds' type: `(0u64..n)` ranges over
-                // `uint64`, `(0..n)` over `int32`.
-                let mut item_type = InterfaceType::Int32;
-                for bound in [start, end] {
-                    if let Some(ClickType::Program(bound_type)) =
-                        variables.argument_type(bound, self.click_functions, context)?
-                        && bound_type != InterfaceType::Int32
-                    {
-                        item_type = bound_type;
-                    }
-                }
+                let bound = |bound| {
+                    Ok::<_, ClickError>(
+                        variables
+                            .argument_type(bound, self.click_functions, context)?
+                            .and_then(|ty| ty.interface_type()),
+                    )
+                };
+                let item_type = integer_inference::range_item_type(bound(start)?, bound(end)?);
                 let scope = variables.scope();
                 variables.insert(item, item_type);
                 let result = self.proposition(body, variables);
@@ -1719,14 +1904,14 @@ impl AlgebraicValidator<'_> {
                             actual_types.clone(),
                         )
                         .map_err(ClickError::new)?;
-                        for bound in &definition.packable_parameters {
-                            generics::check_packable(
-                                &substitution[bound],
-                                self.datatypes,
-                                self.packable_parameters,
-                            )
-                            .map_err(ClickError::new)?;
-                        }
+                        generics::check_bounds(
+                            &definition.type_bounds,
+                            &substitution,
+                            self.datatypes,
+                            self.catalog,
+                            self.type_bounds,
+                        )
+                        .map_err(ClickError::new)?;
                         generics::instantiate_predicate(definition, &substitution)
                             .map_err(ClickError::new)
                     })
@@ -1895,7 +2080,7 @@ impl AlgebraicValidator<'_> {
             expression,
             SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
         ) {
-            for part in integer_inference::calculation(expression, false) {
+            for part in integer_inference::calculation(expression, None) {
                 if let integer_inference::Part::Operand(leaf) = part {
                     self.expression_in(leaf, variables, expected_integer)?;
                 }
@@ -2003,7 +2188,7 @@ impl AlgebraicValidator<'_> {
         }
         Ok(variables
             .argument_type(operand, self.click_functions, self.context)?
-            .or_else(|| numeral_default(operand)))
+            .or_else(|| native_numeral_type(operand)))
     }
 
     /// Retain the whole result type for static observations. Callers
@@ -2151,8 +2336,18 @@ impl AlgebraicValidator<'_> {
             variables.end(scope);
             if let (Some(expected), Some(actual)) = (&result_type, &arm_type) {
                 let compatible = match (expected, actual) {
+                    // A `match` converts no arm, so two integer types are
+                    // incompatible in either order.
                     (ClickType::Program(expected), ClickType::Program(actual)) => {
-                        click_types_compatible(*actual, *expected)
+                        let integer = |ty: &InterfaceType| {
+                            crate::kernel::MachineIntegerType::from_program_type(
+                                ty.to_kernel_type(),
+                            )
+                        };
+                        match (integer(expected), integer(actual)) {
+                            (Some(expected), Some(actual)) => expected == actual,
+                            _ => click_types_compatible(*actual, *expected),
+                        }
                     }
                     _ => expected == actual,
                 };
@@ -2215,9 +2410,9 @@ impl AlgebraicValidator<'_> {
                 Ok(None)
             }
             SyntaxTerm::IntegerContext(value) => {
-                let previous = std::mem::replace(&mut variables.explicit_integer_context, true);
+                let previous = std::mem::replace(&mut variables.check_integer_observations, true);
                 let result = self.expression_in(value, variables, true);
-                variables.explicit_integer_context = previous;
+                variables.check_integer_observations = previous;
                 result
             }
 
@@ -2310,7 +2505,7 @@ impl AlgebraicValidator<'_> {
                     PackageForm::Tag => None,
                 };
                 if let Some(target) = target {
-                    generics::check_packable(target, self.datatypes, self.packable_parameters)
+                    generics::check_packable(target, self.datatypes, self.type_bounds)
                         .map_err(ClickError::new)?;
                 }
                 if let crate::surface::PackageForm::Project(target) = form
@@ -2740,12 +2935,12 @@ impl AlgebraicValidator<'_> {
                             )));
                         }
                         if !is_bare_numeral(argument)
-                            && let Some(ClickType::Program(actual)) =
+                            && let Some(actual @ (ClickType::Program(_) | ClickType::Parameter(_))) =
                                 variables.argument_type(argument, self.click_functions, context)?
                         {
                             return Err(ClickError::new(format!(
                                 "function `{name}` argument {index} expects Integer, got {} in {context}; convert it with `to_integer(...)`",
-                                describe_interface_type(actual)
+                                describe_click_type(&actual)
                             )));
                         }
                         return Ok(Some(ClickType::Integer));
@@ -2789,12 +2984,24 @@ impl AlgebraicValidator<'_> {
                     })
                 })
                 .collect::<Result<Vec<_>, ClickError>>()?;
-                // An explicit calculation must be well typed at the
-                // declaration. Its inserted observations cannot assume a
-                // rigid parameter will be a machine integer at a call.
-                if variables.explicit_integer_context
+                // A lexical parameter and its rigid proof identity need
+                // the same evidence before observing them as integers.
+                if (variables.check_integer_observations || variables.checking_observation)
                     && name == "to_integer"
-                    && let [Some(ClickType::Parameter(parameter))] = actual_types.as_slice()
+                    && let [
+                        Some(
+                            ClickType::Parameter(parameter)
+                            | ClickType::Algebraic(AlgebraicTypeApplication {
+                                rigid: true,
+                                name: parameter,
+                                ..
+                            }),
+                        ),
+                    ] = actual_types.as_slice()
+                    && !self
+                        .type_bounds
+                        .get(parameter)
+                        .is_some_and(|set| set.contains("uintn") || set.contains("intn"))
                 {
                     return Err(ClickError::new(format!(
                         "Integer context cannot observe an operand of type parameter `{parameter}`"
@@ -2818,14 +3025,14 @@ impl AlgebraicValidator<'_> {
                     })
                     .transpose()?;
                 if let (Some(function), Some(substitution)) = (function, substitution.as_ref()) {
-                    for bound in &function.packable_parameters {
-                        generics::check_packable(
-                            &substitution[bound],
-                            self.datatypes,
-                            self.packable_parameters,
-                        )
-                        .map_err(ClickError::new)?;
-                    }
+                    generics::check_bounds(
+                        &function.type_bounds,
+                        substitution,
+                        self.datatypes,
+                        self.catalog,
+                        self.type_bounds,
+                    )
+                    .map_err(ClickError::new)?;
                 }
                 for (index, actual) in actual_types.into_iter().enumerate() {
                     let Some(expected) =
@@ -2887,6 +3094,19 @@ impl AlgebraicValidator<'_> {
             )) => Ok(variables.get(name).and_then(|interface_type| {
                 AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
             })),
+            SyntaxTerm::Field {
+                field_type: Some(ty),
+                ..
+            } => Ok(AlgebraicTypeApplication::of_enum_interface_type(*ty)),
+            // Expansion can spell that same read with a retained type.
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
+            | SyntaxTerm::CUnary {
+                op: CUnaryOp::TypedLoad(crate::surface::TypedLoadShape { value_type, .. }),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad { value_type, .. } => Ok(
+                AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::from(*value_type)),
+            ),
             // So does `*r` for a reference `r` to one.
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
                 if matches!(pointer.as_ref(), ProgramExpression::Variable(name)
@@ -2906,7 +3126,6 @@ impl AlgebraicValidator<'_> {
             }
             SyntaxTerm::QualifiedC { .. }
             | SyntaxTerm::CUnary { .. }
-            | SyntaxTerm::MemoryLoad { .. }
             | SyntaxTerm::ProgramExpression(_)
             | SyntaxTerm::ArrayIndex { .. }
             | SyntaxTerm::Field { .. }
@@ -2928,6 +3147,16 @@ fn generic_click_types_compatible(actual: &ClickType, expected: &ClickType) -> b
         (ClickType::Program(actual), ClickType::Program(expected)) => {
             click_types_compatible(*actual, *expected)
         }
+        // A value read through `T*` has the program carrier of `T`; a written
+        // `T` is the lexical parameter. Both are the declaration's one `T`.
+        (
+            ClickType::Program(InterfaceType::Parameter(element)),
+            ClickType::Parameter(parameter),
+        )
+        | (
+            ClickType::Parameter(parameter),
+            ClickType::Program(InterfaceType::Parameter(element)),
+        ) => element.is_type_parameter() && element.name() == parameter,
         _ => actual == expected,
     }
 }
@@ -3012,7 +3241,7 @@ impl ScopedTypes {
 
 struct GenericValidator<'a> {
     datatypes: &'a crate::kernel::DatatypeDeclarations,
-    packable_parameters: &'a BTreeSet<String>,
+    type_bounds: &'a TypeBounds,
     click_functions: &'a BinderMap<ClickFunctionType>,
     definitions: &'a BTreeMap<&'a str, &'a AlgebraicTypeDefinition>,
     context: &'a str,
@@ -3405,7 +3634,7 @@ impl GenericValidator<'_> {
                         .map_err(|error| error.message().to_owned())
                 })
                 .map_err(ClickError::new)?;
-                Ok(Some(ClickType::Program(*ty)))
+                Ok(Some(machine_context::lexical_type(*ty)))
             }
             SyntaxTerm::IntegerContext(_) => Ok(Some(ClickType::Integer)),
 
@@ -3462,7 +3691,7 @@ impl GenericValidator<'_> {
                 if matches!(form, crate::surface::PackageForm::Pack)
                     && let Some(ty) = &actual
                 {
-                    generics::check_packable(ty, self.datatypes, self.packable_parameters)
+                    generics::check_packable(ty, self.datatypes, self.type_bounds)
                         .map_err(ClickError::new)?;
                 }
                 if !matches!(form, crate::surface::PackageForm::Pack)
@@ -3480,8 +3709,10 @@ impl GenericValidator<'_> {
                 Ok(Some(ClickType::type_value()))
             }
             SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
-            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => Ok(numeral_default(expression)),
-            term @ SyntaxTerm::IntegerLiteral(_) => Ok(numeral_default(term)),
+            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => {
+                Ok(native_numeral_type(expression))
+            }
+            term @ SyntaxTerm::IntegerLiteral(_) => Ok(native_numeral_type(term)),
             SyntaxTerm::Negate(inner) => Ok(match self.expression(inner, variables)? {
                 Some(ClickType::Program(ty)) => {
                     arithmetic_result_type(Some(ty), Some(ty)).map(ClickType::Program)
@@ -3648,6 +3879,7 @@ impl GenericValidator<'_> {
                 variables.end(scope);
                 body_type
             }
+            SyntaxTerm::Call { name, .. } if name == "to_integer" => Ok(Some(ClickType::Integer)),
             SyntaxTerm::Call { name, arguments } => {
                 let Some(function) = self.click_functions.get(name) else {
                     return Ok(None);
@@ -3904,6 +4136,13 @@ pub(in crate::surface) fn instantiate_field_type(
     match field {
         AlgebraicFieldType::Integer => Ok(ClickType::Integer),
         AlgebraicFieldType::C { interface_type, .. } => {
+            // Reading an enum field and constructing the enclosing record
+            // use the same instantiated datatype, including its arguments.
+            if let Some(application) =
+                AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
+            {
+                return Ok(ClickType::Algebraic(application));
+            }
             let Some(name) = definition.field_parameter(*interface_type) else {
                 return Ok(ClickType::Program(*interface_type));
             };

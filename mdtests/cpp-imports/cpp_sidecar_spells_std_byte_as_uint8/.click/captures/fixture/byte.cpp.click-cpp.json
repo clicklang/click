@@ -57,6 +57,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9byte_sizev",
       "name": "byte_size",
       "parameter_type_spellings": [],
       "parameters": [],

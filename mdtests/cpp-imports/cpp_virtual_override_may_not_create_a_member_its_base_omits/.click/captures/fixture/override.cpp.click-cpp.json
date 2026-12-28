@@ -106,6 +106,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3topR1TPi",
       "name": "top",
       "parameter_type_spellings": [
         "T &",
@@ -349,6 +350,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useR1SPi",
       "name": "use",
       "parameter_type_spellings": [
         "S &",
@@ -425,6 +427,7 @@
         "record_declaration_id": "c:@S@S",
         "record_name": "S"
       },
+      "link_symbol": "_ZN1S3hitEPi",
       "name": "S_hit",
       "parameter_type_spellings": [
         "int *"
@@ -640,6 +643,7 @@
         "record_declaration_id": "c:@S@T",
         "record_name": "T"
       },
+      "link_symbol": "_ZN1T3hitEPi",
       "name": "T_hit",
       "parameter_type_spellings": [
         "int *"

@@ -4,6 +4,13 @@ use crate::kernel::program_expression::{int32_literal, variable};
 pub(super) fn allocated_call(
     bytes: u32,
 ) -> (ExecutionState, ExecutionState, ExecutionState, Address) {
+    allocated_call_in(ResourceContext::new(), bytes)
+}
+
+pub(super) fn allocated_call_in(
+    resources: ResourceContext,
+    bytes: u32,
+) -> (ExecutionState, ExecutionState, ExecutionState, Address) {
     let held = Address::symbolic(Variable(8_930_000));
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
@@ -12,9 +19,9 @@ pub(super) fn allocated_call(
                 .with_block(held.base.clone(), 4)
                 .store(held.clone(), int32(17)),
         )
-        .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(held, 0, 1)),
-        ));
+        .with_resource_context(resources.unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(held, 0, 1),
+        )));
     let mut entry = caller
         .clone()
         .with_local(

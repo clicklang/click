@@ -155,19 +155,23 @@ fn canonical_charon_examples_verify_locked_inputs() {
         let metadata: serde_json::Value =
             serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         let units = metadata["units"].as_object().unwrap();
-        assert!(!units.is_empty());
-        for unit in units.values() {
-            assert_eq!(unit["language"], "rust");
-            assert!(
-                unit.get("backend").is_none(),
-                "canonical Rust examples use the native default"
-            );
-        }
+        // A project can prove the same source in C++ beside its Rust unit.
+        let rust_units = units
+            .values()
+            .filter(|unit| unit["language"] == "rust")
+            .inspect(|unit| {
+                assert!(
+                    unit.get("backend").is_none(),
+                    "canonical Rust examples use the native default"
+                );
+            })
+            .count();
+        assert!(rust_units > 0, "{} has no Rust unit", directory.display());
         assert!(directory.join(".click/captures/manifest.json").is_file());
         run_example_in_thread(directory).unwrap_or_else(|error| panic!("{error}"));
         checked += 1;
     }
-    assert_eq!(checked, 19);
+    assert_eq!(checked, 21);
 }
 
 /// Examples the ten-minute gate leaves to the nightly run, with the
@@ -446,6 +450,58 @@ fn rbtree_insert_uses_the_unchanged_c_and_the_shared_model() {
     assert!(source.contains("import \"../rbtree-model/rbtree_model.click\";"));
     assert!(!source.contains("spec enum RbTree"));
     assert!(source.contains("void __rb_insert("));
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: audit complete Rust and C examples"]
+fn saved_slice_reads_pointer_arguments_and_fold_indices_round_trip() {
+    for (path, facts) in [
+        (
+            "examples/rust-parse-u32/parse.click",
+            &[
+                ".exit, bytes[i]",
+                ".entry, bytes[i]",
+                "checked_add(product,",
+            ][..],
+        ),
+        (
+            "examples/rust-field-borrow/guard.click",
+            &["second.slot"][..],
+        ),
+        (
+            "examples/rbtree/rbtree-augmented/rbtree_size_propagate_tree.click",
+            &["sized_parent_is(left_model,"][..],
+        ),
+        (
+            "mdtests/fold_reading_an_array_is_nonnegative_over_its_own_range.md",
+            &["v[1073741822]"][..],
+        ),
+    ] {
+        let records = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["audit", "raise-lower", "--records"])
+            .arg(records.path())
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{path}: {output:?}");
+        let rows = fs::read_to_string(records.path().join("raise-lower.tsv")).unwrap();
+        for fact in facts {
+            let mut matches = rows
+                .lines()
+                .filter(|row| {
+                    row.split('\t')
+                        .nth(6)
+                        .is_some_and(|text| text.contains(fact))
+                })
+                .peekable();
+            assert!(matches.peek().is_some(), "{path}: missing {fact}");
+            for row in matches {
+                assert!(row.starts_with("same\t"), "{path}: {row}");
+            }
+        }
+    }
 }
 
 #[cfg(not(feature = "fast-gate"))]
@@ -1199,7 +1255,7 @@ fn rbtree_erase_refuses_a_skipped_right_child_parent_color() {
 fn rbtree_erase_refuses_a_skipped_left_child_parent_color() {
     general_erase_refuses_mutation(
         "\t\ttmp->__rb_parent_color = pc = node->__rb_parent_color;\n",
-        "\t\tpc = pc = node->__rb_parent_color;\n",
+        "\t\tnode->__rb_parent_color = pc = node->__rb_parent_color;\n",
         "`have` failed for `tmp->__rb_parent_color == pc`",
     );
 }

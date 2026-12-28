@@ -129,6 +129,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6calleri",
       "name": "caller",
       "parameter_type_spellings": [
         "int"
@@ -417,6 +418,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5applyPDoFiiEi",
       "name": "apply",
       "parameter_type_spellings": [
         "int (*)(int) noexcept",

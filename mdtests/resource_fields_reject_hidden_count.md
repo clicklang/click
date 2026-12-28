@@ -3,8 +3,8 @@
 The function precedes the resource to check forward declaration resolution.
 
 ```click
-function population(p: int32*) -> List<int32> {
-    List<int32>::Cons(count(cell(p)), List<int32>::Nil)
+function population(total: int32) -> List<int32> {
+    List<int32>::Cons(total, List<int32>::Nil)
 }
 
 authorized resource cell(p: int32*) {

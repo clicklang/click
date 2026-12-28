@@ -232,7 +232,10 @@ fn sealing_checked_footprints_ignores_cells_in_untouched_objects() {
         let loop_view = intern_memory_ref(&loop_memory);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let called = written.path_link().after(call_view, call_steps);
-            let head = written.path_link().after_loop_head(loop_view, loop_steps);
+            let head =
+                written
+                    .path_link()
+                    .after_loop_head(loop_view, loop_steps, &Default::default());
             for (path, memory) in [(called, &call_memory), (head, &loop_memory)] {
                 assert_eq!(
                     ProgramPoint::of_state(memory, &path)
@@ -1124,4 +1127,228 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() 
     // A heap block may reuse an address an earlier pointer holds.
     let allocated = call(&start, Some(&AddressBase::Heap(38_171)), &[]);
     assert_eq!(version(&allocated), allocated.program_point_id());
+}
+
+/// A call that may write memory no clause names asks only about the cells the
+/// caller does not hold, however many it does, once the first such call has
+/// placed them. One whose range the caller gave up since is asked about again.
+/// Nor does it visit the locals whose address is never taken.
+#[test]
+fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
+    use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
+    use crate::kernel::test_terms::{int32_literal_range, int32_literal_value};
+
+    use crate::kernel::{
+        CompositeResourceDefinition, MemorySegment, ProgramType, ResourceSpec, program_expression,
+        test_terms::int32_pointer,
+    };
+
+    let boxed = CompositeResourceDefinition::new(
+        "boxed",
+        vec![crate::kernel::program_parameter(
+            "p",
+            ProgramType::Int32.ptr(),
+        )],
+        None,
+        false,
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            program_expression::variable("p"),
+            program_expression::int32_literal(0),
+            program_expression::int32_literal(1),
+        ))],
+        vec![],
+    );
+    let shapes: [(&str, fn(Address) -> ResourceFact); 3] = [
+        ("owned", |cell| {
+            ResourceFact::own_memory(int32_literal_range(cell, 0, 1))
+        }),
+        ("viewed", |cell| {
+            ResourceFact::view_memory(int32_literal_range(cell, 0, 1))
+        }),
+        ("folded", |cell| {
+            ResourceFact::own_composite("boxed".into(), vec![int32_pointer(cell)])
+        }),
+    ];
+    let mut samples = Vec::new();
+    for ((shape, fact), count) in shapes
+        .into_iter()
+        .flat_map(|shape| [4u64, 16, 64, 256].map(|count| (shape, count)))
+    {
+        let _session = crate::kernel::VerificationSession::enter();
+        let registries = crate::kernel::primitives::capture_block_registries();
+        let private = |index: u64| format!("private_{index}");
+        crate::kernel::primitives::set_never_address_taken_locals(
+            (0..count).map(|index| private(index).into()).collect(),
+        );
+        let context = PureFactContext::new();
+        let block = |index: u64| {
+            Address::new(
+                AddressBase::Heap(980_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let value = || int32_literal_value(7);
+        // The last block is never the caller's.
+        let mut memory = SymbolicMemory::new();
+        for index in 0..=count {
+            memory = memory
+                .with_block(block(index).base.clone(), 8)
+                .store(block(index), value());
+        }
+        for index in 0..count {
+            let slot = SymbolicMemory::local_pointer(private(index));
+            memory = memory.with_block(slot.base.clone(), 4).store(slot, value());
+        }
+        let owned = |held: std::ops::Range<u64>| {
+            ResourceContext::new().unchecked_with_facts(held.map(|index| fact(block(index))))
+        };
+        let call = |memory: SymbolicMemory, variable, held| {
+            let kept = CallKeptOwnership::new(
+                held,
+                CallKeptRanges::new(ResourceContext::new(), vec![], Some([boxed.clone()].into())),
+                &context,
+            )
+            .keeping_cells();
+            let before = memory.clone();
+            let ranges = [MemoryRange::unnamed_footprint()];
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                memory.with_call_memory_havoc(Variable(variable), &ranges, &context, Some(&kept))
+            });
+            assert!(after.matches_call_memory_havoc_result(
+                &before,
+                &ranges,
+                &context,
+                Some(&kept)
+            ));
+            (after, work)
+        };
+        let all = owned(0..count);
+        let (first, _) = call(memory, 981_000, all.clone());
+        assert_eq!(first.known_value(&block(count)), None);
+        let again = first.store(block(count), value());
+        let (second, repeated) = call(again, 981_001, all.clone());
+        // Give up one range, keeping the rest of the context. A view is not
+        // consumed: it goes with the borrow that lent it.
+        let consumed = shape != "viewed";
+        let fewer = if consumed {
+            all.without_fact(&fact(block(0)), &context)
+                .expect("the held range")
+        } else {
+            owned(1..count)
+        };
+        let (third, given_up) = call(second.clone(), 981_002, fewer);
+        for index in 1..count {
+            assert_eq!(third.known_value(&block(index)), Some(value()));
+        }
+        assert_eq!(second.known_value(&block(0)), Some(value()));
+        assert_eq!(second.known_value(&block(count)), None);
+        assert_eq!(third.known_value(&block(0)), None);
+        for index in 0..count {
+            let slot = SymbolicMemory::local_pointer(private(index));
+            assert_eq!(third.known_value(&slot), Some(value()));
+        }
+        samples.push((shape, repeated, consumed.then_some(given_up)));
+        crate::kernel::primitives::restore_block_registries(&registries);
+    }
+    assert!(
+        samples
+            .chunk_by(|a, b| a.0 == b.0)
+            .all(|sizes| { sizes.iter().all(|sample| *sample == sizes[0]) }),
+        "{samples:?}"
+    );
+}
+
+/// A read of memory the caller kept finds its version before the call in
+/// constant work, however many blocks that call freed: both when the frees
+/// are recorded with the call's effect and when they are a later point.
+#[test]
+fn a_kept_read_after_a_call_does_not_walk_the_blocks_it_freed() {
+    use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
+    use crate::kernel::test_terms::{int32_allocation_size, int32_literal_range};
+
+    let mut samples = Vec::new();
+    for count in [4u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let context = PureFactContext::new();
+        let cell = slot();
+        let lost = cell.offset_by_bytes(4);
+        let size = || int32_allocation_size(int32_literal(4));
+        let freed = |index| {
+            Address::new(
+                AddressBase::Heap(960_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let mut memory = SymbolicMemory::new().with_block(cell.base.clone(), 8);
+        for index in 0..count {
+            memory = memory
+                .with_heap_allocation_claim(freed(index), size())
+                .unwrap();
+        }
+        let before = stored(&ExecutionState::new().with_memory(memory), 7);
+        let kept = CallKeptOwnership::new(
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+                int32_literal_range(cell.clone(), 0, 1),
+            )),
+            CallKeptRanges::new(ResourceContext::new(), vec![], None),
+            &context,
+        );
+        let called = before
+            .memory()
+            .clone()
+            .with_call_memory_havoc(
+                Variable(960_900),
+                &[MemoryRange::unnamed_footprint()],
+                &context,
+                Some(&kept),
+            )
+            .with_block(AddressBase::Heap(970_000), 4);
+        let free_all = |mut memory: SymbolicMemory| {
+            for index in 0..count {
+                memory =
+                    memory.retire_contract_heap_allocation_claim(&freed(index), &size(), &context);
+            }
+            memory
+        };
+        let effect = |mut memory: SymbolicMemory| {
+            let steps = memory.pending_steps.take();
+            let shared = intern_memory_ref(&memory);
+            (
+                before
+                    .program_point()
+                    .path_link()
+                    .after_call_effect(shared, steps, None, &[]),
+                memory,
+            )
+        };
+        let (together, _) = effect(free_all(called.clone()));
+        let (called, memory) = effect(called);
+        let mut memory = free_all(memory);
+        let steps = memory.pending_steps.take();
+        let later = called.at_new_point(intern_memory_ref(&memory), steps);
+        for (shape, link) in [together, later].into_iter().enumerate() {
+            let after = link.memory().unwrap().clone();
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                link.recorded_call_havoc_past_claims(&after, &cell)
+            });
+            let found = found.expect("the call that kept the cell");
+            assert_eq!(found.start.memory(), before.memory());
+            let MemoryDerivation::CallHavoc {
+                kept_by_caller: Some(kept),
+                ..
+            } = &*found.step
+            else {
+                panic!("a call that kept memory");
+            };
+            assert!(kept.range_holding(&context, None, &cell, 4).is_some());
+            assert!(kept.range_holding(&context, None, &lost, 4).is_none());
+            samples.push((shape, count, work));
+        }
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|&(shape, _, work)| work == samples[shape].2),
+        "{samples:?}"
+    );
 }

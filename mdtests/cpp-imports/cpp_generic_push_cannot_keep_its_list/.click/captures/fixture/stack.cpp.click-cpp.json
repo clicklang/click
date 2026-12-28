@@ -327,6 +327,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11pushed_sizei",
       "name": "pushed_size",
       "parameter_type_spellings": [
         "int"
@@ -429,6 +430,7 @@
           "start_line": 11
         }
       },
+      "link_symbol": "_ZN5StackIiE4pushEi",
       "name": "Stack__int_push",
       "parameter_type_spellings": [
         "int"
@@ -509,6 +511,7 @@
           "start_line": 16
         }
       },
+      "link_symbol": "_ZNK5StackIiE4sizeEv",
       "name": "Stack__int_size",
       "parameter_type_spellings": [],
       "parameters": [
@@ -842,6 +845,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE4pushES0_",
       "name": "Stack__param_T_push",
       "parameter_type_spellings": [
         "T"
@@ -961,6 +965,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZNK5StackI9__click_TE4sizeEv",
       "name": "Stack__param_T_size",
       "parameter_type_spellings": [],
       "parameters": [

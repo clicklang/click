@@ -158,6 +158,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6calleri",
       "name": "caller",
       "parameter_type_spellings": [
         "int"
@@ -361,6 +362,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6SquareC1Ei",
       "name": "Square_constructor",
       "parameter_type_spellings": [
         "int"
@@ -504,6 +506,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z14through_squareRK6Squarei",
       "name": "through_square",
       "parameter_type_spellings": [
         "const Square &",
@@ -675,6 +678,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square4areaEi",
       "name": "Square_area",
       "parameter_type_spellings": [
         "int"
@@ -777,6 +781,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4areaEi",
       "name": "Shape_area",
       "parameter_type_spellings": [
         "int"
@@ -1039,6 +1044,7 @@
         "record_declaration_id": "c:@S@BigSquare",
         "record_name": "BigSquare"
       },
+      "link_symbol": "_ZNK9BigSquare4areaEi",
       "name": "BigSquare_area",
       "parameter_type_spellings": [
         "int"

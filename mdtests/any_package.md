@@ -63,11 +63,11 @@ theorem queried_arms(a: any) {
     ensures type_of(match a {
         pack<Integer>(value) => pack(value),
         pack<uint32>(value) => pack(value),
-        _ => pack(0),
+        _ => pack((0 : int32)),
     }) == type(any);
     ensures type_of(match a {
         pack<int32>(i) => pack(i),
-        _ => pack(0),
+        _ => pack((0 : int32)),
     }) == type(any);
     ensures type_of(match a {
         pack<int32>(i) => i,
@@ -77,7 +77,7 @@ theorem queried_arms(a: any) {
 
 theorem queried_types(i: int32, u: uint32) {
     ensures type_of((-i : int32)) == type(int32);
-    ensures type_of(if to_integer(i) == 0 { 1 } else { 2 }) == type(int32);
+    ensures type_of((if to_integer(i) == 0 { 1 } else { 2 } : int32)) == type(int32);
     ensures type_of(i / 0) == type(int32);
     ensures type_of(let n: int32 = i; pack(n)) == type(any);
     ensures type_of((u + 1u32 : uint32)) == type(uint32);

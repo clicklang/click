@@ -1,4 +1,5 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
+use super::super::wide_arithmetic::is_literal_observation;
 use super::*;
 
 // The existing rewrite history tracks goals, not producer allocations. Use
@@ -132,7 +133,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     // on, is stated first.
                     let mut ranged = proof.clone();
                     for operand in [left, right] {
-                        if matches!(to_integer(operand), SyntaxTerm::IntegerLiteral(_)) {
+                        if is_literal_observation(&to_integer(operand)) {
                             continue;
                         }
                         for bound in [
@@ -2051,6 +2052,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definedness_by_bounds");
+        // A pointer distance has the same written subtraction, but its
+        // domain is a relationship between pointers, not signed overflow.
+        if matches!(search_input.goal(), Some(Proposition::Predicate { name, .. })
+            if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME)
+        {
+            return Ok(None);
+        }
         let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Defined { expression }) = goal_spelling.as_ref() else {
             return Ok(None);
@@ -2085,9 +2093,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let kernel =
                     base.lower_cited_surface_proposition(&defined, "signed read domain")?;
                 if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
-                    let scope = base.driver().open_have(defined)?;
-                    let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
-                    base = closed.join()?;
+                    let Some(next) = Self::prepare_integer_read_domain(&base, defined)? else {
+                        return Ok(None);
+                    };
+                    base = next;
                 }
             }
         }
@@ -2337,9 +2346,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             });
             if let Some((minimum, maximum)) = order.range() {
                 for value in [lower, upper] {
-                    if matches!(to_integer(&value), SyntaxTerm::IntegerLiteral(_))
-                        || ranged.contains(&value)
-                    {
+                    if is_literal_observation(&to_integer(&value)) || ranged.contains(&value) {
                         continue;
                     }
                     ranged.push(value.clone());

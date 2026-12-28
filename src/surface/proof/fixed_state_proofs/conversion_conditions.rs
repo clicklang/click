@@ -68,6 +68,7 @@ pub(in crate::surface::proof) struct StatedSite<'a> {
     form: StatedForm<'a>,
     state: &'a ExecutionState,
     values: &'a ProgramValueBindings,
+    diagnostic_names: &'a [(crate::kernel::Variable, String)],
     /// The `Integer` bindings in scope where the statement is written, which
     /// name a theorem's `Integer` binders.
     integer_values: Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
@@ -90,9 +91,20 @@ impl<'a> StatedSite<'a> {
             form,
             state,
             values,
+            diagnostic_names: &[],
             integer_values: None,
             naming: std::cell::OnceCell::new(),
         }
+    }
+
+    /// Keep the theorem's names available for obligations on algebraic
+    /// arguments, including a shift count at a rigid unsigned parameter.
+    pub(in crate::surface::proof) fn with_diagnostic_names(
+        mut self,
+        names: &'a [(crate::kernel::Variable, String)],
+    ) -> Self {
+        self.diagnostic_names = names;
+        self
     }
 
     /// The same site, with the `Integer` bindings its statement was lowered
@@ -112,6 +124,13 @@ impl<'a> StatedSite<'a> {
     /// report's to say.
     fn labels(&self) -> render::MemoryStateLabels {
         let mut labels = render::MemoryStateLabels::ambient();
+        // Rigid theorem parameters use algebraic variables. Their names
+        // are retained at declaration, outside the program value map.
+        for (variable, name) in self.diagnostic_names {
+            if !self.values.contains_key(name) {
+                labels.source_name(*variable, name.clone());
+            }
+        }
         for (name, value) in self
             .integer_values
             .into_iter()

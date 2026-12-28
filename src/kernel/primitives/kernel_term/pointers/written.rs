@@ -502,6 +502,13 @@ impl Pointer {
         address_view(&self.node().provenance)
     }
 
+    /// The provenance when it is not the identity of the pointer's own
+    /// address, so a report can tell apart two pointers at one address.
+    pub fn foreign_provenance(&self) -> Option<&Address> {
+        Some(self.provenance())
+            .filter(|provenance| **provenance != self.address().object_identity())
+    }
+
     /// The array object within the allocation.
     pub(in crate::kernel) fn array_object(&self) -> &ArrayObject {
         ArrayObject::from_kernel(&self.node().array)

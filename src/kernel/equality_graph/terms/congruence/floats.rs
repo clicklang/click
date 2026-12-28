@@ -90,7 +90,7 @@ impl TermClasses {
             K::Match(_) => values.push(self.intern_binder(producer)),
             K::FloatRead(read) => {
                 let (point, address) = read.parts();
-                let address = self.numeric_address(&address.export().expect("float read address"));
+                let address = self.cell_address(&address.export().expect("float read address"));
                 values.push(self.intern_read(
                     point.congruence_read_key(),
                     ReadResult::Float(format),

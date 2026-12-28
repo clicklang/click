@@ -3,7 +3,7 @@
 //! component never assumes missing authority and does not certify a C body.
 
 use super::*;
-use crate::kernel::MutexAuthorityId;
+use crate::kernel::AuthorityId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MutexUseCallError {
@@ -32,7 +32,7 @@ pub(crate) struct MutexUseCallTransfer {
     retained_resource: Option<ResourceFact>,
     pub(crate) usage: MutexUseBinding,
     source: ResourceFact,
-    selected_alias: Option<MutexAuthorityId>,
+    selected_alias: Option<AuthorityId>,
     pub(crate) mutex_storage: Option<Arc<MemoryRange>>,
     interface: Option<Arc<crate::kernel::mutexes::InitializedMutexInterface>>,
     required_type: Option<ResourceDescription>,
@@ -186,7 +186,7 @@ impl MutexUseCallTransfer {
             .clone()
             .without_fact_delaying_normalization(source, assumptions)
             .ok_or_else(|| MutexUseCallError::MissingResource(source.clone()))?
-            .insert_checked_mutex_authority(ledger.mutex_use_resource(retained, caller)?)
+            .insert_checked_exclusive_authority(ledger.mutex_use_resource(retained, caller)?)
             .map_err(MutexUseCallError::InvalidResources)?;
         let callee_resources = ResourceContext::new_with_equalities(assumptions)
             .unchecked_with_fact(ledger.mutex_use_resource(borrow.usage, callee)?);
@@ -240,6 +240,7 @@ impl MutexUseCallTransfer {
         mut ledger: BorrowLedger,
         mut caller_resources: ResourceContext,
         returned_resources: &ResourceContext,
+        mutexes: Option<&crate::kernel::mutexes::MutexLedger>,
         assumptions: &PureFactContext,
     ) -> Result<MutexUseCallReturn, MutexUseCallError> {
         let parent = self
@@ -270,6 +271,7 @@ impl MutexUseCallTransfer {
         let mut exit_transitions = vec![transfer, end];
         let mut current = parent.0.share;
         let mut consumed_authorities = Vec::new();
+        let mut guard = None;
         loop {
             let record = ledger
                 .storage
@@ -314,6 +316,9 @@ impl MutexUseCallTransfer {
                 .unique_owned_occurrence_for_fact(&sibling_fact)
                 .ok_or_else(|| MutexUseCallError::MissingResource(sibling_fact.clone()))?
                 .0;
+            if guard.is_none() {
+                guard = mutexes.and_then(|ledger| ledger.guard_hold_on(&sibling_fact, self.caller));
+            }
             consumed_authorities.push((occurrence, sibling_fact.clone()));
             caller_resources = caller_resources
                 .without_fact_delaying_normalization(&sibling_fact, assumptions)
@@ -328,8 +333,23 @@ impl MutexUseCallTransfer {
             ..parent.0
         });
         let restored = if ledger.borrow_is_recoverable_by(parent.0.borrow, self.caller)
-            && ledger.scope_can_end(parent.0.scope, self.caller)
-        {
+            && ledger.scope_can_end_releasing(
+                parent.0.scope,
+                self.caller,
+                guard.as_ref().map(|(hold, _)| *hold),
+            ) {
+            // The last join restores the lifetime owner. Its guard becomes
+            // owner-backed in the same exchange, so only this hold can end.
+            if let Some((hold, owner)) = guard {
+                let (released, step) = ledger.release_mutex_use_hold_with_transition(
+                    restored_use,
+                    &owner,
+                    hold,
+                    self.caller,
+                )?;
+                ledger = released;
+                exit_transitions.push(step);
+            }
             let end = ledger.end(parent.0.scope, self.caller)?;
             ledger = ledger.apply(&end)?;
             exit_transitions.push(end);
@@ -350,7 +370,7 @@ impl MutexUseCallTransfer {
             })
             .collect();
         caller_resources = caller_resources
-            .insert_checked_mutex_authority(restored)
+            .insert_checked_exclusive_authority(restored)
             .map_err(MutexUseCallError::InvalidResources)?;
         Ok(MutexUseCallReturn {
             ledger,
@@ -413,24 +433,8 @@ impl MutexUseCallTransfer {
             .or(self
                 .ledger
                 .mutex_use_protected_type(self.usage, self.callee)?);
-        let matches = actual.is_some_and(|actual| {
-            actual.family() == required.family()
-                && actual.schema() == required.schema()
-                && actual.resource_arguments() == required.resource_arguments()
-                && actual.arguments().len() == required.arguments().len()
-                && actual
-                    .arguments()
-                    .iter()
-                    .zip(required.arguments())
-                    .all(|(left, right)| {
-                        left == right
-                            || crate::kernel::resource_field_values_proven_equal(
-                                left,
-                                right,
-                                assumptions,
-                            )
-                    })
-        });
+        let matches =
+            actual.is_some_and(|actual| required.matches_description(actual, assumptions));
         if !matches {
             return Err(MutexUseCallError::MissingResource(self.source.clone()));
         }
@@ -449,12 +453,12 @@ impl MutexUseCallTransfer {
         &self.source
     }
 
-    pub(crate) fn with_selected_alias(mut self, alias: MutexAuthorityId) -> Self {
+    pub(crate) fn with_selected_alias(mut self, alias: AuthorityId) -> Self {
         self.selected_alias = Some(alias);
         self
     }
 
-    pub(crate) fn selected_alias(&self) -> Option<MutexAuthorityId> {
+    pub(crate) fn selected_alias(&self) -> Option<AuthorityId> {
         self.selected_alias
     }
 
@@ -560,7 +564,7 @@ impl MutexUseCallTransfer {
         let caller_resources = self
             .caller_resources
             .clone()
-            .insert_checked_mutex_authority(restored)
+            .insert_checked_exclusive_authority(restored)
             .map_err(MutexUseCallError::InvalidResources)?;
         Ok(MutexUseCallReturn {
             ledger,
@@ -630,9 +634,9 @@ mod tests {
                 let resources = ResourceContext::new().unchecked_with_fact(source.clone());
                 let mut named_state =
                     crate::kernel::ExecutionState::new().with_resource_context(resources.clone());
-                let mut names = crate::kernel::named_authority::NamedMutexAuthorities::new()
+                let mut names = crate::kernel::named_authority::NamedAuthorities::new()
                     .bind(
-                        MutexAuthorityId::from_variable(Variable(7000)),
+                        AuthorityId::from_variable(Variable(7000)),
                         &source,
                         &named_state,
                     )
@@ -658,10 +662,7 @@ mod tests {
                 // A lifecycle source's name follows its retained use share too.
                 assert!(
                     names
-                        .resolve(
-                            MutexAuthorityId::from_variable(Variable(7000)),
-                            &named_state
-                        )
+                        .resolve(AuthorityId::from_variable(Variable(7000)), &named_state)
                         .is_some()
                 );
                 let retained = first
@@ -717,6 +718,7 @@ mod tests {
                         second.ledger.clone(),
                         second.caller_resources.clone(),
                         &early.callee_resources,
+                        None,
                         &assumptions,
                     )
                     .unwrap();
@@ -733,10 +735,7 @@ mod tests {
                 // A lifecycle source's name follows its retained use share too.
                 assert!(
                     names
-                        .resolve(
-                            MutexAuthorityId::from_variable(Variable(7000)),
-                            &named_state
-                        )
+                        .resolve(AuthorityId::from_variable(Variable(7000)), &named_state)
                         .is_some()
                 );
                 assert!(!joined.ledger.scope_can_end(parent.0.scope, caller));
@@ -746,7 +745,8 @@ mod tests {
                             joined.ledger.clone(),
                             joined.caller_resources.clone(),
                             &early.callee_resources,
-                            &assumptions
+                            None,
+                            &assumptions,
                         )
                         .is_err()
                 );
@@ -755,6 +755,7 @@ mod tests {
                         joined.ledger,
                         joined.caller_resources,
                         &last.callee_resources,
+                        None,
                         &assumptions,
                     )
                     .unwrap();
@@ -768,10 +769,7 @@ mod tests {
                     .apply_checked_mutex_updates(&done.authority_updates, &named_state)
                     .unwrap();
                 assert_eq!(
-                    names.resolve(
-                        MutexAuthorityId::from_variable(Variable(7000)),
-                        &named_state
-                    ),
+                    names.resolve(AuthorityId::from_variable(Variable(7000)), &named_state),
                     Some(&source)
                 );
                 if borrowed {
@@ -887,6 +885,7 @@ mod tests {
                 second.ledger.clone(),
                 second.caller_resources.clone(),
                 &first.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -923,6 +922,7 @@ mod tests {
                 third.ledger.clone(),
                 third.caller_resources.clone(),
                 &third.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -931,6 +931,7 @@ mod tests {
                 joined.ledger,
                 joined.caller_resources,
                 &second.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -999,7 +1000,8 @@ mod tests {
                 plan.ledger.clone(),
                 plan.caller_resources.clone(),
                 &ResourceContext::new(),
-                &assumptions
+                None,
+                &assumptions,
             )
             .is_err()
         );
@@ -1012,7 +1014,8 @@ mod tests {
                 held,
                 plan.caller_resources.clone(),
                 &plan.callee_resources,
-                &assumptions
+                None,
+                &assumptions,
             )
             .is_err()
         );
@@ -1022,6 +1025,7 @@ mod tests {
                 plan.ledger.clone(),
                 plan.caller_resources.clone(),
                 &plan.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -1162,7 +1166,7 @@ mod tests {
             clause_position: None,
             section_index: Some(0),
             selected_mutex_source: Some(Arc::new((
-                MutexAuthorityId::from_variable(Variable(500)),
+                AuthorityId::from_variable(Variable(500)),
                 second_fact.clone(),
             ))),
             mutex_storage: None,
@@ -1184,7 +1188,7 @@ mod tests {
         assert_eq!(plan.mutex_uses[0].source_resource(), &second_fact);
         assert_eq!(
             plan.mutex_uses[0].selected_alias(),
-            Some(MutexAuthorityId::from_variable(Variable(500)))
+            Some(AuthorityId::from_variable(Variable(500)))
         );
         let mut stale = first_identity.clone();
         stale.initialization = Some(u64::MAX);

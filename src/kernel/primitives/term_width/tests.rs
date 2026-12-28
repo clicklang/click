@@ -523,18 +523,54 @@ fn order_chains_decide_alike_at_every_width() {
     }
 }
 
-/// Sign-dependent narrow operations must be promoted. Neither 128-bit
-/// format admits a format-carrying operator.
+#[test]
+fn unsigned_wide_operators_require_wide_operands() {
+    use crate::kernel::test_terms::machine_literal;
+    use MachineIntegerType::{UInt64, UInt128};
+    let x = machine_variable(UInt128, Variable(1));
+    let y = machine_literal(UInt128, 1 << 127);
+    for op in [
+        MachineBinaryOp::Add,
+        MachineBinaryOp::Subtract,
+        MachineBinaryOp::Multiply,
+        MachineBinaryOp::BitwiseAnd,
+        MachineBinaryOp::BitwiseOr,
+        MachineBinaryOp::BitwiseXor,
+        MachineBinaryOp::ShiftLeft,
+        MachineBinaryOp::ShiftRight,
+    ] {
+        assert_eq!(
+            width(&binary(UInt128, op, x.clone(), y.clone())),
+            Ok(Some(CarrierWidth::Bits128))
+        );
+        let wrong = machine_literal(UInt64, 1);
+        assert!(width(&binary(UInt128, op, x.clone(), wrong.clone())).is_err());
+        assert!(width(&binary(UInt128, op, wrong, y.clone())).is_err());
+    }
+    let complement =
+        |arg| KernelTerm::machine_unary_shared(UInt128, MachineUnaryOp::BitwiseNot, arg);
+    assert_eq!(width(&complement(x)), Ok(Some(CarrierWidth::Bits128)));
+    assert_eq!(
+        width(&complement(machine_literal(UInt64, 1))),
+        Err(WidthMismatch {
+            site: "128-bit operator",
+            expected: CarrierWidth::Bits128,
+            found: CarrierWidth::Bits64,
+        })
+    );
+}
+
+/// 128-bit division and checked signed products use mathematical terms.
 #[test]
 fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
     let x = |format| machine_variable(format, Variable(1));
     // A narrow format has native sign-free operators (`narrow_tests`), but
-    // no division; the 128-bit formats have no operators yet.
+    // no division.
     for (format, op) in [
         (MachineIntegerType::Int8, MachineBinaryOp::Divide),
         (MachineIntegerType::UInt16, MachineBinaryOp::Remainder),
         (MachineIntegerType::Int128, MachineBinaryOp::Add),
-        (MachineIntegerType::UInt128, MachineBinaryOp::Add),
+        (MachineIntegerType::UInt128, MachineBinaryOp::Divide),
     ] {
         let found = CarrierWidth::native(format);
         let binary = binary(format, op, x(format), x(format));
@@ -548,7 +584,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             "{format:?}"
         );
         let unary = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, x(format));
-        if format.bits() > 64 {
+        if format == MachineIntegerType::Int128 {
             assert_eq!(
                 width(&unary),
                 Err(WidthMismatch {
@@ -559,7 +595,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
                 "{format:?}"
             );
         } else {
-            // A narrow complement is a native node of its width.
+            // Both narrow and unsigned wide complements keep their own width.
             assert_eq!(width(&unary), Ok(Some(found)), "{format:?}");
         }
         // The refusal reaches a condition that reads the node, so the

@@ -95,6 +95,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7throughR5Boxedi",
       "name": "through",
       "parameter_type_spellings": [
         "Boxed &",
@@ -269,6 +270,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3putR5Storei",
       "name": "put",
       "parameter_type_spellings": [
         "Store &",
@@ -338,6 +340,7 @@
         "record_declaration_id": "c:@S@Store",
         "record_name": "Store"
       },
+      "link_symbol": "_ZN5Store3setEi",
       "name": "Store_set",
       "parameter_type_spellings": [
         "int"
@@ -493,6 +496,7 @@
         "record_declaration_id": "c:@S@Boxed",
         "record_name": "Boxed"
       },
+      "link_symbol": "_ZN5Boxed3setEi",
       "name": "Boxed_set",
       "parameter_type_spellings": [
         "int"
@@ -661,6 +665,7 @@
         "record_declaration_id": "c:@S@Boxed",
         "record_name": "Boxed"
       },
+      "link_symbol": "_ZN5Boxed5writeEi",
       "name": "Boxed_write",
       "parameter_type_spellings": [
         "int"

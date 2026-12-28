@@ -4,7 +4,7 @@
 import click::separation;
 theorem no_elements(p: void*) {
     ensures true by {
-        apply(separation::contains_subrange(p, 0, 1, 0, 1));
+        apply(separation::contains_subrange(p, (0 : int32), 1, 0, 1));
     }
 }
 ```

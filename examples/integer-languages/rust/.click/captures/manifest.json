@@ -23,11 +23,11 @@
         "sources": {
           "integers.rs": {
             "artifact": {
-              "bytes": 130191,
+              "bytes": 130301,
               "path": ".click/captures/integers_rust/integers.rs.ullbc",
-              "sha256": "58a41f0dc48b45b0881fe99b66934a235ab9cb39ffefc331d8d32872cb366ae6"
+              "sha256": "0512c1da20392d70275e28942755bc23c6b474cc5a6613bbc59f238d5a6e6a22"
             },
-            "identity": "93dd263d227319fd5ed0daf823402232401106ec574f1cc414945e6db8cbf23e",
+            "identity": "bcaa97cd96dafa1a213788a6837596e92ec8f9162198c61db06ab2e6deec9f83",
             "inputs": {
               "integers.rs": "44662e9fa6e410192100de52285c8809618884ef24d57ed13db34c56dabd241e"
             }

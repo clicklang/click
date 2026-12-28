@@ -8,11 +8,11 @@ long distance(int32 *left, int32 *right) { return right - left; }
 verifying "distance.c";
 
 int64 distance(int32* left, int32* right) {
-    requires same_allocation(right, left);
+    requires defined(right - left);
     ensures result == right - left;
 } by {
     step() {
-        requires same_allocation(right, left) by close();
+        requires defined(right - left) by close();
     }
     close();
 }

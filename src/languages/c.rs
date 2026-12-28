@@ -10,6 +10,7 @@ pub mod source;
 #[cfg(any(test, feature = "test-support"))]
 pub use source_map::CSourceMap;
 pub(crate) mod source_map;
+mod standard_macros;
 pub mod syntax;
 pub(crate) mod system_headers;
 pub mod target;

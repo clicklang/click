@@ -6,6 +6,10 @@ use super::*;
 /// must bind its input clause to the call's checked reservation.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(in crate::kernel) struct SummaryResourceTransferRule {
+    /// A guard depends on the lifetime selected by an ordinary use input.
+    /// Payloads are independent clauses, including any pieces exposed by
+    /// unfolding a protected resource in the function body.
+    pub(in crate::kernel) guards: GuardTransfers,
     // Adoption on return considers only instance families with exactly
     // one output, in declaration order. All binder names remain reserved.
     pub(super) binders: BTreeSet<InstanceId>,
@@ -14,6 +18,106 @@ pub(in crate::kernel) struct SummaryResourceTransferRule {
     pub(super) inputs_by_child: BTreeMap<Vec<usize>, usize>,
     pub(super) projected_inputs: BTreeMap<Vec<usize>, usize>,
     pub(super) borrowed_instance_outputs: BTreeSet<usize>,
+    /// A raw view can supply unwritten fragments to a raw mutable
+    /// borrow. Record which clauses allow that loss of initialization,
+    /// even if no postcondition says where the fragments came from.
+    pub(in crate::kernel) raw_outputs: BTreeSet<usize>,
+}
+
+/// Section indices only. No permission is established until the checked
+/// input partition supplies the selected occurrence of this use.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct GuardTransfers {
+    pub(in crate::kernel) by_use: BTreeMap<usize, GuardTransfer>,
+    pub(in crate::kernel) output_count: usize,
+    pub(in crate::kernel) refusal: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct GuardTransfer {
+    pub(in crate::kernel) consumed: Option<usize>,
+    pub(in crate::kernel) produced: Option<usize>,
+}
+
+impl GuardTransfers {
+    fn compile(interface: &FunctionContractInterface) -> Self {
+        let mut result = Self::default();
+        let inputs = interface.resource_requires();
+        let outputs = interface.resource_ensures();
+        let mut guards = inputs
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| (index, spec, ResourceTransferRole::Consume))
+            .chain(
+                outputs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, spec)| (index, spec, ResourceTransferRole::Produce)),
+            )
+            .filter(|(_, spec, _)| {
+                spec.family() == ResourceFamily::MutexGuard
+                    && spec.role() != ResourceTransferRole::Borrow
+            })
+            .peekable();
+        if guards.peek().is_none() {
+            return result;
+        }
+        // Associate the written mutex expressions once. The contract may
+        // mention several locks, including locks with the same payload type.
+        let returned = outputs
+            .iter()
+            .filter(|spec| {
+                spec.family() == ResourceFamily::MutexUse
+                    && spec.role() == ResourceTransferRole::Borrow
+                    && spec.guard().is_none()
+                    && !spec.is_view()
+            })
+            .map(|spec| (spec.term(), spec.authority_binding()))
+            .collect::<BTreeSet<_>>();
+        let mut uses = BTreeMap::new();
+        for (i, spec) in inputs.iter().enumerate() {
+            if let ResourceTerm::MutexUse { mutex, .. } = spec.term()
+                && spec.role() == ResourceTransferRole::Borrow
+                && spec.guard().is_none()
+                && !spec.is_view()
+                && returned.contains(&(spec.term(), spec.authority_binding()))
+            {
+                uses.entry(mutex)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(i));
+            }
+        }
+        for (index, spec, role) in guards {
+            let ResourceTerm::MutexGuard { mutex, .. } = spec.term() else {
+                unreachable!()
+            };
+            if spec.role() != role || spec.is_view() || spec.guard().is_some() {
+                result.refusal = Some(
+                    "mutex_guard must be consumed at entry or produced at return as an unconditional owned resource",
+                );
+                break;
+            }
+            let Some(&Some(access)) = uses.get(mutex) else {
+                result.refusal = Some(
+                    "a mutex_guard transfer requires a preserved mutex_use for the same mutex",
+                );
+                break;
+            };
+            let transfer = result.by_use.entry(access).or_default();
+            let slot = if role == ResourceTransferRole::Consume {
+                &mut transfer.consumed
+            } else {
+                result.output_count += 1;
+                &mut transfer.produced
+            };
+            if slot.replace(index).is_some() {
+                result.refusal =
+                    Some("a mutex_guard can only be transferred once in a resource section");
+                break;
+            }
+        }
+        result
+    }
 }
 
 impl SummaryResourceTransferRule {
@@ -26,7 +130,24 @@ impl SummaryResourceTransferRule {
             .collect::<BTreeMap<_, _>>();
         let identity = parameter_bindings(parameters.keys().copied());
         let mut inputs = BTreeMap::<_, VecDeque<usize>>::new();
+        let mut rule = Self {
+            guards: GuardTransfers::compile(interface),
+            ..Self::default()
+        };
+        let mut raw_source = false;
         for (index, input) in interface.resource_requires().iter().enumerate() {
+            if input.role() == ResourceTransferRole::Borrow
+                && input
+                    .term()
+                    .memory_segment()
+                    .is_some_and(MemorySegment::is_uninitialized)
+            {
+                if input.is_view() {
+                    raw_source = true;
+                } else {
+                    rule.raw_outputs.insert(index);
+                }
+            }
             if input.role() == ResourceTransferRole::Consume
                 && let Some(key) = footprint(input, &parameters, &identity)
             {
@@ -34,7 +155,9 @@ impl SummaryResourceTransferRule {
             }
         }
         let mut remaining = inputs.values().map(VecDeque::len).sum::<usize>();
-        let mut rule = Self::default();
+        if !raw_source {
+            rule.raw_outputs.clear();
+        }
         rule.binders.extend(
             interface
                 .resource_requires()

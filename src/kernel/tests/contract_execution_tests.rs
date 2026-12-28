@@ -383,36 +383,40 @@ fn borrowed_contract_input_roots_only_the_exact_principal_view() {
 #[test]
 fn borrowed_contract_input_roots_are_shared_across_proof_units_of_one_function() {
     let viewed = ResourceFact::view_token("borrowed_input".into(), vec![]);
-    let resources = ResourceContext::new().unchecked_with_fact(viewed.clone());
+    let entry = PureFactContext::new();
+    let resources =
+        ResourceContext::new_with_equalities(&entry).unchecked_with_fact(viewed.clone());
     let state = ExecutionState::new().with_resource_context(resources);
     let function = borrowed_input_view_function("shared_root_reader");
     let first = execution_state_with_borrowed_contract_inputs(
         state.clone(),
         &function,
         &[],
-        &PureFactContext::new(),
+        &entry.clone(),
     )
     .expect("first install");
     let second = execution_state_with_borrowed_contract_inputs(
         state.clone(),
         &function,
         &[],
-        &PureFactContext::new(),
+        &entry.clone(),
     )
     .expect("second install on the same entry state");
     assert_eq!(first.borrow_ledger(), second.borrow_ledger());
     assert_eq!(first.borrow_participant(), second.borrow_participant());
     assert_eq!(first, second);
 
-    let other_resources = ResourceContext::new().unchecked_with_facts([
-        viewed.clone(),
-        ResourceFact::own_token("extra".into(), vec![]),
-    ]);
+    let other_entry = PureFactContext::new();
+    let other_resources =
+        ResourceContext::new_with_equalities(&other_entry).unchecked_with_facts([
+            viewed.clone(),
+            ResourceFact::own_token("extra".into(), vec![]),
+        ]);
     let changed = execution_state_with_borrowed_contract_inputs(
         ExecutionState::new().with_resource_context(other_resources),
         &function,
         &[],
-        &PureFactContext::new(),
+        &other_entry,
     )
     .expect("install on a changed entry state");
     assert_ne!(first.borrow_ledger(), changed.borrow_ledger());
@@ -816,6 +820,30 @@ fn local_declaration_allocates_stack_object_for_address_of() {
             },
         }
     );
+}
+
+#[test]
+fn only_addressed_fixed_width_datatypes_get_parameter_cells() {
+    use crate::kernel::{AlgebraicType, TypeApplication, TypeParameterName};
+    let fixed = AlgebraicType::primitive(TypeApplication::new("Container".into(), vec![]));
+    let abstract_type = AlgebraicType::parameter("T".into());
+    for (ty, stored) in [(fixed, true), (abstract_type, false)] {
+        let ty = ProgramType::Parameter(TypeParameterName::of(&ty));
+        let function = program_function(
+            ProgramType::Void,
+            "borrow",
+            vec![program_parameter("v", ty), program_parameter("other", ty)],
+            program_seq(
+                program_declare("p", ty.ptr()),
+                program_assign("p", crate::kernel::program_expression::addr_of("v")),
+            ),
+        );
+        let mut parameters = function.stored_scalar_parameters();
+        if stored {
+            assert!(parameters.next().unwrap().binding_name().is_named("v"));
+        }
+        assert!(parameters.next().is_none());
+    }
 }
 
 #[test]
@@ -4513,8 +4541,12 @@ fn automatic_scalar_ownership_is_exact_and_required_for_all_accesses() {
             StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
         ));
     }
-    let retired =
-        crate::kernel::eval::end_scope_automatic_lifetimes(&state, &["word".into()]).unwrap();
+    let retired = crate::kernel::eval::end_scope_automatic_lifetimes(
+        &state,
+        &["word".into()],
+        &crate::kernel::PureFactContext::default(),
+    )
+    .unwrap();
     assert!(!retired.resources().satisfies_fact(&owner, &assumptions));
     assert!(retired.memory().is_ended_local_address(&pointer));
 }

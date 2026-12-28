@@ -182,6 +182,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probeRK3BoxIiE",
       "name": "probe",
       "parameter_type_spellings": [
         "const Box<int> &"
@@ -284,6 +285,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7preparev",
       "name": "prepare",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -363,6 +365,7 @@
         "record_declaration_id": "c:@S@Box>#I",
         "record_name": "Box__int"
       },
+      "link_symbol": "_ZNK3BoxIiE3getEv",
       "name": "Box__int_get",
       "parameter_type_spellings": [],
       "parameters": [

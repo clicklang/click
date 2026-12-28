@@ -269,42 +269,32 @@ fn parse_module(
         .map(|function| function.name().to_string())
         .collect::<BTreeSet<_>>();
     // Imported and local headers put each argument in the same context.
-    let imported_integer_parameters = files
+    let imported_signature_positions = files
         .clone()
         .flat_map(|file| {
-            use names::DeclarationKind as Kind;
             file.click_function_definitions()
                 .iter()
                 .map(|f| {
                     (
                         f.name(),
-                        Kind::Function,
                         f.type_parameters(),
                         f.parameters(),
                         Some(f.return_type()),
                     )
                 })
-                .chain(file.theorem_definitions().iter().map(|t| {
-                    (
-                        t.name(),
-                        Kind::Theorem,
-                        t.type_parameters(),
-                        t.parameters(),
-                        None,
-                    )
-                }))
-                .chain(file.predicate_definitions().iter().map(|p| {
-                    (
-                        p.name(),
-                        Kind::Predicate,
-                        p.type_parameters(),
-                        p.parameters(),
-                        None,
-                    )
-                }))
+                .chain(
+                    file.theorem_definitions()
+                        .iter()
+                        .map(|t| (t.name(), t.type_parameters(), t.parameters(), None)),
+                )
+                .chain(
+                    file.predicate_definitions()
+                        .iter()
+                        .map(|p| (p.name(), p.type_parameters(), p.parameters(), None)),
+                )
         })
-        .filter_map(|(name, kind, binders, parameters, result)| {
-            parser::IntegerParameters::imported(kind, binders, parameters, result)
+        .filter_map(|(name, binders, parameters, result)| {
+            parser::SignaturePositions::imported(binders, parameters, result)
                 .map(|positions| (name.to_string(), positions))
         })
         .collect::<BTreeMap<_, _>>();
@@ -362,7 +352,7 @@ fn parse_module(
         &imported_integer_functions,
         &imported_proposition_functions,
         &imported_pointer_functions,
-        &imported_integer_parameters,
+        &imported_signature_positions,
         imported_c_library_values,
         layouts.clone(),
         catalog,
@@ -588,6 +578,7 @@ fn merge_imports(
     own: &ClickFile,
 ) -> Result<ClickFile, ClickError> {
     let mut merged = ClickFile {
+        bounds: Default::default(),
         record_sizes: own.record_sizes.clone(),
         program_function_names: own.program_function_names.clone(),
         imports: own.imports.clone(),
@@ -616,7 +607,9 @@ fn merge_imports(
         termination_span: own.termination_span.clone(),
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
+        imported_sidecars: Vec::new(),
         source_spans: own.source_spans.clone(),
+        addressed_names: BTreeSet::new(),
     };
     for (identity, local) in imported
         .iter()
@@ -674,6 +667,9 @@ fn merge_imports(
                 merged.library_imports.push(library.clone());
             }
         }
+        merged
+            .addressed_names
+            .extend(local.addressed_names.iter().cloned());
         merged.c_library_values.extend(
             local
                 .c_library_values
@@ -687,23 +683,125 @@ fn merge_imports(
     Ok(merged)
 }
 
+/// The captures of the sources each imported module verifies in project
+/// units, by module.
+#[derive(Clone, Debug, Default)]
+pub(in crate::surface) struct ImportedCaptures(
+    std::sync::Arc<BTreeMap<String, Result<crate::project::UnitSelection, String>>>,
+);
+
+impl ImportedCaptures {
+    pub(in crate::surface) fn new(
+        captures: impl IntoIterator<Item = (String, Result<crate::project::UnitSelection, String>)>,
+    ) -> Self {
+        Self(std::sync::Arc::new(captures.into_iter().collect()))
+    }
+
+    pub(in crate::surface) fn get(
+        &self,
+        module: &str,
+    ) -> Option<&Result<crate::project::UnitSelection, String>> {
+        self.0.get(module)
+    }
+
+    /// Text that differs when any capture does.
+    pub(in crate::surface) fn identities(&self) -> impl Iterator<Item = (&str, &str)> {
+        use crate::project::UnitSelection;
+        self.0.iter().flat_map(|(module, capture)| {
+            let parts = match capture {
+                Ok(UnitSelection::Program(program)) => vec![program.identity()],
+                Ok(UnitSelection::C(imports)) => {
+                    imports.iter().map(|import| import.identity()).collect()
+                }
+                Err(error) => vec![error.as_str()],
+            };
+            parts.into_iter().map(|part| (module.as_str(), part))
+        })
+    }
+}
+
+impl PartialEq for ImportedCaptures {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.identities().eq(other.identities())
+    }
+}
+
+impl Eq for ImportedCaptures {}
+
+/// The sidecar an imported contract comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct ContractOrigin {
+    pub(in crate::surface) module: String,
+    /// The C sources it verifies, by project-relative path.
+    pub(in crate::surface) sources: BTreeSet<String>,
+    /// The importing sidecar's own `verifying` paths that name one of them.
+    pub(in crate::surface) shared: BTreeSet<String>,
+}
+
+impl ContractOrigin {
+    fn new(entry: &ClickFile, module: &str, local: &ClickFile) -> Self {
+        let entry_module = entry.entry_module.as_deref().unwrap_or_default();
+        let sources = local
+            .verifying_sources
+            .iter()
+            .map(|source| project_relative_source(module, source))
+            .collect::<BTreeSet<_>>();
+        let shared = entry
+            .verifying_sources
+            .iter()
+            .filter(|source| sources.contains(&project_relative_source(entry_module, source)))
+            .cloned()
+            .collect();
+        Self {
+            module: module.to_owned(),
+            sources,
+            shared,
+        }
+    }
+}
+
+/// The project-relative path of `source` as the sidecar `module` names it.
+pub(crate) fn project_relative_source(module: &str, source: &str) -> String {
+    let mut path = module.split('/').collect::<Vec<_>>();
+    path.pop();
+    for part in source.split('/') {
+        match part {
+            "." | "" => {}
+            ".." if path.last().is_some_and(|last| *last != "..") => {
+                path.pop();
+            }
+            part => path.push(part),
+        }
+    }
+    path.join("/")
+}
+
 fn append_declarations(
     merged: &mut ClickFile,
     identity: &str,
     local: &ClickFile,
     requested: &BTreeSet<String>,
 ) -> Result<(), ClickError> {
+    if !local.bounds.is_empty() {
+        std::sync::Arc::make_mut(&mut merged.bounds).import(&local.bounds)?;
+    }
     merged
         .contract_definitions
         .extend(local.contract_definitions.iter().cloned());
     // A selection belongs to this entry only. Retain the declaration's
     // origin and check the imported clauses as an ordinary body proof.
+    let origin = std::sync::Arc::new(ContractOrigin::new(merged, identity, local));
+    if merged.entry_module.as_deref() != Some(identity) && !origin.sources.is_empty() {
+        merged.imported_sidecars.push(origin.clone());
+    }
     for mut block in local.function_blocks.iter().cloned() {
         let name = block.signature().name();
         if block.is_external() && identity.ends_with(".interface.click") && requested.contains(name)
         {
             merged.verify_interfaces.insert(name.to_owned());
             block.external = false;
+        } else if merged.entry_module.as_deref() != Some(identity) {
+            block.signature.origin = Some(origin.clone());
         }
         merged.function_blocks.push(block);
     }
@@ -720,10 +818,12 @@ fn append_declarations(
         }
     }
     for (implementation, contract) in &local.override_contracts {
+        // Modules that import one implementation and one interface read the
+        // same contract from them.
         if merged
             .override_contracts
             .insert(implementation.clone(), contract.clone())
-            .is_some()
+            .is_some_and(|other| other != *contract)
         {
             return Err(ClickError::new(format!(
                 "conflicting implementation interfaces for `{}`",
@@ -1559,6 +1659,45 @@ tactic keep(x: int32) { ensures x == x; } by { have x == x by close(); }
         )
         .expect_err("an assumed contract still needs the correct signature");
         assert!(error.message().contains("signature mismatch"), "{error}");
+    }
+
+    /// The run that checks a callback only assumes the imported `apply`. That
+    /// `apply` returns says nothing about a callback that passes itself to it.
+    #[test]
+    fn an_imported_function_can_call_back_into_its_callback() {
+        let verify = |callback: &str| {
+            let project = ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new(
+                        "library.click",
+                        "verifying \"test.c\"; \
+                         contract int32 Seven(int32 n) { ensures result == 7; } \
+                         int32 apply(int32 (*f)(int32), int32 n) { requires Seven(f); ensures result == 7; }",
+                        [],
+                    ),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        "import \"library.click\"; verifying \"test.c\"; \
+                         int32 callback(int32 n) { ensures result == 7; } \
+                         int32 top(int32 n) { ensures result == 7; }",
+                        ["library.click".to_string()],
+                    ),
+                ],
+            );
+            let source = format!(
+                "int apply(int (*f)(int), int n) {{ return f(n); }} \
+                 int callback(int n) {{ {callback} }} \
+                 int top(int n) {{ return apply(&callback, n); }}"
+            );
+            verify_c_project(&project, &[("test.c", &source)])
+        };
+        verify("return 7;").unwrap();
+        let error = verify("return apply(&callback, n);").expect_err("the callback never returns");
+        assert!(
+            error.message().contains("the call to `apply` can execute"),
+            "{error}"
+        );
     }
 
     #[test]

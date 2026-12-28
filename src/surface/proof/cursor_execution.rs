@@ -20,6 +20,8 @@ pub(super) fn check_concrete_branch_interface(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     available_pure_facts: &PureFactStore,
     result: Option<FixedStateResult<'_>>,
 ) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
@@ -42,12 +44,14 @@ pub(super) fn check_concrete_branch_interface(
                 let ProofAssertion::Fact(written_fact) = written else {
                     unreachable!("resolved interface assertion retains its written kind");
                 };
-                let fact = lower_fixed_state_proposition_with_assumptions(
+                let fact = lower_fixed_state_proposition_with_mathematical_locals(
                         surface_fact,
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        proof_context.spec_definitions.without_termination(),
+                        integer_values,
+                        algebraic_values,
+                    proof_context.spec_definitions.without_termination(),
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -131,6 +135,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     available_pure_facts: &mut PureFactStore,
     join_inputs: Option<BranchInterfaceJoinInputs<'_>>,
     // `join_next_kernel_variable` is the counter every sibling arm abstracts
@@ -145,6 +151,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
         written_assertions,
         execution,
         proof_context,
+        integer_values,
+        algebraic_values,
         available_pure_facts,
         None,
     )?;
@@ -314,6 +322,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     &exported_pure_facts,
                     parameter_binding,
                     FixedStateFrame::new(&old_reference, &abstract_state, None, &interface_records),
+                    integer_values,
+                    algebraic_values,
                     proof_context.spec_definitions.without_termination(),
                 )
                 .map_err(|message| {
@@ -529,12 +539,13 @@ pub(in crate::surface::proof) fn leave_empty_branch_arm(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     arm_index: usize,
+    facts: &PureFactContext,
 ) -> Result<(), ClickError> {
     let layout = &proof_context.constants.source_layout;
     let state = (*execution.core.state).clone();
     let state = execution
         .core
-        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false))
+        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false), facts)
         .map_err(|error| {
             ClickError::new(format!(
                 "{}{}",
@@ -768,6 +779,10 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // outcomes. Retain that exact checked successor: recomputing from the
         // old state can lose the selected resources or their mutation ancestry.
         let resolved = execution.core.reached_state().clone();
+        resolved.publish_condition_resources_from(
+            &current_state,
+            available_pure_facts.store().assumptions(),
+        );
         execution
             .presentation
             .recorded_states
@@ -795,7 +810,12 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // layout supplies its control successor and statically completed
         // branch regions.
         let skip_index = execution.core.frontier.next_statement_index;
-        leave_empty_branch_arm(execution, proof_context, skip_index)?;
+        leave_empty_branch_arm(
+            execution,
+            proof_context,
+            skip_index,
+            available_pure_facts.store().assumptions(),
+        )?;
         let successor = proof_context
             .constants
             .source_layout
@@ -889,6 +909,10 @@ fn execute_concrete_loop_head_step(
         ProgramPointKind::Entry,
         current_state.clone(),
     );
+    execution
+        .presentation
+        .recorded_states
+        .enter_stepped_pass(loop_index);
     execution.core.frontier.execution_start_state = Some(execution_start_state);
     let sources = execution
         .core
@@ -1931,6 +1955,11 @@ pub(super) fn apply_prepared_call_outcome_transition(
                 );
             let mut completed_outcomes = Vec::new();
             for (outcome, obligations, case_facts) in case_outcomes {
+                execution.core.publish_outcome_resources(
+                    &transition.outcome,
+                    &outcome,
+                    successor_pure_facts.store().assumptions(),
+                );
                 let mut completed_execution_facts =
                     completed_execution_facts(&execution.core, &transition.execution_facts);
                 for fact in case_facts {
@@ -2052,9 +2081,20 @@ fn describe_runtime_error_before_statement(
     if let crate::kernel::RuntimeError::PendingCallObligations(pending) = error {
         // Spell each goal in its authored form, naming loads by the program
         // points the execution recorded, so the text pastes back as a `have`.
-        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
-            &execution.presentation.recorded_states,
-        );
+        // A refused call's effect point is named as an accepted call's is: the
+        // goal's reads after the call are made there.
+        let mut recorded_states = execution.presentation.recorded_states.clone();
+        if let Some(reached) = pending.iter().find_map(|goal| goal.refused_call_state()) {
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
+                    kind: ProgramPointKind::Effect,
+                },
+                reached.clone(),
+            );
+        }
+        let _points =
+            super::surface_synthesis::SynthesisRecordedPointsScope::enter(&recorded_states);
         let entry = execution.core.frontier.execution_start_state(state);
         return crate::surface::diagnostics::describe_pending_call_obligations(
             pending,
@@ -2534,6 +2574,37 @@ fn execute_step_from_frontier_position_selecting_path(
             "checked loop return outcomes do not align with their preservation proofs",
         ));
     }
+    // An exception a `try` around the loop catches goes on at the handler, as
+    // a jump goes on at its label. Only an uncaught one ends the function.
+    let throw_continues = transitions
+        .iter()
+        .any(|transition| matches!(transition.outcome, StatementOutcome::Throw { .. }))
+        && execution.core.frontier.throw_is_caught();
+    if throw_continues
+        && let Some(planned) =
+            loop_index.and_then(|index| execution.presentation.loop_return_proofs.get(&index))
+    {
+        // What the body's proof wrote after such a throw was about the
+        // function's exit, which this path has not reached.
+        let exits = transitions.iter().filter(|transition| {
+            matches!(
+                transition.outcome,
+                StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+            )
+        });
+        for (exit, proof) in exits.zip(planned.paths.iter()) {
+            if matches!(exit.outcome, StatementOutcome::Throw { .. })
+                && proof
+                    .tactics
+                    .iter()
+                    .any(|tactic| Some(tactic.source_index) != proof.source_occurrence)
+            {
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` tactic {tactic_index}: the `catch` around this loop takes an exception its body throws, so the function has not ended there. End that path of `maintain` at the throw, and prove the rest after the loop"
+                )));
+            }
+        }
+    }
     if let Some(output) = loop_guard
         && let Some(index) = transitions
             .iter()
@@ -2541,10 +2612,11 @@ fn execute_step_from_frontier_position_selecting_path(
     {
         let has_continuation = transitions.iter().enumerate().any(|(other, transition)| {
             other != index
-                && matches!(
-                    transition.outcome,
-                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
-                )
+                && match transition.outcome {
+                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. } => true,
+                    StatementOutcome::Throw { .. } => throw_continues,
+                    _ => false,
+                }
         });
         if has_continuation {
             let guard = transitions.remove(index);
@@ -2588,16 +2660,6 @@ fn execute_step_from_frontier_position_selecting_path(
     let mut loop_return_transitions = Vec::new();
     if matches!(loop_step_policy, LoopStepPolicy::ApplyVerifiedRule)
         && transitions.len() > 1
-        && transitions
-            .iter()
-            .filter(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
-                )
-            })
-            .count()
-            == 1
         && transitions.iter().all(|transition| {
             matches!(
                 transition.outcome,
@@ -2608,15 +2670,57 @@ fn execute_step_from_frontier_position_selecting_path(
             )
         })
     {
-        let (returned, continuing): (Vec<_>, Vec<_>) =
-            transitions.into_iter().partition(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
-                )
-            });
-        transitions = continuing;
-        loop_return_transitions = returned;
+        // A jump is a live continuation too. Facts on the normal exit
+        // (including its iteration count) are not prerequisites at entry.
+        let mut fallthrough = 0;
+        let mut jumps = 0;
+        let mut caught = 0;
+        for transition in &transitions {
+            match transition.outcome {
+                StatementOutcome::Normal(_) => fallthrough += 1,
+                StatementOutcome::Jump { .. } => jumps += 1,
+                StatementOutcome::Throw { .. } if throw_continues => caught += 1,
+                _ => {}
+            }
+        }
+        let continuing_count = fallthrough + jumps + caught;
+        if loop_index.is_some() && jumps + caught > 0 && continuing_count > 1 {
+            let guidance = if fallthrough == 1 && caught == 1 && jumps == 0 {
+                "Execution can fall through or throw to the `catch` around the loop. Use `otherwise { finish(); ... }` to prove the false-guard path separately."
+            } else if caught > 0 {
+                "The loop can throw to the `catch` around it from different places. Prove the outgoing paths separately."
+            } else if fallthrough == 1 && jumps == 1 {
+                "Execution can fall through or jump to a label. Use `otherwise { finish(); ... }` to prove the false-guard path separately."
+            } else {
+                "The loop can jump to different labels. Prove the outgoing paths separately."
+            };
+            return Err(ClickError::new(format!(
+                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` has multiple continuing exits. {guidance}"
+            )));
+        }
+        if continuing_count == 1 {
+            // A loop's planned proofs are listed for all its exits of these
+            // two kinds, so each keeps its place there.
+            let mut continuing = Vec::with_capacity(1);
+            let mut exit_index = 0;
+            for transition in transitions {
+                let caught = match transition.outcome {
+                    StatementOutcome::Return { .. } => false,
+                    StatementOutcome::Throw { .. } => throw_continues,
+                    _ => {
+                        continuing.push(transition);
+                        continue;
+                    }
+                };
+                if caught {
+                    continuing.push(transition);
+                } else {
+                    loop_return_transitions.push((exit_index, transition));
+                }
+                exit_index += 1;
+            }
+            transitions = continuing;
+        }
     }
     let multiple_terminal_outcomes = transitions.len() > 1
         && transitions.iter().all(|transition| {
@@ -2724,6 +2828,11 @@ fn execute_step_from_frontier_position_selecting_path(
                     &return_assumptions,
                 );
             for (outcome, obligations, case_facts) in case_outcomes {
+                execution.core.publish_outcome_resources(
+                    &transition.outcome,
+                    &outcome,
+                    transition.pure_facts.store().assumptions(),
+                );
                 let mut completed_execution_facts =
                     completed_execution_facts(&execution.core, &transition.execution_facts);
                 for fact in case_facts {
@@ -3225,7 +3334,11 @@ fn apply_switch_dispatch(
     } else {
         state = execution
             .core
-            .record_automatic_lifetime_end(&state, layout.automatic_exits(statement_index, false))
+            .record_automatic_lifetime_end(
+                &state,
+                layout.automatic_exits(statement_index, false),
+                available_pure_facts.store().assumptions(),
+            )
             .map_err(|error| {
                 ClickError::new(describe_runtime_error(
                     &error,
@@ -3286,7 +3399,7 @@ fn apply_certified_statement_successor(
     selected_path_fact: Option<&Proposition>,
     context: Option<&PureFactContext>,
     transition: CertifiedStatementTransition,
-    loop_return_transitions: Vec<CertifiedStatementTransition>,
+    loop_return_transitions: Vec<(usize, CertifiedStatementTransition)>,
     execution_start_state: ExecutionState,
     current_state: ExecutionState,
     step_statement: ProgramStatement,
@@ -3366,7 +3479,7 @@ fn apply_certified_statement_successor(
             .record_effect(statement_footprint.as_ref());
     }
     if let Some(parent) = loop_return_parent {
-        for (return_index, returned) in loop_return_transitions.into_iter().enumerate() {
+        for (return_index, returned) in loop_return_transitions {
             // The path's fact base: what was available at the loop, plus what
             // the returned path itself states. Nothing the continuing path
             // establishes after the loop is cited on it.
@@ -3571,7 +3684,7 @@ fn apply_certified_statement_successor(
     if let Some(state) = outcome.state_mut() {
         *state = execution
             .core
-            .record_automatic_lifetime_end(state, ended)
+            .record_automatic_lifetime_end(state, ended, successor_pure_facts.store().assumptions())
             .map_err(|error| {
                 ClickError::new(format!(
                     "{}{}",
@@ -3612,13 +3725,15 @@ fn apply_certified_statement_successor(
             .presentation
             .recorded_states
             .record_read_events(statement_index, &execution_pure_facts);
-        if matches!(outcome, StatementOutcome::Normal(_))
-            && let Some(result) = &transition.call_result
-        {
+        if matches!(outcome, StatementOutcome::Normal(_)) {
             execution
                 .presentation
                 .recorded_states
-                .record_call_transition_result(statement_index, result.clone());
+                .record_call_transition_result(
+                    statement_index,
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
+                );
         }
         if let Some(loop_index) = loop_index
             && !matches!(outcome, StatementOutcome::Normal(_))
@@ -3776,14 +3891,19 @@ fn apply_certified_statement_successor(
                         &return_assumptions,
                     );
                 let mut completed_outcomes = Vec::new();
-                for (outcome, obligations, case_facts) in case_outcomes {
+                for (returned, obligations, case_facts) in case_outcomes {
+                    execution.core.publish_outcome_resources(
+                        &outcome,
+                        &returned,
+                        successor_pure_facts.store().assumptions(),
+                    );
                     let mut completed_execution_facts =
                         completed_execution_facts(&execution.core, &execution_pure_facts);
                     for fact in case_facts {
                         completed_execution_facts.push(ExecutionPureFact::new(fact));
                     }
                     completed_outcomes.push((
-                        outcome,
+                        returned,
                         completed_execution_facts,
                         obligations,
                         execution.core.borrow_evidence().clone(),
@@ -4233,7 +4353,7 @@ fn enum_switch_proof_match(
         ),
         ProgramExpression::StepResult { step, .. } => (
             crate::surface::diagnostics::step_result_expression(*step)?,
-            "field".into(),
+            format!("field_{step}"),
             state.step_result(*step)?,
         ),
         _ => return None,

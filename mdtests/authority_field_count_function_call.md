@@ -13,8 +13,8 @@ int32 run() {
 ```
 
 ```click
-function population(p: int32*) -> List<int32> {
-    List<int32>::Cons(count(cell(p)), List<int32>::Nil)
+function population(total: int32) -> List<int32> {
+    List<int32>::Cons(total, List<int32>::Nil)
 }
 
 authorized resource cell(p: int32*) {
@@ -28,9 +28,9 @@ extern int32 read_cell(int32* p) {
     owns authority(cell(p));
     owns member: cell(p);
     requires count(cell(p)) == 1;
-    requires population(p) == List<int32>::Cons(1, List<int32>::Nil);
+    requires population(count(cell(p))) == List<int32>::Cons(1, List<int32>::Nil);
     ensures member.model == old(member.model);
-    ensures population(p) == old(population(p));
+    ensures population(count(cell(p))) == old(population(count(cell(p))));
     ensures count(cell(p)) == old(count(cell(p)));
 }
 
@@ -40,11 +40,11 @@ int32 run() { ensures result == 0; } by {
     step();
     create(authority(cell(p)));
     let first = create(cell(p), { model: List<int32>::Cons(7, List<int32>::Nil) });
-    reveal(population(p));
-    have population(p) == List<int32>::Cons(1, List<int32>::Nil);
+    reveal(population(count(cell(p))));
+    have population(count(cell(p))) == List<int32>::Cons(1, List<int32>::Nil);
     step(read_cell, { member: first });
-    reveal(population(p));
-    have population(p) == List<int32>::Cons(1, List<int32>::Nil);
+    reveal(population(count(cell(p))));
+    have population(count(cell(p))) == List<int32>::Cons(1, List<int32>::Nil);
     have first.model == List<int32>::Cons(7, List<int32>::Nil);
     have count(cell(p)) == 1;
     destroy(first);

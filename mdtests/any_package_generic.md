@@ -37,7 +37,7 @@ theorem concrete(x: int32, y: uint32, a: any) {
         apply(round_trip(a, a));
         close();
     }
-    ensures recover(pack(x), 0) == x by {
+    ensures recover<int32>(pack(x), 0) == x by {
         apply(round_trip(x, 0));
         close();
     }

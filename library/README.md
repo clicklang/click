@@ -31,7 +31,7 @@ dependencies of its imports.
 | `cpp/memcpy.interface.click` | C++ call to `memcpy` | Byte copy with native pointer types |
 | `cpp/vector_state.click` and `cpp/vector.interface.click` | `import click::cpp::vector_state;` for the state module, C++ calls for contracts | Logical state and accessors of `std::vector<unsigned char>` |
 | `cpp/span.interface.click` | selected when a C++ import calls one of its methods | `std::span<T>` and static-extent `std::span<T, N>` contracts, as template methods written out at each called element type and extent |
-| `cpp/span_state.click` and `cpp/span_state_contracts.interface.click` | `import click::cpp::span_state::{span_state};` | Logical state, copy construction, and `empty()` for dynamic `std::span<int>` |
+| `cpp/span_state_contracts.interface.click` | selected when a C++ import calls one of its methods | Copy construction, and `empty()` for dynamic `std::span<int>` |
 | `cpp/array.interface.click` | selected when a C++ import calls one of its methods | `std::array<T, N>` contracts, with each element accessor's `const` and mutable overload as two template methods |
 | `cpp/as_writable_bytes.interface.click` | selected when a C++ import calls it | The `std::as_writable_bytes<T, N>` contract, a function template written out at each called instance |
 | `rust/option.click` | `import click::rust::option;` | Rust's `Option::unwrap_or` proof helper |
@@ -41,7 +41,7 @@ dependencies of its imports.
 | `rust/str.click` | `import click::rust::str;` | the operations of `Str`, the built-in Rust string slice: its length, data pointer and bytes, and its retyping from bytes |
 | `rust/str.interface.click` | Rust import calling a modeled `str` method | String slice method contracts |
 | `rust/num.interface.click` | Rust import using the core `ParseIntError` | Error kinds for integer parsing |
-| `rust/core.interface.click` | appended to a Rust sidecar when an import calls one of its methods | The `Vec`, `slice::swap` and `Option`/`Result` unwrapping contracts, as generic `extern fn` blocks written out at each called type; a block no call names is dropped |
+| `rust/core.interface.click` | appended to a Rust sidecar when an import calls one of its methods | The `Vec`, `mem::swap`, `slice::swap` and `Option`/`Result` unwrapping contracts, as generic `extern fn` blocks written out at each called type; a block no call names is dropped |
 | `rust/integers.interface.click` | the line of each integer method an import calls is appended to its Rust sidecar | One-line `extern fn` contracts of the integer core methods, `u32::min`, each stating its result with the function of the same path in `rust/<type>.click` |
 
 Each declaration is in one layer, which sets its trust:
@@ -97,7 +97,7 @@ The library is checked on its own, like any dependency: `verify_standard_library
 proves every library theorem that has a proof, checks each kernel standard
 theorem's declaration against its kernel builder
 ([trust](../docs/concepts/trust.md#the-click-library)), and the gate
-runs it in `standard_library_theorems_are_proved_by_their_own_entry_point`. Verifying a
+runs it in four parts, `standard_library_theorems_are_proved_by_their_own_entry_point_1` to `_4`. Verifying a
 sidecar applies library theorems as dependency declarations and proves only
 the sidecar's own theorems. Whole-contract certification accepts a pure theorem
 only with kernel authority from a checked proof, so a C proof that cites one of

@@ -126,5 +126,5 @@ int32 run(struct box* p, int32** slot, int32* y) {
 ```
 
 ```expect
-fail: a resource inside it has a `views`
+fail: body views memory no borrow holds
 ```

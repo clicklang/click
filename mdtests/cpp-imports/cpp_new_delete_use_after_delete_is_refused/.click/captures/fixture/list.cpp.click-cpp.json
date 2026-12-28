@@ -283,6 +283,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10round_tripi",
       "name": "round_trip",
       "parameter_type_spellings": [
         "int"
@@ -594,6 +595,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4pushP4Nodei",
       "name": "push",
       "parameter_type_spellings": [
         "Node *",
@@ -707,6 +709,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4dropP4Node",
       "name": "drop",
       "parameter_type_spellings": [
         "Node *"

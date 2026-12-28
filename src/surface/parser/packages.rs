@@ -103,6 +103,8 @@ impl Parser {
             body: success,
         } in arms.into_iter().rev()
         {
+            let mut binding = SurfaceBinder::from(binding);
+            let (_, success) = self.close_result_binder([&mut binding], success)?;
             let operand = binder
                 .as_ref()
                 .map_or_else(|| scrutinee.clone(), SurfaceBinder::reference);
@@ -112,7 +114,7 @@ impl Parser {
                     AlgebraicMatchArm {
                         type_name: "Option".into(),
                         variant: "Some".into(),
-                        bindings: vec![binding.into()],
+                        bindings: vec![binding],
                         body: success,
                     },
                     AlgebraicMatchArm {

@@ -136,15 +136,31 @@ impl AlgebraicValueType {
         let Self::Application(app) = self else {
             return None;
         };
-        match (app.name(), app.arguments()) {
-            ("type", []) => Some(AlgebraicType::type_value()),
-            ("any", []) => Some(AlgebraicType::any()),
-            _ => None,
+        if !app.arguments().is_empty() {
+            return None;
         }
+        AlgebraicType::spec_primitive_named(app.name())
     }
 }
 
 impl AlgebraicType {
+    /// Opaque, inhabited Click values that can also be fields of a model.
+    pub(super) fn spec_primitive_named(name: &str) -> Option<Self> {
+        match name {
+            "type" => Some(Self::type_value()),
+            "any" => Some(Self::any()),
+            "Representation" => Some(Self::representation()),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn representation() -> Self {
+        static REPRESENTATION: LazyLock<AlgebraicType> = LazyLock::new(|| {
+            AlgebraicType::primitive(TypeApplication::new("Representation".into(), vec![]))
+        });
+        REPRESENTATION.clone()
+    }
+
     pub fn any() -> Self {
         static ANY: LazyLock<AlgebraicType> =
             LazyLock::new(|| AlgebraicType::primitive(TypeApplication::new("any".into(), vec![])));
@@ -169,9 +185,9 @@ impl AlgebraicType {
         let mut available = BTreeMap::new();
         for import in imports {
             crate::instrumentation::record_deterministic_work(1);
-            if import.is_rigid() {
+            if import.is_parameter() {
                 return Err(format!(
-                    "cannot import a rigid type as a datatype in `{name}`"
+                    "cannot import a type parameter as a datatype in `{name}`"
                 ));
             }
             if let Some(other) = available.insert(import.value_type(), import.schemas.clone())
@@ -257,15 +273,23 @@ impl AlgebraicType {
     /// A primitive is opaque. Only program primitives have storage.
     /// Its typed arguments are retained even though it has no constructors.
     pub fn primitive(application: TypeApplication) -> Self {
+        let definition = Interned::new(Definition {
+            root: AlgebraicValueType::Application(application),
+            variants: Arc::from([]),
+            component: None,
+            primitive: true,
+            by_name: Box::default(),
+        });
+        // An opaque argument is an inhabited leaf. A containing datatype
+        // can select its exact definition, but cannot eliminate it.
+        let schemas = AlgebraicSchemas(Interned::new(SchemaGraph {
+            definitions: BTreeMap::from([(definition.root.clone(), definition.clone())]),
+            imports: BTreeMap::new(),
+            object_classes: BTreeMap::new(),
+        }));
         Self {
-            definition: Interned::new(Definition {
-                root: AlgebraicValueType::Application(application),
-                variants: Arc::from([]),
-                component: None,
-                primitive: true,
-                by_name: Box::default(),
-            }),
-            schemas: AlgebraicSchemas::empty(),
+            definition,
+            schemas,
         }
     }
 
@@ -277,6 +301,13 @@ impl AlgebraicType {
             unreachable!("a primitive has a nominal application")
         };
         Some(app)
+    }
+
+    pub fn application(&self) -> Option<&TypeApplication> {
+        match &self.definition.root {
+            AlgebraicValueType::Application(app) => Some(app),
+            _ => None,
+        }
     }
 
     pub fn is_parameter(&self) -> bool {
@@ -361,10 +392,9 @@ impl AlgebraicType {
         self.definition.root.clone()
     }
 
-    pub(in crate::kernel) fn resolve_nested_type(
-        &self,
-        value_type: &AlgebraicValueType,
-    ) -> Option<Self> {
+    /// Resolve a field in this declaration's own schema, including all
+    /// arguments of a nested datatype with the same constructor name.
+    pub fn resolve_nested_type(&self, value_type: &AlgebraicValueType) -> Option<Self> {
         if let AlgebraicValueType::Parameter(name) = value_type {
             return Some(Self::parameter(name.clone()));
         }
@@ -563,6 +593,7 @@ impl AlgebraicSchemas {
     pub(super) fn instantiate(
         variants: BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>>,
         mut object_classes: BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
+        primitives: BTreeMap<AlgebraicValueType, Self>,
     ) -> BTreeMap<AlgebraicValueType, Self> {
         // Map order supplies stable local positions. No index escapes into
         // type identity. A missing definition makes the component unusable.
@@ -575,6 +606,7 @@ impl AlgebraicSchemas {
         let mut edges = vec![vec![]; rows.len()];
         let mut finite = super::ground::FiniteConstructors::new(rows.len());
         let mut complete = vec![true; rows.len()];
+        let mut leaves = BTreeMap::<usize, BTreeMap<_, _>>::new();
         for (i, (_, variants)) in rows.iter().enumerate() {
             for variant in variants.iter() {
                 let start = edges[i].len();
@@ -584,6 +616,12 @@ impl AlgebraicSchemas {
                     {
                         match index.get(field) {
                             Some(&j) => edges[i].push(j),
+                            None if let Some(leaf) = primitives.get(field) => {
+                                leaves
+                                    .entry(i)
+                                    .or_default()
+                                    .insert(field.clone(), leaf.clone());
+                            }
                             None => complete[i] = false,
                         }
                     }
@@ -609,6 +647,9 @@ impl AlgebraicSchemas {
             for &i in &group {
                 if !complete[i] || !grounded[i] {
                     continue 'groups;
+                }
+                if let Some(selected) = leaves.remove(&i) {
+                    imports.extend(selected);
                 }
                 for &j in &edges[i] {
                     if group_of[j] != id {
@@ -638,7 +679,7 @@ impl AlgebraicSchemas {
     /// Fixtures can request several roots, including invalid declarations.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(variants: BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>>) -> Self {
-        let mut scopes = Self::instantiate(variants, BTreeMap::new());
+        let mut scopes = Self::instantiate(variants, BTreeMap::new(), BTreeMap::new());
         if scopes.len() == 1 {
             return scopes.pop_first().unwrap().1;
         }
@@ -796,6 +837,7 @@ mod tests {
             let graph = AlgebraicSchemas::instantiate(
                 BTreeMap::from([(name.clone(), variants)]),
                 BTreeMap::from([(name.clone(), fields)]),
+                BTreeMap::new(),
             );
             graph[&name].resolve(&name).unwrap()
         };

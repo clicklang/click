@@ -28,7 +28,9 @@ pub(super) fn link_c_units(
         units.insert(source_path.clone(), unit);
     }
 
-    if thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
+    let has_threads =
+        thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread;
+    if has_threads {
         validate_modeled_pthread_binding(&units)?;
     }
 
@@ -727,7 +729,8 @@ pub(super) fn link_c_units(
                             visible_global_arrays,
                             visible_global_aggregates,
                             visible_global_aggregate_arrays,
-                        ),
+                        )
+                        .with_shared_static_storage(has_threads),
                 ),
             )
         })
@@ -766,7 +769,8 @@ pub(super) fn link_c_units(
                 &global_aggregates,
                 &global_aggregate_arrays_by_source,
                 &global_aggregate_arrays,
-            );
+            )
+            .with_shared_static_storage(has_threads);
             storage
                 .validate_static_initializers()
                 .map_err(|error| ClickError::new(error.to_string()))?;
@@ -1049,6 +1053,8 @@ pub(super) fn parse_c_source_unit(
     c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
 ) -> Result<Arc<syntax::CTranslationUnit>, ClickError> {
+    crate::languages::check_not_cpp_name(source_path)
+        .map_err(|error| ClickError::new(error).with_kind(ClickErrorKind::Unsupported))?;
     if let Some(import) = c_sources.prepared_c_import(source_path)
         && import.target() != target
     {
@@ -1404,6 +1410,12 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         .map(|object| object.name().to_string())
         .chain(aggregates.keys().cloned())
         .collect::<BTreeSet<_>>();
+    let booleans = unit
+        .globals
+        .values()
+        .filter(|object| !object.is_file_static() && object.interface_type() == InterfaceType::Bool)
+        .map(|object| object.name().to_string())
+        .collect::<BTreeSet<_>>();
     let library_names = unit
         .globals
         .values()
@@ -1416,6 +1428,13 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         }
         let names = tables.program_object_names.entry(name.clone()).or_default();
         std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
+        if !booleans.is_empty() {
+            tables
+                .boolean_objects
+                .entry(name.clone())
+                .or_default()
+                .extend(booleans.iter().cloned());
+        }
         if !aggregates.is_empty() {
             tables
                 .object_declarations
@@ -1578,6 +1597,12 @@ pub(super) fn record_function_tables(
         .insert(function.name().to_string(), names);
     let locals = parser::FunctionLocals::for_function(function);
     let declarations = function.global_declarations();
+    let booleans = declarations.boolean_names().collect::<BTreeSet<_>>();
+    if !booleans.is_empty() {
+        tables
+            .boolean_objects
+            .insert(function.name().to_string(), booleans);
+    }
     tables.object_declarations.insert(
         function.name().to_string(),
         declarations

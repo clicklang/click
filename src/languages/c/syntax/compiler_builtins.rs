@@ -245,11 +245,17 @@ pub(super) fn safe_when_static(name: &str) -> bool {
         })
 }
 
+/// Whether GCC and Clang call this function for ordinary object copies, clears
+/// and comparisons, which run even a `static` one in the same file.
+pub(super) fn called_implicitly(name: &str) -> bool {
+    matches!(name, "memcpy" | "memmove" | "memset" | "memcmp")
+}
+
 /// What a message about a refused definition of `name` adds to "rename it".
 /// Compilers call the excluded names themselves, and those calls can reach a
 /// `static` one in the same file.
 pub(super) fn static_advice(name: &str) -> &'static str {
-    if ANY_TYPE.contains(&name) || matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+    if ANY_TYPE.contains(&name) || called_implicitly(name) {
         ""
     } else {
         ", or give it internal linkage with `static`"

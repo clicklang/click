@@ -397,6 +397,17 @@ values, Click compares the facts in terms of the joined values. A loop with
 that same disjunction on each exit that reaches the continuation
 (`mdtests/loop_body_break_exit.md`).
 
+An invariant holds after the loop when every exit establishes it. A `break`
+whose facts prove it directly needs nothing written
+(`mdtests/a_break_that_keeps_the_invariant_about_a_cell_it_writes.md`); write
+`have <invariant>;` before the `break` when that takes a proof. A `break` that
+writes a cell an invariant reads, and does not establish the invariant again,
+leaves nothing known about that cell after the loop
+(`mdtests/a_break_that_writes_a_cell_owes_the_invariant_about_it.md`). An
+invariant about a cell that each exit's own facts separate from what it wrote
+is kept
+(`mdtests/a_break_keeps_the_invariant_about_a_cell_it_does_not_write.md`).
+
 A `branch` arm that reaches a `break` or `continue` leaves the
 branch's join and goes straight to the loop rule. An arm that falls through
 still runs the shared continuation and owes any `branch ensuring` assertions.
@@ -454,6 +465,10 @@ states about its own match binders are not exported, because the proof after
 the loop cannot name them. Restate them about the loop's binders in an
 `otherwise` block, which runs at that exit
 (`mdtests/do_while_otherwise_restates_exit_facts.md`).
+A `loop ensuring` fact that only the last pass establishes needs the same block,
+and its refusal says so
+(`mdtests/loop_ensuring_after_a_do_while_needs_otherwise.md`,
+`mdtests/loop_ensuring_after_a_do_while_uses_otherwise.md`).
 
 ### Exits that reach different states
 
@@ -489,6 +504,9 @@ binders, since the body owns nothing else, and a proof after the loop reads it
 back through that binder's model. A loop that declares no binder has nothing to
 read such a cell through, and the difference is refused naming the cell
 (`mdtests/loop_break_exit_unowned_cell_rejected.md`).
+
+Other cells one exit wrote and another did not hold an unknown value after the
+loop. A read of one there is a new read, related to none at the loop head.
 
 The exits are compared by what they hold, not by how they came to hold it. An
 exit that unfolded and refolded a binder and an exit that left it untouched
@@ -623,6 +641,21 @@ that memory in a resource: the function could write or free it after the loop.
 Write `owns` for the memory in the resource body, or take it as a `views` input
 of the function
 (`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
+
+At the back edge, resources are compared unit for unit: a pass that spends one of
+two equal units has not returned to its head
+([example](https://github.com/clicklang/click/blob/master/mdtests/a_loop_may_not_keep_a_unit_it_spends_token.md)).
+It may end with more units than the head holds
+([example](https://github.com/clicklang/click/blob/master/mdtests/a_loop_may_drop_the_units_it_gains.md)),
+except of a resource that owns an allocation or belongs to an authorized
+population.
+
+At the back edge, a resource the loop holds covers what its body reads there,
+not what it read at the head. With `owns d[0..*n]` in the body of `vec(n, d)`, a
+loop that stores a larger `*n` must hold the added cells to end its pass with
+`vec(n, d)`, and one that stores a smaller `*n` still holds the cells left over
+(`mdtests/a_loop_that_lengthens_a_resource_does_not_reach_its_head.md`,
+`mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md`).
 
 A loop that declares a resource havocs all memory the resource owns, so the
 cells such a loop never writes keep their values only through a frame

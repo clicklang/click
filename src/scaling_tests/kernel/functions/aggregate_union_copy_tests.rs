@@ -226,3 +226,64 @@ fn union_copy_work_ignores_unrelated_blocks() {
         "{samples:?}"
     );
 }
+
+/// Work of recording the members a copy's facts say are `defined`: none for a
+/// written array whatever its length, and linear in the promised members.
+#[test]
+fn recording_defined_members_of_a_copy_scales_with_the_promises() {
+    let source = Address::new(
+        "local:defined-member-source".into(),
+        AddressOffset::constant(0),
+    );
+    let defined = |memory: &SymbolicMemory, pointer: Address| Proposition::MemoryReadDefined {
+        at: None,
+        memory: memory.clone(),
+        point: Default::default(),
+        pointer,
+        value_type: ProgramType::Int32,
+    };
+    let record = |memory: &SymbolicMemory, fields, count: u32, assumptions: &PureFactContext| {
+        crate::instrumentation::measure_deterministic_work(|| {
+            record_defined_members(
+                memory.clone(),
+                &crate::kernel::ProgramPoint::starting_at(memory),
+                &source,
+                &AggregateLayout::new(count * 4, 4, fields),
+                assumptions,
+            )
+        })
+    };
+    let written = [4u32, 1024, 1_000_000].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new()
+            .with_block(source.base.clone(), count * 4)
+            .with_initialized_object(&source, count * 4);
+        let other = Address::symbolic(Variable(926_000));
+        let facts = PureFactContext::new().assume_proposition(defined(&memory, other));
+        let words = AggregateField::new("words", 0, ProgramType::Int32.array(count));
+        record(&memory, vec![words], count, &facts).1
+    });
+    assert!(
+        written.iter().all(|work| *work <= written[0]),
+        "{written:?}"
+    );
+    let promised = [16u32, 32, 64, 128].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new().with_block(source.base.clone(), count * 4);
+        let mut facts = PureFactContext::new();
+        // The last member has no promise, so it stays unwritten.
+        for index in 0..count - 1 {
+            facts = facts.assume_proposition(defined(&memory, source.offset_by_bytes(index * 4)));
+        }
+        let fields = (0..count)
+            .map(|index| AggregateField::new(format!("f{index}"), index * 4, ProgramType::Int32))
+            .collect();
+        let (recorded, work) = record(&memory, fields, count, &facts);
+        assert!(recorded.has_initialized_bytes_at(&source, (count - 1) * 4));
+        assert!(!recorded.has_initialized_bytes_at(&source, count * 4));
+        work
+    });
+    for work in promised.windows(2) {
+        assert!(work[1] <= 2 * work[0] + 8, "{promised:?}");
+    }
+}

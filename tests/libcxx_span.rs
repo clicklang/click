@@ -202,13 +202,12 @@ fn libcxx_span_empty_checks_abstract_state() {
         "#include <span>\nbool probe(const std::span<int>& s) noexcept { return s.empty(); }\n",
         &["libcxx/include/c++/v1/span"],
     );
-    let library = "import click::cpp::span_state::{span_state};";
+    let library = "";
     let client = "
 bool probe(const std::span<int>& s) {
-    owns state: span_state(&s as (uint8*));
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(s);
+    ensures std_span_size(s) == 0u64 implies result;
+    ensures std_span_size(s) != 0u64 implies not result;
 }";
     check(
         &root,
@@ -217,7 +216,7 @@ bool probe(const std::span<int>& s) {
         &[
             (
                 format!("{library}\nbool probe(const std::span<int>& s) {{ ensures true; }}"),
-                "unbound instance binder `state`",
+                "views",
             ),
             (
                 format!(
@@ -321,15 +320,22 @@ fn libcxx_span_constructor_uses_the_catalogs_nonthrowing_contract() {
         .expect("span constructor");
     assert!(!constructor.declared_noexcept);
     assert!(constructor.body.is_empty());
-    let sidecar = "uint64 probe(int32* p, uint64 n) { ensures result == n; }";
+    let sidecar = "uint64 probe(int32* p, uint64 n) { requires n <= 4611686018427387903u64; ensures result == n; }";
     check(
         &root,
         &import,
         sidecar,
-        &[(
-            sidecar.replace("result == n", "result != n"),
-            "unclosed goal",
-        )],
+        &[
+            (
+                sidecar.replace("result == n", "result != n"),
+                "unclosed goal",
+            ),
+            // `size_bytes()` would wrap past this count.
+            (
+                sidecar.replace("903u64", "904u64"),
+                "(to_integer(n) * to_integer(4)) <= 18446744073709551615",
+            ),
+        ],
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -344,25 +350,19 @@ fn libcxx_span_copy_initialization_uses_an_opaque_contract() {
         &["libcxx/include/c++/v1/span"],
     );
     let proof = "
-import click::cpp::span_state::{span_state};
 bool probe(const std::span<int>& s) {
-    owns input: span_state(&s as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures input.count == 0u64 implies result;
-    ensures input.count != 0u64 implies not result;
-} by {
-    step();
-    let { copy: copied } = step(std::span<int>::span, { input: input });
-    step(std::span<int>::empty, { state: copied });
+    views std_span_data(s);
+    views std_span_size(s);
+    ensures std_span_size(s) == 0u64 implies result;
+    ensures std_span_size(s) != 0u64 implies not result;
 }";
     check(
         &root,
         &import,
         proof,
         &[(
-            proof.replace("{ state: copied }", "{ state: input }"),
-            "named resource instance does not match its contract",
+            proof.replace("0u64 implies result", "0u64 implies not result"),
+            "unclosed goal",
         )],
     );
     fs::remove_dir_all(root).unwrap();

@@ -30,14 +30,16 @@ fn boxed::through(x: u32) -> u32 {
     ensures result == x;
 }
 
-// A `Some` box owns its cell, holding `Some` of its value; `None` is null.
-resource cell_box(p: *mut boxed::Cell) {
+// A `Some` box owns its cell, holding `Some` of its value.
+resource cell_box(link: Option<Box<boxed::Cell>>) {
+    field p: *mut boxed::Cell;
     field value: Option<u32>;
     match value {
-        Option::None => { fact p == 0; },
+        Option::None => { fact link == Option<Box<boxed::Cell>>::None; },
         Option::Some(v) => {
             owns allocation(p, sizeof(boxed::Cell));
             owns *p;
+            fact link == Option<Box<boxed::Cell>>::Some(p);
             fact p != 0;
             fact aligned(p, 4);
             fact p.value == v;
@@ -53,12 +55,14 @@ fn boxed::maybe(x: u32, make: bool) -> Option<Box<boxed::Cell>> {
     cases {
         make => {
             step_until(function.exit);
-            let cell = fold(cell_box(result), { value: Option<u32>::Some(x) });
+            have result == Option<Box<boxed::Cell>>::Some(call(Box::new<boxed::Cell>, 0).result);
+            have call(Box::new<boxed::Cell>, 0).result.value == x;
+            let cell = fold(cell_box(result), { p: call(Box::new<boxed::Cell>, 0).result, value: Option<u32>::Some(x) });
             close();
         }
         not make => {
             step_until(function.exit);
-            let cell = fold(cell_box(result), { value: Option<u32>::None });
+            let cell = fold(cell_box(result), { p: 0 as *mut boxed::Cell, value: Option<u32>::None });
             close();
         }
     }
@@ -78,9 +82,21 @@ fn boxed::maybe_through(x: u32, make: bool) -> u32 {
     ensures make implies result == x;
     ensures make == false implies result == 0;
 } by {
+    step_until(statement(0).call(0).entry);
+    let { cell: produced } = step(boxed::maybe);
+    step_until(statement(0).call(1).entry);
+    step(boxed::value_or, { cell: produced });
     cases {
-        make => { step_until(function.exit); close(); }
-        not make => { step_until(function.exit); close(); }
+        make => {
+            have produced.value == Option<u32>::Some(x);
+            step_until(function.exit);
+            close();
+        }
+        not make => {
+            have produced.value == Option<u32>::None;
+            step_until(function.exit);
+            close();
+        }
     }
 }
 

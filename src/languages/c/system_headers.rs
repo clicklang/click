@@ -243,7 +243,7 @@ pub(super) fn declaration_header(name: &str) -> &'static str {
 }
 
 fn modeled_text(name: &str, target: CTarget) -> String {
-    match name {
+    let mut text = match name {
         "stdint.h" | "inttypes.h" | "stdbool.h" => format!(
             "/* Click's <{name}>: its standard type spellings are built into Click's\n \
              * C types, so this header declares nothing. */\n#pragma once\n"
@@ -265,7 +265,9 @@ fn modeled_text(name: &str, target: CTarget) -> String {
             text
         }
         _ => declaration_header(name).to_string(),
-    }
+    };
+    text.push_str(&super::standard_macros::import_definitions(name));
+    text
 }
 
 #[cfg(test)]
@@ -313,7 +315,11 @@ mod tests {
                 .text
                 .contains("#define CHAR_MIN (-128)\n")
         );
-        assert_eq!(by_name["stdio.h"].text, include_str!("modeled_stdio.h"));
+        assert!(
+            by_name["stdio.h"]
+                .text
+                .starts_with(include_str!("modeled_stdio.h"))
+        );
         assert!(by_name["ctype.h"].text.contains("#error"));
         assert!(
             by_name["pthread.h"]

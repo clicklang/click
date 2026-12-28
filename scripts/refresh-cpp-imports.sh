@@ -12,3 +12,7 @@ CLICK_REFRESH_CPP_IMPORTS=1 cargo nextest run --test mdtests \
 
 CLICK_REFRESH_CPP_IMPORTS=1 cargo nextest run --test cpp_import \
     --run-ignored only -E 'test(=committed_cpp_project_imports_match_the_pinned_exporter)'
+
+# This fixture's `g` has a body the exporter refuses. Its sidecar assumes `g`,
+# so it is captured from the sidecar, which skips that body.
+cargo run --quiet --bin click -- capture tests/fixtures/local-interface/cpp/main.click

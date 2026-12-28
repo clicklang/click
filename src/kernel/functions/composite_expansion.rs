@@ -264,11 +264,14 @@ fn expand_composite_body_propositions_at_state(
                 .map_err(|_| internal("could not compose the checked authority members"))?
                 .0;
             let mut relations = vec![Proposition::ResourceComposition(child_context)];
+            let described = state.description();
             for child in children {
                 if let Some(owned) = child.owned_resource() {
                     relations.push(Proposition::ResourceContains {
-                        parent: Box::new(composite.resource().clone()),
-                        child: Box::new(owned.clone()),
+                        parent: Box::new(
+                            composite.resource().described_in(definitions, &described),
+                        ),
+                        child: Box::new(owned.described_in(definitions, &described)),
                     });
                 }
             }
@@ -278,6 +281,7 @@ fn expand_composite_body_propositions_at_state(
                 &composite,
                 definitions,
                 &at,
+                &state.description(),
                 assumptions,
                 anonymous_witnesses.as_deref_mut(),
             )
@@ -331,6 +335,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -561,15 +566,24 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    described: &StateDescription,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
-    composite_resource_relation_propositions(composite, definitions, at, assumptions, None)
+    composite_resource_relation_propositions(
+        composite,
+        definitions,
+        at,
+        described,
+        assumptions,
+        None,
+    )
 }
 
 fn composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    described: &StateDescription,
     assumptions: &PureFactContext,
     anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<Vec<Proposition>> {
@@ -652,8 +666,8 @@ fn composite_resource_relation_propositions(
     }
     for child in &children {
         propositions.push(Proposition::ResourceContains {
-            parent: Box::new(composite.resource().clone()),
-            child: Box::new(child.clone()),
+            parent: Box::new(composite.resource().described_in(definitions, described)),
+            child: Box::new(child.described_in(definitions, described)),
         });
     }
     Some(propositions)
@@ -1025,6 +1039,74 @@ pub fn lower_composite_resource_contained(
         children.push(child);
     }
     Ok(children)
+}
+
+/// What opening `composite` exposes, or folding it packs, at `state`, where
+/// the bytes it covers are read from memory, no witness or match chooses its
+/// body, and its guard is decided. A false guard leaves an empty body. A
+/// member of an authorized family publishes only its own checked facts and
+/// gives none.
+fn composite_extent(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<ResourceFact>> {
+    let ResourceFact::Own(composite @ Resource::Composite { name, .. }, _) = composite else {
+        return None;
+    };
+    let index = definitions
+        .binary_search_by(|definition| definition.name().cmp(name))
+        .ok()?;
+    let definition = &definitions[index];
+    if !definition.footprint_reads_memory
+        || definition.is_authorized()
+        || definition.matched.is_some()
+        || !definition.witnesses.is_empty()
+        || !definition.children.is_empty()
+    {
+        return None;
+    }
+    let (_, bound) = bind_composite_resource_parameters(composite, definitions, state).ok()?;
+    let mut budget = ExecutionBudget::beside_live_state();
+    if !evaluate_composite_resource_body_condition(definition, &bound, assumptions, &mut budget)? {
+        return Some(Vec::new());
+    }
+    lower_composite_resource_contained(composite, definitions, state, assumptions).ok()
+}
+
+/// Remember in `after`, which is `before` with `composite` open, what the
+/// opening exposed.
+pub fn remember_opened_composite(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    before: &ExecutionState,
+    after: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) {
+    if let Some(body) = composite_extent(composite, definitions, after, assumptions) {
+        after.remember_opened_extent(before, composite.resource(), &body, definitions);
+    }
+}
+
+/// What folding `composite` from the body `before` holds says of the bytes it
+/// covered when it was last opened.
+pub fn composite_extents_kept_since_opened(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    before: &ExecutionState,
+    after: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<Proposition> {
+    composite_extent(composite, definitions, before, assumptions).map_or_else(Vec::new, |body| {
+        after.extents_kept_since_opened(
+            before,
+            composite.resource(),
+            &body,
+            definitions,
+            assumptions,
+        )
+    })
 }
 
 /// The memory children of a held instance's body that its premises decide,

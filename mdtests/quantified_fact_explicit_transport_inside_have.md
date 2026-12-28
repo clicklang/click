@@ -29,7 +29,7 @@ void mark(int32 *next, int32 *visited) {
         0 <= k and k < 2 implies 0 <= next[k]
     }) by { close(); }
     have contains(memory(visited[0..1]), memory(visited[0])) by {
-        apply(click::separation::contains_element(visited, 0, 1, 0));
+        apply(click::separation::contains_element(visited, (0 : int32), 1, 0));
     }
     step();
     have forall (k: int32) {

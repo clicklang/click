@@ -1,6 +1,7 @@
 # A representation copy cannot change a record pointer target
 
 The bytes of a `struct node *` do not authorize a `struct other *` view of the node.
+The copied pointer is initialized, but nothing places its target.
 
 ```c filename=copy.c
 #include <string.h>
@@ -26,5 +27,5 @@ int32 copied_key(struct node *p) {
 ```
 
 ```expect
-fail: read of uninitialized storage
+fail: pointer arithmetic left the pointed-to object
 ```

@@ -9,9 +9,7 @@
 //!
 //! Machine comparisons and overflow predicates carry their format, so both exist at
 //! every format. Where a format has no operator node the answer is `None`,
-//! and the rule is unavailable there: there are no 128-bit operators. That
-//! is the representation gap `design/machine-integers.md` Stage 3 removes;
-//! the test matrix names each one.
+//! and the rule is unavailable there. The test matrix records those gaps.
 
 use super::Operation;
 use crate::kernel::MachineBinaryOp;
@@ -29,7 +27,7 @@ enum Word {
     Signed64,
     /// `uint64`.
     Unsigned64,
-    /// 128 bits: constants, variables, loads and casts only.
+    /// 128 bits: only the unsigned format has native ring operators.
     Bits128,
 }
 
@@ -44,30 +42,22 @@ fn word(ty: MachineIntegerType) -> Word {
 }
 
 /// The width of the word whose arithmetic `ty`'s ring operations reduce
-/// modulo: its own width for 8-, 16-, 32- and 64-bit formats, whose
-/// operations are native nodes of that width, and `None` at 128 bits, which
-/// has no operations.
+/// modulo. A signed 128-bit product uses checked mathematical arithmetic
+/// instead of a modular operator.
 pub fn word_bits(ty: MachineIntegerType) -> Option<u32> {
-    match word(ty) {
-        Word::Narrow => Some(ty.bits()),
-        Word::Bits32 => Some(32),
-        Word::Signed64 | Word::Unsigned64 => Some(64),
-        Word::Bits128 => None,
-    }
+    operator_format(ty).map(|format| format.bits())
 }
 
 /// The format of the operator nodes a rule builds for `ty`'s ring
-/// operations: `int32` for every format of at most 32 bits, whose
-/// operations the rules read as 32-bit word operations (rule K1; a `uint32`
-/// equality reads at both 32-bit formats until K6 goes), `ty` itself at 64
-/// bits, and `None` at 128 bits, which has no operators. A `uint32`
+/// operations: `int32` at 32 bits, `None` for signed 128-bit arithmetic,
+/// and the format itself at every other width. A `uint32`
 /// operator of a program is its own node, which [`view_operation`] reads
 /// as the same word operation.
 pub(super) fn operator_format(ty: MachineIntegerType) -> Option<MachineIntegerType> {
     match word(ty) {
         Word::Bits32 => Some(MachineIntegerType::Int32),
         Word::Narrow | Word::Signed64 | Word::Unsigned64 => Some(ty),
-        Word::Bits128 => None,
+        Word::Bits128 => (!ty.is_signed()).then_some(ty),
     }
 }
 
@@ -147,6 +137,7 @@ pub fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) -> bool {
         MachineIntegerType::Int32,
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
+        MachineIntegerType::UInt128,
     ]
     .into_iter()
     .any(|ty| view_operation(ty, value).is_some())
@@ -190,7 +181,7 @@ pub(crate) fn comparison_readings(
 /// Whether C arithmetic at `ty` can overflow its own range, so that its
 /// overflow is undefined behavior a definedness fact is filed for: the
 /// signed formats C computes at, `int32` and `int64`. Narrow operands are
-/// promoted to `int` first, 128-bit values have no arithmetic, and unsigned
+/// promoted to `int` first, signed 128-bit products use range debts, and unsigned
 /// arithmetic wraps, which is defined (`design/machine-integers.md`,
 /// "Decisions", 2026-10-24).
 pub fn files_definedness(ty: MachineIntegerType) -> bool {
@@ -430,8 +421,10 @@ mod mixed_observation_tests {
             assert_opaque(call.operand_view());
             let exports = KernelTermExport::machine_export_count();
             for op in Operation::ALL {
-                assert!(operation_observation(ty, op, &shared, &call).is_none());
-                assert!(operation_observation(ty, op, &call, &shared).is_none());
+                for (left, right) in [(&shared, &call), (&call, &shared)] {
+                    let observed = operation_observation(ty, op, left, right);
+                    assert_eq!(observed.is_some(), ty == T::UInt128);
+                }
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }

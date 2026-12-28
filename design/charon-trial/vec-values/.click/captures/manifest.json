@@ -23,11 +23,11 @@
         "sources": {
           "vecs.rs": {
             "artifact": {
-              "bytes": 215640,
+              "bytes": 215731,
               "path": ".click/captures/vec_values/vecs.rs.ullbc",
-              "sha256": "036dec044dc7e46906b8963c90586d58084a4bf26a395849acddcded4192ddc3"
+              "sha256": "49799277caec1d1873a58314f39b7c63e3c2a5fffe4c8464e6624049300ffd4b"
             },
-            "identity": "b1df5dd0f768b71152a76ecf5496ba2b61ed8639079ac7cf69116c55bac2ce48",
+            "identity": "329ed9014303dbe9eeec1dd9cf7ad435fb775867d5b3349eef1d4a2e9c360853",
             "inputs": {
               "vecs.rs": "c069472f43df3ae5d5f403de36dede3799461c4566a48ad4caa698345edaf792"
             }

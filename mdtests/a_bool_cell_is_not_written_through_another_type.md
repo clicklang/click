@@ -2,8 +2,8 @@
 
 A `bool` object's byte is 1 or 0: every store of a `Bool` writes its cast
 `b as uint8`. A write through a pointer of another type could leave any byte
-there, so such a pointer to a `bool` object is refused rather than read
-back as `byte != 0`.
+there, so a read of a stored 2 is refused rather than read back as
+`byte != 0`.
 
 ```c filename=bool_byte_write.c
 #include <stdbool.h>

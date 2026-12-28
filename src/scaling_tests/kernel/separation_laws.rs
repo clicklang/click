@@ -30,47 +30,60 @@ fn subrange_law_does_not_enumerate_the_interval() {
     }
 }
 
+/// The span premise folds a literal distance, and `Integer` arithmetic charges
+/// a numeral's bits. So the cost may follow the length of the written numeral,
+/// and nothing else about the distance. The laws take no state or facts.
 #[test]
-fn elements_laws_do_not_walk_the_index_distance() {
+fn elements_laws_cost_the_length_of_the_index_numeral_not_the_distance() {
     for format in [
         MachineIntegerType::Int32,
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
+        let term = |n: u32| match format {
+            MachineIntegerType::Int32 => KernelTerm::int32_literal(n),
+            _ => KernelTerm::machine_word(format, n.into()),
+        };
         for width in [1, 8, 16] {
-            let costs = [4i32, 64, 4096, i32::MAX].map(|distance| {
+            let cost = |distance: u32| {
                 let _session = crate::kernel::VerificationSession::enter();
-                let term = |n: i32| match format {
-                    MachineIntegerType::Int32 => KernelTerm::int32_literal(n as u32),
-                    _ => crate::kernel::test_terms::int64_literal(i64::from(n)),
-                };
                 let base = Pointer::new(
                     Address::symbolic(Variable(8_390_001)),
                     ProgramType::Int64.ptr(),
                 );
-                let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    crate::kernel::prove_separation_elements(
-                        base.clone(),
-                        width,
-                        format,
-                        MachineOperandView::Shared(&term(0)),
-                        MachineOperandView::Shared(&term(distance)),
-                    )
-                });
                 // The address law builds the same two addresses.
-                let (_, address_work) = crate::instrumentation::measure_deterministic_work(|| {
-                    crate::kernel::prove_separation_distinct_elements(
-                        base.clone(),
-                        width,
-                        format,
-                        MachineOperandView::Shared(&term(0)),
-                        MachineOperandView::Shared(&term(distance)),
-                    )
-                });
-                (work, address_work)
-            });
-            assert!(costs[0].0 > 0 && costs[0].1 > 0);
-            assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+                [
+                    crate::kernel::prove_separation_elements,
+                    crate::kernel::prove_separation_distinct_elements,
+                ]
+                .map(|law| {
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        law(
+                            base.clone(),
+                            width,
+                            format,
+                            MachineOperandView::Shared(&term(0)),
+                            MachineOperandView::Shared(&term(distance)),
+                        )
+                    })
+                    .1
+                })
+            };
+            let mut previous = cost(1 << 3);
+            assert!(previous.iter().all(|work| *work > 0));
+            for bits in 4..31 {
+                // The shortest and longest distances of one numeral length.
+                let shortest = cost((1 << bits) + 1);
+                let longest = cost((1 << (bits + 1)) - 2);
+                assert_eq!(shortest, longest, "{format:?} * {width}, {bits} bits");
+                for (work, before) in shortest.iter().zip(previous) {
+                    assert!(
+                        *work <= before + 32,
+                        "{format:?} * {width}, {bits} bits: {before} then {work}"
+                    );
+                }
+                previous = shortest;
+            }
         }
     }
 }

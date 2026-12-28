@@ -181,7 +181,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
         resources = resources
             .unchecked_with_fact(cell.clone())
             .unchecked_with_fact(remainder);
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let required = range(base, index, end);
         let (consumed, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources

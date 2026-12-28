@@ -60,10 +60,11 @@ The [tail-deletion proof](array-delete-tail.click) verifies the unchanged
 `array_list_del_idx()` for `count == 1` and `idx + 1 == length`. It returns
 zero, sets the length to `idx`, and retains the backing pointer. For any
 caller-selected `observed < idx`, the pointer in that earlier slot is unchanged.
-The proof assumes a release callback with no writes to modeled memory and an external
-`memmove` contract for a zero-byte move. It covers any nonempty list that
-meets these preconditions. Deleting an interior range requires a nonzero
-`memmove` contract.
+The proof assumes a release callback with no writes to modeled memory and the
+[`memmove`](../../docs/reference/library/index.md#memmove) contract, which here
+moves zero bytes. It covers any nonempty list that meets these preconditions.
+Deleting an interior range, where `memmove` moves the later slots down, is not
+proved yet.
 
 ## Reject invalid deletions
 

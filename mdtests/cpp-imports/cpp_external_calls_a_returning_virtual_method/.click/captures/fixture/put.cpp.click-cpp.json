@@ -1,0 +1,934 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 56,
+            "end_line": 17,
+            "file": "put.cpp",
+            "start_column": 5,
+            "start_line": 17
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "arguments": [
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:put.cpp@295@F@use#&$@S@Derived#&$@S@Log#I#@derived",
+                    "name": "derived",
+                    "projections": [
+                      {
+                        "base": {
+                          "base_declaration_id": "c:@S@Base",
+                          "base_name": "Base",
+                          "record_declaration_id": "c:@S@Derived",
+                          "span": {
+                            "end_column": 25,
+                            "end_line": 17,
+                            "file": "put.cpp",
+                            "start_column": 18,
+                            "start_line": 17
+                          }
+                        }
+                      }
+                    ],
+                    "span": {
+                      "end_column": 25,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 18,
+                      "start_line": 17
+                    }
+                  }
+                },
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:put.cpp@313@F@use#&$@S@Derived#&$@S@Log#I#@log",
+                    "name": "log",
+                    "span": {
+                      "end_column": 30,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 27,
+                      "start_line": 17
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:put.cpp@323@F@use#&$@S@Derived#&$@S@Log#I#@x",
+                      "name": "x",
+                      "span": {
+                        "end_column": 33,
+                        "end_line": 17,
+                        "file": "put.cpp",
+                        "start_column": 32,
+                        "start_line": 17
+                      }
+                    },
+                    "span": {
+                      "end_column": 33,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 32,
+                      "start_line": 17
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              ],
+              "callee": {
+                "declaration_id": "c:@F@apply#&$@S@Base#&$@S@Log#I#",
+                "name": "apply",
+                "span": {
+                  "end_column": 17,
+                  "end_line": 17,
+                  "file": "put.cpp",
+                  "start_column": 12,
+                  "start_line": 17
+                }
+              },
+              "kind": "observer_call",
+              "span": {
+                "end_column": 34,
+                "end_line": 17,
+                "file": "put.cpp",
+                "start_column": 12,
+                "start_line": 17
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "operator": "add",
+            "right": {
+              "arguments": [
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:put.cpp@295@F@use#&$@S@Derived#&$@S@Log#I#@derived",
+                    "name": "derived",
+                    "span": {
+                      "end_column": 44,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 37,
+                      "start_line": 17
+                    }
+                  }
+                },
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:put.cpp@313@F@use#&$@S@Derived#&$@S@Log#I#@log",
+                    "name": "log",
+                    "span": {
+                      "end_column": 52,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 49,
+                      "start_line": 17
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:put.cpp@323@F@use#&$@S@Derived#&$@S@Log#I#@x",
+                      "name": "x",
+                      "span": {
+                        "end_column": 55,
+                        "end_line": 17,
+                        "file": "put.cpp",
+                        "start_column": 54,
+                        "start_line": 17
+                      }
+                    },
+                    "span": {
+                      "end_column": 55,
+                      "end_line": 17,
+                      "file": "put.cpp",
+                      "start_column": 54,
+                      "start_line": 17
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              ],
+              "callee": {
+                "declaration_id": "c:@S@Derived@F@put#&$@S@Log#I#",
+                "name": "Derived_put",
+                "span": {
+                  "end_column": 48,
+                  "end_line": 17,
+                  "file": "put.cpp",
+                  "start_column": 37,
+                  "start_line": 17
+                }
+              },
+              "kind": "observer_call",
+              "span": {
+                "end_column": 56,
+                "end_line": 17,
+                "file": "put.cpp",
+                "start_column": 37,
+                "start_line": 17
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "span": {
+              "end_column": 56,
+              "end_line": 17,
+              "file": "put.cpp",
+              "start_column": 12,
+              "start_line": 17
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@use#&$@S@Derived#&$@S@Log#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z3useR7DerivedR3Logi",
+      "name": "use",
+      "parameter_type_spellings": [
+        "Derived &",
+        "Log &",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:put.cpp@295@F@use#&$@S@Derived#&$@S@Log#I#@derived",
+          "name": "derived",
+          "span": {
+            "end_column": 25,
+            "end_line": 16,
+            "file": "put.cpp",
+            "start_column": 9,
+            "start_line": 16
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Derived",
+              "is_const": false,
+              "kind": "record",
+              "name": "Derived"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@313@F@use#&$@S@Derived#&$@S@Log#I#@log",
+          "name": "log",
+          "span": {
+            "end_column": 35,
+            "end_line": 16,
+            "file": "put.cpp",
+            "start_column": 27,
+            "start_line": 16
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Log",
+              "is_const": false,
+              "kind": "record",
+              "name": "Log"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@323@F@use#&$@S@Derived#&$@S@Log#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 42,
+            "end_line": 16,
+            "file": "put.cpp",
+            "start_column": 37,
+            "start_line": 16
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "use"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 18,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 16
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "put.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/put.cpp",
+      "canonical_path": "$unit/put.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "put.cpp",
+      "-o",
+      "put.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "put.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [],
+      "declaration_id": "c:@F@apply#&$@S@Base#&$@S@Log#I#",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z5applyR4BaseR3Logi",
+      "name": "apply",
+      "parameter_type_spellings": [
+        "Base &",
+        "Log &",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:put.cpp@147@F@apply#&$@S@Base#&$@S@Log#I#@base",
+          "name": "base",
+          "span": {
+            "end_column": 21,
+            "end_line": 10,
+            "file": "put.cpp",
+            "start_column": 11,
+            "start_line": 10
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Base",
+              "is_const": false,
+              "kind": "record",
+              "name": "Base"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@159@F@apply#&$@S@Base#&$@S@Log#I#@log",
+          "name": "log",
+          "span": {
+            "end_column": 31,
+            "end_line": 10,
+            "file": "put.cpp",
+            "start_column": 23,
+            "start_line": 10
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Log",
+              "is_const": false,
+              "kind": "record",
+              "name": "Log"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@169@F@apply#&$@S@Base#&$@S@Log#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 38,
+            "end_line": 10,
+            "file": "put.cpp",
+            "start_column": 33,
+            "start_line": 10
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "apply"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 48,
+        "end_line": 10,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 10
+      }
+    },
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:put.cpp@223@S@Derived@F@put#&$@S@Log#I#@log",
+                "name": "log",
+                "span": {
+                  "end_column": 65,
+                  "end_line": 13,
+                  "file": "put.cpp",
+                  "start_column": 62,
+                  "start_line": 13
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:put.cpp@233@S@Derived@F@put#&$@S@Log#I#@x",
+                  "name": "x",
+                  "span": {
+                    "end_column": 68,
+                    "end_line": 13,
+                    "file": "put.cpp",
+                    "start_column": 67,
+                    "start_line": 13
+                  }
+                },
+                "span": {
+                  "end_column": 68,
+                  "end_line": 13,
+                  "file": "put.cpp",
+                  "start_column": 67,
+                  "start_line": 13
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@note#&$@S@Log#I#",
+            "name": "note",
+            "span": {
+              "end_column": 61,
+              "end_line": 13,
+              "file": "put.cpp",
+              "start_column": 57,
+              "start_line": 13
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 69,
+            "end_line": 13,
+            "file": "put.cpp",
+            "start_column": 50,
+            "start_line": 13
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Derived@F@put#&$@S@Log#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Derived",
+        "record_name": "Derived"
+      },
+      "link_symbol": "_ZN7Derived3putER3Logi",
+      "name": "Derived_put",
+      "parameter_type_spellings": [
+        "Log &",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Derived@F@put#&$@S@Log#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 12,
+            "end_line": 13,
+            "file": "put.cpp",
+            "start_column": 9,
+            "start_line": 13
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Derived",
+              "is_const": false,
+              "kind": "record",
+              "name": "Derived"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@223@S@Derived@F@put#&$@S@Log#I#@log",
+          "name": "log",
+          "span": {
+            "end_column": 21,
+            "end_line": 13,
+            "file": "put.cpp",
+            "start_column": 13,
+            "start_line": 13
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Log",
+              "is_const": false,
+              "kind": "record",
+              "name": "Log"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@233@S@Derived@F@put#&$@S@Log#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 28,
+            "end_line": 13,
+            "file": "put.cpp",
+            "start_column": 23,
+            "start_line": 13
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Derived",
+        "put"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 72,
+        "end_line": 13,
+        "file": "put.cpp",
+        "start_column": 5,
+        "start_line": 13
+      },
+      "virtual": {
+        "overridden_by": [],
+        "overrides": [
+          {
+            "declaration_id": "c:@S@Base@F@put#&$@S@Log#I#",
+            "name": "Base_put",
+            "span": {
+              "end_column": 20,
+              "end_line": 6,
+              "file": "put.cpp",
+              "start_column": 17,
+              "start_line": 6
+            }
+          }
+        ],
+        "pure": false
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Base@F@put#&$@S@Log#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Base",
+        "record_name": "Base"
+      },
+      "link_symbol": "_ZN4Base3putER3Logi",
+      "name": "Base_put",
+      "parameter_type_spellings": [
+        "Log &",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Base@F@put#&$@S@Log#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 20,
+            "end_line": 6,
+            "file": "put.cpp",
+            "start_column": 17,
+            "start_line": 6
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Base",
+              "is_const": false,
+              "kind": "record",
+              "name": "Base"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@66@S@Base@F@put#&$@S@Log#I#@log",
+          "name": "log",
+          "span": {
+            "end_column": 29,
+            "end_line": 6,
+            "file": "put.cpp",
+            "start_column": 21,
+            "start_line": 6
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Log",
+              "is_const": false,
+              "kind": "record",
+              "name": "Log"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@76@S@Base@F@put#&$@S@Log#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 36,
+            "end_line": 6,
+            "file": "put.cpp",
+            "start_column": 31,
+            "start_line": 6
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Base",
+        "put"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 50,
+        "end_line": 6,
+        "file": "put.cpp",
+        "start_column": 5,
+        "start_line": 6
+      },
+      "virtual": {
+        "overridden_by": [
+          {
+            "declaration_id": "c:@S@Derived@F@put#&$@S@Log#I#",
+            "name": "Derived_put",
+            "span": {
+              "end_column": 12,
+              "end_line": 13,
+              "file": "put.cpp",
+              "start_column": 9,
+              "start_line": 13
+            }
+          }
+        ],
+        "overrides": [],
+        "pure": true
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@F@note#&$@S@Log#I#",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4noteR3Logi",
+      "name": "note",
+      "parameter_type_spellings": [
+        "Log &",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:put.cpp@110@F@note#&$@S@Log#I#@log",
+          "name": "log",
+          "span": {
+            "end_column": 18,
+            "end_line": 9,
+            "file": "put.cpp",
+            "start_column": 10,
+            "start_line": 9
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Log",
+              "is_const": false,
+              "kind": "record",
+              "name": "Log"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:put.cpp@120@F@note#&$@S@Log#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 25,
+            "end_line": 9,
+            "file": "put.cpp",
+            "start_column": 20,
+            "start_line": 9
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "note"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 35,
+        "end_line": 9,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 9
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Base",
+      "destructor": null,
+      "fields": [],
+      "name": "Base",
+      "path": [
+        "Base"
+      ],
+      "polymorphic": true,
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 7,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 5
+      },
+      "virtual_methods": [
+        "virtual int put(Log &log, int x) noexcept = 0 // f5d919141262060d90208097ae38aff528fae7f4738c5467f92d430b17e6e126"
+      ]
+    },
+    {
+      "alignment_bytes": 8,
+      "base": {
+        "offset_bytes": 0,
+        "size_bytes": 8,
+        "span": {
+          "end_column": 22,
+          "end_line": 12,
+          "file": "put.cpp",
+          "start_column": 18,
+          "start_line": 12
+        },
+        "value_type": {
+          "declaration_id": "c:@S@Base",
+          "is_const": false,
+          "kind": "record",
+          "name": "Base"
+        }
+      },
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Derived",
+      "destructor": null,
+      "fields": [],
+      "name": "Derived",
+      "path": [
+        "Derived"
+      ],
+      "polymorphic": true,
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 14,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 12
+      },
+      "virtual_methods": [
+        "int put(Log &log, int x) noexcept override {\n    return note(log, x);\n}\n // 15651bf1e1cc8f1c142be76ac6a00525673c79da442307f840b537afdc73794d"
+      ]
+    },
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Log",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Log@FI@count",
+          "name": "count",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 14,
+            "end_line": 2,
+            "file": "put.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Log",
+      "path": [
+        "Log"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 2,
+        "end_line": 3,
+        "file": "put.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "schema": 62
+}

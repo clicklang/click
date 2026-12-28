@@ -287,7 +287,7 @@ fn slice_local_holding(
                 .and_then(|word| word.written_input_view().variable())
                 == Some(&count)
                 && matches!(held.address().offset.view(), OffsetView::Constant(0))
-                && has_surface_iterator_binding(name))
+                && can_name_pointer_local(name))
             .then(|| {
                 (
                     ProgramExpression::Variable(crate::kernel::program_local_source_name(name)),

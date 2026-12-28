@@ -1,0 +1,15 @@
+{
+  "units": {
+    "ranges": {
+      "language": "rust",
+      "sources": { "ranges.rs": {} },
+      "crate": {
+        "name": "ranges",
+        "edition": "2021",
+        "features": [],
+        "roots": ["ranges::window", "ranges::window_mut", "ranges::pair", "ranges::pair_mut", "ranges::present", "ranges::take"],
+        "files": ["ranges.rs"]
+      }
+    }
+  }
+}

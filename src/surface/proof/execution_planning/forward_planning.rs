@@ -225,7 +225,8 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     resource_specs,
                     environment.function.composite_resource_definitions(),
                     &pass_body,
-                    &assumptions,
+                    Some(environment.function_environment),
+                    context.pure_facts.store().assumptions(),
                     context.next_kernel_variable,
                 )
                 .map_err(|refusal| {
@@ -655,6 +656,7 @@ fn advance_execution_proof_statement(
         let mut otherwise_certificate = None;
         let mut prove_otherwise = |loop_entry: &ExecutionState,
                                    exit_state: &ExecutionState,
+                                   iterations: &crate::kernel::IntegerTerm,
                                    facts: &crate::kernel::ExecutionFacts,
                                    points_index: Option<usize>| {
             let guard_points = points_index.map(|index| {
@@ -667,6 +669,7 @@ fn advance_execution_proof_statement(
                 tactics,
                 loop_entry,
                 exit_state,
+                iterations,
                 facts,
                 guard_points,
                 &context,
@@ -692,19 +695,23 @@ fn advance_execution_proof_statement(
             }
         };
         let scope_exit_facts = |state: &ExecutionState,
+                                head: &ExecutionState,
                                 iterations: &crate::kernel::IntegerTerm,
                                 exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
                                 facts: &crate::kernel::ExecutionFacts,
-                                check_interface| {
+                                check_interface,
+                                cells_differ| {
             scoped_loop_exit_facts(
                 loop_index.expect("selected loop"),
                 state,
+                head,
                 iterations,
                 exits,
                 facts,
                 &context,
                 environment,
                 check_interface,
+                cells_differ,
             )
         };
         let exit_fact_scope = loop_index
@@ -821,9 +828,11 @@ fn advance_execution_proof_statement(
                     *exit_state.clone(),
                 );
                 recorded_states.record_read_events(statement_index, &transition.execution_facts);
-                if let Some(result) = &transition.call_result {
-                    recorded_states.record_call_transition_result(statement_index, result.clone());
-                }
+                recorded_states.record_call_transition_result(
+                    statement_index,
+                    transition.call_result.clone(),
+                    transition.native_step.completion_results().cloned(),
+                );
             }
             if matches!(statement, ProgramStatement::Loop { .. }) {
                 let loop_index = loop_index.expect("a loop statement has a checked loop index");

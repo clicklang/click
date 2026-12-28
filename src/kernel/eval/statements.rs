@@ -5,6 +5,7 @@ use crate::kernel::borrows::{
 use crate::kernel::{MachineOperandView, StatementStoreSource};
 #[cfg(test)]
 mod aggregate_results;
+mod byte_stores;
 mod scalar_arrays;
 #[cfg(test)]
 mod unsigned_switch_tests;
@@ -233,18 +234,24 @@ fn execute_program_lvalue_assignment_paths_with_source(
             };
 
             match value_path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    paths.extend(write_program_lvalue_paths_for_initialization(
+                ExpressionOutcome::Value(stored) => {
+                    let mut successors = write_program_lvalue_paths_for_initialization(
                         state,
                         target_lvalue.clone(),
-                        value,
+                        stored,
                         facts,
                         obligations,
                         execution_assumptions,
                         budget,
                         false,
                         store_source.clone(),
-                    )?)
+                    )?;
+                    if target_lvalue.value_type == ProgramType::UInt8
+                        && !target_lvalue.is_volatile()
+                    {
+                        byte_stores::record(state, target, value, &mut successors);
+                    }
+                    paths.extend(successors);
                 }
                 ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
                     paths.push(StatementExecutionPath::new(
@@ -747,10 +754,20 @@ fn write_program_lvalue_paths_for_initialization(
     let lvalue_value_type = lvalue.value_type;
     let lvalue_classes = (lvalue.access_class(), lvalue.object_class());
     match lvalue.storage {
-        // A local of an abstract type holds its value in its binding: its
-        // object has no addressable bytes to store to.
+        // A local of a named type holds its value in its binding. A parameter
+        // whose address the body takes also has a block in the call's frame,
+        // which a borrow of it reads. A declared local's block is only its
+        // lifetime: one that is borrowed is an object in memory and does not
+        // come here.
         LValueStorage::Local { name } if matches!(lvalue_value_type, ProgramType::Parameter(_)) => {
             let mut state = state.clone();
+            if state
+                .locals
+                .slot(&name)
+                .is_some_and(|slot| slot.base.starts_with("local:frame:"))
+            {
+                stage_retained_stack_local(&mut state, &name, &value);
+            }
             state
                 .locals
                 .set_typed(name, value.into_native(), lvalue_value_type);
@@ -1238,7 +1255,11 @@ fn write_program_lvalue_paths_for_initialization(
             let before_memory = state.memory().clone();
             let mut state = state.clone();
             if !iterated_plan.is_empty() {
-                match iterated_plan.before_store(state.resources().clone()) {
+                match iterated_plan.before_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1295,7 +1316,7 @@ fn write_program_lvalue_paths_for_initialization(
             let cache_owner = authorized_range.as_ref().filter(|_| {
                 written_pointer == pointer && written_value.byte_width() == value.byte_width()
             });
-            let next_memory = state.memory().clone().store_retained_classed_with_context(
+            let mut next_memory = state.memory().clone().store_retained_classed_with_context(
                 written_pointer.clone(),
                 retained_written,
                 &effective_assumptions,
@@ -1305,9 +1326,29 @@ fn write_program_lvalue_paths_for_initialization(
                     .and_then(|class| class.effective_type_of_store()),
                 cache_owner,
             );
+            // A value of unknown size that is all a clause left unwritten
+            // leaves none of it so.
+            let extent = crate::kernel::AccessExtent::of_type(written_value.program_type());
+            if matches!(extent, crate::kernel::AccessExtent::Object(_))
+                && next_memory.has_unwritten_objects()
+                && state.resources().is_unwritten_clause(
+                    &written_pointer,
+                    &MemoryRange::of_access(&written_pointer, extent),
+                )
+            {
+                next_memory = next_memory.without_uninitialized_object(&written_pointer);
+            }
+            let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
+            if let Some(bytes) = extent.bytes() {
+                state.note_kept_by_store(&before, written_pointer.clone(), bytes);
+            }
             if !iterated_plan.is_empty() {
-                match iterated_plan.after_store(state.resources().clone()) {
+                match iterated_plan.after_store(
+                    state
+                        .resources()
+                        .fork_with_equalities(&effective_assumptions),
+                ) {
                     Ok(resources) => state = state.with_resource_context(resources),
                     Err(message) => {
                         return Ok(vec![StatementExecutionPath::new(
@@ -1373,10 +1414,13 @@ fn write_program_lvalue_paths_for_initialization(
                     read,
                 ));
             }
+            // For an abstract store the owned span is sizeof(T). The
+            // carrier's fixed width cannot identify that owner, so using
+            // it here would forget locals owned separately from the store.
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 &written_pointer,
-                written_value.byte_width(),
+                crate::kernel::AccessExtent::of_type(written_value.program_type()),
                 &effective_assumptions,
             );
             if is_volatile {
@@ -1542,14 +1586,18 @@ fn stage_aggregate_step_lifetimes(
         ) {
             return Err(error);
         }
-        let Some(bytes) = next.memory().block_allocation_size(&pointer.base) else {
+        let Some(range) = next.memory().automatic_owner_range(&pointer) else {
             continue;
         };
-        let range = bytes.local_storage_range(pointer.clone());
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
             return Err(error);
         }
-        retire_automatic_storage_owner(&mut next, &range);
+        retire_automatic_storage_owner(
+            &mut next,
+            &"an aggregate expression result",
+            &range,
+            &PureFactContext::default(),
+        )?;
         next.stage_memory(next.memory().without_local_block(&pointer.base));
         next.retire_population_storage(&pointer.base)?;
     }
@@ -1581,14 +1629,13 @@ fn execute_program_aggregate_step_paths(
         result_layout.declared_class.clone(),
         layout.size_bytes(),
     ));
-    allocated.resources =
-        allocated
-            .resources
-            .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
-                pointer.clone(),
-                crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
-            )));
+    allocated.resources = allocated
+        .resources
+        .fork_with_equalities(assumptions)
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            pointer.clone(),
+            crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
+        )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
         state,
@@ -1706,7 +1753,7 @@ fn aggregate_write_obligation_outcome(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<StatementOutcome> {
-    let storage = storage_range(pointer, layout.size().into());
+    let storage = storage_range(pointer, layout.size());
     if let Some(error) = super::super::mutexes::storage_write_refusal(state, &storage, assumptions)
     {
         return Some(StatementOutcome::RuntimeError(error));
@@ -1816,7 +1863,9 @@ fn aggregate_copy_overlap_duty(
     let apart = layout.size().bytes().is_some_and(|size| {
         whole_objects_by_position(to, from, size, assumptions)
             || assumptions.proves_stated_byte_separation(to, size, from, size)
-    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    }) || state.separates_held_members(assumptions, |resources| {
+        assumptions.proves_held_resources_separate(resources, &left, &right)
+    });
     (!apart).then(|| {
         Proposition::Or(
             Box::new(Proposition::condition_is(
@@ -2053,6 +2102,29 @@ fn execute_program_aggregate_copy_paths(
                 ));
                 continue;
             }
+            let bounds =
+                aggregate_copy_bounds_duty(state, source_pointer, layout, false, &copy_assumptions)
+                    .and_then(|read| {
+                        let write = aggregate_copy_bounds_duty(
+                            state,
+                            target_pointer,
+                            layout,
+                            true,
+                            &copy_assumptions,
+                        )?;
+                        Ok(read.into_iter().chain(write))
+                    });
+            match bounds {
+                Ok(duties) => obligations.extend(duties.map(ProofObligation::new)),
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::UndefinedBehavior(refusal),
+                        facts,
+                        obligations,
+                    ));
+                    continue;
+                }
+            }
             if matches!(destination, AggregateCopyDestination::Assignment)
                 && let Some(duty) = aggregate_copy_overlap_duty(
                     state,
@@ -2095,6 +2167,13 @@ fn execute_program_aggregate_copy_paths(
                 layout.size().extent(),
                 &copy_assumptions,
             );
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(bytes) = layout.size().extent().bytes()
+            {
+                // Its reads are kept from the point the copy reaches.
+                state.complete_staged_memory();
+                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+            }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
@@ -2108,18 +2187,71 @@ fn execute_program_aggregate_copy_paths(
 
 /// The composition of what the writer owns at `state`, if it has one to
 /// state: the ownership a write at `state` is separated by.
-fn current_store_owner(
+pub(in crate::kernel) fn current_store_owner(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     state
-        .resources()
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
         .find_map(|fact| match fact {
             Proposition::ResourceComposition(owner) => Some(owner),
             _ => None,
         })
+}
+
+/// What a copy of `layout` still owes for the bytes it reads or, for `write`,
+/// stores at `pointer`: that all of them lie in the object there, as a field's
+/// own access owes. Storage this function reaches without a resource has no
+/// owned range to bound the copy, only its block. `Err` when a layout of
+/// unknown size is not the whole of its block.
+pub(in crate::kernel) fn aggregate_copy_bounds_duty(
+    state: &ExecutionState,
+    pointer: &Pointer,
+    layout: &AggregateLayout,
+    write: bool,
+    assumptions: &PureFactContext,
+) -> Result<Option<Proposition>, UndefinedBehavior> {
+    let memory = state.memory();
+    let logical = !write
+        && assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    if logical
+        || is_external_memory_pointer(pointer)
+        || memory.access_extent_in_bounds(pointer, layout.size().extent())
+    {
+        return Ok(None);
+    }
+    let Some(bytes) = layout.size().bytes() else {
+        let whole = pointer.offset.as_const() == Some(0)
+            && memory.block_allocation_size(&pointer.base)
+                == Some(&AllocationSize::of_layout(layout.size()));
+        return if whole {
+            Ok(None)
+        } else {
+            Err(UndefinedBehavior::InvalidMemory)
+        };
+    };
+    let duty = if write {
+        Proposition::MemoryCanStore {
+            memory: memory.clone(),
+            point: state.memory_point(),
+            pointer: pointer.address().clone(),
+            byte_width: bytes,
+        }
+    } else {
+        Proposition::memory_loadable(
+            memory,
+            state.memory_point(),
+            pointer.address().clone(),
+            crate::kernel::StoredMachineTerm::from(bytes),
+            false,
+        )
+    };
+    Ok(
+        (!assumptions.proves_exact(&duty) && !assumptions.proves_atomic_memory_or_resource(&duty))
+            .then_some(duty),
+    )
 }
 
 fn missing_aggregate_copy_write_resource(
@@ -2184,7 +2316,7 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if (!crate::kernel::eval::is_external_memory_pointer(source)
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && !state.memory().requires_explicit_scalar_ownership(source)
+        && !state.memory().requires_explicit_read_authority(source)
         && !assumptions.should_require_owned_expression_loads())
         || (assumptions.should_allow_symbolic_contract_loads()
             && !assumptions.should_require_owned_expression_loads())
@@ -3339,7 +3471,11 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        let Some(old_bytes) = state.memory().live_heap_block_size(&old_pointer).cloned() else {
+        let Some(old_bytes) = state
+            .memory()
+            .releasable_heap_block_size(&old_pointer)
+            .cloned()
+        else {
             let error = if state
                 .memory()
                 .is_deallocated_heap_address(&old_pointer, assumptions)
@@ -3524,7 +3660,7 @@ fn execute_program_realloc_result_paths(
                 }
             };
             if let Some(error) = heap_retirement_refusal(
-                state.resources(),
+                state,
                 &resources,
                 &old_pointer,
                 &old_bytes,
@@ -3773,11 +3909,19 @@ fn execute_program_heap_free_paths(
         // that address to its indexed storage coordinate before asking whether
         // it is the exact live allocation base. Keep provenance and bounds;
         // this address spelling grants no permission and preserves offsets.
-        pointer.replace_pointer(
-            effective_assumptions
-                .equality_graph
-                .storage_address(pointer.address()),
-        );
+        // A call may have ended the allocation under that name and a later one
+        // returned the block, which is then live under the returned name only.
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(pointer.address());
+        if state.memory().live_heap_block_size(&storage).is_some()
+            || state
+                .memory()
+                .live_heap_block_size(pointer.address())
+                .is_none()
+        {
+            pointer.replace_pointer(storage);
+        }
         if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
@@ -3789,7 +3933,9 @@ fn execute_program_heap_free_paths(
 
         let element_width = pointer.program_type().pointee_width().unwrap_or(1);
         let mut working_memory = state.memory().clone();
-        let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
+        let bytes = if let Some(bytes) =
+            working_memory.releasable_heap_block_size(pointer.address())
+        {
             bytes.clone()
         } else if working_memory
             .is_deallocated_heap_address(pointer.address(), &effective_assumptions)
@@ -3802,9 +3948,22 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         } else if working_memory.is_live_heap_address(pointer.address(), &effective_assumptions) {
-            let error = InvalidFree::InteriorPointer;
+            // The base of a block live under another of its names is not inside
+            // it: what is missing is the right to free it.
+            let error = effective_assumptions
+                .exact_pointer_aliases(pointer.address())
+                .find_map(|alias| working_memory.live_heap_block_size(alias))
+                .map_or(
+                    RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
+                    |bytes| RuntimeError::MissingResource {
+                        resource: Box::new(ResourceFact::own_designated_allocation(
+                            argument.clone(),
+                            bytes,
+                        )),
+                    },
+                );
             paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
+                StatementOutcome::RuntimeError(error),
                 facts,
                 obligations,
             ));
@@ -3861,6 +4020,10 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         };
+        // Free checks the remaining byte owner after consuming the token.
+        // Keep its aliases in this branch, including a pointer returned
+        // by a call under a different name from the allocation base.
+        resources.publish_memory_changes_from(&state.resources, &effective_assumptions);
         let (complete_range, range_width) =
             heap_block_range(pointer.address().clone(), &bytes, element_width);
         let complete_access = ResourceFact::own_memory(complete_range);
@@ -3910,7 +4073,7 @@ fn execute_program_heap_free_paths(
             }
         }
         if let Some(error) = heap_retirement_refusal(
-            state.resources(),
+            state,
             &resources,
             pointer.address(),
             &bytes,
@@ -3937,6 +4100,7 @@ fn execute_program_heap_free_paths(
             .with_memory(memory.clone())
             .with_resource_context(resources);
         let after_point = next.program_point();
+        next.note_kept_since(state, &next.resources().clone());
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {
@@ -4128,7 +4292,7 @@ fn has_live_thread_completion(state: &ExecutionState) -> bool {
         || state
             .thread_ledger
             .as_ref()
-            .is_some_and(|ledger| ledger.has_live_rights())
+            .is_some_and(|ledger| ledger.has_live_workers())
 }
 
 fn live_thread_return_refusal() -> StatementOutcome {
@@ -4142,7 +4306,7 @@ fn has_live_mutex(state: &ExecutionState) -> bool {
         .opaque_mutex_acquisitions
         .as_ref()
         .is_some_and(|held| held.has_local_hold(state.borrow_participant))
-        && !super::super::mutexes::helper_contracts::permits_return(state)
+        && !super::super::mutexes::guard_transfers::permits_return(state)
         || (!state.preserves_mutex_protocols
             && state
                 .mutex_ledger
@@ -4160,13 +4324,59 @@ fn live_mutex_return_refusal() -> StatementOutcome {
 pub(in crate::kernel) fn return_authority_refusal(
     state: &ExecutionState,
 ) -> Option<StatementOutcome> {
-    if has_live_thread_completion(state) {
+    if let Some(reason) = state
+        .thread_ledger
+        .as_ref()
+        .and_then(|ledger| ledger.exit_refusal())
+    {
+        Some(StatementOutcome::RuntimeError(
+            RuntimeError::FunctionContract(reason.into()),
+        ))
+    } else if has_live_thread_completion(state) {
         Some(live_thread_return_refusal())
     } else if has_live_mutex(state) {
         Some(live_mutex_return_refusal())
     } else {
         None
     }
+}
+
+/// What a `return` of the address of the function's own local, or of a local
+/// whose block has already ended, leaves the caller: a pointer to an ended
+/// object, of which nothing else is known. GCC returns null for it, while
+/// other copies of the address keep their value, so it is not the local's
+/// address (C11 6.2.4p2).
+fn own_local_address_return(
+    state: &ExecutionState,
+    value: StoredExecutionValue,
+) -> (StoredExecutionValue, ExecutionState) {
+    let mut state = state.clone();
+    let Some(pointer) = value.pointer() else {
+        return (value, state);
+    };
+    if state.returns_record
+        || !pointer.program_type().is_thin_pointer()
+        || !pointer.address().base.is_local_block()
+        || !(state.locals().has_slot_in_block(&pointer.address().base)
+            || state.memory().is_ended_local_block(&pointer.address().base))
+    {
+        return (value, state);
+    }
+    // The generation counter only grows along a path, through joins and calls,
+    // so no two of these addresses share a variable.
+    let lifetime = state.next_local_lifetime();
+    assert!(
+        lifetime != u64::MAX,
+        "ran out of automatic-object generations"
+    );
+    state = state.with_next_local_lifetime(lifetime + 1);
+    let block = Variable::produced(Producer::EndedLocalAddress, lifetime);
+    let mut memory = state.memory().clone();
+    memory.end_unknown_local(AddressBase::Symbolic(block));
+    state.set_memory(memory);
+    let returned =
+        ProgramValue::typed_pointer(Address::symbolic(block), pointer.program_type()).into();
+    (returned, state)
 }
 
 fn execute_program_return_expression_paths(
@@ -4245,12 +4455,21 @@ fn execute_program_return_expression_paths(
             ExpressionOutcome::Value(value) => {
                 let outcome = if let Some(refusal) = return_authority_refusal(state) {
                     refusal
+                } else if state
+                    .thread_ledger
+                    .as_ref()
+                    .is_some_and(|ledger| !ledger.returns_launch_status(&value, assumptions))
+                {
+                    StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
+                        "a launch must return the status of the declared invocation".into(),
+                    ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {
+                    let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {
-                        value: value.into(),
-                        state: Box::new(state.clone()),
+                        value,
+                        state: Box::new(state),
                     }
                 };
                 paths.push(StatementExecutionPath::new(outcome, facts, obligations));
@@ -4405,10 +4624,13 @@ pub(in crate::kernel) fn scope_declared_names(statement: &ProgramStatement) -> V
 pub(in crate::kernel) fn end_scope_automatic_lifetimes(
     state: &ExecutionState,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
-    let mut state = stage_scope_automatic_lifetimes(state, declared)?;
-    state.complete_staged_memory();
-    Ok(state)
+    let mut ended = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
+    ended.complete_staged_memory();
+    // Only storage the scope owns raw is given up.
+    ended.continue_held_since(state);
+    Ok(ended)
 }
 
 /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
@@ -4416,6 +4638,7 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
 fn stage_scope_automatic_lifetimes(
     state: &ExecutionState,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let mut state = state.clone();
     let mut memory = state.memory().clone();
@@ -4442,13 +4665,12 @@ fn stage_scope_automatic_lifetimes(
                 return Err(error);
             }
             let range = memory
-                .block_allocation_size(&slot.base)
-                .expect("live local block")
-                .local_storage_range(slot.clone());
+                .automatic_owner_range(&slot)
+                .expect("live local block");
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
                 return Err(error);
             }
-            retire_automatic_storage_owner(&mut state, &range);
+            retire_automatic_storage_owner(&mut state, name, &range, assumptions)?;
             memory = memory.without_local_block(&slot.base);
             state.retire_population_storage(&slot.base)?;
             retired = true;
@@ -4469,6 +4691,7 @@ fn stage_scope_automatic_lifetimes(
 pub(in crate::kernel) fn paths_after_scope_exit(
     paths: Vec<StatementExecutionPath>,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Vec<StatementExecutionPath> {
     if declared.is_empty() {
         return paths;
@@ -4476,21 +4699,27 @@ pub(in crate::kernel) fn paths_after_scope_exit(
     paths
         .into_iter()
         .map(|path| {
+            let assumptions =
+                &assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
             let outcome = match path.outcome {
-                StatementOutcome::Normal(state) => end_scope_automatic_lifetimes(&state, declared)
-                    .map(|state| StatementOutcome::Normal(Box::new(state))),
+                StatementOutcome::Normal(state) => {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
+                        .map(|state| StatementOutcome::Normal(Box::new(state)))
+                }
                 StatementOutcome::LoopTestFalse(state) => {
-                    end_scope_automatic_lifetimes(&state, declared)
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
                         .map(|state| StatementOutcome::LoopTestFalse(Box::new(state)))
                 }
-                StatementOutcome::Break(state) => end_scope_automatic_lifetimes(&state, declared)
-                    .map(|state| StatementOutcome::Break(Box::new(state))),
+                StatementOutcome::Break(state) => {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
+                        .map(|state| StatementOutcome::Break(Box::new(state)))
+                }
                 StatementOutcome::Continue(state) => {
-                    end_scope_automatic_lifetimes(&state, declared)
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
                         .map(|state| StatementOutcome::Continue(Box::new(state)))
                 }
                 StatementOutcome::Jump { target, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Jump {
                             target,
                             state: Box::new(state),
@@ -4498,7 +4727,7 @@ pub(in crate::kernel) fn paths_after_scope_exit(
                     })
                 }
                 StatementOutcome::Return { value, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Return {
                             value,
                             state: Box::new(state),
@@ -4506,7 +4735,7 @@ pub(in crate::kernel) fn paths_after_scope_exit(
                     })
                 }
                 StatementOutcome::Throw { value, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Throw {
                             value,
                             state: Box::new(state),
@@ -4645,10 +4874,56 @@ pub(in crate::kernel) fn execute_statement_paths(
     // are installed together here.
     for path in &mut paths {
         complete_staged_path(path);
+        continue_held_since(state, statement, path);
     }
     #[cfg(test)]
     assert_one_point_per_region(entry, statement, &paths);
     Ok(paths)
+}
+
+/// Extend the record of what `entry` holds through `statement`, for the
+/// statements that write only memory held in raw form or given up in the
+/// step. A loop, or a call that ran the callee's body, has extended the record
+/// itself; after any other statement the record does not name the exit.
+fn continue_held_since(
+    entry: &ExecutionState,
+    statement: &ProgramStatement,
+    path: &mut StatementExecutionPath,
+) {
+    let extends = matches!(
+        statement,
+        ProgramStatement::Declare { .. }
+            | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::CopyAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::Assign { .. }
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::Update { .. }
+            | ProgramStatement::StepValue { .. }
+            | ProgramStatement::HeapAllocate { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. }
+            | ProgramStatement::Return(_)
+    );
+    let Some(exit) = path.outcome.state_mut() else {
+        return;
+    };
+    let from = entry.path_link().id();
+    let link = exit.path_link();
+    let one_step = link.id() == from
+        || match &*link.predecessors() {
+            [step] if step.is_call_effect() => {
+                matches!(&*step.predecessors(), [origin] if origin.id() == from)
+            }
+            [origin] => origin.id() == from,
+            _ => false,
+        };
+    if extends && from.is_some() && one_step {
+        exit.continue_held_since(entry);
+    }
 }
 
 /// An atomic region reaches at most one new point: each path's exit is its
@@ -5068,7 +5343,7 @@ fn execute_execution_statement_leaf_paths(
             target,
             exited_locals,
         } => vec![StatementExecutionPath::new(
-            match end_scope_automatic_lifetimes(state, exited_locals) {
+            match end_scope_automatic_lifetimes(state, exited_locals, assumptions) {
                 Ok(state) => StatementOutcome::Jump {
                     target: *target,
                     state: Box::new(state),
@@ -5080,7 +5355,7 @@ fn execute_execution_statement_leaf_paths(
         )],
         ProgramStatement::EndAutomaticLifetimes { names, steps } => {
             vec![StatementExecutionPath::new(
-                match stage_scope_automatic_lifetimes(state, names)
+                match stage_scope_automatic_lifetimes(state, names, assumptions)
                     .and_then(|next| stage_aggregate_step_lifetimes(&next, steps))
                 {
                     Ok(state) => StatementOutcome::Normal(Box::new(state)),
@@ -5116,6 +5391,7 @@ fn execute_execution_statement_leaf_paths(
                     true,
                     *pointee_constant,
                     declared_class.clone(),
+                    assumptions,
                 );
                 return match declared {
                     Ok(declared) => scalar_arrays::construct_const(
@@ -5146,6 +5422,7 @@ fn execute_execution_statement_leaf_paths(
                     *constant,
                     *pointee_constant,
                     declared_class.clone(),
+                    assumptions,
                 )
                 .and_then(|state| match zero_fill {
                     Some(zero_fill) => zero_fill_declared_array(state, name, zero_fill),
@@ -5278,11 +5555,15 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let declared = match kind {
                 AggregateDeclarationKind::Local
-                | AggregateDeclarationKind::ConstructionDestination => {
-                    declare_aggregate_local(state, name, layout, declared_class.clone())
-                }
+                | AggregateDeclarationKind::ConstructionDestination => declare_aggregate_local(
+                    state,
+                    name,
+                    layout,
+                    declared_class.clone(),
+                    assumptions,
+                ),
                 AggregateDeclarationKind::Constructor => {
-                    begin_aggregate_construction(state, name, layout, budget)?
+                    begin_aggregate_construction(state, name, layout, assumptions, budget)?
                 }
             };
             let mut facts = Vec::new();
@@ -5538,9 +5819,10 @@ fn execute_execution_statement_leaf_paths(
                 )?
             };
             for path in &mut paths {
-                let Some(retained_value) = path.call_result.as_ref() else {
+                let Some(returned) = path.call_result.as_ref() else {
                     continue;
                 };
+                let retained_value = &returned.value;
                 // The result has the callee's declared type, as it would
                 // assigned to a local of that type.
                 let value = match result_type {
@@ -6119,6 +6401,7 @@ fn execute_execution_statement_leaf_paths(
                                     judgment,
                                 )?,
                                 &declared,
+                                assumptions,
                             ));
                         }
                     }
@@ -6213,9 +6496,11 @@ fn execute_execution_statement_leaf_paths(
         )?,
     };
     // A statement's steps come just before it, and each result ends with
-    // the statement that reads it: none is left at a loop head or a join.
+    // the statement that reads it: none is left at a loop head or a join. A
+    // separation check of a store's address leaves them for that store.
     let mut paths = paths;
-    if state.step_results.is_some() {
+    if state.step_results.is_some() && !matches!(statement, ProgramStatement::AssertSeparate { .. })
+    {
         let read = step_results_read(statement);
         if !read.is_empty() {
             for path in &mut paths {
@@ -6382,7 +6667,7 @@ fn execute_program_switch_paths(
             )),
         }
     }
-    Ok(paths_after_scope_exit(paths, &declared))
+    Ok(paths_after_scope_exit(paths, &declared, assumptions))
 }
 
 fn execute_program_switch_dispatch_paths(
@@ -6799,6 +7084,7 @@ pub(in crate::kernel) fn execute_loop_iteration_paths(
                     judgment,
                 )?,
                 &declared,
+                assumptions,
             ));
         } else {
             paths.push(entry);
@@ -6952,6 +7238,7 @@ pub(in crate::kernel) fn execute_program_loop_paths(
 fn local_declaration_pointer(
     state: &mut ExecutionState,
     name: &BindingName,
+    assumptions: &PureFactContext,
 ) -> Result<Address, RuntimeError> {
     state.locals.hide_ended_scopes_at_declaration(name);
     let previous = state.locals.slot(name).cloned();
@@ -6965,26 +7252,23 @@ fn local_declaration_pointer(
         }
         let old_range = state
             .memory()
-            .block_allocation_size(&previous.base)
-            .map_or_else(
-                || {
-                    MemoryRange::from_bound_operands(
-                        previous.clone(),
-                        0u32.into(),
-                        crate::kernel::StoredMachineTerm::variable(
-                            crate::kernel::MachineIntegerType::Int32,
-                            Variable(u64::MAX),
-                        ),
-                        1,
-                        crate::kernel::RangeIndexKind::Int32,
-                    )
-                },
-                |size| size.local_storage_range(previous.clone()),
-            );
+            .automatic_owner_range(&previous)
+            .unwrap_or_else(|| {
+                MemoryRange::from_bound_operands(
+                    previous.clone(),
+                    0u32.into(),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(u64::MAX),
+                    ),
+                    1,
+                    crate::kernel::RangeIndexKind::Int32,
+                )
+            });
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
             return Err(error);
         }
-        retire_automatic_storage_owner(state, &old_range);
+        retire_automatic_storage_owner(state, name, &old_range, assumptions)?;
         state.stage_memory(state.memory().without_local_block(&previous.base));
         return Ok(fresh_local_object_identity(state, name));
     }
@@ -6998,29 +7282,48 @@ fn local_declaration_pointer(
 }
 
 /// Construction authority belongs to the automatic object being retired.
-/// Consume its complete byte owner through the indexed supplier frontier;
-/// ordinary locals with implicit authority have no such fact to consume.
+/// Consume its complete byte owner through the indexed supplier frontier; the
+/// owner may be held under another name that `assumptions` equate with it.
+/// An owner that is not held was folded into a resource, spent on a protocol
+/// right, or given away, and whatever holds it would outlive the storage, so
+/// the object cannot be retired. A flag whose two rights are both still held
+/// is shared with nobody, and its storage is taken back for them.
 /// Live borrows and protocol reservations must be checked before calling this.
 pub(in crate::kernel) fn retire_automatic_storage_owner(
     state: &mut ExecutionState,
+    local: &dyn std::fmt::Display,
     range: &MemoryRange,
-) {
+    assumptions: &PureFactContext,
+) -> Result<(), RuntimeError> {
     let owner = ResourceFact::own_memory(range.clone());
-    let assumptions = PureFactContext::default();
     let resources = if state.resources.exact_count(&owner) != 0 {
         state
             .resources
             .clone()
-            .without_fact_delaying_normalization(&owner, &assumptions)
+            .without_fact_delaying_normalization(&owner, assumptions)
     } else {
         state
             .resources
             .clone()
-            .without_fact_incrementally(&owner, &assumptions)
+            .without_fact_incrementally(&owner, assumptions)
     };
-    if let Some(resources) = resources {
-        state.resources = resources;
-    }
+    let resources = resources.or_else(|| {
+        crate::kernel::publication::with_unshared_flag_storage(
+            &state.resources,
+            &range.base().base,
+        )?
+        .without_fact_incrementally(&owner, assumptions)
+    });
+    let Some(resources) = resources else {
+        return Err(RuntimeError::AutomaticStorageOwnerMissing {
+            local: local.to_string(),
+        });
+    };
+    // Retirements can run consecutively in the same scope. The next
+    // local may need address equality to find its remaining owner.
+    resources.publish_memory_changes_from(&state.resources, assumptions);
+    state.resources = resources;
+    Ok(())
 }
 
 /// Takes the next unused generation of `name`'s automatic object.
@@ -7179,10 +7482,11 @@ pub(in crate::kernel) fn declare_local(
     constant: bool,
     pointee_constant: bool,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let name = declaration.binding();
     let mut state = state.clone();
-    let pointer = local_declaration_pointer(&mut state, name)?;
+    let pointer = local_declaration_pointer(&mut state, name, assumptions)?;
     let (byte_width, alignment) = match (
         program_type.flat_array_parts(),
         declaration.record_element(),
@@ -7250,9 +7554,10 @@ pub(in crate::kernel) fn declare_aggregate_local(
     name: &BindingName,
     layout: &AggregateLayout,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let mut state = state.clone();
-    let pointer = local_declaration_pointer(&mut state, name)?;
+    let pointer = local_declaration_pointer(&mut state, name, assumptions)?;
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // An object that holds one value of a library or enum type, a borrowed
     // Rust `Vec` or iterator, is a scalar of that type: a loop frame keeps
@@ -7297,9 +7602,10 @@ fn begin_aggregate_construction(
     state: &ExecutionState,
     name: &BindingName,
     layout: &AggregateLayout,
+    assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
-    let mut state = match declare_aggregate_local(state, name, layout, None) {
+    let mut state = match declare_aggregate_local(state, name, layout, None, assumptions) {
         Ok(state) => state,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -7365,10 +7671,10 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
         let written = resources
             .owned_memory_member_covering_extent(pointer, bytes.into(), assumptions)
             .map(|(member, _)| member);
-        refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+        refresh_unnamed_locals(state, pointer, assumptions, |slot, extent| {
             written.is_some_and(|written| {
                 resources
-                    .owned_memory_member_covering_access(slot, width, assumptions)
+                    .owned_memory_member_covering_extent(slot, extent, assumptions)
                     .is_some_and(|(member, _)| member != written)
             })
         });
@@ -7416,20 +7722,20 @@ pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
     kept: &crate::kernel::ResourceContext,
     assumptions: &PureFactContext,
 ) {
-    refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
-        kept.owned_memory_member_covering_access(slot, width, assumptions)
+    refresh_unnamed_locals(state, pointer, assumptions, |slot, extent| {
+        kept.owned_memory_member_covering_extent(slot, extent, assumptions)
             .is_some()
     });
 }
 
 /// The body of [`refresh_locals_a_pointer_may_reach`]. `owned_apart` says that
-/// ownership separates a local's cell, of the given width, from the write; it
+/// ownership separates a local's cell, of the given extent, from the write; it
 /// is asked once for each local that nothing cheaper settles.
 fn refresh_unnamed_locals(
     state: &mut ExecutionState,
     pointer: &Address,
     assumptions: &PureFactContext,
-    owned_apart: impl Fn(&Address, u32) -> bool,
+    owned_apart: impl Fn(&Address, crate::kernel::AccessExtent) -> bool,
 ) {
     let named = assumptions.equality_graph.local_slot_alias_blocks(pointer);
     let slots = if named.is_empty() {
@@ -7444,7 +7750,9 @@ fn refresh_unnamed_locals(
                 .locals
                 .name_for_slot(slot)
                 .and_then(|name| state.locals.scalar_object_type(name))
-                .is_some_and(|program_type| owned_apart(slot, program_type.byte_width()))
+                .is_some_and(|program_type| {
+                    owned_apart(slot, crate::kernel::AccessExtent::of_type(program_type))
+                })
         };
         state
             .locals

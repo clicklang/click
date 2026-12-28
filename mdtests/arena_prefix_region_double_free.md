@@ -52,8 +52,9 @@ resource arena_prefix_region(
 ) {
     field start: int32;
     field end: int32;
+    field data: int32*;
     owns *region;
-    owns arena->data[start..end];
+    owns data[start..end];
     fact region->arena == arena;
     fact region->start == start;
     fact region->end == end;

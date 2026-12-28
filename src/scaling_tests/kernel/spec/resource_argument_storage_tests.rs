@@ -15,6 +15,7 @@ fn resource_argument_evaluation_and_description_handoffs_keep_growing_dags() {
         let state =
             ExecutionState::new().with_retained_local("word", ExecutionValue::Shared(root.clone()));
         let resource = SpecResource::Composite {
+            moment: None,
             name: "SharedArgument".into(),
             arguments: vec![SpecExpression::ProgramExpression(
                 ProgramExpression::Variable("word".into()),

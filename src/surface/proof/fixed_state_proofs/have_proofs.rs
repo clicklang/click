@@ -79,6 +79,8 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
     available: &(impl crate::kernel::proof::PropositionSource + ?Sized),
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, Vec<Proposition>), String> {
     let assumptions = available.pure_context();
@@ -94,6 +96,8 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         spec_definitions,
         FixedStateLoweringOptions {
             assumed_interface: true,
+            integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )?;
@@ -204,16 +208,16 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     )
 }
 
-/// Lowers a fixed-state proposition while retaining checked mathematical
-/// Integer bindings introduced by the surrounding theorem or proof scope.
-/// The ordinary helper remains the default for C-only propositions; this path
-/// is used when a fold law's explicit guard names an Integer binding.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_values(
+/// Lowers a fixed-state proposition while retaining the mathematical Integer
+/// and algebraic bindings of the surrounding theorem or proof scope. The
+/// ordinary helper remains the default for C-only propositions.
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_mathematical_locals(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
     let names = proposition_referenced_names(proposition);
@@ -228,6 +232,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_valu
         spec_definitions,
         FixedStateLoweringOptions {
             integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )
@@ -312,6 +317,9 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// (`old(a)`, `at(point, a)`) binds the parameter to that state's memory;
     /// one read at the lowering state is absent and reads through it.
     pub(in crate::surface) bound_array_memories: Option<&'a BTreeMap<String, SpecPoint>>,
+    /// The bound arrays stand at different states and `bound_array_memories`
+    /// names each one's, so a read through any other pointer is refused.
+    pub(in crate::surface) arrays_at_different_states: bool,
     /// The state every read of the proposition uses, when that is not the
     /// lowering state: a theorem applied to arrays of one earlier state.
     pub(in crate::surface) read_point: Option<&'a SpecPoint>,
@@ -517,6 +525,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         resource_values,
         local_values,
         bound_array_memories,
+        arrays_at_different_states,
         read_point,
         opaque_click_functions,
         obligation_assumptions,
@@ -558,6 +567,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                 .unwrap_or_default(),
             resource_values: resource_values.cloned().unwrap_or_default(),
             local_values: local_values.cloned().unwrap_or_default(),
+            arrays_at_different_states,
             read_point: read_point.cloned(),
         },
         elaborated,
@@ -608,6 +618,15 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                     describe_interface_type(InterfaceType::from(left)),
                     describe_interface_type(InterfaceType::from(right))
                 ))
+            }
+            // The statement asks for a claim this fold cannot make; the
+            // message says what to write instead.
+            None if matches!(
+                refusal.dropped_runtime_error,
+                Some(crate::kernel::RuntimeError::FoldStepDefinedness)
+            ) =>
+            {
+                StatedPropositionRefusal::Evaluation(refusal.message)
             }
             None => StatedPropositionRefusal::Lowering(refusal.message),
         },
@@ -1041,6 +1060,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result.map(FixedStateResult::Native),
         false,
         None,
@@ -1061,6 +1081,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
         &SyntaxTerm::ProgramExpression(expression.clone()),
         assumptions,
         contract_environment,
+        state,
         state,
         result,
         true,
@@ -1096,6 +1117,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result,
         true,
         None,
@@ -1107,6 +1129,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     elaborated: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
+    entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
@@ -1115,11 +1138,15 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     // Bind only the names the fragment reads: a contract evaluates one
     // fragment per clause, and binding every value in scope for each would
     // make a contract with many parameters quadratic.
-    let mut states =
-        FixedStateLowering::for_expression(elaborated, contract_environment, state, state, result);
+    let mut states = FixedStateLowering::for_expression(
+        elaborated,
+        contract_environment,
+        entry_state,
+        state,
+        result,
+    );
     if logical_arguments {
-        for binding in crate::surface::lowering::contract_expression_referenced_bindings(elaborated)
-        {
+        for binding in crate::surface::lowering::contract_expression_read_bindings(elaborated) {
             if let Some(name) = binding.unresolved_name()
                 && let Some(value) = contract_environment.values.get(name)
             {
@@ -1172,7 +1199,9 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
         assumptions,
         &StatedSite::new(form, state, contract_environment.values),
     )
-    .map_err(ClickError::new)?;
+    .map_err(|message| {
+        ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    })?;
     let propositions = obligations
         .iter()
         .map(|obligation| obligation.proposition().clone())
@@ -1331,7 +1360,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
+            crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1350,7 +1379,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
+            crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1366,11 +1395,7 @@ impl FixedStateLowering {
         state: &ExecutionState,
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
-        let mut names = BTreeSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_bindings(
-            proposition,
-            &mut names,
-        );
+        let names = crate::surface::lowering::click_proposition_read_bindings(proposition);
         // A running proof reads the callee's live aggregate copy. Once a
         // result is in scope, contract clauses read the immutable argument
         // image, as contract certification does, even if the proof retains
@@ -1417,6 +1442,11 @@ impl FixedStateLowering {
                 // names the object the caller passed, whatever marks or steps
                 // came before.
                 if entry_state.locals().get(&name).is_none()
+                    && !crate::surface::lowering::names_another_object_before(
+                        &entry_state,
+                        state,
+                        &name,
+                    )
                     && (has_live_aggregate_binding(&entry_state, &name)
                         || !preserve_place_bindings
                         || !entry_state.locals().contains_name(&name))
@@ -1493,10 +1523,14 @@ impl FixedStateLowering {
     ) -> Self {
         // The entry reads a by-value parameter as its argument, the input
         // object; a running proof's current state reads the body's copy.
-        let bound = |state: &ExecutionState, at_entry: bool| {
-            let mut bound = state.clone();
+        let bound = |at: &ExecutionState, at_entry: bool| {
+            let mut bound = at.clone();
             for (name, value) in contract_environment.values.iter_retained() {
                 if bound.locals().get(name).is_none()
+                    && !(at_entry
+                        && crate::surface::lowering::names_another_object_before(
+                            &bound, state, name,
+                        ))
                     && (at_entry || result.is_some() || !has_live_aggregate_binding(&bound, name))
                 {
                     bound = bound.with_retained_local(name.clone(), value.clone().into_value());

@@ -680,6 +680,7 @@ int32 vector_push(struct vector* owner, int32 value) {
     have owner->data[old(owner->len)] == value by {
         close();
     }
+    apply(vector_fields_separate_from_buffer(memory(*owner), memory(owner->len), memory(owner->cap), memory(owner->data), memory(owner->data[0..owner->cap])));
     fold(vector_storage(owner));
     close();
 }

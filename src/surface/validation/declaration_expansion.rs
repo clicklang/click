@@ -386,6 +386,7 @@ const IMPLICIT_LIBRARY_MODULES: &[&str] = &[
     "library/list.click",
     "library/option.click",
     "library/result.click",
+    "library/int_range.click",
 ];
 
 /// The `library/` identities of the implicit Click library modules.
@@ -405,7 +406,9 @@ struct LibraryModule {
 /// a name index of its theorems.
 #[derive(Debug)]
 pub(in crate::surface) struct LibrarySelection {
-    pub(super) file: ClickFile,
+    pub(in crate::surface) file: ClickFile,
+    /// No local proof ordinals escape the checked library.
+    pub(in crate::surface) exported_bounds: Arc<bounds::Catalog>,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
     next_resource_field_variable: u64,
@@ -576,7 +579,7 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
     // the first one stored is kept. A selection can first be needed in the
     // middle of a proof, and expansion resets the thread's ambient proof
     // source and diagnostic naming, so it is built on its own thread.
-    let (file, theorem_index) = std::thread::scope(|scope| {
+    let (file, theorem_index, exported_bounds) = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("click-library-selection".to_string())
             .stack_size(64 * 1024 * 1024)
@@ -597,12 +600,15 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
             theorem_conclusions: {
                 let mut index = planning::theorems::TheoremConclusionIndex::default();
                 for (ordinal, theorem) in file.theorem_definitions().iter().enumerate() {
-                    index.insert(theorem, ordinal);
+                    if !theorem.is_bound_law() {
+                        index.insert(theorem, ordinal);
+                    }
                 }
                 index
             },
             file,
             theorem_index,
+            exported_bounds,
             next_resource_field_variable: modules.last().map_or(
                 crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE,
                 |module| module.next_resource_field_variable,
@@ -787,20 +793,27 @@ pub(in crate::surface) fn library_import_hint(name: &str) -> String {
     })
 }
 
+type LibraryDeclarations = (ClickFile, BTreeMap<String, usize>, Arc<bounds::Catalog>);
+
 fn build_library_selection(
     modules: &[LibraryModule],
     mask: u64,
-) -> Result<(ClickFile, BTreeMap<String, usize>), ClickError> {
+) -> Result<LibraryDeclarations, ClickError> {
     let mut file = empty_library_file()?;
     // The built-in tuple datatypes are part of every library selection.
     file.algebraic_type_definitions
         .extend(crate::surface::tuples::definitions());
     for (index, module) in modules.iter().enumerate() {
         if mask & (1 << index) != 0 {
+            std::sync::Arc::make_mut(&mut file.bounds).import(&module.file.bounds)?;
             append_library_module(&mut file, module.file.clone());
         }
     }
-    let mut file = expand_declared_resource_clauses(file)?;
+    // Retain the public tables before expansion attaches proof ordinals.
+    // Two selections differing only in imports can number the same
+    // witnesses differently. Clients depend on the bindings themselves.
+    let exported_bounds = file.bounds.clone();
+    let mut file = expand_library_resource_clauses(file)?;
     // The library's contracts are bodiless: each range is elaborated from
     // its block's declared signature.
     crate::surface::lowering::elaborate_contract_range_types(&mut file, &BTreeMap::new());
@@ -811,7 +824,7 @@ fn build_library_selection(
         .enumerate()
         .map(|(index, theorem)| (theorem.name().to_string(), index))
         .collect();
-    Ok((file, theorem_index))
+    Ok((file, theorem_index, exported_bounds))
 }
 
 /// The whole Click library, for the accessors that are not specific to one
@@ -913,10 +926,14 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
         let mut module = module;
         let path = crate::surface::library_module_path(identity);
         for theorem in &mut module.theorem_definitions {
-            theorem.name = format!("{path}::{}", theorem.name);
+            if !theorem.is_bound_law() {
+                theorem.name = format!("{path}::{}", theorem.name);
+            }
         }
         for function in &mut module.click_function_definitions {
-            if crate::surface::names::is_qualified_declaration(identity, &function.name) {
+            if !function.name.contains("::")
+                && crate::surface::names::is_qualified_declaration(identity, &function.name)
+            {
                 function.name = format!("{path}::{}", function.name);
             }
         }
@@ -946,7 +963,7 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
 
 #[cfg(test)]
 fn load_standard_library(modules: &[(&str, &str)]) -> Result<ClickFile, ClickError> {
-    build_library_selection(&load_library_modules(modules)?, u64::MAX).map(|(file, _)| file)
+    build_library_selection(&load_library_modules(modules)?, u64::MAX).map(|(file, _, _)| file)
 }
 
 /// Appends one library module's declarations after the earlier modules', so
@@ -1012,10 +1029,12 @@ pub(in crate::surface) fn standard_library_function_block(
         .cloned())
 }
 
-/// The standard library's expansion. The field schemas and family rules need
-/// the library itself, so it applies neither; every verification unit's
-/// expansion below applies both.
-fn expand_declared_resource_clauses(file: ClickFile) -> Result<ClickFile, ClickError> {
+/// Expand an assembled library from its own declarations. It has no
+/// parent library. Client files below select their library and apply
+/// the field schema and resource family checks that depend on it.
+pub(in crate::surface) fn expand_library_resource_clauses(
+    file: ClickFile,
+) -> Result<ClickFile, ClickError> {
     expand_declarations(file, None, None, &BTreeMap::new())
 }
 
@@ -1026,7 +1045,7 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(&file)?;
-    expand_declarations(file, Some(&library.file), None, locals)
+    expand_declarations(file, Some(library), None, locals)
 }
 
 /// An imported declaration has already been expanded where it was defined.
@@ -1038,7 +1057,7 @@ pub(in crate::surface) fn expand_module_declarations(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(imports)?;
-    expand_declarations(local, Some(&library.file), Some(imports), locals)
+    expand_declarations(local, Some(library), Some(imports), locals)
 }
 
 /// Resolve ghost parameters after imports and forward declarations are
@@ -1098,11 +1117,13 @@ fn resolve_contract_value_parameters(
 
 fn expand_declarations(
     mut file: ClickFile,
-    library: Option<&ClickFile>,
+    library: Option<&LibrarySelection>,
     imports: Option<&ClickFile>,
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
+    bounds::resolve(&mut file, imports, library.map(|l| &l.exported_bounds))?;
+    let library = library.map(|l| &l.file);
     // The library itself has neither a parent library nor family rules.
     let family_rules = library.is_some();
     let inherited = library.into_iter().chain(imports);
@@ -1113,7 +1134,17 @@ fn expand_declarations(
         .cloned()
         .collect::<Vec<_>>();
     if family_rules {
-        super::validate_resource_fields(&file, &types)?;
+        let blocks = inherited
+            .clone()
+            .chain(std::iter::once(&file))
+            .flat_map(ClickFile::function_blocks)
+            .map(|block| block.signature().name())
+            .collect::<BTreeSet<_>>();
+        super::validate_resource_fields(&file, &types, |name| {
+            locals.contains_key(name)
+                || blocks.contains(name)
+                || file.program_function_names.contains_key(name)
+        })?;
     }
     resolve_contract_value_parameters(&mut file, &types)?;
     if family_rules {
@@ -1191,6 +1222,18 @@ fn expand_declarations(
         );
     }
     resource_definitions.insert("authority".into(), DeclaredResourceInfo::token(Vec::new()));
+    if file.selected_thread_runtime()
+        == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
+    {
+        resource_definitions
+            .entry("completion".into())
+            .or_insert_with(|| DeclaredResourceInfo {
+                kind: ResourceKind::Completion,
+                ..DeclaredResourceInfo::token(vec![InterfaceType::UInt64(
+                    crate::languages::c::target::LongRank::Long,
+                )])
+            });
+    }
     let constructors = ConstructorTypes::new(
         &types,
         visible
@@ -1215,27 +1258,30 @@ fn expand_declarations(
         .drain(..)
         .map(|definition| {
             resource_definitions.begin_declaration();
-            resource_definitions
-                .constructors
-                .enter_declaration(declaration_parameter_types(definition.parameters()));
+            resource_definitions.constructors.enter_declaration(
+                declaration_parameter_types(definition.parameters()),
+                file.bounds.resource_scope(definition.name()),
+            );
             expand_declared_resource_definition(definition, &resource_definitions)
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     for predicate in &mut file.predicate_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(predicate.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(predicate.parameters()),
+            &predicate.type_bounds,
+        );
         predicate.body =
             expand_declared_resource_proposition(predicate.body.clone(), &resource_definitions)?;
     }
 
     for function in &mut file.click_function_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(function.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(function.parameters()),
+            &function.type_bounds,
+        );
         // The return type fixes the constructors in the body's result
         // positions before their arguments are read, so an argument that
         // converts to a field exactly does not fix a narrower type argument.
@@ -1301,9 +1347,10 @@ fn expand_declarations(
 
     for theorem in &mut file.theorem_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(theorem.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(theorem.parameters()),
+            &theorem.type_bounds,
+        );
         crate::surface::enter_ambient_declaration(theorem.name());
         theorem.requires = theorem
             .requires
@@ -1825,7 +1872,8 @@ fn expand_declared_resource_tactic(
         | ProofTactic::Instantiate { .. }) => {
             expand_declared_resource_tactic_with_expressions(tactic, resource_definitions)
         }
-        tactic @ (ProofTactic::ArithmeticUsing(_)
+        tactic @ (ProofTactic::CheckUintn(_)
+        | ProofTactic::ArithmeticUsing(_)
         | ProofTactic::ApplyFact(_)
         | ProofTactic::ApplyFactUsing { .. }
         | ProofTactic::Rewrite(_)
@@ -2119,6 +2167,12 @@ fn expand_declared_resource_tactic_with_propositions(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<ProofTactic, ClickError> {
     match tactic {
+        ProofTactic::CheckUintn(premises) => Ok(ProofTactic::CheckUintn(
+            premises
+                .into_iter()
+                .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))
+                .collect::<Result<_, _>>()?,
+        )),
         ProofTactic::ArithmeticUsing(premises) => Ok(ProofTactic::ArithmeticUsing(
             premises
                 .into_iter()
@@ -2484,6 +2538,16 @@ fn expand_declared_resource_clause(
             mut binding,
             resource,
         } => {
+            if matches!(*resource, ResourceClause::OwnMemory(_))
+                && binding.identity.authority().is_some()
+            {
+                if binding.fold_fields.is_some() || binding.child_bindings.is_some() {
+                    return Err(ClickError::new(
+                        "a memory segment has no resource body or fields",
+                    ));
+                }
+                return Ok(ResourceClause::Named { binding, resource });
+            }
             let ResourceClause::Declared {
                 access: ResourceAccessMode::Own,
                 name,
@@ -2512,19 +2576,11 @@ fn expand_declared_resource_clause(
             } else {
                 arguments.len() + resource_arguments.len()
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if is_exclusive_authority(&name, resource_definitions) {
                 if binding.fold_fields.is_some() || binding.child_bindings.is_some() {
-                    return Err(ClickError::new(
-                        "mutex authority has no fields or resource body to fold or unfold",
-                    ));
+                    return Err(ClickError::new(format!(
+                        "{name} authority has no fields or resource body to fold or unfold"
+                    )));
                 }
                 let resource_type_arguments = expand_resource_type_arguments(
                     &name,
@@ -2764,12 +2820,7 @@ fn expand_resource_application(
                 resource_definitions,
             )?;
             if (name == ResourceFact::ALLOCATION_RESOURCE_NAME
-                || name == "mutex_guard"
-                || name == "mutex_live"
-                || name == "mutex_use"
-                || name == "authority"
-                || name == "publisher"
-                || name == "subscriber")
+                || is_exclusive_authority(&name, resource_definitions))
                 && access == ResourceAccessMode::View
             {
                 return Err(ClickError::new(format!(
@@ -3247,6 +3298,9 @@ fn expand_declared_resource_proposition_one(
                 resource_definitions
                     .constructors
                     .observe_generic_comparison(&mut left, &mut right);
+                resource_definitions
+                    .constructors
+                    .word_comparison(&mut left, operator, &mut right)?;
             }
             Ok(SyntaxProposition::Comparison {
                 left,
@@ -3477,7 +3531,8 @@ fn expand_declared_resource_value(
         expression,
         resource_definitions,
         expected_integer,
-    );
+    )
+    .and_then(|term| resource_definitions.constructors.unsigned_operation(term));
     if let Some(scope) = outer {
         resource_definitions.constructors.restore(scope);
     }
@@ -3521,7 +3576,17 @@ fn expand_let_value(
         click_type == Some(&ClickType::Integer),
     )?;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type)?;
+        // A bare alias or a generic call carries no concrete scalar
+        // format. Preserve the declared word type on the initializer
+        // just as for a calculation in the same binding.
+        if let ClickType::Parameter(parameter) = click_type
+            && constructors.is_unsigned_parameter(parameter)
+            && !matches!(value, SyntaxTerm::MachineContext(..))
+        {
+            constructors.check_calculation(&mut value, click_type)?;
+        } else {
+            constructors.push_expected(&mut value, click_type)?;
+        }
     } else {
         value = constructors.standalone(value, Site::Let(&name))?;
     }
@@ -3783,7 +3848,12 @@ fn expand_declared_resource_binary_expression(
             SyntaxTerm::RustShiftRight(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
         }
         SyntaxTerm::BitwiseAnd(left, right) => {
-            SyntaxTerm::BitwiseAnd(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            let operand = |term| {
+                recurse(term)
+                    .map(Box::new)
+                    .map_err(|error| error.with_context("`&` requires integer operands"))
+            };
+            SyntaxTerm::BitwiseAnd(operand(*left)?, operand(*right)?)
         }
         SyntaxTerm::BitwiseOr(left, right) => {
             SyntaxTerm::BitwiseOr(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
@@ -3862,7 +3932,40 @@ fn expand_declared_resource_expression_children(
                 .standalone(recurse(*value)?, Site::TypeOf)?,
         )),
         SyntaxTerm::MachineContext(ty, value) => {
-            SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
+            if let InterfaceType::Parameter(p) = ty {
+                let constructors = &resource_definitions.constructors;
+                if constructors.is_signed_parameter(p.name()) {
+                    let mut inner = recurse(*value)?;
+                    machine_context::signed_parameter(p.name(), &mut inner)?;
+                    if constructors.word_operand_type(&inner)
+                        != Some(machine_context::lexical_type(ty))
+                    {
+                        return Err(ClickError::new(format!(
+                            "expected a value of `{}` in signed context",
+                            p.name()
+                        )));
+                    }
+                    return Ok(inner);
+                }
+                if !constructors.is_unsigned_parameter(p.name()) {
+                    return Err(ClickError::new(format!(
+                        "an unsigned arithmetic context requires the bound `{}: uintn` or a signed value requires `{}: intn`",
+                        p.name(),
+                        p.name()
+                    )));
+                }
+                let mut inner = recurse(*value)?;
+                if !matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {
+                    inner = machine_context::annotate_parameter(p.name(), inner)?;
+                }
+                return Ok(inner);
+            }
+            let inner = recurse(*value)?;
+            if matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {
+                inner
+            } else {
+                SyntaxTerm::MachineContext(ty, Box::new(inner))
+            }
         }
         SyntaxTerm::IntegerContext(value) => {
             // Explicit and inferred domains observe the same result positions
@@ -3945,6 +4048,9 @@ fn expand_declared_resource_expression_children(
             lowered,
             offset_bytes,
         },
+        SyntaxTerm::Exact(place) => SyntaxTerm::Exact(Box::new(
+            recurse(*place).map_err(|error| error.with_context("`exact` takes a memory read"))?,
+        )),
         SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(result(*body)?)),
         SyntaxTerm::At {
             selector,
@@ -4091,30 +4197,25 @@ fn declared_resource_info_with_fields(
     Ok(info.clone())
 }
 
+/// The same exclusive units reject views, quantities and field bindings.
+/// A project may declare an unrelated resource with the name `completion`.
+fn is_exclusive_authority(name: &str, definitions: &DeclaredResourceScope) -> bool {
+    matches!(
+        name,
+        "mutex_live" | "mutex_guard" | "mutex_use" | "authority" | "publisher" | "subscriber"
+    ) || definitions
+        .get(name)
+        .is_some_and(|info| info.kind == ResourceKind::Completion)
+}
+
 fn reject_counted_field_resource(
     resource: &ResourceClause,
     definitions: &DeclaredResourceScope,
 ) -> Result<(), ClickError> {
     match resource {
-        ResourceClause::Declared { name, .. } if name == "mutex_use" => Err(ClickError::new(
-            "`mutex_use` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. }
-            if matches!(name.as_str(), "publisher" | "subscriber") =>
-        {
-            Err(ClickError::new(format!(
-                "`{name}` is exclusive and not countable"
-            )))
-        }
-        ResourceClause::Declared { name, .. } if name == "mutex_live" => Err(ClickError::new(
-            "`mutex_live` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. } if name == "mutex_guard" => Err(ClickError::new(
-            "`mutex_guard` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. } if name == "authority" => Err(ClickError::new(
-            "`authority` is exclusive and not countable",
-        )),
+        ResourceClause::Declared { name, .. } if is_exclusive_authority(name, definitions) => Err(
+            ClickError::new(format!("`{name}` is exclusive and not countable")),
+        ),
         ResourceClause::Declared { name, .. }
             if definitions.get(name).is_some_and(|info| info.has_fields) =>
         {

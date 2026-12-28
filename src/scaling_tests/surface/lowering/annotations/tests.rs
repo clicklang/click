@@ -6,6 +6,36 @@ use super::*;
 use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
+fn predicate_integer_bindings_read_only_the_named_parameter() {
+    use crate::instrumentation::measure_deterministic_work;
+    use typing_environment::TypeScope;
+    for width in [8, 64, 512] {
+        let parameters = (0..width)
+            .map(|i| FunctionParameter {
+                click_type: if i + 1 == width {
+                    ClickType::Integer
+                } else {
+                    ClickType::Program(InterfaceType::Int32)
+                },
+                name: format!("p{i}"),
+                constant: false,
+                pointee_constant: false,
+                reference: false,
+            })
+            .collect::<Vec<_>>();
+        let (scope, setup) =
+            measure_deterministic_work(|| predicate_scope::PredicateScope::new(&parameters));
+        assert_eq!(setup, width);
+        let (_, reads) = measure_deterministic_work(|| {
+            assert!(scope.is_integer_binding(&format!("p{}", width - 1)));
+            assert!(!scope.is_integer_binding(&"p0".to_owned()));
+            assert!(!scope.is_integer_binding(&"absent".to_owned()));
+        });
+        assert_eq!(reads, 3);
+    }
+}
+
+#[test]
 fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
     use crate::kernel::{IntegerTerm, SpecIntegerExpression};
     let surface = SyntaxProposition::Comparison {
@@ -450,6 +480,11 @@ fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
 #[test]
 fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declarations() {
     use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{AlgebraicValueType, TypeParameterName};
+    let collection = TypeParameterName::of(&crate::program_types::primitive_instance_type(
+        "Collection",
+        &[AlgebraicValueType::Program(ProgramType::UInt32)],
+    ));
     let state = ExecutionState::new();
     let retained = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
@@ -476,16 +511,27 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         lowerer.program_parameter_types = std::sync::Arc::new(
             (0..width)
                 .map(|i| (format!("p{i}"), ProgramType::Int32.ptr()))
+                .chain([("v".into(), ProgramType::Parameter(collection))])
                 .collect(),
         );
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
-        let signed = ClickType::Program(InterfaceType::Int32);
-        typing.declare("last", signed.clone());
+        typing.declare("last", ClickType::Program(InterfaceType::Int32));
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
+        // The constructor argument of a quantified payload is typed by
+        // its binder, even where the same name declares a collection.
+        let payload = SyntaxTerm::Binding("v".into());
+        assert_eq!(
+            elaborator.enum_program_value_type(&payload, &typing),
+            Some(collection)
+        );
+        typing.declare("v", word.clone());
+        let (operand, payload_work) =
+            measure_deterministic_work(|| elaborator.native_operand(&payload, &typing));
+        assert!(operand.is_some());
         // A binder hides a pointer for arithmetic. Its program-qualified
         // offset still has the source type, with one lookup per name.
         typing.declare("p0", word.clone());
@@ -527,14 +573,14 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
             }
             let call = SyntaxTerm::Call {
                 name: "identity".into(),
-                arguments: CallArguments {
-                    types: if explicit {
+                arguments: CallArguments::typed(
+                    if explicit {
                         vec![word.clone()].into()
                     } else {
                         Box::default()
                     },
-                    values: vec![quotient],
-                },
+                    vec![quotient],
+                ),
             };
             let (ty, work) =
                 measure_deterministic_work(|| elaborator.infer_value_type(&call, &typing));
@@ -563,7 +609,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let mut arguments =
             CallArguments::from(vec![SyntaxTerm::IntegerLiteral("1".into()); width]);
         let (defaults, all_literals) = unify(&arguments);
-        assert_eq!(defaults.unwrap()["T"], signed);
+        assert_eq!(defaults.unwrap()["T"], ClickType::Integer);
         arguments[width - 1] = SyntaxTerm::Binding("x".into());
         let (resolved, last_binder) = unify(&arguments);
         assert_eq!(resolved.unwrap()["T"], word);
@@ -581,7 +627,12 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         });
         assert_eq!(instance.len(), width);
         samples.push((
-            [infer_native(4, false), infer_native(4, true), query_work],
+            [
+                infer_native(4, false),
+                infer_native(4, true),
+                query_work,
+                payload_work,
+            ],
             [
                 infer_native(width, false),
                 infer_native(width, true),

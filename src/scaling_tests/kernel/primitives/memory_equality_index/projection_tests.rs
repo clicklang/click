@@ -24,7 +24,7 @@ fn projection_context_attachment_does_not_scan_unrelated_facts() {
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let context = projection_context(&head, &definition, &memory, &facts);
-                let children = prior_child(context, &head);
+                let children = prior_child(context, &head, &facts);
                 let alias = Address::symbolic(Variable(881_002));
                 assert!(
                     children
@@ -83,7 +83,7 @@ fn owned_frontier_attachment_ignores_unrelated_facts_and_caller_resources() {
                     std::slice::from_ref(&head),
                     "frontier expansion must not import ambient authority"
                 );
-                let children = prior_child(context, &head);
+                let children = prior_child(context, &head, &facts);
                 let alias = Address::symbolic(Variable(881_002));
                 assert!(
                     children

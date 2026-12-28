@@ -176,6 +176,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
         _ => None,
     };
     value == Some(expected)
+        || (value.is_none() && super::uintn::checks_polarity(goal, &[], expected))
         || (expected && super::super::arithmetic_special::intrinsic_pointer_alignment(goal))
 }
 
@@ -988,7 +989,7 @@ fn algebraic_equality(left: &KernelTerm, right: &KernelTerm) -> Option<bool> {
     if left.ty() != right.ty() {
         return None;
     }
-    if left == right {
+    if left == right || super::uintn::modular_equality(left, right) {
         return Some(true);
     }
     use crate::kernel::reasoning::path_facts::algebraic_match_rebuilds_scrutinee;

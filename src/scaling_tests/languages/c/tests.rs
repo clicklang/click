@@ -327,3 +327,56 @@ fn nested_loops_do_not_rescan_their_bodies() {
     let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
     assert_eq!(added, [added[0]; 3]);
 }
+
+/// Each initializer is compared with what the whole list updates, not with
+/// every other initializer.
+#[test]
+fn initializer_lists_check_the_order_of_their_effects_in_linear_work() {
+    for element in ["x@++", "id(x@)", "x@"] {
+        let work = [32usize, 64, 128].map(|count| {
+            let repeated = |text: &str| {
+                (0..count)
+                    .map(|index| text.replace('@', &index.to_string()))
+                    .collect::<String>()
+            };
+            let source = format!(
+                "int id(int a) {{ return a; }} int f(void) {{ {} int y = 0; int a[{}] = {{ {} y++ }}; return a[0]; }}",
+                repeated("int x@ = 1; "),
+                count + 1,
+                repeated(&format!("{element}, ")),
+            );
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_functions(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(work[0] >= 32, "{element}: {work:?}");
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{element}: {work:?}"
+        );
+    }
+}
+
+/// A statement's update is compared with its own target only.
+#[test]
+fn updates_beside_an_assignment_add_the_same_work_per_statement() {
+    for statement in ["x = i++ + 1; ", "a[g++] = 4; ", "x = i++ ? 1 : 2; "] {
+        let work = [32usize, 64, 128].map(|count| {
+            let source = format!(
+                "int g; int f(void) {{ int x = 0; int i = 0; int a[4]; {} return x; }}",
+                statement.repeat(count),
+            );
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_functions(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{statement}: {work:?}"
+        );
+    }
+}

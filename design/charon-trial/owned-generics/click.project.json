@@ -24,7 +24,11 @@
           "owned_generics::discard_wrap",
           "owned_generics::wrap_nested",
           "owned_generics::discard_boxed_wrap",
-          "owned_generics::boxed_wrap_nested"
+          "owned_generics::boxed_wrap_nested",
+          "owned_generics::duplicate",
+          "owned_generics::copy_box",
+          "owned_generics::Wrap::get",
+          "owned_generics::through_box"
         ],
         "files": [
           "owned.rs"

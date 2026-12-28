@@ -136,10 +136,6 @@ impl NumericAddressConnectivity {
         self.pointer_alias_roots = self.pointer_alias_roots.with_value(root);
     }
 
-    pub(in crate::kernel) fn clear_pointer_alias_marks(&mut self) {
-        self.pointer_alias_roots = Default::default();
-    }
-
     pub(super) fn reaches_pointer_alias(&self, bucket: &Address) -> bool {
         self.object_node(bucket).is_some_and(|node| {
             self.pointer_alias_roots

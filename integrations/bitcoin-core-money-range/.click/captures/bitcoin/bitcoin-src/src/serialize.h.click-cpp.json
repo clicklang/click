@@ -534,6 +534,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z20GetSizeOfCompactSizem",
       "name": "GetSizeOfCompactSize",
       "parameter_type_spellings": [
         "unsigned long"

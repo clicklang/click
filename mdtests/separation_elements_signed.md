@@ -11,6 +11,8 @@ theorem signed_bytes(p: uint8*, i: int32, j: int32) {
 }
 theorem signed_words(p: int32*, i: int64, j: int64) {
     requires i != j;
+    requires -1000 <= i and i <= 1000;
+    requires -1000 <= j and j <= 1000;
     ensures separate(memory(p[i]), memory(p[j])) by {
         apply(separation::separate_elements(p, i, j));
         close();
@@ -18,7 +20,7 @@ theorem signed_words(p: int32*, i: int64, j: int64) {
 }
 theorem negative_byte(p: uint8*) {
     ensures separate(memory(p[-1]), memory(p[0])) by {
-        apply(separation::separate_elements(p, -1, 0));
+        apply(separation::separate_elements(p, (-1 : int32), 0));
         close();
     }
 }

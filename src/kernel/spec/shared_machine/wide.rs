@@ -11,12 +11,8 @@ pub(super) fn apply(
     right: MachineOperandView<'_>,
     budget: &SpecEvaluation<'_>,
 ) -> Option<PreparedExpression> {
-    let destination = wide_spec::result_type(op, a, b)?;
-    let left = left.observe(a)?;
-    let right = right.observe(b)?;
-    let (result, obligation) =
-        wide_spec::result_and_domain(op, SpecDivision::of(budget), destination, left, right);
-    let value = wide_spec::result_root(destination, &result);
+    let (value, obligation) =
+        wide_spec::apply(op, SpecDivision::of(budget), (a, left), (b, right))?;
     Some(PreparedExpression {
         value,
         obligations: obligation.into_iter().collect(),

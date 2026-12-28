@@ -598,13 +598,20 @@ impl KernelTerm {
         pointer: KernelTerm,
         element_type: ProgramType,
     ) -> Option<Self> {
-        let ty = KernelType::array_reference(element_type)?;
         let KernelType::Program(source) = pointer.ty() else {
             return None;
         };
-        if !source.is_object_pointer() {
+        let slice = source.is_slice_pointer();
+        if !source.is_object_pointer() && !slice {
             return None;
         }
+        let ty = if slice {
+            // A slice is viewed only at its own type, so nothing converts.
+            KernelType::slice_reference(element_type)
+                .filter(|_| source.pointee() == Some(element_type))
+        } else {
+            KernelType::array_reference(element_type)
+        }?;
         // A null array views no memory, so the state it was formed at would
         // only tell otherwise equal arguments apart. It is formed at no state.
         // Read the retained address in place; no native copy is made.
@@ -612,6 +619,7 @@ impl KernelTerm {
         let null = matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
             && matches!(address.offset().node(), KernelAddressOffset::Constant(0));
         if !null
+            && !slice
             && source.pointee_type() != Some(element_type)
             && !source.pointer_types_compatible(element_type.ptr())
         {

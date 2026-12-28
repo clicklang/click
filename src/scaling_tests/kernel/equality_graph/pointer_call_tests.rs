@@ -57,3 +57,41 @@ fn pointer_call_queries_do_not_scan_unrelated_facts() {
     });
     assert!(samples.windows(2).all(|p| p[1] <= p[0] * 2), "{samples:?}");
 }
+
+/// Repeating a pointer call query should not reread all its operands.
+/// A fork reuses the registration but still follows its own late merges.
+#[test]
+fn pointer_call_queries_share_registered_operands() {
+    let _session = VerificationSession::enter();
+    let samples = [2_u64, 8, 32, 128].map(|size| {
+        let address = |i| Address::symbolic(Variable(986_000 + i));
+        let lookup = |first| {
+            let arguments = std::iter::once(first)
+                .chain((1..size).map(address))
+                .map(pointer_argument)
+                .collect();
+            call("lookup", arguments)
+        };
+        let (p, q) = (address(0), address(size));
+        let (left, right) = (lookup(p.clone()), lookup(q.clone()));
+        let graph = EqualityGraph::default();
+        let a = graph.register_address(&left);
+        let b = graph.register_address(&right);
+        let id = graph.address_class(a);
+        assert_ne!(graph.address_class(b), id);
+        let mut branch = graph.clone();
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let address = branch.register_address(&left);
+            branch.address_class(address)
+        });
+        assert_eq!(again, id);
+        equal_pointer_arguments(&mut branch, &p, &q);
+        assert_eq!(branch.address_class(a), branch.address_class(b));
+        assert_ne!(graph.address_class(a), graph.address_class(b));
+        work
+    });
+    assert!(
+        samples.iter().all(|cost| *cost <= 2 * samples[0]),
+        "{samples:?}"
+    );
+}

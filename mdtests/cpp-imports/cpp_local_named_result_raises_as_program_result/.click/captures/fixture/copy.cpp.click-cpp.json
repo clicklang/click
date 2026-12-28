@@ -264,6 +264,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probeR4View",
       "name": "probe",
       "parameter_type_spellings": [
         "View &"
@@ -528,6 +529,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6change4View",
       "name": "change",
       "parameter_type_spellings": [
         "View"

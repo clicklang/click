@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(in crate::kernel) enum ReadType {
     Pointer(ProgramType),
-    Abstract,
+    Abstract(u32),
     Boolean,
     IntegerAddress,
     Integer(MachineIntegerType),
@@ -16,7 +16,7 @@ impl ReadType {
     pub(in crate::kernel) fn describe(self) -> &'static str {
         match self {
             Self::Pointer(_) => "pointer",
-            Self::Abstract => "abstract",
+            Self::Abstract(_) => "abstract",
             Self::Boolean => "bool",
             Self::IntegerAddress => "integer address",
             Self::Integer(format) => format.name(),
@@ -26,7 +26,7 @@ impl ReadType {
     pub(in crate::kernel) fn bytes(self) -> u32 {
         match self {
             Self::Pointer(_) | Self::IntegerAddress => C_POINTER_BYTE_WIDTH,
-            Self::Abstract => ABSTRACT_VALUE_WIDTH,
+            Self::Abstract(bytes) => bytes,
             Self::Boolean => 1,
             Self::Integer(format) => format.program_type().byte_width(),
         }

@@ -51,7 +51,9 @@ A Click proof says:
 Termination is part of the claim, not an extra one. A C function that may
 intentionally run forever says so in its signature, with the `diverges`
 marker; such a contract drops the third line above and keeps the rest, which
-is the partial-correctness guarantee. Loop invariants prove safety across
+is the partial-correctness guarantee. The promise to return does not cover
+deadlock: under the [modeled pthread runtime](../reference/language/c.md#conditional-modeled-pthread-binding)
+it assumes that every `pthread_mutex_lock` gets its mutex. Loop invariants prove safety across
 every finite number of iterations and describe any exit that does occur.
 
 Every guarantee rests on a trusted base: Click's kernel, its translation of

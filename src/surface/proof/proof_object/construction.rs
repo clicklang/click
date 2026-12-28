@@ -1,6 +1,7 @@
 //! Constructors for pure, fixed-state, and surface proof goals.
 
 use super::*;
+use crate::surface::proof::pure_theorems::TheoremPremises;
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn is_loop_entry_goal(&self) -> bool {
@@ -249,29 +250,6 @@ impl<'a> Proof<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::surface::proof) fn for_pure_surface_goal_with_induction(
-        claim_label: &'a crate::surface::ClaimId,
-        requires: &[Proposition],
-        goal: Proposition,
-        surface_goal: SyntaxProposition,
-        theorem_context: &'a PureTheoremContext,
-        spec_definitions: SpecDefinitions<'a>,
-        theorem_environment: &'a TheoremEnvironment,
-        induction_setup: PureInductionSetup,
-    ) -> Self {
-        Self::for_pure_goal_with_surface_and_induction(
-            claim_label,
-            requires,
-            goal,
-            Some(surface_goal),
-            theorem_context,
-            spec_definitions,
-            theorem_environment,
-            Some(induction_setup),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn for_pure_goal_with_surface(
         claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
@@ -283,7 +261,7 @@ impl<'a> Proof<'a> {
     ) -> Self {
         Self::for_pure_goal_with_surface_and_induction(
             claim_label,
-            requires,
+            &TheoremPremises::new(requires),
             goal,
             surface_goal,
             theorem_context,
@@ -294,9 +272,9 @@ impl<'a> Proof<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn for_pure_goal_with_surface_and_induction(
+    pub(in crate::surface::proof) fn for_pure_goal_with_surface_and_induction(
         claim_label: &'a crate::surface::ClaimId,
-        requires: &[Proposition],
+        premises: &TheoremPremises<'_>,
         goal: Proposition,
         surface_goal: Option<SyntaxProposition>,
         theorem_context: &'a PureTheoremContext,
@@ -314,25 +292,9 @@ impl<'a> Proof<'a> {
             crate::kernel::collect_spec_integer_variables(value, &mut ambient_variables);
         }
         ambient_variables.extend(crate::kernel::proposition_variables(&goal));
-        // A contract `let`'s defining fact names a fresh value, so the
-        // proof may start from it though no caller establishes it.
-        let facts = if theorem_context.let_definitions.is_empty() {
-            PureFactStore::from_ordered(requires)
-        } else {
-            PureFactStore::from_ordered(
-                &requires
-                    .iter()
-                    .chain(
-                        theorem_context
-                            .let_definitions
-                            .iter()
-                            .map(crate::kernel::proof::LetDefinition::fact),
-                    )
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )
-        }
-        .with_reserved_variables(ambient_variables);
+        let facts = premises
+            .for_proof(&theorem_context.let_definitions)
+            .with_reserved_variables(ambient_variables);
         let mut proof = Self {
             site: ProofStepSite::default(),
             context: Arc::new(ProofContext::Pure(PureProofContext {

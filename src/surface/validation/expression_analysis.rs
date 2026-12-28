@@ -235,6 +235,11 @@ pub(in crate::surface) fn proposition_contains_resource_count(
     search_proposition(proposition, ExpressionSearch::Count)
 }
 
+/// Whether `expression` reads a resource count.
+pub(in crate::surface) fn expression_contains_resource_count(expression: &SyntaxTerm) -> bool {
+    search_expression(expression, ExpressionSearch::Count)
+}
+
 /// Whether a proposition claims allocation liveness (`loadable(...)`),
 /// directly or through a called predicate's body.
 pub(in crate::surface) fn proposition_contains_liveness_claim(
@@ -473,7 +478,7 @@ pub(in crate::surface) fn proposition_names_a_point_after_entry(
     )
 }
 
-fn contains_at_expression_where(
+pub(in crate::surface) fn contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
     expression: &SyntaxTerm,
 ) -> bool {
@@ -513,7 +518,7 @@ fn search_resource_subject(resource: &ResourceSubject, search: ExpressionSearch<
     }
 }
 
-fn proposition_contains_at_expression_where(
+pub(in crate::surface) fn proposition_contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
 
     proposition: &SyntaxProposition,

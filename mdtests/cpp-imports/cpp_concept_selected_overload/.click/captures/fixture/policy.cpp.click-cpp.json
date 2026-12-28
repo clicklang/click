@@ -1,0 +1,1266 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 49,
+            "end_line": 23,
+            "file": "policy.cpp",
+            "start_column": 5,
+            "start_line": 23
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "arguments": [
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:policy.cpp@406@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@asc",
+                    "name": "asc",
+                    "span": {
+                      "end_column": 15,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 12,
+                      "start_line": 23
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:policy.cpp@460@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@a",
+                      "name": "a",
+                      "span": {
+                        "end_column": 24,
+                        "end_line": 23,
+                        "file": "policy.cpp",
+                        "start_column": 23,
+                        "start_line": 23
+                      }
+                    },
+                    "span": {
+                      "end_column": 24,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 23,
+                      "start_line": 23
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:policy.cpp@467@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@b",
+                      "name": "b",
+                      "span": {
+                        "end_column": 27,
+                        "end_line": 23,
+                        "file": "policy.cpp",
+                        "start_column": 26,
+                        "start_line": 23
+                      }
+                    },
+                    "span": {
+                      "end_column": 27,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 26,
+                      "start_line": 23
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              ],
+              "callee": {
+                "declaration_id": "c:@S@Search>#I@F@before#I#I#1",
+                "name": "Search__int_before",
+                "span": {
+                  "end_column": 22,
+                  "end_line": 23,
+                  "file": "policy.cpp",
+                  "start_column": 12,
+                  "start_line": 23
+                }
+              },
+              "kind": "observer_call",
+              "span": {
+                "end_column": 28,
+                "end_line": 23,
+                "file": "policy.cpp",
+                "start_column": 12,
+                "start_line": 23
+              },
+              "value_type": {
+                "bits": 8,
+                "is_const": false,
+                "kind": "boolean"
+              }
+            },
+            "operator": "logical_and",
+            "right": {
+              "arguments": [
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:policy.cpp@430@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@desc",
+                    "name": "desc",
+                    "span": {
+                      "end_column": 36,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 32,
+                      "start_line": 23
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:policy.cpp@460@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@a",
+                      "name": "a",
+                      "span": {
+                        "end_column": 45,
+                        "end_line": 23,
+                        "file": "policy.cpp",
+                        "start_column": 44,
+                        "start_line": 23
+                      }
+                    },
+                    "span": {
+                      "end_column": 45,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 44,
+                      "start_line": 23
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                },
+                {
+                  "kind": "value",
+                  "value": {
+                    "kind": "load",
+                    "place": {
+                      "declaration_id": "c:policy.cpp@467@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@b",
+                      "name": "b",
+                      "span": {
+                        "end_column": 48,
+                        "end_line": 23,
+                        "file": "policy.cpp",
+                        "start_column": 47,
+                        "start_line": 23
+                      }
+                    },
+                    "span": {
+                      "end_column": 48,
+                      "end_line": 23,
+                      "file": "policy.cpp",
+                      "start_column": 47,
+                      "start_line": 23
+                    },
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              ],
+              "callee": {
+                "declaration_id": "c:@S@Search>#i@F@before#I#I#1",
+                "name": "Search__unsigned_int_before",
+                "span": {
+                  "end_column": 43,
+                  "end_line": 23,
+                  "file": "policy.cpp",
+                  "start_column": 32,
+                  "start_line": 23
+                }
+              },
+              "kind": "observer_call",
+              "span": {
+                "end_column": 49,
+                "end_line": 23,
+                "file": "policy.cpp",
+                "start_column": 32,
+                "start_line": 23
+              },
+              "value_type": {
+                "bits": 8,
+                "is_const": false,
+                "kind": "boolean"
+              }
+            },
+            "span": {
+              "end_column": 49,
+              "end_line": 23,
+              "file": "policy.cpp",
+              "start_column": 12,
+              "start_line": 23
+            },
+            "value_type": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "boolean"
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4bothRK6SearchIiERKS_IjEii",
+      "name": "both",
+      "parameter_type_spellings": [
+        "const Search<int> &",
+        "const Search<unsigned int> &",
+        "int",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:policy.cpp@406@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@asc",
+          "name": "asc",
+          "span": {
+            "end_column": 33,
+            "end_line": 22,
+            "file": "policy.cpp",
+            "start_column": 11,
+            "start_line": 22
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Search>#I",
+              "is_const": true,
+              "kind": "record",
+              "name": "Search__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@430@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@desc",
+          "name": "desc",
+          "span": {
+            "end_column": 63,
+            "end_line": 22,
+            "file": "policy.cpp",
+            "start_column": 35,
+            "start_line": 22
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Search>#i",
+              "is_const": true,
+              "kind": "record",
+              "name": "Search__unsigned_int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@460@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@a",
+          "name": "a",
+          "span": {
+            "end_column": 70,
+            "end_line": 22,
+            "file": "policy.cpp",
+            "start_column": 65,
+            "start_line": 22
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@467@F@both#&1$@S@Search>#I#&1$@S@Search>#i#I#I#@b",
+          "name": "b",
+          "span": {
+            "end_column": 77,
+            "end_line": 22,
+            "file": "policy.cpp",
+            "start_column": 72,
+            "start_line": 22
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "both"
+      ],
+      "return_type": {
+        "bits": 8,
+        "is_const": false,
+        "kind": "boolean"
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 24,
+        "file": "policy.cpp",
+        "start_column": 1,
+        "start_line": 22
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "policy.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/policy.cpp",
+      "canonical_path": "$unit/policy.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "policy.cpp",
+      "-o",
+      "policy.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "policy.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "field": {
+                  "declaration_id": "c:@S@Search>#I@FI@policy",
+                  "name": "policy",
+                  "record_declaration_id": "c:@S@Search>#I",
+                  "span": {
+                    "end_column": 30,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 24,
+                    "start_line": 18
+                  }
+                },
+                "kind": "member_load",
+                "object": {
+                  "declaration_id": "c:@S@Search>#I@F@before#I#I#1@this",
+                  "name": "self",
+                  "span": {
+                    "end_column": 16,
+                    "end_line": 17,
+                    "file": "policy.cpp",
+                    "start_column": 10,
+                    "start_line": 17
+                  }
+                },
+                "span": {
+                  "end_column": 30,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 24,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:policy.cpp@317@S@Search>#I@F@before#I#I#1@a",
+                  "name": "a",
+                  "span": {
+                    "end_column": 33,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 32,
+                    "start_line": 18
+                  }
+                },
+                "span": {
+                  "end_column": 33,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 32,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:policy.cpp@324@S@Search>#I@F@before#I#I#1@b",
+                  "name": "b",
+                  "span": {
+                    "end_column": 36,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 35,
+                    "start_line": 18
+                  }
+                },
+                "span": {
+                  "end_column": 36,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 35,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@earlier#I#I#I#",
+            "name": "earlier",
+            "span": {
+              "end_column": 23,
+              "end_line": 18,
+              "file": "policy.cpp",
+              "start_column": 16,
+              "start_line": 18
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 37,
+            "end_line": 18,
+            "file": "policy.cpp",
+            "start_column": 9,
+            "start_line": 18
+          },
+          "value_type": {
+            "bits": 8,
+            "is_const": false,
+            "kind": "boolean"
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Search>#I@F@before#I#I#1",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": true,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Search>#I",
+        "record_name": "Search__int"
+      },
+      "link_symbol": "_ZNK6SearchIiE6beforeEii",
+      "name": "Search__int_before",
+      "parameter_type_spellings": [
+        "int",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Search>#I@F@before#I#I#1@this",
+          "name": "self",
+          "span": {
+            "end_column": 16,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 10,
+            "start_line": 17
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Search>#I",
+              "is_const": true,
+              "kind": "record",
+              "name": "Search__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@317@S@Search>#I@F@before#I#I#1@a",
+          "name": "a",
+          "span": {
+            "end_column": 22,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 17,
+            "start_line": 17
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@324@S@Search>#I@F@before#I#I#1@b",
+          "name": "b",
+          "span": {
+            "end_column": 29,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 24,
+            "start_line": 17
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Search<int>",
+        "before"
+      ],
+      "return_type": {
+        "bits": 8,
+        "is_const": false,
+        "kind": "boolean"
+      },
+      "span": {
+        "end_column": 6,
+        "end_line": 19,
+        "file": "policy.cpp",
+        "start_column": 5,
+        "start_line": 17
+      }
+    },
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "field": {
+                  "declaration_id": "c:@S@Search>#i@FI@policy",
+                  "name": "policy",
+                  "record_declaration_id": "c:@S@Search>#i",
+                  "span": {
+                    "end_column": 30,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 24,
+                    "start_line": 18
+                  }
+                },
+                "kind": "member_load",
+                "object": {
+                  "declaration_id": "c:@S@Search>#i@F@before#I#I#1@this",
+                  "name": "self",
+                  "span": {
+                    "end_column": 16,
+                    "end_line": 17,
+                    "file": "policy.cpp",
+                    "start_column": 10,
+                    "start_line": 17
+                  }
+                },
+                "span": {
+                  "end_column": 30,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 24,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": false,
+                  "source_aliases": []
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:policy.cpp@317@S@Search>#i@F@before#I#I#1@a",
+                  "name": "a",
+                  "span": {
+                    "end_column": 33,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 32,
+                    "start_line": 18
+                  }
+                },
+                "span": {
+                  "end_column": 33,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 32,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:policy.cpp@324@S@Search>#i@F@before#I#I#1@b",
+                  "name": "b",
+                  "span": {
+                    "end_column": 36,
+                    "end_line": 18,
+                    "file": "policy.cpp",
+                    "start_column": 35,
+                    "start_line": 18
+                  }
+                },
+                "span": {
+                  "end_column": 36,
+                  "end_line": 18,
+                  "file": "policy.cpp",
+                  "start_column": 35,
+                  "start_line": 18
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@earlier#i#I#I#",
+            "name": "earlier",
+            "span": {
+              "end_column": 23,
+              "end_line": 18,
+              "file": "policy.cpp",
+              "start_column": 16,
+              "start_line": 18
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 37,
+            "end_line": 18,
+            "file": "policy.cpp",
+            "start_column": 9,
+            "start_line": 18
+          },
+          "value_type": {
+            "bits": 8,
+            "is_const": false,
+            "kind": "boolean"
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Search>#i@F@before#I#I#1",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": true,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Search>#i",
+        "record_name": "Search__unsigned_int"
+      },
+      "link_symbol": "_ZNK6SearchIjE6beforeEii",
+      "name": "Search__unsigned_int_before",
+      "parameter_type_spellings": [
+        "int",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Search>#i@F@before#I#I#1@this",
+          "name": "self",
+          "span": {
+            "end_column": 16,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 10,
+            "start_line": 17
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Search>#i",
+              "is_const": true,
+              "kind": "record",
+              "name": "Search__unsigned_int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@317@S@Search>#i@F@before#I#I#1@a",
+          "name": "a",
+          "span": {
+            "end_column": 22,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 17,
+            "start_line": 17
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@324@S@Search>#i@F@before#I#I#1@b",
+          "name": "b",
+          "span": {
+            "end_column": 29,
+            "end_line": 17,
+            "file": "policy.cpp",
+            "start_column": 24,
+            "start_line": 17
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Search<unsigned int>",
+        "before"
+      ],
+      "return_type": {
+        "bits": 8,
+        "is_const": false,
+        "kind": "boolean"
+      },
+      "span": {
+        "end_column": 6,
+        "end_line": 19,
+        "file": "policy.cpp",
+        "start_column": 5,
+        "start_line": 17
+      }
+    },
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 17,
+            "end_line": 2,
+            "file": "policy.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:policy.cpp@18@F@earlier#I#I#I#@a",
+                "name": "a",
+                "span": {
+                  "end_column": 13,
+                  "end_line": 2,
+                  "file": "policy.cpp",
+                  "start_column": 12,
+                  "start_line": 2
+                }
+              },
+              "span": {
+                "end_column": 13,
+                "end_line": 2,
+                "file": "policy.cpp",
+                "start_column": 12,
+                "start_line": 2
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "operator": "less_than",
+            "right": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:policy.cpp@25@F@earlier#I#I#I#@b",
+                "name": "b",
+                "span": {
+                  "end_column": 17,
+                  "end_line": 2,
+                  "file": "policy.cpp",
+                  "start_column": 16,
+                  "start_line": 2
+                }
+              },
+              "span": {
+                "end_column": 17,
+                "end_line": 2,
+                "file": "policy.cpp",
+                "start_column": 16,
+                "start_line": 2
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "span": {
+              "end_column": 17,
+              "end_line": 2,
+              "file": "policy.cpp",
+              "start_column": 12,
+              "start_line": 2
+            },
+            "value_type": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "boolean"
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@earlier#I#I#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z7earlieriii",
+      "name": "earlier",
+      "parameter_type_spellings": [
+        "int",
+        "int",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@F@earlier#I#I#I#@argument0",
+          "name": "",
+          "span": {
+            "end_column": 17,
+            "end_line": 1,
+            "file": "policy.cpp",
+            "start_column": 14,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@18@F@earlier#I#I#I#@a",
+          "name": "a",
+          "span": {
+            "end_column": 24,
+            "end_line": 1,
+            "file": "policy.cpp",
+            "start_column": 19,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@25@F@earlier#I#I#I#@b",
+          "name": "b",
+          "span": {
+            "end_column": 31,
+            "end_line": 1,
+            "file": "policy.cpp",
+            "start_column": 26,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "earlier"
+      ],
+      "return_type": {
+        "bits": 8,
+        "is_const": false,
+        "kind": "boolean"
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 3,
+        "file": "policy.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 17,
+            "end_line": 6,
+            "file": "policy.cpp",
+            "start_column": 5,
+            "start_line": 6
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:policy.cpp@94@F@earlier#i#I#I#@b",
+                "name": "b",
+                "span": {
+                  "end_column": 13,
+                  "end_line": 6,
+                  "file": "policy.cpp",
+                  "start_column": 12,
+                  "start_line": 6
+                }
+              },
+              "span": {
+                "end_column": 13,
+                "end_line": 6,
+                "file": "policy.cpp",
+                "start_column": 12,
+                "start_line": 6
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "operator": "less_than",
+            "right": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:policy.cpp@87@F@earlier#i#I#I#@a",
+                "name": "a",
+                "span": {
+                  "end_column": 17,
+                  "end_line": 6,
+                  "file": "policy.cpp",
+                  "start_column": 16,
+                  "start_line": 6
+                }
+              },
+              "span": {
+                "end_column": 17,
+                "end_line": 6,
+                "file": "policy.cpp",
+                "start_column": 16,
+                "start_line": 6
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "span": {
+              "end_column": 17,
+              "end_line": 6,
+              "file": "policy.cpp",
+              "start_column": 12,
+              "start_line": 6
+            },
+            "value_type": {
+              "bits": 8,
+              "is_const": false,
+              "kind": "boolean"
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@earlier#i#I#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z7earlierjii",
+      "name": "earlier",
+      "parameter_type_spellings": [
+        "unsigned int",
+        "int",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@F@earlier#i#I#I#@argument0",
+          "name": "",
+          "span": {
+            "end_column": 22,
+            "end_line": 5,
+            "file": "policy.cpp",
+            "start_column": 14,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": false,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@87@F@earlier#i#I#I#@a",
+          "name": "a",
+          "span": {
+            "end_column": 29,
+            "end_line": 5,
+            "file": "policy.cpp",
+            "start_column": 24,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:policy.cpp@94@F@earlier#i#I#I#@b",
+          "name": "b",
+          "span": {
+            "end_column": 36,
+            "end_line": 5,
+            "file": "policy.cpp",
+            "start_column": 31,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "earlier"
+      ],
+      "return_type": {
+        "bits": 8,
+        "is_const": false,
+        "kind": "boolean"
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 7,
+        "file": "policy.cpp",
+        "start_column": 1,
+        "start_line": 5
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Search>#I",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Search>#I@FI@policy",
+          "name": "policy",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 13,
+            "end_line": 15,
+            "file": "policy.cpp",
+            "start_column": 5,
+            "start_line": 15
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Search__int",
+      "path": [
+        "Search<int>"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 2,
+        "end_line": 20,
+        "file": "policy.cpp",
+        "start_column": 1,
+        "start_line": 14
+      }
+    },
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Search>#i",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Search>#i@FI@policy",
+          "name": "policy",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 13,
+            "end_line": 15,
+            "file": "policy.cpp",
+            "start_column": 5,
+            "start_line": 15
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": false,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Search__unsigned_int",
+      "path": [
+        "Search<unsigned int>"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 2,
+        "end_line": 20,
+        "file": "policy.cpp",
+        "start_column": 1,
+        "start_line": 14
+      }
+    }
+  ],
+  "schema": 62
+}

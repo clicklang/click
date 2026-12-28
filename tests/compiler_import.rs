@@ -1516,6 +1516,220 @@ fn write_userspace_config(root: &Path, args: &[&str]) {
     .unwrap();
 }
 
+/// GCC reads Click's headers in a capture, so a conditional on a standard
+/// macro they omit takes the branch the program's own build does not.
+#[test]
+fn compiler_import_refuses_conditionals_on_omitted_standard_macros() {
+    let project = userspace_import(
+        &[
+            ("main.c", ""),
+            (
+                "system.h",
+                "#pragma GCC system_header\n#if PATH_MAX > 3\n#endif\n",
+            ),
+        ],
+        &[],
+    );
+    let config = project.path().join("main.import-description.json");
+    let capture = |source: &str| {
+        fs::write(project.path().join("main.c"), source).unwrap();
+        create_lock(&config).and_then(|()| load_imports(&config))
+    };
+    for (test, name) in [
+        ("#ifdef PATH_MAX\n#endif\n", "PATH_MAX"),
+        ("#ifndef PATH_MAX\n#define PATH_MAX 7\n#endif\n", "PATH_MAX"),
+        ("#if 0\n#elif PATH_MAX > 3\n#endif\n", "PATH_MAX"),
+        ("#define W defined(PATH_MAX)\n#if W\n#endif\n", "PATH_MAX"),
+        (
+            "#define J(a, b) a##b\n#if J(PATH_, MAX)\n#endif\n",
+            "PATH_MAX",
+        ),
+        ("#include \"system.h\"\n", "PATH_MAX"),
+        (
+            "#include <stdlib.h>\n#ifdef EXIT_FAILURE\n#endif\n",
+            "EXIT_FAILURE",
+        ),
+        ("#include <stddef.h>\n#ifdef offsetof\n#endif\n", "offsetof"),
+    ] {
+        let error = capture(&format!("#include <limits.h>\n{test}int x;\n")).unwrap_err();
+        assert!(
+            error.contains(&format!("cannot test the standard macro `{name}`")),
+            "{test}: {error}"
+        );
+    }
+    // GCC reads these from the C library's `<stdc-predef.h>`, whether or not
+    // the program includes anything.
+    for name in [
+        "__STDC_IEC_559__",
+        "__STDC_IEC_60559_BFP__",
+        "__STDC_ISO_10646__",
+    ] {
+        for test in ["#ifdef", "#if"] {
+            let error = capture(&format!("{test} {name}\n#endif\nint x;\n")).unwrap_err();
+            assert!(
+                error.contains(&format!("standard macro `{name}`")),
+                "{error}"
+            );
+        }
+    }
+    // Silencing the warning that reports a value read is refused as well.
+    for silence in [
+        "#pragma GCC diagnostic ignored \"-Wundef\"\n",
+        "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wundef\"\n",
+        "_Pragma(\"GCC diagnostic ignored \\\"-Wundef\\\"\")\n",
+        "#define Q(x) _Pragma(#x)\nQ(GCC diagnostic ignored \"-Wundef\")\n",
+    ] {
+        let source = format!("#include <limits.h>\n{silence}#if PATH_MAX > 3\n#endif\nint x;\n");
+        let error = capture(&source).unwrap_err();
+        assert!(
+            error.contains("#pragma GCC diagnostic"),
+            "{silence}: {error}"
+        );
+    }
+}
+
+/// Values the language and target fix, macros GCC defines itself, names the
+/// program defines, and omitted names outside a directive stay accepted.
+#[test]
+fn compiler_import_answers_conditionals_on_valued_macros() {
+    let project = userspace_import(
+        &[(
+            "main.c",
+            "#include <inttypes.h>\n#include <stdbool.h>\n#include <limits.h>\n#include <stdlib.h>\n\
+             #ifndef INT32_MAX\n#define INT32_MAX 7\n#endif\n\
+             #define OWN 1\n\
+             #if defined(bool) && defined(INT64_C) && defined(__STDC_VERSION__) && defined(__GNUC__) && OWN && !OTHER\n\
+             #define ALL 1\n#else\n#define ALL 0\n#endif\n\
+             int f(void) { return ALL && true && INT32_MAX == 2147483647 && sizeof(INT64_C(1)) == 8; }\n",
+        )],
+        &[],
+    );
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).unwrap();
+    let imports = load_imports(&config).unwrap();
+    verify_c_prepared_sources(
+        "verifying \"main.c\";\nint32 f() { ensures result == 1; }\n",
+        &imports,
+    )
+    .expect("the compiled result");
+    verify_c_prepared_sources(
+        "verifying \"main.c\";\nint32 f() { ensures result == 0; }\n",
+        &imports,
+    )
+    .expect_err("the branch no compiler takes");
+
+    // C90 has no `__STDC_VERSION__`, and GCC says so itself.
+    fs::write(
+        project.path().join("main.c"),
+        "#ifdef __STDC_VERSION__\n#define V 1\n#else\n#define V 2\n#endif\nint f(void) { return V; }\n",
+    )
+    .unwrap();
+    create_lock(&config).unwrap();
+}
+
+/// A capture has only Click's headers beside the project's, so the answer to
+/// `__has_include` for a header found nowhere is not the program's own.
+#[test]
+fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
+    let project = userspace_import(
+        &[
+            ("main.c", ""),
+            ("opt/vendor.h", "\n"),
+            ("opt/tests.h", "#if __has_include(<sys/epoll.h>)\n#endif\n"),
+            (
+                "opt/beside.h",
+                "#if __has_include(\"sub/near.h\")\n#define NEAR 1\n#endif\n",
+            ),
+            ("opt/sub/near.h", "\n"),
+            ("quote/only.h", "\n"),
+        ],
+        &[
+            "-Iopt",
+            "-iquote",
+            "quote",
+            "-DSUPPLIED=__has_include(<stdio.h>)",
+        ],
+    );
+    let config = project.path().join("main.import-description.json");
+    let capture = |source: &str| {
+        fs::write(project.path().join("main.c"), source).unwrap();
+        create_lock(&config).and_then(|()| load_imports(&config))
+    };
+    for (source, message) in [
+        (
+            "#if __has_include(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if 0\n#elif !__has_include ( <linux/limits.h>)\n#endif\n",
+            "cannot test <linux/limits.h>",
+        ),
+        (
+            "#if __has_inc\\\nlude(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        ("#include <tests.h>\n", "cannot test <sys/epoll.h>"),
+        (
+            "#if __has_include(\"sys/epoll.h\")\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if __has_include_next(<vendor.h>)\n#endif\n",
+            "cannot test <vendor.h>",
+        ),
+        (
+            "#define H <sys/epoll.h>\n#if __has_include(H)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS(x) __has_include(x)\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS __has_include\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+    ] {
+        let error = capture(&format!("{source}int x;\n")).unwrap_err();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+
+    // Click or the project has each of these, or the compiler's own search
+    // finds none: only a quoted one reads an `-iquote` directory.
+    let imports = capture(
+        "#if defined(__has_include) && __has_include(<stdio.h>) && __has_include(<limits.h>) \\\n\
+         && __has_include(<vendor.h>) && __has_include(\"only.h\") \\\n\
+         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED \\\n\
+         && !__has_include(<only.h>) && !__has_include(\"click-absent.h\")\n\
+         #define V 1\n#else\n#define V 2\n#endif\n\
+         #include \"beside.h\"\n#if defined __has_include && NEAR\n#define W 0\n#endif\n\
+         int f(void) { return V + W; }\n",
+    )
+    .unwrap();
+    let claim = |value: i32| {
+        verify_c_prepared_sources(
+            &format!("verifying \"main.c\";\nint32 f() {{ ensures result == {value}; }}\n"),
+            &imports,
+        )
+    };
+    claim(1).expect("the compiled result");
+    claim(2).expect_err("the branch no compiler takes");
+
+    let lock = fs::read(project.path().join(".click/captures/manifest.json")).unwrap();
+    assert_eq!(
+        unit_lock(&serde_json::from_slice(&lock).unwrap())["sources"][0]["absent_headers"],
+        json!(["click-absent.h", "only.h"])
+    );
+
+    // A command-line macro can stand for the operator.
+    let project = userspace_import(
+        &[("main.c", "#if HAS(<sys/epoll.h>)\n#endif\nint x;\n")],
+        &["-DHAS=__has_include"],
+    );
+    let error = create_lock(&project.path().join("main.import-description.json")).unwrap_err();
+    assert!(error.contains("must name its header there"), "{error}");
+}
+
 const LABEL_SOURCE: &str = r#"#include <stdint.h>
 #include <string.h>
 #include <limits.h>
@@ -2470,6 +2684,21 @@ fn set_tree_writable(root: &Path, writable: bool) {
 }
 
 #[cfg(not(feature = "fast-gate"))]
+/// The hashes in the foreign-layout lock that name one build of the compiler:
+/// the driver, `cc1`, and the two identities derived from them.
+fn compiler_build_hashes(manifest: &str) -> [String; 4] {
+    let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    let lock = &manifest["units"]["ringq"]["lock"];
+    [
+        &lock["c"]["toolchain"]["driver_sha256"],
+        &lock["c"]["toolchain"]["cc1_sha256"],
+        &lock["frontend"]["identity"],
+        &lock["sources"]["Source/RingQ_Core.c"]["identity"],
+    ]
+    .map(|hash| hash.as_str().unwrap().to_owned())
+}
+
+#[cfg(not(feature = "fast-gate"))]
 /// The foreign-layout example reads an upstream tree whose paths and names
 /// Click did not choose, with its generated configuration header in an
 /// out-of-tree build directory in the project. Locking and verifying a copy
@@ -2487,7 +2716,7 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
     );
     let project = example.join("project");
     let upstream = example.join("upstream/RingQ-1.2");
-    let committed = fs::read(project.join(".click/captures/manifest.json")).unwrap();
+    let committed = fs::read_to_string(project.join(".click/captures/manifest.json")).unwrap();
     fs::remove_file(project.join(".click/captures/manifest.json")).unwrap();
     fs::remove_dir_all(project.join(".click")).unwrap();
     let before = tree_inventory(&upstream);
@@ -2517,9 +2746,17 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
         before, after,
         "locking and verifying changed the upstream tree"
     );
+    // The compiler's own hashes, and the identities derived from them, change
+    // with each distribution build of the same GCC. Everything else is exact.
+    let mut fresh = fs::read_to_string(project.join(".click/captures/manifest.json")).unwrap();
+    for (fresh_hash, committed_hash) in compiler_build_hashes(&fresh)
+        .iter()
+        .zip(compiler_build_hashes(&committed))
+    {
+        fresh = fresh.replace(fresh_hash, &committed_hash);
+    }
     assert_eq!(
-        fs::read(project.join(".click/captures/manifest.json")).unwrap(),
-        committed,
+        fresh, committed,
         "a fresh lock of the copy differs from the committed one"
     );
     let header = upstream.join("inc/ringq/RingQ.h");
@@ -2581,6 +2818,79 @@ fn capture_selects_sources_and_reuses_them_across_proof_layouts() {
     click(&["verify", "src/second.click"]);
     fs::write(root.join("src/second.c"), "int second(void) { return 8; }").unwrap();
     click(&["verify", "proofs/first.click"]);
+}
+
+/// Two units of one project can each have a `static` `k`, or read one header
+/// with different macros. The contract `a.click` proves is used for the other
+/// unit's `k` only when the captures show the same function.
+#[test]
+fn an_imported_contract_is_compared_between_two_units_of_a_project() {
+    let verify = |a: &str, b: &str, b_args: &[&str], header: &str| -> Result<(), String> {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let sources =
+            "\"compiler\":\"/usr/bin/gcc\",\"env\":{\"PATH\":\"/usr/bin:/bin\",\"LC_ALL\":\"C\"}";
+        fs::write(
+            root.join(click::project::FILE_NAME),
+            format!(
+                "{{\"units\":{{\"a\":{{\"language\":\"c\",{sources},\"sources\":{{\"a.c\":{{}}}}}},\
+                 \"b\":{{\"language\":\"c\",{sources},\"args\":{b_args:?},\"sources\":{{\"b.c\":{{}}}}}}}}}}"
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("k.h"), header).unwrap();
+        fs::write(root.join("a.c"), a).unwrap();
+        fs::write(root.join("b.c"), b).unwrap();
+        fs::write(
+            root.join("a.click"),
+            "verifying \"a.c\";\nint32 k() { ensures result == 1; }\n",
+        )
+        .unwrap();
+        let entry =
+            "import \"a.click\";\nverifying \"b.c\";\nint32 go() { ensures result == 1; }\n";
+        let path = root.join("b.click");
+        fs::write(&path, entry).unwrap();
+        click::project::Project::load(&root.join(click::project::FILE_NAME))?.lock()?;
+        let project = click::cli::read_click_project(&path, entry)?;
+        let inputs = click::cli::read_verification_inputs_for_project(&path, entry, &project)?;
+        click::surface::verify_project_with_summary(&project, &inputs.program_inputs())
+            .and_then(|(_, result)| result)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    let header = "static inline int k(void) { return W; }\n";
+    let include = "#include \"k.h\"\n";
+    let go = "int go(void) { return k(); }\n";
+    let own = |w: i32| format!("static int k(void) {{ return {w}; }}\n");
+    for (a, b, b_args, refused) in [
+        (own(1), own(1), vec![], None),
+        (own(1), own(2), vec![], Some("defines `k` the same way")),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=1"],
+            None,
+        ),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=2"],
+            Some("defines `k` the same way"),
+        ),
+        (
+            format!("struct s {{ int x; }};\n{}", own(1)),
+            format!("struct s {{ int x, y; }};\n{}", own(1)),
+            vec![],
+            Some("declare `s` differently"),
+        ),
+    ] {
+        let result = verify(&a, &format!("{b}{go}"), &b_args, header);
+        match (result, refused) {
+            (Ok(()), None) => {}
+            (Err(error), Some(expected)) if error.contains(expected) => {}
+            (result, _) => panic!("{a}{b}{b_args:?}: {result:?}"),
+        }
+    }
 }
 
 #[cfg(not(feature = "fast-gate"))]
@@ -2760,4 +3070,188 @@ fn project_execution_boundary_for_capture_and_refresh() {
             .is_some()
     );
     assert!(load().prepared_sources(&requested).unwrap().is_some());
+}
+
+#[test]
+fn replay_regression_symbolic_byte_through_a_published_pointer() {
+    let project = Project::new();
+    configure_userspace(&project);
+    // Taking p's address retires its local storage at return. The heap byte
+    // remains live. Expansion rewrites its address after citing the saved read.
+    let c = r"typedef struct { char *str; void *(*allocate)(unsigned long); } Buf;
+int f(Buf *b, unsigned long n, unsigned long j) {
+    unsigned char *p = b->allocate(n);
+    if (!p) return 0;
+    unsigned char **q = &p;
+    b->str = (char *)p;
+    return 1;
+}
+";
+    let proof = r#"verifying "main.c";
+contract void* Allocate(uint64 size) {
+    requires 0u64 < size and size <= 2147483647u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+int32 f(Buf* b, uint64 n, uint64 j) {
+    owns b->str;
+    views b->allocate;
+    requires Allocate(b->allocate);
+    requires j < n;
+    requires 0u64 < n and n < 2147483647u64;
+    if result != 0 {
+        produces allocation(b->str, n);
+    }
+    ensures true;
+} by {
+    step_until(statement(1).entry);
+    branch { true => { step_until(function.exit); } false => {} }
+    step_until(function.exit);
+    have at(statement(3).exit, (b->str as (uint8 *))[j]) == 7u8 implies
+        (b->str as (uint8 *))[j] == 7u8 by {
+        intro() {
+            have (b->str as (uint8 *)) == at(statement(3).exit, program::p) by { close(); }
+            rewrite((b->str as (uint8 *)), at(statement(3).exit, program::p));
+            close();
+        }
+    }
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    let inputs = ProgramInputs::Prepared(&imports);
+    let label = claims::claim(proof, &inputs, "have at(statement(3).exit");
+    let expanded =
+        click::surface::expand_c_prepared_claim_source_by_label(proof, &imports, &label).unwrap();
+    assert_ne!(expanded, proof);
+    click::surface::without_implicit_solve_for_claim(&label, || {
+        verify_c_prepared_sources(&expanded, &imports).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
+fn replay_regression_integer_theorem_parameters_shadow_c_pointers() {
+    let project = Project::new();
+    configure_userspace(&project);
+    // Proving the indexed store applies a theorem about Integer parameters
+    // a and b. The caller's pointers have different element types.
+    let c = r"typedef struct { unsigned long len; char *str; } Buf;
+int f(Buf *b, Buf *s, unsigned char *a, unsigned long n) {
+    unsigned char *p = a;
+    if (!p) return 0;
+    p[n-1] = 0;
+    return 1;
+}
+";
+    let proof = r#"verifying "main.c";
+int32 f(Buf* b, Buf* s, uint8* a, uint64 n) {
+    owns b->str;
+    owns a[0u64..n];
+    owns b->len; owns s->len; views s->str;
+    requires 0u64 < n and n < 2147483647u64;
+    ensures true;
+} by {
+    step_until(statement(1).entry);
+    branch { true => { step_until(function.exit);
+} false => {} }
+    step_until(function.exit);
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
+}
+
+#[test]
+fn replay_regression_entry_views_survive_parameter_increment() {
+    for extra_view in ["", "views y[0..1];"] {
+        let project = Project::new();
+        configure_userspace(&project);
+        // Taking q's address makes both assignments require separation
+        // from the same borrowed bytes, even after x advances.
+        let c = r"void f(unsigned char *x, unsigned char *y) {
+    unsigned char q = 0;
+    x++;
+    q = 1;
+    (void)&q;
+}
+";
+        let proof = format!(
+            r#"verifying "main.c";
+void f(uint8* x, uint8* y) {{
+    {extra_view}
+    views x[0..2];
+    ensures true;
+}} by {{
+    step_until(function.exit);
+}}
+"#
+        );
+        fs::write(project.0.join("main.c"), c).unwrap();
+        create_lock(&project.config()).unwrap();
+        let imports = load_imports(&project.config()).unwrap();
+        let inputs = ProgramInputs::Prepared(&imports);
+        let label = claims::claim(&proof, &inputs, "} ‸by");
+        let expanded =
+            click::surface::expand_c_prepared_claim_source_by_label(&proof, &imports, &label)
+                .unwrap();
+        click::surface::without_implicit_solve_for_claim(&label, || {
+            verify_c_prepared_sources(&expanded, &imports).map_err(|error| error.report())
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn replay_regression_native_heap_offset_after_input_cursor_equality() {
+    let project = Project::new();
+    configure_userspace(&project);
+    let c = r#"typedef struct { unsigned char *data; unsigned long off; void *(*allocate)(unsigned long); } Buf;
+unsigned char put(unsigned char *x, unsigned char **q);
+unsigned char *f(Buf *b){unsigned char *x=b->data+b->off+1;unsigned char *p=b->allocate(8);if(!p)return 0;unsigned char *q=p;*q++=*x++;put(x,&q);*q=0;return p;}
+"#;
+    let proof = r#"verifying "main.c";
+extern uint8 put(uint8* x, uint8** q) {
+    views x[0..6];
+    owns q[0..1];
+    owns uninitialized(q[0][0..4]);
+    let out: uint8* = old(q[0]);
+    ensures result == 6;
+    ensures q[0] == out + 1u64;
+}
+contract void* Allocate(uint64 size) {
+    requires size == 8u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+uint8* f(Buf* b) {
+    views b->allocate;
+    requires Allocate(b->allocate);
+    owns b->off;
+    requires b->off == 0u64;
+    views b->data;
+    views b->data[0u64..9u64];
+    if result != 0 { produces allocation(result, 8u64); }
+} by {
+    step_until(statement(2).entry);
+    branch { true => { step_until(function.exit); } false => {} }
+    step_until(statement(4).region(6).entry);
+    have program::x == b->data + 2u64 by { close(); }
+    step_until(statement(6).entry);
+    have program::q == program::p + 2u64 by { close(); }
+    step();
+    step_until(function.exit);
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
 }

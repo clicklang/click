@@ -19,12 +19,7 @@ pub(super) fn pointer_element_parameters(theorem: &TheoremDefinition) -> BTreeSe
     theorem
         .parameters()
         .iter()
-        .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(InterfaceType::Pointer(
-                interned!(InterfaceType::Parameter(element)),
-            )) => Some(element.name().to_string()),
-            _ => None,
-        })
+        .filter_map(FunctionParameter::element_type_parameter)
         .collect()
 }
 
@@ -35,6 +30,9 @@ pub(super) fn holds_at_every_element_size(
     theorem: &TheoremDefinition,
     functions: &ClickFunctionEnvironment,
 ) -> bool {
+    if generics::reads_element_size(theorem) {
+        return false;
+    }
     let mut scan = SizeScan {
         functions,
         visited: BTreeSet::new(),
@@ -238,6 +236,10 @@ mod tests {
     fn statements_an_element_size_can_change_are_kept_to_the_proved_size() {
         for statement in [
             "ensures address(p + 1) == address(p) + 8u64;",
+            "ensures sizeof(T) == 8u64;",
+            "requires n + sizeof(T) == 8u64; ensures p == p;",
+            "requires p + sizeof(T) == q; ensures p == q;",
+            "requires (sizeof(T) as int32) == 8; ensures p == p;",
             "ensures &p[1] != p;",
             "ensures next(p) == n;",
             "ensures p[0] == p[0];",

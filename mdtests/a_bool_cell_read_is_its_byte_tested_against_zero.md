@@ -3,8 +3,8 @@
 A `bool` object is one byte. Storing a `Bool` writes its cast `b as uint8`,
 1 or 0, and reading the cell gives back the `Bool` `byte != 0`, so a value
 stored and read again is the same `Bool`. A read of a cell this function did
-not write, such as a global at entry, is `byte != 0` of a byte the type's
-own invariant keeps at 0 or 1, and returning it as an `int` is its cast,
+not write, such as a global at entry, is `byte != 0` of a byte the read owes
+is 0 or 1; `views flag;` says so. Returning it as an `int` is its cast,
 whose range is 0 or 1.
 
 ```c filename=bool_cells.c
@@ -33,6 +33,7 @@ Bool round_trip(int32 x) {
 }
 
 int32 read_flag() {
+    views flag;
     ensures result == 0 or result == 1;
 }
 ```

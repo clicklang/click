@@ -1,24 +1,28 @@
-//! Rust `Vec<T>` of a scalar: the value of the library's primitive type
-//! `Vec<T>`. `Vec::new()`, `Vec::with_capacity(n)`, `v.push(x)`, `v.len()`
-//! and `v[i]` each call an external function the importer declares once per
-//! method and element type, whose contract states the call with the
-//! library's `vec::len`, `vec::get` and `vec::push`.
-//!
-//! The compiler reads `v[i]` through a reference, `r = <Vec<T> as
-//! Index<usize>>::index(&v, i); x = copy *r`. A vector's elements are
-//! values of the model, not memory, so the importer reads the element
-//! itself: `r` holds the element, and each `*r` reads `r`
-//! (`vec_index_body`).
+//! Each method names an instance of the library contract at the
+//! compiler's element type. The contract supplies its ownership and
+//! sequence effects.
+//! Index and IndexMut return ordinary Rust references. Keep every MIR
+//! reborrow, dereference and call through the returned reference.
 use super::*;
 
-/// The `Vec` methods the library specifies.
-const METHODS: &[&str] = &["new", "with_capacity", "push", "len", "index"];
+/// Bind the source method to its library parameter names. The ordinary
+/// contract signature check compares the instantiated input and result types.
+const METHODS: &[(&str, &[&str])] = &[
+    ("new", &[]),
+    ("with_capacity", &["capacity"]),
+    ("push", &["v", "x"]),
+    ("pop", &["v"]),
+    ("remove", &["v", "index"]),
+    ("len", &["v"]),
+    ("index", &["v", "i"]),
+    ("index_mut", &["v", "i"]),
+];
 
 impl Adapter<'_> {
     /// The `Vec` method a call of `callee` is, when it is one the library
-    /// specifies: an inherent method of `alloc::vec::Vec`, or `index` of its
-    /// `core::ops::Index` implementation.
-    fn vec_method(&self, callee: &a::FunDecl) -> Option<&'static str> {
+    /// specifies: an inherent method of `alloc::vec::Vec`, or one of its
+    /// `core::ops::Index` and `core::ops::IndexMut` implementations.
+    fn vec_method(&self, callee: &a::FunDecl) -> Option<(&'static str, &'static [&'static str])> {
         if callee.item_meta.is_local {
             return None;
         }
@@ -34,16 +38,25 @@ impl Adapter<'_> {
         if alloc != "alloc" || vec != "vec" || *d != a::Disambiguator::ZERO {
             return None;
         }
-        let method = *METHODS.iter().find(|known| **known == method)?;
+        let &(method, parameters) = METHODS.iter().find(|(known, _)| *known == method)?;
         match (implementation, &callee.src) {
-            (a::ImplElem::Ty(receiver), a::FunSource::Normal) => (method != "index"
-                && self.vec_element(&receiver.skip_binder).is_some())
-            .then_some(method),
-            (_, a::FunSource::TraitImpl { trait_ref, .. }) if method == "index" => {
+            (a::ImplElem::Ty(receiver), a::FunSource::Normal) => {
+                (!matches!(method, "index" | "index_mut")
+                    && self.vec_element(&receiver.skip_binder).is_some())
+                .then_some((method, parameters))
+            }
+            (_, a::FunSource::TraitImpl { trait_ref, .. })
+                if matches!(method, "index" | "index_mut") =>
+            {
+                let name = if method == "index" {
+                    "Index"
+                } else {
+                    "IndexMut"
+                };
                 let index = &self.krate.trait_decls[trait_ref.id];
                 (!index.item_meta.is_local
-                    && protocol::path(&index.item_meta.name, &["core", "ops", "index", "Index"]))
-                .then_some(method)
+                    && protocol::path(&index.item_meta.name, &["core", "ops", "index", name]))
+                .then_some((method, parameters))
             }
             _ => None,
         }
@@ -58,12 +71,12 @@ impl Adapter<'_> {
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
-        let Some(method) = self.vec_method(callee) else {
+        let Some((method, names)) = self.vec_method(callee) else {
             return Ok(None);
         };
         let refused = || unsupported(&format!("`Vec::{method}` signature"));
-        if callee.signature.is_unsafe
-            || call.safety == a::CallSafety::Unsafe
+        if !protocol::safe_rust_call(callee, call)
+            || names.len() != call.args.len()
             || !pointer.generics.const_generics.is_empty()
         {
             return Err(refused());
@@ -74,153 +87,154 @@ impl Adapter<'_> {
             .map(|argument| self.ty(argument.ty()))
             .collect::<Result<Vec<_>, _>>()?;
         let destination = self.ty(&call.dest.ty)?;
-        let vector = |reference: &Type, mutable: bool| match reference {
-            Type::Reference {
-                mutable: written,
-                pointee,
-            } if *written == mutable => match pointee.as_ref() {
-                Type::Vec { element } => Some((**element).clone()),
-                _ => None,
-            },
-            _ => None,
+        let element = if matches!(method, "index" | "index_mut") {
+            // The trait takes T, the index I and the allocator. Its
+            // associated Output is T only at an element index (usize).
+            let [ty, index, _] = pointer.generics.types.as_raw_slice() else {
+                return Err(refused());
+            };
+            let element = self.type_argument(ty)?;
+            let mutable = method == "index_mut";
+            let [
+                Type::Reference {
+                    mutable: receiver,
+                    pointee,
+                },
+                Type::Usize,
+            ] = arguments.as_slice()
+            else {
+                return Err(refused());
+            };
+            if *receiver != mutable
+                || !matches!(pointee.as_ref(), Type::Vec { element: inner } if **inner == element)
+                || self.ty(index)? != Type::Usize
+                || !matches!(&destination, Type::Reference { mutable: result, pointee } if *result == mutable && **pointee == element)
+            {
+                return Err(refused());
+            }
+            element
+        } else {
+            // The inherent impl binds its element first. Check both ends
+            // of the call against the compiler's instantiated declaration.
+            let ty = pointer.generics.types.iter().next().ok_or_else(refused)?;
+            let element = self.type_argument(ty)?;
+            let (inputs, output) = self.signature_types_at(callee, &[Some(element.clone())])?;
+            if inputs != arguments || output != destination {
+                return Err(refused());
+            }
+            element
         };
-        // Each method's element type, parameters and result.
-        let (element, parameters, return_type) = match (method, arguments.as_slice()) {
-            ("new", []) => {
-                let Type::Vec { element } = &destination else {
-                    return Err(refused());
-                };
-                ((**element).clone(), vec![], destination.clone())
-            }
-            ("with_capacity", [Type::Usize]) => {
-                let Type::Vec { element } = &destination else {
-                    return Err(refused());
-                };
-                (
-                    (**element).clone(),
-                    vec![("capacity", Type::Usize)],
-                    destination.clone(),
-                )
-            }
-            ("push", [receiver, value]) => {
-                let element = vector(receiver, true).ok_or_else(refused)?;
-                if *value != element || destination != Type::Unit {
-                    return Err(refused());
-                }
-                (
-                    element.clone(),
-                    vec![("v", receiver.clone()), ("x", element)],
-                    Type::Unit,
-                )
-            }
-            ("len", [receiver]) => {
-                let element = vector(receiver, false).ok_or_else(refused)?;
-                if destination != Type::Usize {
-                    return Err(refused());
-                }
-                (element, vec![("v", receiver.clone())], Type::Usize)
-            }
-            // `vec_index_body` gave the result the element's type.
-            ("index", [receiver, Type::Usize]) => {
-                let element = vector(receiver, false).ok_or_else(refused)?;
-                if destination != element {
-                    return Err(refused());
-                }
-                (
-                    element.clone(),
-                    vec![("v", receiver.clone()), ("i", Type::Usize)],
-                    element,
-                )
-            }
-            _ => return Err(refused()),
-        };
-        let element_name = element.scalar_name().ok_or_else(refused)?;
+        let element_name = element.resource_type_name().ok_or_else(refused)?;
         let mut function = super::super::names::qualified_name(["Vec", method]);
-        super::super::names::push_type_argument(&mut function, element_name);
+        super::super::names::push_type_argument(&mut function, &element_name);
         let function = self.register_core_method(
             callee,
             function,
-            return_type,
-            parameters,
+            destination,
+            names.iter().copied().zip(arguments),
             format!("{}{method}", super::super::standard_library::VEC),
         );
         Ok(Some(function))
     }
+}
 
-    /// `body` with the result of each `v[i]` read as the element itself, or
-    /// `None` when it indexes no vector.
-    ///
-    /// The call's destination, a `&T`, becomes a `T`, and each `*r` reads
-    /// `r`. Only a destination the body reads through and nothing else is
-    /// rewritten: the compiler's `x = copy *r`, or `*r` as an operand.
-    /// Anything else, a reference kept or passed on, is refused.
-    pub(super) fn vec_index_body(&self, body: &u::ExprBody) -> Result<Option<u::ExprBody>, String> {
-        let mut results = Vec::new();
-        for block in &body.body {
-            let u::TerminatorKind::Call { call, .. } = &block.terminator.kind else {
-                continue;
-            };
-            let Some(callee) = self.regular_callee(call) else {
-                continue;
-            };
-            if self.vec_method(callee) != Some("index") {
-                continue;
-            }
-            let (Some(result), a::TyKind::Ref(_, element, a::RefKind::Shared)) =
-                (call.dest.as_local(), call.dest.ty.kind())
-            else {
-                return Err(unsupported("`Vec` index result"));
-            };
-            results.push((result, element.clone()));
-        }
-        if results.is_empty() {
+pub(super) fn native_receiver(function: &out::Function) -> bool {
+    matches!(
+        function.core_method.as_deref(),
+        Some("Vec::deref" | "Vec::deref_mut")
+    ) && function.return_type.as_slice_ref().is_some()
+}
+
+impl Adapter<'_> {
+    /// Rust selects these vector methods through an implicit slice receiver.
+    /// Only the element form of SliceIndex (usize) returns Option<&T>.
+    pub(super) fn optional_vec_method(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
+        let [
+            a::PathElem::Ident(root, _),
+            a::PathElem::Ident(module, _),
+            a::PathElem::Impl(a::ImplElem::Ty(_)),
+            a::PathElem::Ident(method, d),
+        ] = callee.item_meta.name.name.as_slice()
+        else {
+            return Ok(None);
+        };
+        if callee.item_meta.is_local
+            || root != "core"
+            || module != "slice"
+            || *d != a::Disambiguator::ZERO
+            || !matches!(
+                method.as_str(),
+                "get" | "get_mut" | "first" | "last" | "first_mut" | "last_mut"
+            )
+        {
             return Ok(None);
         }
-        let mut body = body.clone();
-        for (result, element) in results {
-            // Every mention of the result other than the call's destination
-            // and its storage markers is a read through it.
-            let mut mentions = 0;
-            let mut reads = 0;
-            for block in &body.body {
-                block.dyn_visit(|local: &a::LocalId| {
-                    if *local == result {
-                        mentions += 1;
-                    }
-                });
-                block.dyn_visit(|place: &a::Place| {
-                    if matches!(&place.kind, a::PlaceKind::Projection(base, a::ProjectionElem::Deref)
-                        if base.as_local() == Some(result))
-                    {
-                        reads += 1;
-                    }
-                });
-                for statement in &block.statements {
-                    if matches!(statement.kind,
-                        u::StatementKind::StorageLive(local) | u::StatementKind::StorageDead(local)
-                            if local == result)
-                    {
-                        reads += 1;
-                    }
-                }
-            }
-            if mentions != reads + 1 {
-                return Err(unsupported(
-                    "`Vec` index result used other than to read the element",
-                ));
-            }
-            body.locals.locals[result].ty = element.clone();
-            for block in body.body.iter_mut() {
-                block.dyn_visit_mut(|place: &mut a::Place| {
-                    let through = matches!(&place.kind,
-                        a::PlaceKind::Projection(base, a::ProjectionElem::Deref)
-                            if base.as_local() == Some(result));
-                    if through || place.as_local() == Some(result) {
-                        *place = a::Place::new(result, element.clone());
-                    }
-                });
-            }
+        let refused = || unsupported("optional vector element signature");
+        let indexed = matches!(method.as_str(), "get" | "get_mut");
+        let mutable = method.ends_with("_mut");
+        let arity = if indexed { 2 } else { 1 };
+        if !protocol::safe_rust_call(callee, call)
+            || !matches!(callee.src, a::FunSource::Normal)
+            || !pointer.generics.const_generics.is_empty()
+            || pointer.generics.types.len() != arity
+            || callee.generics.types.len() != arity
+            || call.args.len() != arity
+            || callee.signature.inputs.len() != arity
+        {
+            return Err(refused());
         }
-        Ok(Some(body))
+        let kind = if mutable {
+            a::RefKind::Mut
+        } else {
+            a::RefKind::Shared
+        };
+        let slice = |ty: &a::Ty| {
+            matches!(ty.kind(), a::TyKind::Ref(_, target, k) if *k == kind &&
+            matches!(target.kind(), a::TyKind::Slice(t, _) if protocol::variable(t)))
+        };
+        if !slice(&callee.signature.inputs[0])
+            || (indexed && !protocol::bound_type(&callee.signature.inputs[1], 0, 1))
+            || !self.option_of(&callee.signature.output, |payload| {
+                let a::TyKind::Ref(_, ty, k) = payload.kind() else { return false; };
+                *k == kind && if indexed {
+                    matches!(ty.kind(), a::TyKind::TraitType(tr, id, _) if id.index()==0
+                        && self.krate.trait_decls.get(tr.trait_id()).is_some_and(|t|
+                            protocol::path(&t.item_meta.name, &["core","slice","index","SliceIndex"])))
+                } else { protocol::variable(ty) }
+            }) {
+            return Err(refused());
+        }
+        let element = self.type_argument(&pointer.generics.types[0])?;
+        let receiver = self.ty(call.args[0].ty())?;
+        if !(matches!(&receiver, Type::Borrowed {constructor, element: e}
+            if constructor == (if mutable { "SliceMut" } else { "SliceRef" }) && **e == element)
+            || receiver.as_slice_ref() == Some((&element,mutable)))
+            || (indexed && (self.ty(&pointer.generics.types[1])? != Type::Usize || self.ty(call.args[1].ty())? != Type::Usize))
+            || !self.option_of(&call.dest.ty, |payload| matches!(payload.kind(), a::TyKind::Ref(_, ty, kind) if (*kind == a::RefKind::Mut) == mutable && self.ty(ty).ok().as_ref() == Some(&element))) {
+            return Err(refused());
+        }
+        let mut name = super::super::names::qualified_name(["Vec", method.as_str()]);
+        super::super::names::push_type_argument(
+            &mut name,
+            &element.resource_type_name().ok_or_else(refused)?,
+        );
+        let v = Type::Reference {
+            mutable,
+            pointee: Box::new(Type::Vec {
+                element: Box::new(element),
+            }),
+        };
+        Ok(Some(self.register_core_method(
+            callee,
+            name,
+            self.ty(&call.dest.ty)?,
+            [("v", v), ("i", Type::Usize)].into_iter().take(arity),
+            format!("Vec::{method}"),
+        )))
     }
 }

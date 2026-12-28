@@ -42,6 +42,41 @@ fn builtin_integer_comparisons_check_shared_literals_without_export() {
     }
 }
 
+#[test]
+fn closed_integer_conversions_share_the_numeric_walk_and_keep_their_domain() {
+    use crate::kernel::{MachineIntegerType::UInt8, MachineOperandView};
+    for depth in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let observe = |input| {
+            let cast = KernelTerm::integer_to_machine(UInt8, input).unwrap();
+            let observed =
+                IntegerTerm::from_machine(UInt8, MachineOperandView::Shared(&cast)).unwrap();
+            SharedIntegerTerm::from(observed)
+        };
+        let plus =
+            |x, y| KernelTerm::integer_operation(KernelIntegerOperator::Add, vec![x, y]).unwrap();
+        let zero = KernelTerm::integer_literal(0.into());
+        let mut shared = zero.clone();
+        for _ in 0..depth {
+            shared = observe(plus(shared.clone(), shared)).root().clone();
+        }
+        for n in [-1_i32, 0, 255, 256] {
+            let value = observe(plus(shared.clone(), KernelTerm::integer_literal(n.into())));
+            let (read, work) = crate::instrumentation::measure_deterministic_work(|| {
+                literal_integer_value(&value)
+            });
+            assert_eq!(read, u8::try_from(n).ok().map(BigInt::from));
+            assert!(work <= depth * 24 + 128, "depth {depth}, work {work}");
+        }
+        let symbolic = KernelTerm::variable(crate::kernel::KernelType::Integer, Variable(918));
+        let symbolic = observe(plus(shared, symbolic));
+        let (read, work) =
+            crate::instrumentation::measure_deterministic_work(|| literal_integer_value(&symbolic));
+        assert!(read.is_none());
+        assert_eq!(work, 0);
+    }
+}
+
 fn add_unrelated_constants(context: &mut IntegerAffineCollectionContext, count: u64) {
     context.constants.extend((0..count).map(|index| {
         let root =

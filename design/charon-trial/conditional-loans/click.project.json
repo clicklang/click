@@ -1,0 +1,15 @@
+{
+  "units": {
+    "pick": {
+      "language": "rust",
+      "sources": { "pick.rs": {} },
+      "crate": {
+        "name": "pick",
+        "edition": "2021",
+        "features": [],
+        "roots": ["pick::pick", "pick::choose", "pick::read", "pick::take", "pick::take_from"],
+        "files": ["pick.rs"]
+      }
+    }
+  }
+}

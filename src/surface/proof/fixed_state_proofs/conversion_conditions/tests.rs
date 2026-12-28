@@ -419,7 +419,7 @@ fn one_outer_parenthesis_pair_is_dropped_and_a_composed_one_is_kept() {
         Box::new(ProgramExpression::Variable(("b".to_string()).into())),
     ));
     assert_eq!(spelled_alone(&sum), "a + b");
-    let nested = SyntaxTerm::ProgramExpression(ProgramExpression::Add(
+    let nested = SyntaxTerm::ProgramExpression(ProgramExpression::Multiply(
         Box::new(ProgramExpression::Add(
             Box::new(ProgramExpression::Variable(("a".to_string()).into())),
             Box::new(ProgramExpression::Variable(("b".to_string()).into())),
@@ -429,7 +429,7 @@ fn one_outer_parenthesis_pair_is_dropped_and_a_composed_one_is_kept() {
             Box::new(ProgramExpression::Variable(("d".to_string()).into())),
         )),
     ));
-    assert_eq!(spelled_alone(&nested), "(a + b) + (c + d)");
+    assert_eq!(spelled_alone(&nested), "(a + b) * (c + d)");
     let bare = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(("a".to_string()).into()));
     assert_eq!(spelled_alone(&bare), "a");
 }

@@ -32,5 +32,5 @@ int32 f(int32 c) {
 ```
 
 ```expect
-fail: needed to select the safe statement transition
+fail: has multiple continuing exits
 ```

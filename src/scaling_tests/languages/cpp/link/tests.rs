@@ -24,6 +24,7 @@ fn linking_work_scales_with_the_functions_each_source_holds() {
                 .collect::<Vec<_>>()
         };
         let execution = |functions: Vec<ImportedFunction>| PreparedExecution {
+            value_layouts: Default::default(),
             functions,
             layouts: Default::default(),
             library_contracts: String::new(),
@@ -31,6 +32,8 @@ fn linking_work_scales_with_the_functions_each_source_holds() {
             record_spellings: Default::default(),
             cpp_record_paths: Default::default(),
             overload_paths: Default::default(),
+            rust_types: Default::default(),
+            rust_copy_parameters: Default::default(),
             rust_binding_conversions: Default::default(),
             cpp_binding_conversions: Default::default(),
             cpp_virtual_methods: Default::default(),

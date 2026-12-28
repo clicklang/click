@@ -381,7 +381,7 @@ assumptions: label_measure -> C library: strlen
 declaration-only system headers and checks each call against its own contract
 for the function; GCC finds them in place of the platform's. The modeled
 headers are `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, `<limits.h>`,
-`<stddef.h>`, `<string.h>` (`memcpy`, `memcmp`, `memset`, `strlen`), and
+`<stddef.h>`, `<string.h>` (`memcpy`, `memmove`, `memcmp`, `memset`, `strlen`), and
 `<stdlib.h>` (`malloc`, `calloc`, `realloc`, `free`),
 `<stdio.h>` (`FILE` and `stdout`), and the type-only
 `<stdarg.h>` (`va_list`) and `<sys/types.h>` (`ssize_t`, `off_t`); the
@@ -469,7 +469,9 @@ uint64 label_copy(char* dst, const char* src) {
         apply(separation::contains_element(dst, 0u64, 32u64, n));
     }
     have separate(memory(dst[n]), memory(src[0u64..len + 1u64])) by { close(); }
+    apply(separation::viewable_offset_nonnull(dst, 0u64, 32u64, 0u64));
     with(cstr_at(src, len)) {
+        apply(separation::viewable_offset_nonnull(src, 0u64, len + 1u64, 0u64));
         step();
         let copied = statement(1).exit;
         reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
@@ -560,7 +562,9 @@ keeps them apart, and its contract also states the separation over the
 string's own bytes, `src[0u64..len + 1u64]`. Its value parameter is `len`,
 not `n`, because the C body declares a local `n`. Its source may be `const`, as
 in the existing C. The destination's 32-byte ownership and `label_fit`'s bound
-also cover the terminator store.
+also cover the terminator store. `memcpy` requires non-null pointers even for
+an empty label. The two `viewable_offset_nonnull` steps prove that from the
+bytes the function owns and views.
 
 `label_copy` also states the bytes it copied,
 `bytes::equal(dst, 0u64, src, 0u64, result)`, which needs `import

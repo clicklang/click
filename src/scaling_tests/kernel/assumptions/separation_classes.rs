@@ -46,10 +46,9 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
                 true,
             );
             let before = SOURCE_VISITS.with(Cell::get);
-            let candidates = context.separated_address_classes.candidates(
+            let candidates = context.separated_address_candidates(
                 &program.offset_by_bytes(8),
                 &node.offset_by_bytes(16),
-                &context.equality_graph,
             );
             let visits = SOURCE_VISITS.with(Cell::get) - before;
             assert_eq!(candidates, vec![selected]);

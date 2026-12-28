@@ -646,7 +646,8 @@ fn old_collect_spec_resource_bound_identities(
                 old_collect_spec_integer_bound_expression(argument, variables, integer_seen);
             }
         }
-        SpecResource::MutexGuard { mutex: anchor, .. }
+        SpecResource::Completion { handle: anchor }
+        | SpecResource::MutexGuard { mutex: anchor, .. }
         | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => {
             old_collect_spec_integer_bound_expression(anchor, variables, integer_seen);
@@ -723,6 +724,7 @@ fn old_collect_spec_proposition_bound_identities(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state: _,
                     } => {
                         old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
                         old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
@@ -885,7 +887,8 @@ fn old_collect_spec_resource_bitvector_variables(
                 old_collect_spec_expression_bitvector_variables(argument, variables);
             }
         }
-        SpecResource::MutexGuard { mutex: anchor, .. }
+        SpecResource::Completion { handle: anchor }
+        | SpecResource::MutexGuard { mutex: anchor, .. }
         | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => {
             old_collect_spec_expression_bitvector_variables(anchor, variables);

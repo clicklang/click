@@ -1085,7 +1085,12 @@ fn check_function_sequence<'a>(
         {
             return decline_short_of_exit();
         }
-        return decline();
+        // The driver consumed the entire script, including any constructor
+        // arms. A live frontier here is an unfinished proof.
+        return Err(ClickError::new(format!(
+            "`{}`: the proof ended with a path still open before the function exit. Finish the live path with `step();` or `step_until(function.exit);`.",
+            claim_label.printed()
+        )).with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof));
     }
     Ok(Ok(proof.publish_arm_returns()?))
 }
@@ -2594,6 +2599,7 @@ fn advance_execution_run<'a>(
             let checked = advance_open_step(
                 scope,
                 indexed,
+                owner,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
@@ -4042,6 +4048,7 @@ fn advance_checked_branch_arms<'a>(
 fn advance_open_step<'a>(
     mut scope: ProofScope<'a>,
     indexed: &IndexedTactic,
+    owner: Option<EnclosingArm<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4085,6 +4092,29 @@ fn advance_open_step<'a>(
         scope = scope.join_nested_result(stepped)?;
         return Ok(Ok(scope));
     }
+    // A loop on the body's frontier is one checked operation, as it is
+    // outside the scope.
+    if let ProofTactic::Loop(clause) = &indexed.tactic
+        && !scope.is_at_function_exit()
+    {
+        let body = scope.body();
+        let looped = match owner {
+            Some(owner) => body.apply_frontier_local_loop_in_branch(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+                owner.record,
+            ),
+            None => body.apply_frontier_local_loop(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+            ),
+        }?;
+        return Ok(Ok(scope.join_nested_result(looped)?));
+    }
     // Deferred tactics and proved steps are timed by their own drivers.
     // Charge each operation checked here to its written source site,
     // including the siblings reached after a private departure.
@@ -4118,7 +4148,9 @@ fn advance_open_step<'a>(
         };
         executed
     } else if let ProofTactic::Have(have) = &indexed.tactic {
-        let nested = scope.driver().open_source_have(have)?;
+        // The tactics of its proof are addressed below this one.
+        let body = scope.body().at_source_tactic(indexed.source_index);
+        let nested = body.driver().open_source_have(have)?;
         let mut failed_check = None;
         let selected = solve_nested_have(nested, have, &mut failed_check)?;
         let Some(selected) = selected else {

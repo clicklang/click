@@ -869,10 +869,24 @@ fn collect_integer_constants(
                 }
                 Some(value.clone())
             }
-            KernelTermNode::MachineObservation { .. } => node
-                .exact_shared_integer_observation()?
-                .literal_conversion_value()
-                .map(|value| value.to_integer()),
+            KernelTermNode::MachineObservation { format, operand } => {
+                // A checked conversion preserves its Integer argument.
+                // Reuse this walk and cache for nested observations.
+                let (destination, input) =
+                    crate::kernel::MachineOperandView::Shared(operand).integer_conversion()?;
+                if destination != *format {
+                    return None;
+                }
+                if !expanded {
+                    stack.push((node, true));
+                    stack.push((input, false));
+                    continue;
+                }
+                cache.get(&input.id())?.as_ref().and_then(|value| {
+                    crate::kernel::MachineIntegerConstant::from_integer(destination, value)
+                        .map(|c| c.to_integer())
+                })
+            }
             KernelTermNode::IntegerOperation {
                 operator,
                 arguments,

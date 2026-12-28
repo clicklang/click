@@ -240,6 +240,9 @@ impl Declarations<'_> {
                 self.local_type_state
                     .and_then(|state| state.local_object_type(&name))
             })
+            // A state holds a global once the entry binds it. The declaration
+            // gives its type before that.
+            .or_else(|| self.global_declarations.as_ref()?.object_type(&name))
     }
 
     /// The C type of C name `name`, a parameter, local or `result`, unless a

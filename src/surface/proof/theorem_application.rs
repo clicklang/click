@@ -378,7 +378,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 Ensure::Proposition(conclusion) => Some(conclusion),
                 _ => None,
             });
-        if let Some(clause) = requirements.iter().chain(ensures).find(|clause| {
+        if let Some(clause) = requirements.iter().chain(ensures.clone()).find(|clause| {
             !crate::surface::validation::clause_keeps_recorded_arguments(
                 clause,
                 &theorem,
@@ -396,6 +396,25 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                      reads, or apply the theorem to arrays at one state",
                     theorem.name(),
                     crate::surface::diagnostics::describe_click_proposition(clause),
+                ),
+            ));
+        }
+        let shared = crate::surface::validation::arrays_read_and_addressed(
+            requirements.iter().chain(ensures),
+            spec_definitions,
+        );
+        let mut placed = array_refs.iter().filter(|(name, _)| shared.contains(*name));
+        if let Some((first, at)) = placed.next()
+            && let Some((second, _)) = placed.find(|(_, array)| array.point != at.point)
+        {
+            return Err(theorem_application_error(
+                claim_label,
+                path_index,
+                tactic_index,
+                format!(
+                    "theorem `{}` reads `{first}` and `{second}` and uses their addresses, so it holds \
+                     for arrays of one state, and these arguments name arrays at different states",
+                    theorem.name(),
                 ),
             ));
         }
@@ -430,6 +449,14 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 ),
             )
         })?;
+        // The operands' own types prove it, so no fact has to state it.
+        if let Proposition::ConditionIs(condition, true) = &lowered
+            && crate::kernel::machine_integer::range::order_holds_at_every_value(
+                condition.operand_view(),
+            )
+        {
+            continue;
+        }
         note_bare_replay_requirement(lowered.clone());
         for guard in crate::kernel::stated_loadable_span_guards(&lowered) {
             note_bare_replay_requirement(
@@ -1036,8 +1063,17 @@ fn instantiate_generic_theorem_application_definition(
     {
         check_element_sizes(definition, &substitution, spec_definitions)?;
     }
-    spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
-    let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    spec_definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
+    bounds::check_proofs(spec_definitions, &definition.type_bounds, &substitution)?;
+    let mut concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    generics::fix_element_sizes(definition, &mut concrete, |name| {
+        match substitution.get(name) {
+            Some(ClickType::Program(element)) => {
+                spec_definitions.element_width(element.to_kernel_type())
+            }
+            _ => Err(format!("the size of `{name}` is not known here")),
+        }
+    })?;
     if matches!(
         definition.name(),
         "click::separation::separate_elements"

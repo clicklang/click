@@ -7,6 +7,7 @@
 //! no memory access, overflow or other definedness obligation.
 
 use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
+use crate::kernel::primitives::{PaddedObjectMap, padded_starts_entering};
 use crate::kernel::program_point::ReadKey;
 use crate::kernel::{CarrierWidth, MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -19,6 +20,7 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
@@ -43,6 +45,9 @@ pub(super) fn take_pointer_fact_merge_visits() -> usize {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::kernel::equality_graph) enum PointerFactKey {
     AddressSeparation,
+    /// A stated distance. `None` files every statement of a pair, `Some` the
+    /// ones at that element width.
+    PointerDistance(Option<u32>),
     Predicate(u64),
     PredicateShape(String, usize, usize, crate::kernel::ProgramType),
     FunctionContracts,
@@ -62,39 +67,22 @@ impl PointerFactSource for crate::kernel::ExecutionPureFact {
     }
 }
 
-/// Retain exact source identity for removal, and admission order for iteration.
-/// Allocation addresses are lookup keys only; proof search never orders by them.
+/// Pointer allocation identity makes repeat admission idempotent.
+/// Search order is assigned by admission, independent of allocation order.
 #[derive(Clone, Default)]
 pub(super) struct PointerFactSources {
-    identities: PersistentMap<usize, usize>,
-    sources: PersistentMap<usize, Arc<dyn PointerFactSource>>,
-    next: usize,
+    identities: PersistentMap<usize, (usize, Arc<dyn PointerFactSource>)>,
 }
 
 impl PointerFactSources {
-    pub(super) fn insert(&mut self, identity: usize, source: Arc<dyn PointerFactSource>) -> usize {
-        if let Some(order) = self.identities.get(&identity) {
+    pub(super) fn insert(&mut self, source: &Arc<dyn PointerFactSource>) -> usize {
+        let identity = Arc::as_ptr(source) as *const () as usize;
+        if let Some((order, _)) = self.identities.get(&identity) {
             return *order;
         }
-        let order = self.next;
-        self.next = self
-            .next
-            .checked_add(1)
-            .expect("pointer fact source identity exhausted");
-        self.identities.insert(identity, order);
-        self.sources.insert(order, source);
+        let order = self.identities.len();
+        self.identities.insert(identity, (order, source.clone()));
         order
-    }
-
-    pub(super) fn remove(&mut self, identity: &usize) -> Option<usize> {
-        let order = self.identities.get(identity).copied()?;
-        self.identities.remove(identity);
-        self.sources.remove(&order);
-        Some(order)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&usize, &Arc<dyn PointerFactSource>)> {
-        self.sources.iter()
     }
 }
 
@@ -396,6 +384,41 @@ pub(super) fn byte_product_stride(
         .then_some((index, i64::from(stride)))
 }
 
+/// The terms of one class that stated equalities name: the words of 64-bit
+/// equalities that mention an address, and the pointers of pointer ones,
+/// with those that start a memory's padded objects. A
+/// read finds in `pointers` the other names of its bytes, also where only
+/// congruence makes them equal to its own.
+#[derive(Clone, Default)]
+pub(super) struct StatedEndpoints {
+    pub(super) words: PersistentSet<MachineAtom>,
+    pub(super) pointers: PersistentSet<Address>,
+}
+
+#[derive(Clone, Default)]
+struct StatedIndex {
+    endpoints: PersistentMap<u64, StatedEndpoints>,
+    /// The padded objects whose starts `endpoints` files beside the pointers
+    /// of equalities: a clause may name one by a load no equality mentions.
+    padded: PaddedObjectMap,
+}
+
+fn union_into_larger<T: Clone + Ord>(
+    left: PersistentSet<T>,
+    right: PersistentSet<T>,
+) -> PersistentSet<T> {
+    let (mut larger, smaller) = if left.len() > right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    for member in smaller.iter() {
+        crate::instrumentation::record_deterministic_work(1);
+        larger = larger.with_value(member.clone());
+    }
+    larger
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
     #[cfg(test)]
@@ -497,6 +520,9 @@ pub(super) struct TermClasses {
     // Completeness metadata for affine interval consumers, not equality facts.
     // Propagates once per affected class/application through indexed uses.
     non_affine_classes: PersistentSet<u64>,
+    // Literal byte offsets. Each is its own affine coordinate, whatever
+    // symbolic offset its class also holds.
+    literal_offsets: PersistentSet<u64>,
     affine_applications: PersistentMap<u64, PersistentSet<u64>>,
     // Only dependencies of an actual address receive an entry. An empty
     // entry remembers that these dependencies have already been linked.
@@ -505,13 +531,13 @@ pub(super) struct TermClasses {
     // existing class first learns a constant. Boolean observations do not.
     constant_uses: PersistentMap<u64, PersistentSet<u64>>,
     non_affine_address_blocks: PersistentSet<AddressBase>,
+    // The block each merged block was moved into, for a mark that arrives
+    // after the merge: `shift_addresses` leaves an address whose displacement
+    // it cannot spell in the old block. A block moves into one of no less
+    // weight, so these chains are short.
+    moved_blocks: PersistentMap<AddressBase, AddressBase>,
     address_blocks: PersistentMap<u64, AddressBase>,
     history: Option<Arc<MergeHistory>>,
-    // Node IDs are local to a registration prefix. Its identity can advance
-    // in place until another snapshot observes it. Only a fork that grows
-    // past a shared prefix needs to remember the old identity at its length.
-    registration_tip: Arc<()>,
-    registration_prefixes: PersistentMap<usize, Arc<()>>,
     address_uses: PersistentMap<AddressBase, PersistentMap<u64, Arc<AddressOffset>>>,
     address_nodes: PersistentSet<u64>,
     // A displacement definition is permanent for one raw address spelling.
@@ -539,6 +565,13 @@ pub(super) struct TermClasses {
     // Retained concrete address evidence follows typed class merges. This
     // disambiguates parameters sharing the external address-space block.
     storage_addresses: PersistentMap<u64, Option<Address>>,
+    // One freed allocation base per address class; see
+    // `EqualityGraph::freed_spellings`.
+    freed_addresses: PersistentMap<u64, Address>,
+    freed_places: freed_places::FreedPlaces,
+    /// Pointers a comparison found to have one numeric address, whose places
+    /// are related when the closure ends.
+    compared_addresses: imbl::Vector<(AddressOffset, AddressOffset)>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -601,22 +634,14 @@ pub(super) struct TermClasses {
     // `uint32` reads still to be related to their cell's `int32` read by σ
     // (R-mem at 32 bits).
     pending_unsigned_word_reads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
-    // Scalar reads, by node, whose version is a call the caller kept the
-    // cell across, to be united with the same read made before that call
-    // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
-    // the read's point and cell, its kind and width in bytes.
-    pending_call_kept_reads: Vec<(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::LoadKind,
-        u32,
-    )>,
-    // The endpoints of recorded true 64-bit equality facts, by class. A
-    // consumer that needs a recorded fact about a word (a pointer recovered
-    // from `word == address(p)`) finds the facts of every word equal to it.
+    // An exact read of a program T and the read at the last change to
+    // its object. Join them once their enclosing terms are registered.
+    pending_parameter_reads: Vec<(u64, u64)>,
+    // The endpoints of stated equalities, by class: a consumer that needs a
+    // stated fact about a term finds the facts of every term equal to it.
     // A merge moves the smaller set.
-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
+    // One allocation, as every recursive proof step holds this structure.
+    stated: Arc<StatedIndex>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -666,13 +691,12 @@ impl TermClasses {
             .unwrap_or_default()
     }
 
-    pub(super) fn adjust_pointer_fact(
+    pub(super) fn admit_pointer_fact(
         &mut self,
         address: u64,
         key: PointerFactKey,
         identity: (bool, usize),
         source: &Arc<dyn PointerFactSource>,
-        insert: bool,
     ) {
         crate::instrumentation::record_deterministic_work(1);
         let root = self.root(address);
@@ -692,31 +716,14 @@ impl TermClasses {
         let bucket = groups.get(&group).cloned().unwrap_or_default();
         // Admission ordinals stay shallow even for facts with large C states.
         // They preserve deterministic search order across allocation layouts.
-        if insert && !bucket.contains_key(&identity) {
+        if !bucket.contains_key(&identity) {
             // Payloads participate in union weighting, so a large class of
             // witnesses cannot be moved repeatedly by fresh singleton terms.
             self.class_links.set_weight(root, self.weight(root) + 1);
         }
-        let bucket = if insert {
-            bucket.with_inserted(identity, source.clone())
-        } else {
-            bucket.without_key(&identity)
-        };
-        if bucket.is_empty() {
-            groups.remove(&group);
-        } else {
-            groups.insert(group, bucket);
-        }
-        if groups.is_empty() {
-            keys.remove(&key);
-        } else {
-            keys.insert(key, groups);
-        }
-        if keys.is_empty() {
-            self.pointer_facts.remove(&root);
-        } else {
-            self.pointer_facts.insert(root, keys);
-        }
+        groups.insert(group, bucket.with_inserted(identity, source.clone()));
+        keys.insert(key, groups);
+        self.pointer_facts.insert(root, keys);
     }
 
     fn merge_pointer_facts(&mut self, moved: u64, kept: u64) {
@@ -744,34 +751,22 @@ impl TermClasses {
 }
 
 impl TermClasses {
-    pub(super) fn merges_since(&self, ancestor: &Self) -> Option<Vec<TermClassMerge>> {
-        let prefix = if self.nodes.len() == ancestor.nodes.len() {
-            &self.registration_tip
-        } else {
-            self.registration_prefixes.get(&ancestor.nodes.len())?
-        };
-        if !Arc::ptr_eq(prefix, &ancestor.registration_tip) {
-            return None;
-        }
-        let mut cursor = self.history.clone();
-        let previous = &ancestor.history;
-        let previous_depth = previous.as_ref().map_or(0, |node| node.depth);
+    pub(super) fn merge_depth(&self) -> usize {
+        self.history.as_ref().map_or(0, |node| node.depth)
+    }
+
+    /// The cursor belongs to an index stored in this graph. It cannot
+    /// originate in a sibling, even if both forks assigned the same IDs.
+    pub(super) fn merges_after(&self, depth: usize) -> Vec<TermClassMerge> {
         let mut merges = Vec::new();
-        while !match (&cursor, previous) {
-            (None, None) => true,
-            (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
-            _ => false,
-        } {
-            let node = cursor.as_ref()?;
-            if node.depth <= previous_depth {
-                return None;
-            }
+        let mut cursor = self.history.as_deref();
+        while let Some(node) = cursor.filter(|node| node.depth > depth) {
             crate::instrumentation::record_deterministic_work(1);
             merges.push(node.merge);
-            cursor = node.parent.clone();
+            cursor = node.parent.as_deref();
         }
         merges.reverse();
-        Some(merges)
+        merges
     }
 
     pub(super) fn address(&mut self, block: AddressBase, offset: AddressOffset) -> (u64, bool) {
@@ -844,18 +839,14 @@ impl TermClasses {
         value: u64,
         block: AddressBase,
     ) {
-        let address = self.read_address(address);
         let read = self.intern_read(retained_state, ReadResult::PointerAddress(kind), address);
         self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
     }
 
-    /// The operand of a read: the numeric address of `address`, not the
-    /// pointer. SymbolicMemory is addressed, so two reads of one state at equal
-    /// addresses read the same bytes even when the pointers are not equal
-    /// (a C pointer comparison states only an address equality). Equal
-    /// pointers have equal addresses, so pointer congruence still reaches
-    /// every read through this application.
+    /// The integer address of a pointer, as `address(p)` and C pointer
+    /// comparisons observe it. Equal pointers have equal integer addresses.
+    /// Never the operand of a read: see `cell_address`.
     pub(super) fn read_address(&mut self, address: u64) -> u64 {
         let numeric = self.intern_application(Application::UInt64Address(address));
         // The numeric address of a displaced pointer is the base's plus the
@@ -891,6 +882,13 @@ impl TermClasses {
             OffsetView::Constant(bytes) => bytes != 0,
             _ => false,
         };
+        if let Some(prior) = self.numeric_addresses.get(&root)
+            && *prior != pointer
+            && [prior, &pointer].map(|p| &p.base) == [&AddressBase::ExternalArgument; 2]
+        {
+            self.compared_addresses
+                .push_back((prior.offset.clone(), pointer.offset.clone()));
+        }
         if self
             .numeric_addresses
             .get(&root)
@@ -1093,6 +1091,14 @@ impl TermClasses {
             .flatten()
     }
 
+    pub(super) fn retain_freed_address(&mut self, id: u64, freed: &Address) {
+        self.freed_addresses.insert(self.root(id), freed.clone());
+    }
+
+    pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
+        self.freed_addresses.get(&self.root(id))
+    }
+
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
         let Some(moved_offsets) = self.offsets_by_address_block.get(&moved).cloned() else {
             return;
@@ -1155,27 +1161,57 @@ impl TermClasses {
         }
     }
 
+    fn ends_in_wide_index(offset: &AddressOffset) -> bool {
+        matches!(offset.view(),
+            OffsetView::Add(_, right) if matches!(right.view(),
+                OffsetView::Int64Scaled { unsigned: true, .. }))
+    }
+
+    // `(p + i) + j` and `p + (i + j)` both end in a wide index. The bounds of
+    // the complete displacement are stated on `i + j`, which only the second
+    // spelling retains. Prefer it whichever is registered first: translating
+    // an address into its class's base makes the first. Both start at one
+    // `p`: in `6 + k`, equal to `k + n`, the index is not the complete one.
+    fn joins_wide_indexes(joined: &AddressOffset, split: &AddressOffset) -> bool {
+        let (OffsetView::Add(start, _), OffsetView::Add(prefix, _)) = (joined.view(), split.view())
+        else {
+            return false;
+        };
+        Self::ends_in_wide_index(prefix)
+            && matches!(prefix.view(), OffsetView::Add(prefix, _) if prefix == start)
+    }
+
     // A wide supplier checks the final displacement in its uint64 coordinate.
     // Prefer that producer over a wide prefix followed by a signed displacement;
     // both denote the same checked address, but only the former retains the
     // native index on which the caller stated its window bounds.
     fn prefer_wide_offset(new: &AddressOffset, prior: &AddressOffset) -> bool {
-        let native = |offset: &AddressOffset| {
-            matches!(offset.view(),
-            OffsetView::Add(_, right) if matches!(right.view(),
-                OffsetView::Int64Scaled { unsigned: true, .. }))
-        };
-        native(new) && !native(prior)
+        match (
+            Self::ends_in_wide_index(new),
+            Self::ends_in_wide_index(prior),
+        ) {
+            (true, true) => Self::joins_wide_indexes(new, prior),
+            (new, prior) => new && !prior,
+        }
     }
 
     // An external-buffer spelling retains the complete caller coordinate.
     // A captured batch cursor's symbolic base can hide a prefix displacement;
     // choose the checked external producer on a tie without searching aliases.
     fn prefer_wide_address(new: &Address, prior: &Address) -> bool {
+        let outranks = |a: &Address, b: &Address| {
+            matches!(a.base, AddressBase::ExternalArgument)
+                && matches!(b.base, AddressBase::Symbolic(_))
+        };
+        if Self::ends_in_wide_index(&new.offset) == Self::ends_in_wide_index(&prior.offset) {
+            if outranks(new, prior) {
+                return true;
+            }
+            if outranks(prior, new) {
+                return false;
+            }
+        }
         Self::prefer_wide_offset(&new.offset, &prior.offset)
-            || !Self::prefer_wide_offset(&prior.offset, &new.offset)
-                && matches!(new.base, AddressBase::ExternalArgument)
-                && matches!(prior.base, AddressBase::Symbolic(_))
     }
 
     fn additive_offset_is_wide(offset: &AddressOffset) -> bool {
@@ -1310,9 +1346,9 @@ impl TermClasses {
         kept: &AddressBase,
         delta: &AffineOffset,
     ) {
+        self.moved_blocks.insert(moved.clone(), kept.clone());
         if !self.affine_addresses_complete(moved) {
-            self.non_affine_address_blocks =
-                self.non_affine_address_blocks.with_value(kept.clone());
+            self.mark_non_affine_block(kept.clone());
         }
         let Some(uses) = self.address_uses.get(moved).cloned() else {
             return;
@@ -1362,6 +1398,20 @@ impl TermClasses {
         !self.non_affine_address_blocks.contains(block)
     }
 
+    /// Mark a block, and each block it has since moved into. A marked block's
+    /// successors are already marked.
+    fn mark_non_affine_block(&mut self, mut block: AddressBase) {
+        while !self.non_affine_address_blocks.contains(&block) {
+            crate::instrumentation::record_deterministic_work(1);
+            self.non_affine_address_blocks =
+                self.non_affine_address_blocks.with_value(block.clone());
+            let Some(kept) = self.moved_blocks.get(&block).cloned() else {
+                return;
+            };
+            block = kept;
+        }
+    }
+
     /// Install completeness edges backwards from an address on first use.
     /// Congruence tracks every application, but an alias of a scrutinee
     /// should not invalidate all its matches just to answer an address
@@ -1376,23 +1426,34 @@ impl TermClasses {
             }
             let application = *self.applications.get(&id).expect("registered application");
             for child in application.operands() {
-                let root = self.root(child);
-                if !self.watch_affine_operand(id, class, root, &mut pending) {
+                if !self.watch_affine_operand(id, class, child, &mut pending) {
                     break;
                 }
             }
         }
     }
 
-    /// Record one demanded edge. Registration already reads the root of
-    /// each operand. Only an older subtree needs a separate traversal.
+    /// Whether an application on this operand has a value its spelling's affine
+    /// coordinate does not describe. The operand is as written, not its class.
+    fn is_non_affine_operand(&self, operand: u64) -> bool {
+        self.non_affine_classes.contains(&self.root(operand))
+            && !self.literal_offsets.contains(&operand)
+    }
+
+    /// Record one demanded edge. Only an older subtree needs a separate
+    /// traversal. A literal offset needs no edge: `k == 0` puts `4 * k` in the
+    /// class of offset 0, which says nothing of another block's offset 0.
     fn watch_affine_operand(
         &mut self,
         id: u64,
         class: u64,
-        root: u64,
+        operand: u64,
         pending: &mut Vec<u64>,
     ) -> bool {
+        if self.literal_offsets.contains(&operand) {
+            return true;
+        }
+        let root = self.root(operand);
         if self.non_affine_classes.contains(&root) {
             self.mark_non_affine(class);
             return false;
@@ -1446,8 +1507,7 @@ impl TermClasses {
                 let application = *self.applications.get(id).expect("application");
                 if let Application::Address(block, _) = application {
                     let block = self.address_blocks.get(&block).expect("address block");
-                    self.non_affine_address_blocks =
-                        self.non_affine_address_blocks.with_value(block.clone());
+                    self.mark_non_affine_block(block.clone());
                 }
                 // Remove already-affected parents from the completeness-use
                 // index. A later fork must not revisit them just because one
@@ -1660,6 +1720,9 @@ impl TermClasses {
             Node::PointerConstructor { wide } => {
                 self.constructor_heads.insert(id, 3 + usize::from(*wide));
             }
+            Node::Constant(_) => {
+                self.literal_offsets = self.literal_offsets.with_value(id);
+            }
             // Only a transparent field type tag can be stripped by
             // injectivity. An observation of an input may lose information.
             Node::ArgumentTag(
@@ -1747,13 +1810,6 @@ impl TermClasses {
         }
         #[cfg(test)]
         self.sorts.record(id, &node);
-        // A live copy or a descendant's saved prefix keeps this tip
-        // shared. Siblings must split even for identical new terms.
-        if Arc::get_mut(&mut self.registration_tip).is_none() {
-            let previous = std::mem::take(&mut self.registration_tip);
-            self.registration_prefixes
-                .insert(self.nodes.len(), previous);
-        }
         self.nodes.insert(node, id);
         if let Some(application) = application {
             self.register_application(id, application);
@@ -1856,18 +1912,8 @@ impl TermClasses {
                 self.join(MergeRule::ReadTransport, (signed, cast));
                 continue;
             }
-            // A read whose version is a call the caller kept the cell across
-            // is the same read made before that call: unconditional edge
-            // metadata, one indexed lookup, one read interned, one union.
-            if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
-                    &point, &pointer, kind, bytes,
-                ) else {
-                    continue;
-                };
-                let source = self.intern_selected_read(&source);
-                self.join(MergeRule::ReadTransport, (id, source));
+            if let Some(pair) = self.pending_parameter_reads.pop() {
+                self.join(MergeRule::ReadTransport, pair);
                 continue;
             }
             let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {
@@ -1880,46 +1926,64 @@ impl TermClasses {
     }
 
     pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
-        let root = self.root(id);
-        let endpoints = self
-            .wide_equation_endpoints
-            .get(&root)
-            .cloned()
-            .unwrap_or_default();
-        if !endpoints.contains(&term) {
-            self.wide_equation_endpoints
-                .insert(root, endpoints.with_value(term));
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.words.contains(&term) {
+            endpoints.words = endpoints.words.with_value(term);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
         }
     }
 
-    /// The recorded equality endpoints in `term`'s class.
-    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
-        self.wide_equation_endpoints
+    pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.pointers.contains(&pointer) {
+            endpoints.pointers = endpoints.pointers.with_value(pointer);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
+        }
+    }
+
+    pub(super) fn has_stated_endpoints(&self) -> bool {
+        !self.stated.endpoints.is_empty()
+    }
+
+    /// The starts of padded objects `objects` holds that were not filed when
+    /// this was last asked, or changed since. Visits the changes alone.
+    pub(super) fn padded_starts_to_file(&mut self, objects: &PaddedObjectMap) -> Vec<Address> {
+        if self.stated.padded.diff(objects).next().is_none() {
+            return Vec::new();
+        }
+        let entering = padded_starts_entering(&self.stated.padded, objects)
+            .cloned()
+            .collect();
+        Arc::make_mut(&mut self.stated).padded = objects.clone();
+        entering
+    }
+
+    pub(super) fn stated_endpoints_of_class(&self, id: u64) -> StatedEndpoints {
+        self.stated
+            .endpoints
             .get(&self.root(id))
             .cloned()
             .unwrap_or_default()
     }
 
-    fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
-        let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
+    fn merge_stated_endpoints(&mut self, moved: u64, kept: u64) {
+        let Some(moved_endpoints) = self.stated.endpoints.get(&moved).cloned() else {
             return;
         };
-        self.wide_equation_endpoints.remove(&moved);
-        let kept_endpoints = self
-            .wide_equation_endpoints
-            .get(&kept)
-            .cloned()
-            .unwrap_or_default();
-        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
-            (moved_endpoints, kept_endpoints)
-        } else {
-            (kept_endpoints, moved_endpoints)
+        let endpoints = &mut Arc::make_mut(&mut self.stated).endpoints;
+        endpoints.remove(&moved);
+        let kept_endpoints = endpoints.get(&kept).cloned().unwrap_or_default();
+        let merged = StatedEndpoints {
+            words: union_into_larger(moved_endpoints.words, kept_endpoints.words),
+            pointers: union_into_larger(moved_endpoints.pointers, kept_endpoints.pointers),
         };
-        for endpoint in smaller.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            larger = larger.with_value(endpoint.clone());
-        }
-        self.wide_equation_endpoints.insert(kept, larger);
+        endpoints.insert(kept, merged);
     }
 
     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
@@ -2156,6 +2220,10 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
+        // Two pointers with nothing added become one class.
+        if [left, right].map(freed_places::is_sum) != [false; 2] {
+            self.relate_places(left, right);
+        }
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
@@ -2195,7 +2263,7 @@ impl TermClasses {
         for operand in application.operands() {
             let root = self.root(operand);
             if watch {
-                watch = self.watch_affine_operand(id, class, root, &mut dependencies);
+                watch = self.watch_affine_operand(id, class, operand, &mut dependencies);
             }
             if matches!(
                 application,
@@ -2576,14 +2644,14 @@ impl TermClasses {
                 self.retain_condition_truth(id, truth);
             }
         }
-        if signature
+        let written = *self.applications.get(&id).expect("registered application");
+        if written
             .operands()
-            .any(|operand| self.non_affine_classes.contains(&operand))
+            .any(|operand| self.is_non_affine_operand(operand))
         {
             if let Application::Address(block, _) = signature {
                 let block = self.address_blocks.get(&block).expect("address block");
-                self.non_affine_address_blocks =
-                    self.non_affine_address_blocks.with_value(block.clone());
+                self.mark_non_affine_block(block.clone());
             }
             self.mark_non_affine(id);
         }
@@ -2829,7 +2897,7 @@ impl TermClasses {
             self.merge_affine_applications(moved, kept);
             let weight = self.weight(kept) + self.weight(moved);
             self.merge_address_offsets(moved, kept, &mut pending);
-            self.merge_wide_equation_endpoints(moved, kept);
+            self.merge_stated_endpoints(moved, kept);
             if let Some(moved_addresses) = self.addresses_by_offset.get(&moved).cloned() {
                 let mut kept_addresses = self
                     .addresses_by_offset
@@ -2846,6 +2914,11 @@ impl TermClasses {
                 self.addresses_by_offset.insert(kept, kept_addresses);
             }
             self.merge_storage_addresses(moved, kept);
+            if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
+                self.freed_addresses.remove(&moved);
+                self.freed_addresses.insert(kept, freed);
+            }
+            self.freed_places.merge(moved, kept);
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);
@@ -3058,6 +3131,7 @@ impl TermClasses {
         }
         self.closing = was_closing;
         if !was_closing {
+            self.relate_compared_addresses();
             self.fire_queued_constructor_matches();
         }
         changed
@@ -3344,8 +3418,8 @@ mod tests {
         let other = Address::symbolic(Variable(895_051));
         let alias = Address::symbolic(Variable(895_052));
         let mut graph = EqualityGraph::default();
-        graph.address_class(&base.with_offset(add(var(895_053), var(895_054))));
-        graph.address_class(&other.offset_by_bytes(8));
+        graph.register_address(&base.with_offset(add(var(895_053), var(895_054))));
+        graph.register_address(&other.offset_by_bytes(8));
         let sibling = graph.clone();
         graph.add_offset_equality(&var(895_053), &var(895_055));
         assert!(!graph.affine_addresses_complete(&base.base));
@@ -3353,11 +3427,78 @@ mod tests {
         assert!(sibling.affine_addresses_complete(&base.base));
         // A newly registered parent inherits the already-affected operand.
         let late = Address::symbolic(Variable(895_056));
-        graph.address_class(&late.with_offset(add(var(895_055), var(895_057))));
+        graph.register_address(&late.with_offset(add(var(895_055), var(895_057))));
         assert!(!graph.affine_addresses_complete(&late.base));
         graph.add_equality(&base, &alias);
         assert!(!graph.affine_addresses_complete(&alias.base));
         assert!(graph.affine_addresses_complete(&other.base));
+    }
+
+    /// `k == 0` puts `4 * k` in the class of offset 0. Every block has an
+    /// address there, and only one with an address at `4 * k` is affected.
+    #[test]
+    fn a_literal_offset_equal_to_a_symbolic_one_affects_only_blocks_that_use_it() {
+        for value in [0, 1] {
+            let index = crate::kernel::test_terms::int32_variable(895_100);
+            let scaled = crate::kernel::test_terms::scaled_int32_node(index.clone(), 4);
+            let array = Address::symbolic(Variable(895_101));
+            let block = Address::symbolic(Variable(895_102));
+            let late = Address::symbolic(Variable(895_103));
+            let mut graph = EqualityGraph::default();
+            for base in [&array, &block] {
+                graph.register_address(base);
+                graph.register_address(&base.offset_by_bytes(4));
+            }
+            graph.register_address(&array.with_offset(scaled.clone()));
+            graph.add_int32_equality(&index, &crate::kernel::test_terms::int32_literal(value));
+            assert!(!graph.affine_addresses_complete(&array.base));
+            assert!(graph.affine_addresses_complete(&block.base));
+            // Addresses registered later follow the same rule.
+            graph.register_address(&late.offset_by_bytes(4));
+            graph.register_address(&late);
+            assert!(graph.affine_addresses_complete(&late.base));
+            graph.register_address(&late.with_offset(scaled.clone()));
+            assert!(!graph.affine_addresses_complete(&late.base));
+        }
+    }
+
+    /// `p == a + 4 * k` and `k == 0`, learned in any order with `a` and `p`
+    /// registered before or after: `a` and `p` overlap at coordinates that
+    /// differ, so neither block may be reported complete.
+    #[test]
+    fn a_pointer_at_a_symbolic_offset_that_is_a_literal_stays_incomplete() {
+        let index = crate::kernel::test_terms::int32_variable(895_110);
+        let scaled = crate::kernel::test_terms::scaled_int32_node(index.clone(), 4);
+        for (a, p) in [(895_111, 895_112), (895_112, 895_111)] {
+            let array = Address::symbolic(Variable(a));
+            let pointer = Address::symbolic(Variable(p));
+            for order in 0..24 {
+                let mut steps = vec![0, 1, 2, 3];
+                let mut rest = order;
+                let mut graph = EqualityGraph::default();
+                while !steps.is_empty() {
+                    let step = steps.remove(rest % steps.len());
+                    rest /= steps.len() + 1;
+                    match step {
+                        0 => drop(graph.register_address(&array)),
+                        1 => drop(graph.register_address(&pointer)),
+                        2 => drop(graph.add_equality(&pointer, &array.with_offset(scaled.clone()))),
+                        _ => drop(graph.add_int32_equality(
+                            &index,
+                            &crate::kernel::test_terms::int32_literal(0),
+                        )),
+                    };
+                }
+                assert!(
+                    !graph.affine_addresses_complete(&array.base),
+                    "order {order}"
+                );
+                assert!(
+                    !graph.affine_addresses_complete(&pointer.base),
+                    "order {order}"
+                );
+            }
+        }
     }
 
     #[test]

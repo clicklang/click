@@ -7,6 +7,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let sum = format!("x{}", " + 1".repeat(size));
+        let literals = format!("0{}", " + 1".repeat(size));
         let mut aliases = String::from("let v0 = x; ");
         for i in 1..size / 2 {
             aliases.push_str(&format!("let v{i} = v{}; ", i - 1));
@@ -16,6 +17,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
             "function first<T>(x: T, y: T) -> T {{ x }}
              theorem observe(x: uint32, n: Integer) {{
                  ensures type_of(first(n, {sum})) == type(Integer);
+                 ensures type_of(first(1, {literals})) == tag(pack({literals}));
                  ensures type_of(first({aliases}v{last} + 1, x)) == type(uint32);
              }}"
         );
@@ -56,7 +58,7 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
         for index in 0..size {
             functions.insert(format!("other{index}"), signature());
         }
-        types.enter_declaration([("x".into(), byte.clone())]);
+        types.enter_declaration([("x".into(), byte.clone())], &NO_TYPE_BOUNDS);
         let cost = |width| {
             let mut sum = T::IntegerLiteral("4294967295".into());
             for _ in 0..width {
@@ -132,6 +134,7 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             fixed
                 .into_iter()
                 .chain((0..size).map(|i| (format!("unused{i}"), ClickType::Integer))),
+            &NO_TYPE_BOUNDS,
         );
         // A source parameter and a lexical binder can have the same name.
         // Qualified lookup must still select the byte in the source index.
@@ -246,6 +249,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             }
             work
         };
+        let literal = || T::IntegerLiteral("1".into());
+        let literals = || T::Add(Box::new(literal()), Box::new(literal()));
         let mut many = vec![sum(1); size];
         many[size - 1] = name("x");
         let last = measure(many.clone(), None);
@@ -271,6 +276,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         samples.push((
             [
                 fold_work(4),
+                measure(vec![literal(), literal()], None),
+                measure(vec![literals(), literal()], None),
                 measure(vec![sum(4), name("x")], None),
                 measure(vec![sum(4), name("local")], None),
                 measure(vec![sum(4), T::ProgramBinding("y".into())], None),
@@ -278,6 +285,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             ],
             [
                 fold_work(size),
+                measure(vec![literal(); size], None),
+                measure(vec![literals(); size], None),
                 measure(vec![sum(size), name("x")], None),
                 measure(vec![sum(size), name("n")], None),
                 last,
@@ -294,5 +303,125 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         for (&a, &b) in small.iter().zip(large) {
             assert!(a > 0 && a < b && b <= 5 * a, "{samples:?}");
         }
+    }
+}
+
+#[test]
+fn unsigned_calculations_retain_their_bound_in_a_saved_scope() {
+    use SyntaxTerm as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let types = ConstructorTypes::new([], [], [], []);
+    let ty = ClickType::Parameter("U".to_owned());
+    let mut costs = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut bounds =
+            TypeBounds::from([("U".to_owned(), TypeBound::from(["uintn".to_owned()]))]);
+        for i in 0..size {
+            bounds.insert(
+                format!("Unused{i}"),
+                TypeBound::from(["Packable".to_owned()]),
+            );
+        }
+        types.enter_declaration([("x".to_owned(), ty.clone())], &bounds);
+        let saved = types.snapshot();
+        types.enter_declaration([], &NO_TYPE_BOUNDS);
+        assert!(!types.is_unsigned_parameter("U"));
+        let opened = saved.open();
+        assert!(Arc::ptr_eq(
+            &saved.variables.type_bounds,
+            &opened.variables.borrow().type_bounds,
+        ));
+        let cost = |length| {
+            let mut sum = T::Binding("x".into());
+            for _ in 0..length {
+                sum = T::Add(Box::new(sum), Box::new(T::IntegerLiteral("1".into())));
+            }
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                opened.push_expected(&mut sum, &ty).unwrap();
+                let T::MachineContext(word, value) = &sum else {
+                    panic!("missing unsigned parameter");
+                };
+                assert_eq!(machine_context::lexical_type(*word), ty);
+                machine_context::check(*word, value, |leaf| {
+                    let result = opened.known_type(leaf);
+                    assert_eq!(result.as_ref(), Some(&ty));
+                    Ok(result)
+                })
+                .unwrap();
+            });
+            work
+        };
+        // Compare the same prepared scope at each size. The first
+        // calculation in a session may also initialize the parameter.
+        let initial = cost(1);
+        let fixed = cost(1);
+        assert!(initial <= fixed + 1, "initial={initial}, fixed={fixed}");
+        costs.push((fixed, cost(size)));
+    }
+    for pair in costs.windows(2) {
+        assert_eq!(pair[0].0, pair[1].0, "{costs:?}");
+        assert!(
+            pair[0].0 > 0 && pair[0].1 < pair[1].1 && pair[1].1 <= 5 * pair[0].1,
+            "{costs:?}"
+        );
+    }
+}
+
+#[test]
+fn unsigned_word_operators_use_each_prepared_child_once() {
+    use SyntaxTerm as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let types = ConstructorTypes::new([], [], [], []);
+    let ty = ClickType::Parameter("U".to_owned());
+    let mut work = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut bounds =
+            TypeBounds::from([("U".to_owned(), TypeBound::from(["uintn".to_owned()]))]);
+        for i in 0..size {
+            bounds.insert(
+                format!("Unused{i}"),
+                TypeBound::from(["Packable".to_owned()]),
+            );
+        }
+        types.enter_declaration([("x".to_owned(), ty.clone())], &bounds);
+        let cost = |length| {
+            let mut expression = T::Binding("x".into());
+            let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
+                for i in 0..length {
+                    let a = Box::new(std::mem::replace(&mut expression, T::ResourceWildcard));
+                    let b = Box::new(T::IntegerLiteral("1".into()));
+                    let term = match i % 4 {
+                        0 => T::BitwiseXor(a, b),
+                        1 => T::ShiftLeft(a, b),
+                        2 => T::Remainder(a, b),
+                        _ => T::BitwiseNot(a),
+                    };
+                    expression = types.unsigned_operation(term).unwrap();
+                    let T::MachineContext(word, value) = &expression else {
+                        panic!("missing word context");
+                    };
+                    assert_eq!(machine_context::lexical_type(*word), ty);
+                    machine_context::check(*word, value, |leaf| {
+                        if let T::MachineContext(_, inner) = leaf {
+                            assert!(!matches!(inner.as_ref(), T::MachineContext(..)));
+                        }
+                        let result = types.known_type(leaf);
+                        assert_eq!(result.as_ref(), Some(&ty));
+                        Ok(result)
+                    })
+                    .unwrap();
+                }
+            });
+            units
+        };
+        let _first = cost(4);
+        work.push((cost(4), cost(size)));
+    }
+    for pair in work.windows(2) {
+        assert_eq!(pair[0].0, pair[1].0, "{work:?}");
+        assert!(
+            pair[0].0 > 0 && pair[0].1 < pair[1].1 && pair[1].1 <= 5 * pair[0].1,
+            "{work:?}"
+        );
     }
 }

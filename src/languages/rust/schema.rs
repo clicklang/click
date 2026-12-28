@@ -19,6 +19,10 @@ pub struct RustExport {
     pub records: Vec<Record>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<Enum>,
+    /// The layout of each datatype value the functions and structs hold. A
+    /// capture made before layouts were recorded has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_layouts: Vec<ValueLayout>,
     pub functions: Vec<Function>,
 }
 
@@ -29,9 +33,15 @@ pub struct Span {
     pub column: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Type {
+    /// Opaque by-value handle borrowing an element range. The library
+    /// defines its logical observations and permissions.
+    Borrowed {
+        constructor: String,
+        element: Box<Type>,
+    },
     // Named Charon-only shared-byte chunk protocol; not general external ADTs.
     ChunkIterator,
     ChunkOption,
@@ -99,14 +109,8 @@ pub enum Type {
     Box {
         pointee: Box<Type>,
     },
-    /// An `Option<Box<R>>`: the address of the box's allocation, or null
-    /// for `None`.
-    OptionBox {
-        pointee: Box<Type>,
-    },
-    /// A `Vec<T>` of a scalar: the value of the library's primitive type
-    /// `Vec<T>`, the sequence the vector holds. Its heap buffer and capacity
-    /// are outside the model.
+    /// A logical sequence with its source element type retained for
+    /// instantiation of the library's ownership contracts.
     Vec {
         element: Box<Type>,
     },
@@ -176,6 +180,32 @@ impl Type {
         }
     }
 
+    /// The element and mutability of an opaque generic slice loan.
+    pub(super) fn slice_handle(&self) -> Option<(&Type, bool)> {
+        match self {
+            Self::Borrowed {
+                constructor,
+                element,
+            } => match constructor.as_str() {
+                "SliceRef" => Some((element, false)),
+                "SliceMut" => Some((element, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A split returns two handles with identical element type and mutability.
+    pub(super) fn split_half(&self) -> Option<&Type> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let [left, right] = components.as_slice() else {
+            return None;
+        };
+        (left == right && left.slice_handle().is_some()).then_some(left)
+    }
+
     /// The element type and mutability of `&[T]` or `&mut [T]`. A string
     /// reference first needs a conversion such as `str::as_bytes`.
     pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {
@@ -190,6 +220,31 @@ impl Type {
 
     pub fn is_str_ref(&self) -> bool {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
+    }
+
+    /// Whether this is `Option<&T>`, which can hold no mutable loan.
+    pub(crate) fn is_optional_shared_reference(&self) -> bool {
+        self.optional_loan_element().is_some()
+            && matches!(self, Self::Enum { name }
+                if !super::names::split_type_arguments(name).1[0].starts_with("&mut "))
+    }
+
+    /// Borrowed Option instances keep the reference spelling in their
+    /// importer identity, even when the lowered pointer looks like a box.
+    pub(crate) fn optional_loan_element(&self) -> Option<String> {
+        let Self::Enum { name } = self else {
+            return None;
+        };
+        let (path, args) = super::names::split_type_arguments(name);
+        let [arg] = args.as_slice() else {
+            return None;
+        };
+        if path != super::names::path_name(&["core", "option", "Option"]) || arg == "&str" {
+            return None;
+        }
+        arg.strip_prefix("&mut ")
+            .or_else(|| arg.strip_prefix('&'))
+            .map(str::to_owned)
     }
 
     pub fn is_wide_reference(&self) -> bool {
@@ -256,10 +311,52 @@ impl Type {
         })
     }
 
+    /// The source type used to select a value's ownership rule. Shared
+    /// references and other non-owning program values need no rule.
+    pub fn resource_type_name(&self) -> Option<String> {
+        match self {
+            Self::Parameter { name } | Self::Record { name } | Self::Enum { name } => {
+                Some(name.clone())
+            }
+            Self::Borrowed {
+                constructor,
+                element,
+            } => {
+                let mut name = constructor.clone();
+                super::names::push_type_argument(&mut name, &element.resource_type_name()?);
+                Some(name)
+            }
+            Self::Box { pointee } => {
+                let mut name = String::from("Box");
+                super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
+                Some(name)
+            }
+            Self::Vec { element } => {
+                Some(super::names::vec_type_name(&element.resource_type_name()?))
+            }
+            scalar => scalar.scalar_name().map(str::to_owned),
+        }
+    }
+
+    /// An imported value carried by one datatype in a program slot.
+    pub fn is_algebraic_value(&self) -> bool {
+        matches!(self, Type::Enum { .. } | Type::Vec { .. })
+    }
+
     /// An integer or `bool`: what a scalar parameter, result or field is.
     pub fn is_scalar(&self) -> bool {
         self.is_integer() || *self == Type::Bool
     }
+}
+
+/// The size and alignment the compiler gave a datatype value: an enum, a
+/// tuple or a library value.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueLayout {
+    pub value_type: Type,
+    pub size: u32,
+    pub alignment: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -276,8 +373,7 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub symbolic: bool,
 }
-/// The drop of the value in a box, `*b`, by its type: the same drop a
-/// local of that type has.
+/// Destruction by value, also used recursively for fields and box contents.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueDrop {
@@ -289,6 +385,11 @@ pub enum ValueDrop {
     /// The abstract drop, `mem::drop<T>(*b)`: a type parameter's value or a
     /// generic struct.
     Abstract { value_type: Type },
+    /// Each variant drops its initialized fields in declaration order.
+    Enum {
+        name: String,
+        variants: Vec<(String, Vec<ValueDrop>)>,
+    },
     /// A box in the box, of type `value_type`: Rust's box drop of `*b`, the
     /// drop of `**b` and then the free of `*b`, a box of `record`.
     Box {
@@ -313,7 +414,7 @@ pub enum Destructor {
 /// `spec enum` of the same name, which the import declares for the sidecar.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enum {
     pub name: String,
@@ -323,7 +424,7 @@ pub struct Enum {
     pub arguments: Vec<Type>,
     pub variants: Vec<Variant>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
     pub name: String,
@@ -435,6 +536,10 @@ pub struct Function {
     /// function of this path, `click::rust::u32::min`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_method: Option<String>,
+    /// Its type parameters the source bounds by `Copy`: a sidecar may
+    /// write that bound on no other.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub copy_parameters: BTreeSet<String>,
     pub span: Span,
     /// The function's statements as written, by their `statement(i)...`
     /// paths, in preorder; a MIR `Site` names one by its index here.
@@ -546,8 +651,6 @@ pub enum Expression {
     Boolean {
         value: bool,
     },
-    /// The `None` of an `Option<Box<R>>`: the null address.
-    NoneBox,
     Local {
         name: MirLocalId,
     },
@@ -997,17 +1100,10 @@ pub enum MirTerminator {
     Panic {
         message: String,
     },
-    /// Rust's drop of a box: the drop of the value in it, `contents`, then
-    /// the library's free of the box. `contents` is nothing when the value
-    /// was moved out or has no drop.
-    BoxFree {
+    /// Drop a local by its type, including only the active variant of an enum.
+    DropValue {
         local: MirLocalId,
-        record: String,
-        #[serde(default, skip_serializing_if = "ValueDrop::is_nothing")]
-        contents: ValueDrop,
-        /// Whether `local` is an `Option<Box<R>>`, null for `None`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        optional: bool,
+        action: ValueDrop,
         target: usize,
     },
 }
@@ -1020,7 +1116,7 @@ impl MirTerminator {
             Self::Goto { target }
             | Self::Drop { target, .. }
             | Self::Call { target, .. }
-            | Self::BoxFree { target, .. } => vec![*target],
+            | Self::DropValue { target, .. } => vec![*target],
             Self::If {
                 then_target,
                 else_target,

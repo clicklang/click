@@ -102,6 +102,12 @@ while normal scalar statements continue. One object-free
 `try` with exactly one named by-value `catch (int name)` is also supported.
 The handler binds the thrown payload and resumes from the thrown state, so a
 caller can catch a verified helper's exception without declaring `throws`.
+A throw inside a `while` reaches a `catch` around the loop too. The proof after
+the `loop` follows it into the handler, and an `otherwise { finish(); ... }`
+block in the `loop` proves the path on which the test is false
+(`mdtests/cpp_a_throw_in_a_loop_reaches_the_handler_around_it.md`). A loop that
+can throw to the handler from more than one place is refused, and so is a claim
+about the function's exit written after such a throw inside `maintain`.
 One narrow unwinding case is also supported: a `try` block may first
 construct destructible automatic guards, then call a potentially throwing
 helper. Each guard's public, non-virtual constructor and destructor must be explicitly
@@ -184,6 +190,10 @@ ends a record with trivial destruction through the global `operator delete`,
 needing the same resources as `free`; deleting null does nothing
 (`mdtests/cpp_new_delete.md`). Array `new` and `delete[]`, placement `new`,
 class-specific allocation functions and `new` in a declaration are refused.
+`allocation(p, n)` does not record which allocator made the block, so Click
+accepts a block from `new` that a verified C function passes to `free`, or one
+from `malloc` that is passed to `delete`, both undefined in C++; match them
+yourself.
 
 A field may have a constant default member initializer, `Node* head =
 nullptr;` or `unsigned long count = 0;`. A local built by the record's implicit
@@ -436,6 +446,11 @@ resource-bearing exceptional contracts and returns from guarded `try` regions
 remain outside the supported surface slice.
 
 ## Callbacks and nested calls
+
+The [ordered keys example](https://github.com/clicklang/click/blob/master/examples/ordered-keys/boolean.click) checks the result of a
+Boolean function pointer in both directions. When neither direction
+holds, the keys are equal by the pure [order laws](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click).
+The argument says nothing about equality of the whole records.
 
 A function-pointer parameter is a callback, as in C. Its type is a pointer to a
 `noexcept`, non-variadic function whose parameters and result are bools,
@@ -1106,6 +1121,19 @@ The importer retains the class and method identities from Clang. The artifact
 contains no allocator layout, object fields, or library body
 (`tests/cpp_import.rs::byte_vector_size_uses_a_layout_free_catalog_contract`).
 
+### Constrained templates at concrete types
+
+For a comparison that depends on overload resolution, export the calling
+function with its concrete specializations. Check a separate method
+contract at each specialization. In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.cpp),
+`KeyOrder` requires a well-formed nonthrowing comparison expression.
+[The sidecar](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.click) checks that the signed policy orders
+inputs in one direction and the unsigned policy in the other. Inferring
+direction from concept satisfaction alone would give the wrong answer
+for one of them. See `mdtests/cpp_concept_selected_overload.md` for that
+failed obligation. This approach uses concrete instantiations, outside
+the uniform-body `templates` mode below.
+
 ### Class templates verified once
 
 A class template a source lists in `templates`, `Cell<T>`, is also exported at
@@ -1144,19 +1172,27 @@ class; that field and each after it lie at `offsetof(Node<T>, value)`, and
 the record's size is `sizeof(Node<T>)`, terms that are each instance's own
 numbers. Two fields of one object are apart by the layout, whatever their
 offsets, and each lies inside the object's `sizeof(Node<T>)` bytes. So
-`*p` for a `Node<T>* p` is `p[0u64..sizeof(Node<T>)]`, `new Node<T>`
+`*p` for a `Node<T>* p` owns `sizeof(Node<T>)` bytes, `new Node<T>`
 allocates `sizeof(Node<T>)` bytes, `owns allocation(p, sizeof(Node<T>))`
 states that allocation, and a `T&` parameter owns `sizeof(T)` bytes. A claim
 that a size is one number, `sizeof(Pair<T>) == 16`, does not hold for every
 `T` and fails
 ([`mdtests/cpp_class_template_size_depends_on_its_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_class_template_size_depends_on_its_arguments.md)).
+A range counts the elements its base points to, and an instance reads the
+clause at its own types, so a range on a `T*` or `Node<T>*` is refused: write
+`*p` for the whole object, or a range from a pointer to bytes,
+`(p as (uint8 *))[0u64..sizeof(T)]`
+([`mdtests/cpp_a_generic_range_does_not_grow_at_an_instance.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_range_does_not_grow_at_an_instance.md)).
 
 A resource takes type parameters as a method does, `resource nodes<T>(p:
 Node<T>*) { field items: List<T>; ... }`, and each use names its arguments,
 `nodes<T>(this->head)` in a generic method and `nodes<int>(stack.head)` in a
 caller. The sidecar writes the resource out at its own parameters, checked
 once for every `T`, and at each argument list a use names, the written
-instance methods' included, each laid out at its types. A generic spec
+instance methods' included, each laid out at its types. An integer argument may
+be written `int` or `int32`: both name one instance
+([`mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)).
+A generic spec
 function, `function length<T>(xs: List<T>) -> Integer`, may compute with
 Integer, and a contract or proof unfolds it at a list of abstract values
 ([`mdtests/cpp_generic_resource_checked_once.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_resource_checked_once.md)).
@@ -1165,6 +1201,21 @@ stack's `pop` does, is proved once too: a read of a node's `T` field whose
 bytes no store changed since the resource stated its value is that value,
 whether the read is the C body's (`out = node->value`) or a `fold`'s
 (`fact p->value == value` at a later point).
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_optional_pointer.md)
+uses one `buffer<T>` for two class templates. For a non-null `Cell<T>* p`,
+the buffer owns `allocation(p, sizeof(Cell<T>))` and `*p`. For null it
+owns nothing.
+
+- `Owner<T>::insert` consumes the buffer and produces it at the stored
+  pointer. `take` returns the buffer with the pointer and clears the slot.
+  Transferring a cell this way leaves two destructors to run. Only the
+  destination deletes the cell. [Giving both owners the same pointer](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_two_owners.md)
+  leaves one destructor without its required buffer.
+- `Loan<T>::insert` and `take` use `views`. The destructor can clear the
+  slot but [cannot delete the cell](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_borrow_delete.md).
+  In `fresh`, the caller proves the value survives destruction of the
+  borrowing slot and then deletes its own cell.
 
 The exporter keeps the body the same at every type argument. It refuses a
 listed template, or a template its generic bodies use at abstract arguments,
@@ -1497,6 +1548,14 @@ translation unit, and the termination check refuses the cycles it cannot see:
 one that crosses linked sources through a virtual method, and one that returns
 to a class template's method through another instance
 (`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+An external function may call the virtual methods of any object its parameters
+reach, so an override that hands such an object to one that could
+call it back is refused too
+(`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
+So may a virtual method declared `extern` that is not pure, since its body is
+not seen (`mdtests/cpp_virtual_method_with_an_unseen_body_calls_back_rejected.md`).
+A call to a pure one reaches only its overrides: the qualified call
+`Base::put(...)`, which would run a definition of its own, is not supported.
 
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
@@ -1537,9 +1596,15 @@ template instance or local to a function template's or generic lambda's
 instance
 (`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
 through a virtual method reaches its overrides, so a call back through the
-interface from an override is refused as recursion. Overrides in other
-translation units are not seen, and are trusted to keep the interface, as any
-unverified code is.
+interface from an override is refused as recursion. Converting an object to a
+polymorphic base class brings every override the object carries into the
+artifact too, though no call there reaches them: another source may make the
+call. So each such override needs a contract that keeps the interface
+(`a_converted_object_brings_its_overrides_to_the_linked_sources` in
+`tests/cpp_import.rs`). Reading or writing an inherited field converts no object
+(`mdtests/cpp_reading_an_inherited_field_brings_no_override.md`). An override that no selected source converts or
+reaches is not seen, and is trusted to keep the interface, as any unverified
+code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its
@@ -1841,6 +1906,12 @@ one that compilers call themselves, such as `puts`, is refused at any type, even
 when no verified function calls it. A function of the same name in a namespace or
 class is the program's own.
 
+A unit that defines its own global `operator new` or `operator delete`, by name
+or by symbol, is refused too: `new`, `delete` and the standard library would run
+its body, which no proof checks. Click does not see a replacement in a file the
+sidecar does not verify; do not link one
+(`tests/cpp_import.rs::new_and_delete_admit_one_simple_record`).
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded
@@ -1880,10 +1951,15 @@ translation unit declares but does not define, such as one declared in a
 header and defined in another `.cpp` of the project. The exporter records
 that callee as `"external": true` with its kind, receiver, parameters, return
 type and declaration span, and no body; its declaration's file is a
-dependency like any other. The callee must be a `noexcept` free function,
-static method or ordinary non-virtual method with external linkage that names
-its parameters; a constructor, destructor or virtual method defined elsewhere
-is refused, and so is a compiler builtin.
+dependency like any other. The callee must be a `noexcept` free function or
+ordinary, static or virtual method with external linkage that names its
+parameters; a constructor or destructor defined elsewhere is refused, and so
+is a compiler builtin. A virtual method's proof in its defining source, or its
+`extern` contract, must keep the interface it overrides. An `extern` override
+may call its own object's methods back, so a function that may run it is
+refused: nothing shows that it returns, and a verified C++ function must
+(`linked_cpp_sources_take_an_override_from_the_source_that_defines_it` in
+`tests/cpp_import.rs`).
 
 A sidecar that verifies the defining source too links the sources:
 `verifying "client.cpp"; verifying "counter.cpp";` in
@@ -1892,9 +1968,11 @@ source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
-declaration must match too: a source's `static` function does not define one
-another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. Click checks the
+declaration and its linker symbol must match too: a source's `static` function
+does not define one another source declares, nor `f(long)` a declared
+`f(long long)`, nor an instance of `template<class T> int f(T)` a declared
+instance of `template<class T> T f(T)`, and the two are refused together. So
+are two functions of different names with one symbol. Click checks the
 one-definition rule only on what the linked captures contain: two sources whose
 definitions of a function differ, whose declarations of it differ, or whose
 layouts of a record differ are refused, naming both sources. It does not notice
@@ -2037,7 +2115,9 @@ be `int`, `unsigned int`, `unsigned char` or `std::byte`, each possibly
 `const`; a `std::span<const T>` holds a `const T*`, and its element accessors
 return `const` references. They cover a
 dynamic-extent span's `size`, `size_bytes`, `data`, `front`, `back`,
-`operator[]`, `first`, `last` and `subspan(offset, count)`:
+`operator[]`, `first`, `last` and `subspan(offset, count)`. Its pointer and
+count constructor requires `count * sizeof(T) <= 18446744073709551615`, so a
+caller passing a runtime count must bound it:
 
 A dynamic-extent `subspan` retains the catalog's implication-shaped count
 precondition. Before recovering its returned view, the implicit closer proves

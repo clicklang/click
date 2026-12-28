@@ -268,17 +268,41 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }
             };
             let sequence_locals = path_evidence.branch_decisions.sequence_locals.clone();
-            let outcome_bindings = |bindings: Option<&PersistentBinderMap<SyntaxTerm>>| {
-                let bindings = bindings.unwrap_or_else(|| {
-                    sequence_locals
-                        .as_ref()
-                        .map_or(&driver_proof.state.locals().values, |scope| &scope.values)
-                });
-                match &exception {
-                    Some(exception) if !bindings.contains_key("exception") => {
-                        bindings.with_inserted("exception", exception.clone())
+            // A node's own scope, over the names the shared return sequence
+            // obtained since it was written.
+            let outcome_scope = |bindings: &OutcomeBindings<'_>| {
+                fn over<V: Clone + PartialEq>(
+                    held: &PersistentBinderMap<V>,
+                    written: Option<&PersistentBinderMap<V>>,
+                ) -> PersistentBinderMap<V> {
+                    let mut names = held.clone();
+                    for (name, _, value) in written.into_iter().flat_map(|w| held.diff(w)) {
+                        if let Some(value) = value {
+                            names.insert(name.clone(), value.clone());
+                        }
                     }
-                    _ => bindings.clone(),
+                    names
+                }
+                let held = sequence_locals
+                    .as_deref()
+                    .unwrap_or_else(|| driver_proof.state.locals());
+                let values = bindings.values.unwrap_or(&held.values);
+                LexicalScope {
+                    values: match &exception {
+                        Some(exception) if !values.contains_key("exception") => {
+                            values.with_inserted("exception", exception.clone())
+                        }
+                        _ => values.clone(),
+                    },
+                    integers: bindings.integers.cloned().unwrap_or_else(|| {
+                        over(&held.integer_values, bindings.written.map(|w| &w.integers))
+                    }),
+                    algebraics: bindings.algebraics.cloned().unwrap_or_else(|| {
+                        over(
+                            &held.algebraic_values,
+                            bindings.written.map(|w| &w.algebraics),
+                        )
+                    }),
                 }
             };
             let retained_states = path_evidence.recorded_states.clone();
@@ -290,14 +314,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                query: &PureFactStore,
                                authority: &PureFactStore,
                                bindings: OutcomeBindings<'_>| {
-                let mut scoped =
-                    driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
-                if let Some(integers) = bindings
-                    .integers
-                    .or_else(|| sequence_locals.as_ref().map(|l| &l.integer_values))
-                {
-                    scoped = scoped.with_integer_local_scope(integers.clone());
-                }
+                let scoped = driver_proof.with_lexical_scope(outcome_scope(&bindings));
                 let cases = scoped.outcome_match_cases(
                     source,
                     OutcomeMatchInput::Candidate {
@@ -332,10 +349,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     } else {
                         base_len
                     };
-                    entry = entry.with_surface_local_scope(&outcome_bindings(bindings.values));
-                    if let Some(integers) = bindings.integers {
-                        entry = entry.with_integer_local_scope(integers.clone());
-                    }
+                    entry = entry.with_lexical_scope(outcome_scope(&bindings));
                     let entry = entry.with_claim_lowering_facts(driver_proof, &facts[start..])?;
                     PreparedReturnStep::check(
                         entry.at_source_tactic(step.source_index),
@@ -344,24 +358,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     )
                 },
                 lower: &|condition, facts, bindings| {
-                    let mut scoped =
-                        driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
-                    if let Some(integers) = bindings
-                        .integers
-                        .or_else(|| sequence_locals.as_ref().map(|l| &l.integer_values))
-                    {
-                        scoped = scoped.with_integer_local_scope(integers.clone());
-                    }
+                    let scoped = driver_proof.with_lexical_scope(outcome_scope(&bindings));
                     let condition =
                         scoped.substitute_fixed_state_locals_in_proposition(condition)?;
                     let condition = &condition;
                     let lower = |assumptions: &PureFactContext| {
-                        lower_fixed_state_proposition_with_integer_values(
+                        lower_fixed_state_proposition_with_mathematical_locals(
                             condition,
                             assumptions,
                             context.parameter_binding(),
                             frame,
                             &scoped.state.locals().integer_values,
+                            &scoped.state.locals().algebraic_values,
                             context.spec_definitions,
                         )
                     };
@@ -391,7 +399,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 match_cases: &match_cases,
                 prove: &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
-                        let mut fixed = Proof::for_fixed_state(
+                        let fixed = Proof::for_fixed_state(
                             context.claim_label,
                             written.map_or(context.tactic_index, |source| source.tactic_index),
                             facts.clone(),
@@ -411,19 +419,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.function,
                             context.resource_environment,
                         )
-                        .with_surface_local_scope(&outcome_bindings(bindings.values))
+                        .with_lexical_scope(outcome_scope(&bindings))
                         // A returned outcome's locals have left scope: only
                         // the parameters remain.
                         .with_clause_scope(ClauseScope {
                             function: context.parsed_function,
                             bindings: context.parsed_function.parameter_scope(),
                         });
-                        if let Some(integers) = bindings
-                            .integers
-                            .or_else(|| sequence_locals.as_ref().map(|l| &l.integer_values))
-                        {
-                            fixed = fixed.with_integer_local_scope(integers.clone());
-                        }
                         let kernel =
                             fixed.lower_surface_proposition(surface, "`cases` obligation")?;
                         let (proved, prepared) = if let Some(source) = written {

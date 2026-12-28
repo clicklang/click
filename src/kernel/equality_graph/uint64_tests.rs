@@ -121,19 +121,19 @@ fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
 }
 
 #[test]
-fn wide_equality_inputs_reconstruct_in_derived_graphs() {
+fn wide_equality_inputs_follow_their_fork() {
     let _session = VerificationSession::enter();
     let p = Address::symbolic(Variable(930_001));
     let q = Address::symbolic(Variable(930_002));
     let a = uint64_var(Variable(930_003));
     let b = uint64_var(Variable(930_004));
     let mut graph = EqualityGraph::default();
-    let mut derived = graph.input_root();
+    let sibling = graph.clone();
     graph.add_uint64_equality(&a, &packed(&b, &p));
     graph.add_equality(&p, &q);
-    assert!(derived.append_inputs_from(&graph));
+    let derived = graph.clone();
     assert!(derived.are_uint64_equal(&a, &packed(&b, &q)));
-    assert!(!graph.input_root().are_uint64_equal(&a, &packed(&b, &q)));
+    assert!(!sibling.are_uint64_equal(&a, &packed(&b, &q)));
 }
 
 #[cfg(test)]

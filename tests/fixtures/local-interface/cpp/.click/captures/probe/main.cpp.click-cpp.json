@@ -73,6 +73,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z1fi",
       "name": "f",
       "parameter_type_spellings": [
         "int"
@@ -123,6 +124,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z1gi",
       "name": "g",
       "parameter_type_spellings": [
         "int"

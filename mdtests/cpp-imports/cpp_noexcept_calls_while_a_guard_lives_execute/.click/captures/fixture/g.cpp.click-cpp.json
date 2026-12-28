@@ -270,6 +270,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z1fRi",
       "name": "f",
       "parameter_type_spellings": [
         "int &"
@@ -435,6 +436,7 @@
         "record_declaration_id": "c:@S@Guard",
         "record_name": "Guard"
       },
+      "link_symbol": "_ZN5GuardD1Ev",
       "name": "Guard_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -548,6 +550,7 @@
         "record_declaration_id": "c:@S@Guard",
         "record_name": "Guard"
       },
+      "link_symbol": "_ZN5GuardC1ERi",
       "name": "Guard_constructor",
       "parameter_type_spellings": [
         "int &"
@@ -657,6 +660,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3setRi",
       "name": "set",
       "parameter_type_spellings": [
         "int &"

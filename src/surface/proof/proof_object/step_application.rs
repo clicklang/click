@@ -718,6 +718,9 @@ impl<'a> Proof<'a> {
         if !observation {
             return None;
         }
+        if let Some(closed) = self.state.apply_preserve_call_read() {
+            return Some(closed);
+        }
         let facts = self.facts().implicit_transport_assumptions();
         if !facts.has_nonmemory_separations() {
             return None;
@@ -745,6 +748,31 @@ impl<'a> Proof<'a> {
             .ok()?;
         let field = fields.selected().ok()??;
         self.preserve_from_regions(facts, records, &regions, Some(field))
+    }
+
+    /// The frame rule over the regions the goal's own reads name that are one
+    /// call each and may write unnamed memory, where a footprint separation
+    /// is stated: indexed lookups only.
+    fn close_across_named_calls(&self) -> Option<KernelProofHandle> {
+        let facts = self.facts().implicit_transport_assumptions();
+        let goal = self.goal()?;
+        if !facts.has_nonmemory_separations()
+            || !crate::kernel::proof::preservation::compares_observations(goal)
+        {
+            return None;
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        regions.retain(|region| {
+            matches!(records.footprint(region), Ok(Resource::Footprint(footprint))
+                if footprint.writes_unnamed_across_one_call())
+        });
+        if regions.is_empty() || self.facts().available(goal) {
+            return None;
+        }
+        self.preserve_from_regions(facts, records, &regions, None)
     }
 
     /// Replay the frame rule over each region's footprint and the observed
@@ -784,8 +812,68 @@ impl<'a> Proof<'a> {
         None
     }
 
+    /// Apply the exact partition rule to each written separation of a resource
+    /// described in an earlier state, in the state recorded there. The two
+    /// owners were separate then, and the description covers those bytes
+    /// whatever has happened since. The function's entry is asked first: a
+    /// later point with the same memory can stand after an unfold. At most
+    /// two indexed lookups per operand besides.
+    fn with_separations_of_recorded_owners(
+        &self,
+        mut facts: PureFactStore,
+        goal: &Proposition,
+    ) -> PureFactStore {
+        let (entry, records) = match self.context.as_ref() {
+            ProofContext::Pure(_) => return facts,
+            ProofContext::FixedState(context) => (
+                Some(context.fixed_state.pre_state),
+                context.fixed_state.recorded_states,
+            ),
+            ProofContext::Execution(context) => {
+                let records = match self.focused_outcome_data() {
+                    Some(outcome) => &outcome.presentation.recorded_states,
+                    None => match self.execution() {
+                        Some(execution) => &execution.presentation.recorded_states,
+                        None => return facts,
+                    },
+                };
+                (context.constants.function_entry_state.as_ref(), records)
+            }
+        };
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                Proposition::ResourceSeparate { left, right } => {
+                    let recorded = [left.moment(), right.moment()]
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|moment| {
+                            let entry = entry.filter(|state| moment.is_of(state));
+                            entry
+                                .into_iter()
+                                .chain(records.point_describing(moment).map(|(_, state)| state))
+                        });
+                    for recorded in recorded {
+                        if facts.contains(part) {
+                            break;
+                        }
+                        facts = facts.with_exact_partition_separation(part, recorded);
+                    }
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
     /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
+        // Comparing the goal with every earlier fact about the same cell
+        // resolves both reads each time. A stated separation answers at once.
+        if let Some(closed) = self.close_across_named_calls() {
+            return Ok(closed);
+        }
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
             ProofContext::Execution(_) => PropositionKnownContext::Materialized,
@@ -795,18 +883,25 @@ impl<'a> Proof<'a> {
         // still retain an earlier frontier. Never use that stale partition.
         let resources = match self.context.as_ref() {
             ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => Some(context.fixed_state.state.resources()),
+            ProofContext::FixedState(context) => Some(context.fixed_state.state),
             ProofContext::Execution(_) => match self.focused_outcome_data() {
-                Some(outcome) => Some(outcome.core.state.resources()),
-                None => self
-                    .execution()
-                    .map(|execution| execution.core.state.resources()),
+                Some(outcome) => Some(&*outcome.core.state),
+                None => self.execution().map(|execution| &*execution.core.state),
             },
         };
-        let state = if let (Some(goal), Some(resources)) = (self.goal(), resources) {
-            let facts = self
-                .facts()
-                .with_exact_partition_separation(goal, resources);
+        let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
+            let facts = self.facts().with_exact_partition_separation(goal, held);
+            let facts = self.with_separations_of_recorded_owners(facts, goal);
+            let facts = facts.with_containments_in_held_owners(goal, held);
+            let facts = facts.with_separations_of_containers(goal);
+            // The goal can name part of a range the partition owns whole. Ask
+            // once, of the goal as written: a search can rewrite it to many
+            // others, and a miss would cost it this lookup for each.
+            let facts = if crate::surface::proof::smart_closures::closing_rewritten_goal() {
+                facts
+            } else {
+                facts.with_selected_held_resource_separation(goal, held)
+            };
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
@@ -1331,6 +1426,24 @@ impl<'a> Proof<'a> {
                     .as_ref()
                     .or(current.surface.as_deref());
                 let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                // Intro freshens the kernel variable. Keep the source
+                // binder's distinction between a program T and a logical T.
+                let mut bind_algebraic = |name: SurfaceBinder, variable, ty: &crate::kernel::AlgebraicType| {
+                    if matches!(
+                        naming_goal.or(current_surface),
+                        Some(SyntaxProposition::ForAll {
+                            click_type: ClickType::Program(InterfaceType::Parameter(_)),
+                            ..
+                        })
+                    ) {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                            crate::surface::program_parameter_variable(ty.clone(), variable),
+                        ))
+                    } else {
+                        algebraic_binding = Some((name.clone(), variable, ty.clone()));
+                        name.reference()
+                    }
+                };
                 let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
@@ -1390,10 +1503,8 @@ impl<'a> Proof<'a> {
                 {
                     let variable = *variable;
                     if let Some(algebraic_type) = algebraic {
-                        algebraic_binding =
-                            Some((name.clone(), variable, algebraic_type.clone()));
-                        surface_bindings =
-                            surface_bindings.with_inserted(name.clone(), name.reference());
+                        let value = bind_algebraic(name.clone(), variable, algebraic_type);
+                        surface_bindings = surface_bindings.with_inserted(name.clone(), value);
                     } else if !raised_range
                         && matches!(
                             self.goal(),
@@ -1472,28 +1583,18 @@ impl<'a> Proof<'a> {
                         if *integer {
                             integer_binding = Some((name.clone(), variable));
                         } else if let Some(ref algebraic_type) = algebraic {
-                            algebraic_binding =
-                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
-                        }
-                        // The binding names the exact variable the kernel
-                        // bound the body to, not the one lowering first
-                        // chose: `intro` freshens the binder away from
-                        // ambient facts.
-                        let value = match (pointer, introduced_pointer) {
-                            (true, Some(interface_type)) => {
-                                ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
-                            }
-                            _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                _ => MachineIntegerType::Int32.symbolic_value(variable),
-                            },
-                        };
-                        if algebraic.is_some() {
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SurfaceBinder::from(name).reference(),
-                            );
-                        } else if !*integer {
+                            let value = bind_algebraic(SurfaceBinder::from(name), variable, algebraic_type);
+                            surface_bindings = surface_bindings.with_inserted(name.clone(), value);
+                        } else {
+                            let value = match (pointer, introduced_pointer) {
+                                (true, Some(interface_type)) => {
+                                    ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
+                                }
+                                _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            };
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
                                 SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
@@ -1614,10 +1715,10 @@ impl<'a> Proof<'a> {
                     variable,
                 ),
                 name.clone(),
+                Some(value.program_type()),
             );
             let names = BTreeMap::new();
             let source_state = ExecutionState::new();
-            let _ = value;
             for fact in state.state().added_facts() {
                 let surface = super::super::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
                     fact, ParameterBinding::default(), &source_state, &names,

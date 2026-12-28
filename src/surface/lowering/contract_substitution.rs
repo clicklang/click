@@ -427,14 +427,18 @@ fn substitute_click_proposition_nonlogical(
             })
         }
         SyntaxProposition::Loadable { segment } => {
-            // A saved array argument is a Surface pointer expression. Keep
-            // current-memory viewability through that saved pointer rather
-            // than forcing it back into a C-only segment spelling.
+            // A saved array argument is a Surface pointer expression. The
+            // range is viewable at the state that argument names, as the
+            // parameter's own reads are, so that state is spelled around the
+            // claim. Its ends keep the values they have here.
             match substitute_resource_subject(
                 &ResourceSubject::Memory(segment.clone()),
                 substitutions,
             )? {
                 ResourceSubject::Memory(segment) => Ok(SyntaxProposition::Loadable { segment }),
+                ResourceSubject::SavedMemory { base, start, end } => {
+                    Ok(viewable_where_base_is_read(base, start, end))
+                }
                 resource => Ok(SyntaxProposition::ResourceViewable { resource }),
             }
         }
@@ -1600,6 +1604,64 @@ fn substitute_contract_segment(
     })
 }
 
+/// `viewable(memory(base[start..end]))` at the state `base` names, `old(p)` or
+/// `at(point, p)`, or here if it names none. An end that is not a literal is
+/// bound outside that state, whose locals may hold other values.
+fn viewable_where_base_is_read(
+    base: SyntaxTerm,
+    start: SyntaxTerm,
+    end: Option<SyntaxTerm>,
+) -> SyntaxProposition {
+    let (selector, base) = match base {
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => (selector, *expression),
+        SyntaxTerm::Old(expression) => (
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            }),
+            *expression,
+        ),
+        base => {
+            return SyntaxProposition::ResourceViewable {
+                resource: ResourceSubject::SavedMemory { base, start, end },
+            };
+        }
+    };
+    let mut bound = Vec::new();
+    let mut here = |value: SyntaxTerm| {
+        if matches!(
+            value,
+            SyntaxTerm::IntegerLiteral(_)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+        ) {
+            return value;
+        }
+        let name = SurfaceBinder::fresh();
+        let reference = name.reference();
+        bound.push((name, value));
+        reference
+    };
+    let start = here(start);
+    let end = end.map(&mut here);
+    let claim = SyntaxProposition::At {
+        selector,
+        proposition: Box::new(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory { base, start, end },
+        }),
+    };
+    bound.into_iter().rev().fold(claim, |claim, (name, value)| {
+        SyntaxProposition::Value(SyntaxTerm::Let {
+            name,
+            click_type: None,
+            value: Box::new(value),
+            body: Box::new(SyntaxTerm::Proposition(Box::new(claim))),
+        })
+    })
+}
+
 fn substitute_resource_subject(
     resource: &ResourceSubject,
     substitutions: &ContractSubstitutions<'_>,
@@ -1746,7 +1808,7 @@ pub(in crate::surface) fn resource_ensure(
     proof: SourceProof,
     bindings: &[ContractLetBinding],
     borrowed: bool,
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
 ) -> EnsureClause {
     EnsureClause {
         refinement: None,
@@ -2360,25 +2422,18 @@ pub(in crate::surface) fn collect_contract_expression_referenced_names(
     expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
-    let bindings = contract_expression_referenced_bindings(expression);
-    names.extend(
-        bindings
-            .iter()
-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
-    );
+    let mut references = BTreeSet::<ReadName>::new();
+    collect_contract_expression_referenced_bindings(expression, &mut references);
+    names.extend(references.into_iter().filter_map(ReadName::spelling));
 }
 
 pub(in crate::surface) fn collect_click_proposition_referenced_names(
     proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,
 ) {
-    let mut bindings = BTreeSet::<crate::kernel::BindingName>::new();
-    collect_click_proposition_referenced_bindings(proposition, &mut bindings);
-    names.extend(
-        bindings
-            .iter()
-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
-    );
+    let mut references = BTreeSet::<ReadName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut references);
+    names.extend(references.into_iter().filter_map(ReadName::spelling));
 }
 
 /// Select lexical dependencies or exact program bindings with the same walk.
@@ -2411,6 +2466,59 @@ impl ReferencedBinding for String {
 impl ReferencedBinding for crate::kernel::BindingName {
     fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
         Some(binding.clone())
+    }
+}
+
+/// The bindings whose values `expression` reads from its context.
+pub(in crate::surface) fn contract_expression_read_bindings(
+    expression: &SyntaxTerm,
+) -> BTreeSet<crate::kernel::BindingName> {
+    let mut reads = BTreeSet::<ReadName>::new();
+    collect_contract_expression_referenced_bindings(expression, &mut reads);
+    reads.into_iter().map(ReadName::binding).collect()
+}
+
+/// The bindings whose values `proposition` reads from its context.
+pub(in crate::surface) fn click_proposition_read_bindings(
+    proposition: &SyntaxProposition,
+) -> BTreeSet<crate::kernel::BindingName> {
+    let mut reads = BTreeSet::<ReadName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut reads);
+    reads.into_iter().map(ReadName::binding).collect()
+}
+
+/// A name a term reads from its context. `program::x` reads the program's
+/// `x` under every binder, so a binder named `x` does not hide it.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum ReadName {
+    Lexical(crate::kernel::BindingName),
+    Program(String),
+}
+impl ReadName {
+    fn binding(self) -> crate::kernel::BindingName {
+        match self {
+            Self::Lexical(binding) => binding,
+            Self::Program(name) => name.into(),
+        }
+    }
+    fn spelling(self) -> Option<String> {
+        match self {
+            Self::Lexical(binding) => binding.metadata_name().map(str::to_owned),
+            Self::Program(name) => Some(name),
+        }
+    }
+}
+impl From<String> for ReadName {
+    fn from(name: String) -> Self {
+        Self::Lexical(name.into())
+    }
+}
+impl ReferencedBinding for ReadName {
+    fn qualified(name: &str) -> Option<Self> {
+        Some(Self::Program(name.to_owned()))
+    }
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+        Some(Self::Lexical(binding.clone()))
     }
 }
 
@@ -3604,6 +3712,20 @@ pub(in crate::surface) fn contract_expression_has_explicit_program_result_base(
     }
 }
 
+/// A call parameter or result and its field/index projections require the
+/// recorded call layout. No cached C fragment can stand in for that read.
+fn has_call_value_base(mut expression: &SyntaxTerm) -> bool {
+    loop {
+        match expression {
+            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResult(_) => return true,
+            SyntaxTerm::Field { base, .. }
+            | SyntaxTerm::ArrayIndex { base, .. }
+            | SyntaxTerm::Index(base, _) => expression = base,
+            _ => return false,
+        }
+    }
+}
+
 pub(in crate::surface) fn substitute_contract_expression_in(
     expression: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
@@ -3936,16 +4058,10 @@ fn substitute_contract_expression_node(
             // SymbolicMemory state field lowering uses the Surface base and only the
             // operation/type shape of `lowered`. An `old(...)` base cannot
             // be embedded in the cached C fragment.
-            // A call's parameter object is read at that call's parameter
-            // point, from its own layout, when the read is lowered.
             let state_base = matches!(
                 &substituted_base,
-                SyntaxTerm::Old(_)
-                    | SyntaxTerm::At { .. }
-                    | SyntaxTerm::Exact(_)
-                    | SyntaxTerm::RegionParameter { .. }
-            ) || super::annotations::region_parameter_read(&substituted_base)
-                .is_some();
+                SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
+            ) || has_call_value_base(&substituted_base);
             Ok(SyntaxTerm::Field {
                 base: Box::new(substituted_base),
                 field: field.clone(),
@@ -4651,12 +4767,8 @@ fn convert_program_expression(
             *volatile,
             *pointee_constant,
         )),
-        // Reads rooted at a copied argument need the recorded parameter
-        // point, which the cached C fragment cannot represent.
         SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ArrayIndex { lowered, .. } => {
-            super::annotations::region_parameter_read(expression)
-                .is_none()
-                .then(|| lowered.clone())
+            (!has_call_value_base(expression)).then(|| lowered.clone())
         }
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
             Some(ProgramExpression::Variable((name.clone()).into()))

@@ -366,8 +366,8 @@ impl PureFactContext {
             return Some(false);
         }
         self.difference_graph
-            .built()
-            .and_then(|graph| graph.decide_word_equality_views(written[0], written[1]))
+            .graph()
+            .decide_word_equality_views(written[0], written[1])
     }
 
     fn scaled_word_comparison_known(
@@ -1908,13 +1908,7 @@ impl PureFactContext {
             return Some((true, Some(Proposition::condition_is(null_fact, true))));
         }
         let (base, displacement) = split_constant_displacement(&pointer.offset);
-        let intrinsic_block_alignment = match &pointer.base {
-            AddressBase::Heap(_) => Some(crate::kernel::primitives::HEAP_ALLOCATION_ALIGNMENT),
-            // A file-scope or static object's block is placed by the
-            // compiler at its type's alignment, recorded when the block was
-            // created.
-            block => crate::kernel::primitives::registered_block_alignment(block),
-        };
+        let intrinsic_block_alignment = pointer.base.intrinsic_alignment();
         let premise = if base.as_const() == Some(0)
             && intrinsic_block_alignment.is_some_and(|intrinsic| alignment <= intrinsic)
         {
@@ -2048,7 +2042,11 @@ impl PureFactContext {
         };
         match (left_form, right_form) {
             (Some(left), Some(right)) => {
+                let only_by_block = addresses_differ_only_by_block(&left.pointer, &right.pointer);
                 if crate::kernel::eval::pointer_tags::same_tag_syntax(&left.tag, &right.tag) {
+                    if only_by_block {
+                        return None;
+                    }
                     return self.decide_citing(
                         &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
                         used,
@@ -2075,10 +2073,11 @@ impl PureFactContext {
                     used,
                 ) == Some(false);
                 let distinct = tags_differ
-                    || self.decide_citing(
-                        &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
-                        used,
-                    ) == Some(false);
+                    || !only_by_block
+                        && self.decide_citing(
+                            &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
+                            used,
+                        ) == Some(false);
                 let both_aligned = self.decide_citing(
                     &StoredConditionTerm::pointer_aligned(left.pointer, alignment),
                     used,
@@ -2293,16 +2292,33 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
     }
 }
 
-/// Numeric address words compare as their pointers; a numeric address
-/// compares with the literal zero as its pointer with null.
+/// Whether only the pointers' blocks tell the two addresses apart. The words
+/// can still be one number: an address outlives its block, whose storage a
+/// later block may reuse, one past a block's end may be another's start, and an
+/// empty block may share another's start.
+/// No block lies at address zero, so a null pointer is not such a pair.
+fn addresses_differ_only_by_block(left: &Address, right: &Address) -> bool {
+    left.blocks_proven_distinct(right) && !left.is_in_null_block() && !right.is_in_null_block()
+}
+
+/// Numeric address words compare as their pointers, unless only the pointers'
+/// blocks tell them apart, which leaves the words' equality undecided. A
+/// numeric address compares with the literal zero as its pointer with null.
 pub(super) fn address_equality_as_pointer_equality(
     [left, right]: [MachineOperandView<'_>; 2],
 ) -> Option<StoredConditionTerm> {
     match (left.integer_address(), right.integer_address()) {
-        (Some(left), Some(right)) => Some(StoredConditionTerm::shared_address_equal([
-            left.clone(),
-            right.clone(),
-        ])),
+        (Some(left), Some(right)) => {
+            if let (Ok(left), Ok(right)) = (left.written(), right.written())
+                && addresses_differ_only_by_block(left, right)
+            {
+                return None;
+            }
+            Some(StoredConditionTerm::shared_address_equal([
+                left.clone(),
+                right.clone(),
+            ]))
+        }
         (Some(pointer), None) if right.uint64_constant() == Some(0) => {
             Some(StoredConditionTerm::shared_address_equal([
                 pointer.clone(),
@@ -2503,6 +2519,12 @@ impl PureFactContext {
         pointer: &crate::kernel::Address,
         base: &crate::kernel::Address,
     ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        // A symbolic part both addresses share cancels, whatever its width.
+        if let Some(delta) = pointer.offset_from_base(base)
+            && matches!(delta.view(), crate::kernel::OffsetView::Constant(_))
+        {
+            return crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&delta);
+        }
         let distance =
             crate::kernel::reasoning::shared_pointer_byte_offset_from_base(pointer, base)?;
         self.rebuilt_distance_is_exact(pointer, base, 1, true)
@@ -2754,11 +2776,7 @@ impl PureFactContext {
         guard.producer_view().reflexive_machine_comparison() == Some(true)
             || self.exact_written_condition_value(&guard) == Some(true)
             || guard.producer_view().constant() == Some(true)
-            || self
-                .difference_graph
-                .built()
-                .and_then(|graph| graph.decide_stored(&guard))
-                == Some(true)
+            || self.difference_graph.graph().decide_stored(&guard) == Some(true)
     }
 
     /// The signed counterpart: the full signed value lies in `0..=INT_MAX`,

@@ -87,6 +87,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR6Square",
       "name": "caller",
       "parameter_type_spellings": [
         "Square &"
@@ -295,6 +296,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z14peek_then_pokeRK5ShapeR6Square",
       "name": "peek_then_poke",
       "parameter_type_spellings": [
         "const Shape &",
@@ -370,6 +372,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4areaEi",
       "name": "Shape_area",
       "parameter_type_spellings": [
         "int"
@@ -558,6 +561,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square4areaEi",
       "name": "Square_area",
       "parameter_type_spellings": [
         "int"

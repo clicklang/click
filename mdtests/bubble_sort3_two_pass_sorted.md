@@ -271,7 +271,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                 have j == 0;
                 have p + j == p by { rewrite(j, 0); close(); }
                 have viewable(p[0..3]) by { observe(p[0..3]); }
-                apply(click::separation::contains_element(p, 0, 3, 0));
+                apply(click::separation::contains_element(p, (0 : int32), 3, 0));
                 apply(click::separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
                 have p[j] == p[0] by {
                     apply(read_same_int32_cell(p, p + j));

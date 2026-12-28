@@ -2062,6 +2062,16 @@ impl ExecutionContinuation {
         }
     }
 
+    /// Whether every arm of a split has left it, so nothing may follow.
+    pub(in crate::surface::proof) fn follows_split(self) -> bool {
+        match self {
+            Self::Finished(exit) | Self::PrivateArms(exit) => {
+                !matches!(exit, ExecutionExit::Refutation | ExecutionExit::LoopGuard)
+            }
+            Self::Ready | Self::Eliminated => false,
+        }
+    }
+
     fn blocked(self, step: ScheduledStep) -> Option<ExecutionExit> {
         match (self, step) {
             (Self::Ready | Self::Eliminated, _)

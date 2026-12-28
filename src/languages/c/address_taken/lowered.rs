@@ -6,8 +6,14 @@ use super::AddressTakenSummary;
 use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, ProgramType};
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
-    // A slice is one value, as a pointer is (`design/rust-slice-values.md`).
-    if ty.is_pointer() || ty.is_bool_or_numeric_up_to_64_bits() {
+    // A plain parameter or algebraic value lives in its binding. Reading
+    // its name never forms an address. A borrowed value instead has an
+    // aggregate layout or a DeclareAggregate below. An explicit address
+    // of either kind still marks the declaration as taken.
+    if matches!(ty, ProgramType::Parameter(_))
+        || ty.is_pointer()
+        || ty.is_bool_or_numeric_up_to_64_bits()
+    {
         summary.scalar_declarations.insert(name.to_owned());
     } else {
         summary.taken.insert(name.to_owned());
@@ -205,6 +211,44 @@ mod tests {
         assert!(summary.never_taken().contains(&("capture").into()));
         assert!(!summary.never_taken().contains(&("escaped").into()));
         assert!(!summary.never_taken().contains(&("array").into()));
+    }
+
+    #[test]
+    fn generic_bindings_and_addressable_objects_are_distinct() {
+        let ty = ProgramType::Parameter(TypeParameterName::intern("T"));
+        // An unrelated generic parameter named b must not invalidate
+        // the views held by `let a = &v[i]; let b = &v[j];`.
+        let caller = imported(program_declare("b", ProgramType::UInt32.ptr()));
+        let other = ImportedFunction::external(InterfaceType::Void, "other".into(), vec![])
+            .with_prelowered_kernel_function(program_function(
+                ProgramType::Void,
+                "other",
+                vec![
+                    program_parameter("b", ty),
+                    program_parameter_with_aggregate_layout(
+                        "borrowed",
+                        ty,
+                        AggregateLayout::holding_value(ty),
+                    ),
+                ],
+                program_seq(
+                    program_declare("plain", ty),
+                    program_declare_aggregate("slot", AggregateLayout::holding_value(ty)),
+                ),
+            ));
+        let addressed = imported(program_seq(
+            program_declare("escaped", ty),
+            program_call(
+                "callee",
+                vec![ProgramExpression::AddressOf(Box::new(
+                    crate::kernel::program_expression::variable("escaped"),
+                ))],
+            ),
+        ));
+        let mut summary = summarize_address_taken([&caller, &other, &addressed]);
+        assert_eq!(summary.never_taken(), ["b".into(), "plain".into()].into());
+        summary.take_written(&["plain".into()].into());
+        assert_eq!(summary.never_taken(), ["b".into()].into());
     }
 
     #[test]

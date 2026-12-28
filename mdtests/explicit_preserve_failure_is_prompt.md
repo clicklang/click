@@ -52,8 +52,9 @@ resource arena_state(arena: struct arena*) {
 resource arena_region(region: struct region*) {
     field start: int32;
     field end: int32;
+    field data: int32*;
     owns *region;
-    owns region->arena->data[start..end];
+    owns data[start..end];
     fact region->start == start;
     fact region->end == end;
     fact start < end;
@@ -64,11 +65,13 @@ verifying "explicit_preserve_failure_is_prompt.c";
 void arena_write(struct region* region, int32 value, int32 k) {
     owns r: arena_region(region);
     owns st: arena_state(old(region->arena));
+    requires r.data == region->arena->data;
     requires r.end <= st.capacity;
     requires 0 <= k and k < st.capacity;
 } by {
     let { capacity: c } = unfold(st);
-    let { start: s, end: e } = unfold(r);
+    let { start: s, end: e, data: d } = unfold(r);
+    have region->arena->data == d;
     have to_integer(s + 1) <= to_integer(e);
     have to_integer(region->start + 1) <= to_integer(e) by {
         rewrite(region->start, s); close();

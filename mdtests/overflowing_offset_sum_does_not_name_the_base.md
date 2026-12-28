@@ -2,8 +2,8 @@
 
 Four steps of 2^59 eight-byte elements are 2^64 bytes. A pointer offset is an
 exact integer, so the sum is not zero and `around` is refused. If it were
-accepted, `assoc` and `distinct` would give `false` for every pointer, and
-`run` would prove 5 where it returns 7.
+accepted beside a `distinct` with no bound on `i`, `assoc` would give `false`
+for every pointer, and `run` would prove 5 where it returns 7.
 
 ```c filename=k2.c
 int run(unsigned long *p) { return 7; }
@@ -19,6 +19,7 @@ theorem assoc(p: uint64*, i: uint64, j: uint64) {
 }
 theorem distinct(p: uint64*, i: uint64) {
   requires i != 0u64;
+  requires i <= 2305843009213693951u64;
   ensures p + i != p;
 }
 theorem around(p: uint64*) {

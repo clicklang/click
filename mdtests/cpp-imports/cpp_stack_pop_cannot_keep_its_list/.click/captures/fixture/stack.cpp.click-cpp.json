@@ -353,6 +353,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10round_tripi",
       "name": "round_trip",
       "parameter_type_spellings": [
         "int"
@@ -726,6 +727,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZN5StackIiE4pushEi",
       "name": "Stack__int_push",
       "parameter_type_spellings": [
         "int"
@@ -1351,6 +1353,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZN5StackIiE3popERi",
       "name": "Stack__int_pop",
       "parameter_type_spellings": [
         "int &"
