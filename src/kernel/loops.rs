@@ -5897,6 +5897,7 @@ pub(super) fn prepare_loop_top_state(
             false => kept,
         },
     );
+    let has_a_new_block = entry_state.memory().has_a_new_block();
     let flow = new_block_flow::new_block_flow(body, entry_state, &escaped, environment);
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
@@ -5907,9 +5908,12 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept,
         LoopNewBlocks {
-            unnamed: may_leave_a_block || flow.stored || flow.assigned,
-            stored: may_leave_a_block || flow.stored,
+            unnamed: may_leave_a_block || flow.stored,
+            stored: may_leave_a_block
+                || has_a_new_block && statement_may_store_a_pointer(body, entry_state, &escaped),
+            assigned: Vec::new(),
         },
+        &flow.assigned,
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -8934,7 +8938,8 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
-    new_blocks: LoopNewBlocks,
+    mut new_blocks: LoopNewBlocks,
+    possibly_new: &BTreeSet<BindingName>,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8948,6 +8953,11 @@ pub(super) fn havoc_loop_modified_locals(
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
     let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
+    new_blocks.assigned = possibly_new
+        .iter()
+        .filter_map(|name| state.locals.get(name)?.pointer().cloned())
+        .map(|pointer| pointer.address().clone())
+        .collect();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
         // concrete cell could have been
@@ -8968,8 +8978,11 @@ pub(super) fn havoc_loop_modified_locals(
                 kept_by_function,
                 new_blocks,
             )
-    } else if new_blocks.unnamed {
-        state.memory().clone().with_unnamed_new_block()
+    } else if !new_blocks.assigned.is_empty() {
+        state
+            .memory()
+            .clone()
+            .with_returned_pointers(Vec::new(), new_blocks.assigned)
     } else {
         state.memory().clone()
     };
@@ -9168,6 +9181,59 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
+}
+
+/// Whether running `statement` can write any pointer but null to memory, whole
+/// or by bytes. A call may, whatever it is given.
+fn statement_may_store_a_pointer(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let may_hold = |stored: Option<ProgramType>| {
+        stored.is_none_or(|ty| ty.is_pointer() || !matches!(ty.checked_byte_width(), Some(2 | 4)))
+    };
+    match statement {
+        ProgramStatement::Store { value, .. }
+        | ProgramStatement::TypedStore { value, .. }
+        | ProgramStatement::Assign {
+            expression: value, ..
+        }
+        | ProgramStatement::Declare {
+            initializer: Some(value),
+            ..
+        } if is_no_object_constant(value) => false,
+        ProgramStatement::Store { pointer, .. } => may_hold(
+            super::eval::program_expression_pointee_type(entry_state, pointer),
+        ),
+        ProgramStatement::TypedStore { value_type, .. } => may_hold(Some(*value_type)),
+        ProgramStatement::Assign { name, .. } => match entry_state.locals.binding(name) {
+            Some(LocalBinding::GlobalObject { program_type, .. }) => may_hold(Some(*program_type)),
+            Some(
+                LocalBinding::Object { program_type, .. }
+                | LocalBinding::UninitializedObject { program_type, .. },
+            ) => escaped.contains(name) && may_hold(Some(*program_type)),
+            _ => escaped.contains(name) || name.static_id().is_some(),
+        },
+        ProgramStatement::Update { target, .. } => match target {
+            // It keeps a pointer in its block.
+            ProgramExpression::Variable(_) => false,
+            ProgramExpression::TypedLoad { value_type, .. } => may_hold(Some(*value_type)),
+            ProgramExpression::Load(pointer) => may_hold(
+                super::eval::program_expression_pointee_type(entry_state, pointer),
+            ),
+            _ => true,
+        },
+        ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_pointer(child, entry_state, escaped)
+        }),
+    }
 }
 
 /// A constant that is no pointer to an object, as a null pointer constant is.

@@ -252,10 +252,10 @@ fn returned_argument_checks_ignore_other_calls() {
             let mut memory = crate::kernel::SymbolicMemory::new();
             for index in 1..=size {
                 let other = Address::symbolic(Variable(999_000 + index));
-                memory = memory.with_returned_pointers(Vec::new(), Some(other));
+                memory = memory.with_returned_pointers(Vec::new(), vec![other]);
             }
             if returned {
-                memory = memory.with_returned_pointers(Vec::new(), Some(result.clone()));
+                memory = memory.with_returned_pointers(Vec::new(), vec![result.clone()]);
             }
             let state = ExecutionState::new().with_memory(memory);
             let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {

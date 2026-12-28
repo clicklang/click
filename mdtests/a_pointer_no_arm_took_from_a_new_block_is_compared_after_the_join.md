@@ -1,0 +1,77 @@
+# A pointer no arm took from a new block is compared after the join
+
+`z` is `p` or null after the first `if`, never the new block. In `g`, `z` may be
+the new block, and the function owns `q`.
+
+```c filename=t.c
+#include <stdlib.h>
+int f(int *p, int *q, int c) {
+    int *n = malloc(4);
+    if (n == 0) {
+        return 0;
+    }
+    int *z = p;
+    if (c) {
+        z = 0;
+    }
+    int r = z == q;
+    free(n);
+    return r;
+}
+int g(int *q, int c) {
+    int *n = malloc(4);
+    if (n == 0) {
+        return 0;
+    }
+    int *z = q;
+    if (c) {
+        z = n;
+    }
+    int r = z == q;
+    free(n);
+    return r;
+}
+```
+
+```click
+verifying "t.c";
+
+int32 f(int32* p, int32* q, int32 c) {
+    ensures 0 == 0;
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => { }
+    }
+    step_until(statement(3).entry);
+    branch {
+        true => { step(); }
+        false => { }
+    }
+    step_until(function.exit);
+    close();
+}
+
+int32 g(int32* q, int32 c) {
+    owns *q;
+    ensures 0 == 0;
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => { }
+    }
+    step_until(statement(3).entry);
+    branch {
+        true => { step(); }
+        false => { }
+    }
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+pass
+```

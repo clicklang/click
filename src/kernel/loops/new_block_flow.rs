@@ -11,12 +11,12 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// Where the pointer may be, besides where it was at entry.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct NewBlockFlow {
     /// In memory, through a store, a copy or a call.
     pub(super) stored: bool,
-    /// In a pointer local the body assigns.
-    pub(super) assigned: bool,
+    /// In these pointer locals, which the body assigns.
+    pub(super) assigned: BTreeSet<BindingName>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -95,7 +95,9 @@ pub(super) fn new_block_flow(
     let assigned = flows
         .assigned
         .iter()
-        .any(|name| kept.contains(&Place::Name(name.clone())));
+        .filter(|name| kept.contains(&Place::Name((*name).clone())))
+        .cloned()
+        .collect();
     // A block the body makes is no block of the entry, but memory it is put in
     // may hold it as the next pass starts.
     sources.push(Place::Made);

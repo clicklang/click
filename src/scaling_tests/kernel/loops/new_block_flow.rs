@@ -49,7 +49,8 @@ fn following_a_new_block_through_a_loop_is_linear_in_the_body() {
     };
     let costs = [16, 64, 256].map(|links| {
         let (found, work) = flow(links, block.clone());
-        assert!(found.stored && found.assigned, "links={links}");
+        assert!(found.stored, "links={links}");
+        assert_eq!(found.assigned.len(), links);
         let (other, _) = flow(links, Address::symbolic(Variable(996_302)));
         assert_eq!(other, NewBlockFlow::default(), "links={links}");
         work
