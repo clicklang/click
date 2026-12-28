@@ -3219,7 +3219,7 @@ pass
                 include_str!(
                     "../../../mdtests/a_rewrite_passes_over_a_disjunct_that_folded_to_true.md"
                 ),
-                "(address(n) as int64) != (address(n->next) as int64)",
+                "address(n) != address(n->next)",
             ),
             (
                 "a_parent_cast_restated_after_a_store_lets_the_parent_be_dereferenced.md",
