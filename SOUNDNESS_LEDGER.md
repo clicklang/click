@@ -4268,3 +4268,4 @@ generated in resource bodies. Speed not measured.
 - 14:25 (real, 12-28): 330 (a)+(c) local build done, 736 lines (told user 221): tell user; still item 7 = build/finish yes, ask again before merging.
 - 14:28 (real, 12-28): 425 re-merged with master = 8819f59b80 (w-425; fmt ok, Clippy running). Check-in re-armed 15:43. GitHub nightly not started.
 - 14:29 (real, 12-28): 425 w-425 8819f59b80 Clippy result checked.
+- 14:35 (real, 12-28): 407 callee-exit check: closes all, but refuses 13 of ~300 passing mdtests (ordinary destroy(b){free(b->data);}); caller-side check better (0 of 126, 65 of 1,137): decide with rule B. 431 attacked (21): 12/12 false refused, 0 lost; 428 C++ ok. C++ try fix now 7a427249fe (if-first too), gate+Clippy ok, audit running. Old defect: identical statement in and after a try -> refused.
