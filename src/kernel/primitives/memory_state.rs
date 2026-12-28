@@ -5405,12 +5405,14 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
 }
 
 /// What a loop's iterations may do with pointers to new blocks.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct LoopNewBlocks {
     /// Leave one where nothing at the head names its block.
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// Leave one in these locals' values at the head.
+    pub(in crate::kernel) assigned: Vec<Address>,
 }
 
 impl SymbolicMemory {
@@ -6765,9 +6767,9 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
-    /// Whether `pointer` is formed from a pointer to a new block, or from one a
-    /// call returned, itself or in a record, that may be to a new block the call
-    /// was given. Two more keyed lookups than [`Self::is_new_heap_object`].
+    /// Whether `pointer` is formed from a pointer to a new block, or from one that
+    /// may be: a call given a new block returned it, itself or in a record, or
+    /// a loop or an arm of a branch may have left it in a local. Two more keyed lookups than [`Self::is_new_heap_object`].
     pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
         let returned = &self.heap.possibly_returned_arguments;
         self.is_new_heap_object(pointer)
@@ -6806,7 +6808,7 @@ impl SymbolicMemory {
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_pointers(vec![Self::some_unnamed_block()], None)
+        self.with_returned_pointers(vec![Self::some_unnamed_block()], Vec::new())
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
@@ -6853,26 +6855,27 @@ impl SymbolicMemory {
     }
 
     /// Records that each of `starts` may be the start of a block a call
-    /// returned, and that `argument`, a pointer or record it returned, may be to
-    /// or hold a pointer to a new block it was given. No byte changes.
+    /// returned, and that each of `possibly_new`, a pointer or record it returned
+    /// or a join left, may be to or hold a pointer to an earlier new block. No
+    /// byte changes.
     pub(in crate::kernel) fn with_returned_pointers(
         mut self,
         starts: Vec<Address>,
-        argument: Option<Address>,
+        possibly_new: Vec<Address>,
     ) -> Self {
         if starts
             .iter()
             .all(|start| self.heap.returned_allocations.contains(start))
-            && argument
-                .as_ref()
-                .is_none_or(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
+            && possibly_new
+                .iter()
+                .all(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
         {
             return self;
         }
         let prior = intern_derivation_base(&mut self);
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.returned_allocations.extend(starts);
-        heap.possibly_returned_arguments.extend(argument);
+        heap.possibly_returned_arguments.extend(possibly_new);
         record_memory_derivation(
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
@@ -7725,6 +7728,11 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
                 .insert(marker);
+        }
+        if !new_blocks.assigned.is_empty() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .possibly_returned_arguments
+                .extend(new_blocks.assigned);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is

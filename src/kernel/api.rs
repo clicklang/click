@@ -2311,6 +2311,7 @@ fn abstract_execution_state_for_join_across_with_policy(
         .max()
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
+    let mut possibly_new = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
@@ -2443,6 +2444,19 @@ fn abstract_execution_state_for_join_across_with_policy(
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
                 }
+                // Or the one an arm holds to a new block.
+                if let ProgramValue::Pointer(pointer) = &joined
+                    && sibling_states.iter().any(|arm| {
+                        arm.locals
+                            .get(name)
+                            .and_then(|value| value.pointer().cloned())
+                            .is_some_and(|held| {
+                                arm.memory().may_be_a_named_new_block(held.address())
+                            })
+                    })
+                {
+                    possibly_new.push(pointer.address().clone());
+                }
                 joined.into()
             }
         };
@@ -2511,6 +2525,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                 );
             abstract_state.set_memory(memory);
         }
+    }
+    if !possibly_new.is_empty() {
+        let memory = abstract_state.memory().clone();
+        abstract_state.set_memory(memory.with_returned_pointers(Vec::new(), possibly_new));
     }
     for (name, value, raw_byte, program_type) in abstract_objects {
         let cell = raw_byte.as_ref().unwrap_or(&value);
