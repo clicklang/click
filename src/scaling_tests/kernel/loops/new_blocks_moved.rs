@@ -59,3 +59,61 @@ fn asking_whether_a_loop_moves_a_new_block_is_linear_in_the_body() {
         "the search grows faster than the body: {costs:?}"
     );
 }
+
+/// The same for the parts of a pointer: integers read from memory that may hold
+/// one, passed down a chain of locals and stored.
+#[test]
+fn asking_whether_a_loop_moves_parts_of_a_new_block_is_linear_in_the_body() {
+    let block = Address::new(
+        crate::kernel::primitives::AddressBase::Heap(996_310),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let memory = SymbolicMemory::new()
+        .with_heap_allocation_claim(block, AllocationSize::int32(4))
+        .expect("a new allocation")
+        .with_unnamed_new_block();
+    let search = |links: usize, reads_memory: bool| {
+        let mut entry = ExecutionState::new().with_memory(memory.clone());
+        for index in 0..=links {
+            entry = entry.with_local(format!("t{index}"), ProgramValue::int32_literal(0));
+        }
+        for (name, variable) in [("from", 996_311), ("to", 996_312)] {
+            entry = entry.with_local(
+                name,
+                ProgramValue::Pointer(crate::kernel::primitives::Pointer::new(
+                    Address::symbolic(Variable(variable)),
+                    ProgramType::Int32.ptr(),
+                )),
+            );
+        }
+        let read = ProgramExpression::Load(Box::new(variable("from")));
+        let mut body = match reads_memory {
+            true => crate::kernel::program_assign(format!("t{links}"), read),
+            false => ProgramStatement::Skip,
+        };
+        for index in (0..links).rev() {
+            let next = variable(format!("t{}", index + 1));
+            let assign = crate::kernel::program_assign(format!("t{index}"), next);
+            body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(assign));
+        }
+        let store = ProgramStatement::Store {
+            pointer: variable("to"),
+            value: variable("t0"),
+        };
+        body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(store));
+        crate::instrumentation::measure_deterministic_work(|| {
+            new_blocks_moved(&body, &entry, &BTreeSet::new())
+        })
+    };
+    let costs = [16, 64, 256].map(|links| {
+        let (found, work) = search(links, true);
+        assert!(found.stored && found.assigned.is_empty(), "links={links}");
+        let (other, unmoved) = search(links, false);
+        assert_eq!(other, NewBlocksMoved::default(), "links={links}");
+        work.max(unmoved)
+    });
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
+        "the search grows faster than the body: {costs:?}"
+    );
+}
