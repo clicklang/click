@@ -14426,7 +14426,6 @@ int32 f(uint8* p, uint8* q, int32 k) {{
     assert!(grown(3) <= 32 * 8_000, "{samples:?}");
 }
 
-
 /// The work of the steps of `f`, which gives `given` lists to one call while
 /// it holds `kept` others and as many unrelated facts. The nodes are
 /// allocations if `allocated`.
@@ -14628,7 +14627,6 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
         "the record reads what the loop does not carry: {kept:?}"
     );
 }
-
 
 /// A fold after a loop reads each cell of a quotient as a plain argument reads
 /// it, whatever else is held.
