@@ -4463,3 +4463,4 @@ generated in resource bodies. Speed not measured.
 - 23:19 (real, 12-28): #8169's queue run re-run ONCE (15-min prepare limit).
 - 23:20 (real, 12-28): **421 NEW = 4a165b03c7** (lane 26, pushed): gate 11,437, Clippy; false 505/526 fixed-size refused, 5 more reopened variable-size; losses 63 of 792 + 20 of 142 (was 127). Lane 26 merges master; lanes 7 (555 + attack) and 12 (706) run it.
 - 23:23 (real, 12-28): string fix merged with master 17c24ee38e = 9f0183d635 (local, lane 1), gate + audit running. 6b plant: reason found (separate branch builds contract slices), next plant queued.
+- 23:27 (real, 12-28): 445 = 28ff64391c (lane 23, local, on 430): 42 of 238 random correct lost without an invariant (one line fixes), 41 of 42 wrong refused, UB only, 0 corpus lost: LATER LIST. Lane 23 -> 444 (losses first). #8171's queue run failed as expected (built on 8165's old head).
