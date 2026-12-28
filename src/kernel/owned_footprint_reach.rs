@@ -283,7 +283,10 @@ fn find_shown_arguments(
             .iter()
             .map(|parameter| {
                 let name = &parameter.binding_name().clone();
-                if definition.sealed || !parameter.program_type().is_pointer() {
+                if definition.sealed
+                    || definition.payloads.is_some()
+                    || !parameter.program_type().is_pointer()
+                {
                     return false;
                 }
                 if definition
