@@ -7170,7 +7170,8 @@ pub struct CompositeResourceDefinition {
     /// A definition-level restriction on direct transfer to another thread.
     /// Computed when definitions are installed, including contained families.
     pub(super) thread_confined: bool,
-    /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
+    /// Whether this family owns mutex authority directly or through children.
+    /// Contract compilation projects transfer dependencies only along these paths.
     pub(super) contains_mutex_authority: bool,
     /// Whether the body has a `views` clause of its own. Computed when
     /// definitions are installed.

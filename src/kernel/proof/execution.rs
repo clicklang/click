@@ -2245,7 +2245,7 @@ impl CheckedResourceRewrite {
                     crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                         selected,
                         function.composite_resource_definitions(),
-                        &after_state.program_point(),
+                        crate::kernel::functions::CompositeRead::State(after_state),
                         &after_state.description(),
                         assumptions,
                     )
@@ -7155,7 +7155,7 @@ fn retain_return_context(
                 crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                     &authority,
                     definition,
-                    &published.program_point(),
+                    crate::kernel::functions::CompositeRead::State(published),
                     &published.description(),
                     executed_under,
                 )
