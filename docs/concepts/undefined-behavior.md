@@ -292,11 +292,15 @@ Facts such as `0 < k` that place the read elsewhere allow the comparison, as
 does overwriting the cell first. Click looks back through at most 16 memory
 steps for this, those in the arms of an `if` included, and not past a call
 (`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
-It looks past a loop only if no loop so far may have stored such a pointer
-(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`).
-A loop that stores a pointer other than null, copies an object, or calls a
-function once one is in memory, all while a new block exists, and a call given a
-new block's pointer, count as storing it
+It looks past a loop only if no loop so far may have stored any pointer but null,
+whole or by bytes, or called a function
+(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`,
+`mdtests/a_new_block_a_loop_copied_by_bytes_is_not_compared_with_a_stale_pointer.md`).
+Past a loop or an `if`, a pointer stored in the cell has to be null, passed in, or
+read as it was at entry
+(`mdtests/a_pointer_an_if_may_have_made_new_is_not_compared_after_a_loop.md`).
+A loop that stores a pointer or copies an object while a new block exists, and a
+call given a new block's pointer, count as storing it
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,

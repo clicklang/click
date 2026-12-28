@@ -1,28 +1,27 @@
-# A new block a loop put in a global is not compared with a stale pointer
+# A pointer an `if` may have made new is not compared after a loop
 
-The loop assigns the new block's pointer to the global `h`, which is memory as
-`*p` is. Nothing shows that `r` points to a live object.
+After the `if`, `z` may be the new block, and so may `a[0]`. The loop stores only
+null, which does not show otherwise.
 
 ```c filename=t.c
 #include <stdlib.h>
-struct box {
-    int *p;
-    int *q;
-    int n;
-};
 int *make(void);
-int *h;
-int f(int *r) {
+int f(int **a, int *r, int c) {
     int *m = make();
-    h = r;
+    int *z = r;
+    if (c) {
+        z = m;
+    }
+    a[0] = z;
+    a[1] = m;
     int i = 0;
     while (i < 1) {
-        h = m;
+        a[1] = 0;
         i = i + 1;
     }
-    i = h == r;
+    int same = a[0] == r;
     free(m);
-    return i;
+    return same;
 }
 ```
 
@@ -35,10 +34,19 @@ extern int32* make() {
     ensures result != 0;
 }
 
-int32 f(int32* r) {
-    owns h;
+int32 f(int32** a, int32* r, int32 c) {
+    owns a[0..2];
     ensures 0 == 0;
 } by {
+    step();
+    step();
+    step();
+    step();
+    step();
+    branch {
+        true => { step(); }
+        false => { }
+    }
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 1;

@@ -2649,7 +2649,8 @@ fn looking_back_over_loops_and_joins_is_bounded() {
         let memory = SymbolicMemory::new()
             .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
             .expect("a new allocation");
-        let mut state = store(&ExecutionState::new().with_memory(memory), 1, block);
+        let state = store(&ExecutionState::new().with_memory(memory), 0, Address::null());
+        let mut state = store(&state, 1, block);
         for index in 0..count {
             if joins {
                 let before = state.clone();
