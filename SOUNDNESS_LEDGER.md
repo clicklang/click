@@ -4074,3 +4074,4 @@ generated in resource bodies. Speed not measured.
 - 05:50 (real, 12-28): OPENED #8135 (pointer-index-proofs), auto-merge.
 - 05:52 (real, 12-28): **817358a7ab MUST NOT LAND** (lane 3 found a false accept: pointer copied byte by byte in a loop); new hash coming. Row 423 opened (420 found). #8133 queued, #8134 #8135 in CI.
 - 05:54 (real, 12-28): #8135 timed by lane 7 on the slow machine: test 27.0 -> 17.7 s, ten proofs 13.0 -> 4.0 s.
+- 06:00 (real, 12-28): NIGHTLY PREVIEW DONE (c390e1e729, lane 12): left after #8132: thread join (21, approved), nested-if expansion (12, approved), contextual_store_step_scales_with_unrelated_named_facts (12, test-only, NEXT LIST). Equal pointer merged with #8129: e98ab7d3ea, gate running.
