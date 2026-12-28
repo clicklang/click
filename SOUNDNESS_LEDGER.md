@@ -549,6 +549,7 @@ local libc++ copy, which is not included.
 | 443 | 21, 26 | a `fact` inside a kept folded resource (`fact q->next == t`, t freed) isn't used when `q->next` is read: the freed pointer's value stays usable (UB; value not checked) | hidden body facts | yes; 421 closes 2 forms and OPENS one (plain free, b stays folded; master refused it only by the 433/434 side effect) | open, own row; lane 26 design after 421 |
 | 444 | 26, 23 | after a loop that writes only an unrelated cell, a memory cell holding a freed pointer reads as an ordinary value (`free(a[0])`, loop writes `*q`, read `a[0]`); on master 998cf1ed44 (lane 26) | loop head replaces cell values and, it seems, carries the may-be-freed mark for locals only (from reading, not tested) | yes; UB, value not checked | open; lane 23 after 436 and 430 |
 | 445 | 23 | a local that a loop assigns only on some paths is an unknown value at the loop's head, so a pass that leaves it alone and frees the block it may point to can still read it (UB; wrong value not tried yet) | end-of-pass check doesn't ask about locals at their head value | on 25 December's master and a430638ab4 | open; lane 23 |
+| 446 | 13, 19 | REGRESSION (false refusal): `take(q + 4, 1); bor(q, 6);` with q == p, owning p[0..n], take gives its byte back unwritten: verified on b4dd3bea1f, refused for want of ownership on a430638ab4 | not bisected; suspects #8137, #8139 | correct programs lost | open; lane 19 bisects |
 
 ## Large findings
 
@@ -4331,3 +4332,4 @@ generated in resource bodies. Speed not measured.
 - 17:32 (real, 12-28): 445 no wrong value (UB only). 436 cheaper design ok'd to write locally after 445's measurement (150-250 lines; est. >=150 of 187 return). 430 gate running.
 - 17:35 (real, 12-28): 437 narrow 4c35355d31 (trial): 0 of 999 correct lost; 4 mdtests lost in the wide run, fixed; rbtree + corpus + lane 7's sets running; cJSON/json-c/Bitcoin NOT covered (nor in lane 12's earlier corpus run). Size net of 430 unknown.
 - 17:36 (real, 12-28): 46/95 502182d6bb on lane 7's five sets: 0 of 2,600 false, 0 correct lost in four compared; ej4 correct 9 -> 93 to be explained. 440: 0 of 450 false, 260 of 450 correct (173 before), 492 internal errors gone; gate next.
+- 17:36 (real, 12-28): 46/95: Rust iterator loop repaired in the verifier, 2 design proofs say uninitialized; all 189 design proofs compared (158 ok on both, 28 fail alone on both). Suite running. Two known losses for the page (memmove of maybe-unwritten bytes then fold; y[i] with y == p + k after a rejoin).
