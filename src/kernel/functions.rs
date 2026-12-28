@@ -24159,6 +24159,55 @@ fn argument_with_stored_values(path: &super::spec::SpecExpressionPath) -> Execut
     value
 }
 
+/// Whether `goal` is that a cell read at `state` was written, and a plain
+/// argument naming that cell may read it there. A resource body's computed
+/// argument reads its cells under the rule of a plain one: the storage and the
+/// clauses held decide, not whether the state still caches the value, which a
+/// loop forgets while the bytes stay written. One read of the named cell.
+fn plain_argument_reads_cell(
+    state: &ExecutionState,
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    let Proposition::MemoryReadDefined {
+        memory,
+        point,
+        pointer,
+        value_type,
+        ..
+    } = goal
+    else {
+        return Ok(false);
+    };
+    // A read of another state, such as `old(p[0])`, is not one this state answers.
+    if *point != state.memory_point() || memory != state.memory() {
+        return Ok(false);
+    }
+    let cell = super::program_expression::typed_load(
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            pointer.clone(),
+            value_type.ptr(),
+        )),
+        *value_type,
+    );
+    let read = crate::instrumentation::measure_operation(
+        "resource argument",
+        "resource lowering",
+        "resource argument: read of a cell",
+        || {
+            super::loops::evaluate_loop_effect_segment_value_retained(
+                state,
+                &cell,
+                assumptions,
+                "resource argument read",
+                budget,
+            )
+        },
+    )?;
+    Ok(read.is_ok())
+}
+
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -24208,15 +24257,23 @@ fn evaluate_function_declared_resource_spec(
             // context, never facts from the value's own evaluation path. A
             // read's own equation, such as the value last stored there, is no
             // condition on the argument.
-            if path.facts.has_path_conditions()
-                || path.obligations.iter().any(|obligation| {
-                    !super::loops::held_body_defines_read(obligation, assumptions)
-                        && !ProofObligation::evaluation_requirement_is_established(
+            let mut unresolved = path.facts.has_path_conditions();
+            for obligation in &path.obligations {
+                unresolved = unresolved
+                    || !(super::loops::held_body_defines_read(obligation, assumptions)
+                        || ProofObligation::evaluation_requirement_is_established(
                             assumptions,
                             obligation.proposition(),
                         )
-                })
-            {
+                        || assumptions.reads_body_cells_from_storage()
+                            && plain_argument_reads_cell(
+                                argument_state,
+                                obligation.proposition(),
+                                assumptions,
+                                budget,
+                            )?);
+            }
+            if unresolved {
                 return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
