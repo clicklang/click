@@ -546,6 +546,7 @@ local libc++ copy, which is not included.
 | 440 | 7 | `consumes uninitialized((p + (j + 1))[0..1])` internal error "premise set this lowering was given is empty" | `mark_uninitialized_resource_memory` lowers before `requires` exist | false refusal | lane 7 takes it, small |
 | 441 | 7 | `consumes (p + j + 1)[0..1]` is CORRECTLY refused (p + j not shown inside the object), but reported as an internal error instead of the contract error | message only | no | open, message |
 | 442 | 12 | a call that consumes an allocation while owning only part of the block, beside a kept resource/mutex that owns the rest (no allocation of its own): the kept memory stays readable | kept instances themselves aren't checked, only published views | yes; needs an untrue `extern` contract as far as known | open, lane 12 tries a verified callee |
+| 443 | 21, 26 | a `fact` inside a kept folded resource (`fact q->next == t`, t freed) isn't used when `q->next` is read: the freed pointer's value stays usable (UB; value not checked) | hidden body facts | yes; 421 closes 2 forms and OPENS one (plain free, b stays folded; master refused it only by the 433/434 side effect) | open, own row; lane 26 design after 421 |
 
 ## Large findings
 
