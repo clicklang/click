@@ -1071,6 +1071,9 @@ contract inputs, and the `let` pattern names outputs such as
   that index and excludes it at every earlier index. For example, a call on
   `"abc" + 1` that views `cstr_at(p, n)` gets `n: 2u64`. Expansion writes
   this choice in the call map. Checked-only replay requires it explicitly.
+  When a conditional argument chooses between literals of different lengths,
+  split the proof on its condition first; the implicit tail does so itself
+  ([`a_call_on_a_conditional_literal_takes_each_arms_length.md`](https://github.com/clicklang/click/blob/master/mdtests/a_call_on_a_conditional_literal_takes_each_arms_length.md)).
   The call still requires every clause at the chosen values. A string over
   a local array is assembled from its bytes
   as one over owned bytes is
