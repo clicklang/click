@@ -3133,7 +3133,10 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             witness_children.push(lowered.clone());
         }
         if opening_view {
-            lowered = ResourceFact::View(lowered.resource().clone());
+            let Some(shown) = lowered.shown_in_viewed_body(&assumptions) else {
+                continue;
+            };
+            lowered = shown;
         }
         unfolded_facts.push(lowered.clone());
         // A completed outcome has no more C loads to execute. Its proof
