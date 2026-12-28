@@ -4369,3 +4369,4 @@ generated in resource bodies. Speed not measured.
 - 19:03 (real, 12-28): ITEM 14 SETTLED (corrects 17:11): of 11 reviewed losses, 9 were refused before #8017 too (2 of them only when written with memcpy), 2 overlapping memmove in a caller's buffer with an unwritten byte are PLAIN LOSSES. PR text says so. Told the user; READY on their yes given after 19:04.
 - 19:03 (real, 12-28): 446 CORRECTION: cause is one of #8139 #8140 #8141 #8142 (verifies at #8138, refused at #8142); lane 19 builds #8139.
 - 19:07 (real, 12-28): 446 cause (by reading): #8140 rejoins to p[0..n], exposing an older gap: bytes consumed AND produced by a call aren't rejoined to neighbours. Repair ~20 lines in functions.rs being tested (local). Accepts more -> needs the user's yes.
+- 19:12 (real, 12-28): 430 NEW HASH 284640439d (repairs lane 12's 10 losses + list-in-box form; gate running). Item 14: of 43 random losses 39 same reason before #8017, 4 at an earlier call; PR text updated.

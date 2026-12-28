@@ -39,7 +39,7 @@ A correct program is newly refused when all three hold:
 
 Click already refuses a partly written copy into a caller's memory when no bytes were lost. These programs passed only because the earlier loss skipped that check. To get one accepted, copy only the written bytes, or write the whole source first.
 
-- 1,000 random programs aimed at this shape: 78 wrong ones are newly refused, and so are 43 correct ones. All 43 were also refused before #8017.
+- 1,000 random programs aimed at this shape: 78 wrong ones are newly refused, and so are 43 correct ones. All 43 were also refused before #8017, 39 of them for this reason and 4 at an earlier call Click couldn't check then.
 - 1,200 general random programs: no verdict changes.
 - 11 more correct programs found by review are newly refused. 9 of them are the same case: with `memcpy`, they were also refused before #8017. The other 2 use `memmove` to move overlapping bytes inside a caller's buffer, one of them unwritten. Click has verified those since it learned `memmove`, so for them this is a new loss.
 - Tests and examples (8,000 verdicts): no correct program is lost. The only change is the new regression test.
