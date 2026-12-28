@@ -1387,7 +1387,8 @@ impl<'a> Proof<'a> {
     }
 
     /// This proof with its frontier moved into the `try` it stands at, when
-    /// that `try`'s body starts with a loop or an `if`.
+    /// that `try`'s body starts with a loop or an `if`, and with its trace
+    /// moved off the end of a `try` body it has just run.
     pub(super) fn entering_try_starting_with_region(
         &self,
         tactic_name: &str,
@@ -1401,10 +1402,12 @@ impl<'a> Proof<'a> {
                 execution.core.frontier.next_statement_index,
             )
             .is_none()
+                && !execution.core.is_after_ended_try()
         {
             return Ok(None);
         }
         let mut execution = execution.clone();
+        execution.core.leave_ended_try();
         crate::surface::proof::cursor_execution::enter_try_starting_with_region(
             &mut execution,
             context,
