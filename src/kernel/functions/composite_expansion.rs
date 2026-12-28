@@ -25,7 +25,7 @@ pub(super) fn composite_names_pointer_base(composite: &ResourceFact, pointer: &A
 pub(super) fn expand_composite_resource_context(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<ResourceFact>), ContractEntryRefusal> {
     let mut expanded = context.clone();
@@ -49,7 +49,7 @@ pub(super) fn expand_composite_resource_tree(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
     ancestors: &[String],
     composites: &mut Vec<ResourceFact>,
@@ -75,7 +75,7 @@ pub(super) fn expand_composite_resource_tree(
         context,
         composite,
         definitions,
-        Some(at),
+        at,
         assumptions,
     )?;
     if expanded.facts().contains(composite) {
@@ -210,8 +210,12 @@ fn expand_composite_body_propositions_at_state(
     let at = state.program_point();
     let (prepared, mut controls) =
         expand_checked_authority_controls(context, definitions, state, assumptions)?;
-    let (expanded, composites) =
-        expand_composite_resource_context(&prepared, definitions, &at, assumptions)?;
+    let (expanded, composites) = expand_composite_resource_context(
+        &prepared,
+        definitions,
+        CompositeRead::State(state),
+        assumptions,
+    )?;
     controls.extend(composites);
     let mut propositions = Vec::new();
     // `assumptions` extended by `propositions[..extended]`: each composite's
@@ -277,7 +281,7 @@ fn expand_composite_body_propositions_at_state(
             composite_resource_relation_propositions(
                 &composite,
                 definitions,
-                &at,
+                CompositeRead::State(state),
                 &state.description(),
                 assumptions,
                 anonymous_witnesses.as_deref_mut(),
@@ -566,7 +570,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
 pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     described: &StateDescription,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
@@ -583,7 +587,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
 fn composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     described: &StateDescription,
     assumptions: &PureFactContext,
     anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
@@ -597,7 +601,7 @@ fn composite_resource_relation_propositions(
     if definition.parameters().len() != arguments.len() {
         return None;
     }
-    let mut state = ExecutionState::at_point(at);
+    let mut state = at.evaluation();
     state
         .locals
         .bind_resource_parameters(definition.parameters(), arguments)

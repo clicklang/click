@@ -176,10 +176,6 @@ impl EqualityGraph {
             return;
         }
         let coverage = Self::coverage_extent(proposition);
-        if let Some((_, start, end)) = &coverage {
-            self.register_address(start);
-            self.register_address(end);
-        }
         let mut state = self.state.lock().expect("equality graph");
         let condition = matches!(proposition, Proposition::ConditionIs(..));
         let inputs = if condition {
@@ -424,6 +420,11 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    /// File a coverage fact by the place of its range. The index is a hint, so
+    /// it registers no term and adds no weight: other lookups try the name a
+    /// class is represented by, and a hint must not change which one that is.
+    /// The cost stays bounded without the weight. A range moves only when its
+    /// block joins one at least as heavy.
     fn admit_coverage_range(
         &mut self,
         (origin, owner): (&Address, RegisteredAddress),
@@ -433,16 +434,8 @@ impl EqualityGraphState {
     ) {
         let start = self.canonical(start);
         let end = self.canonical(end);
-        let block = start.as_ref().map(|start| start.representative.clone());
         let order = u64::try_from(order).expect("pointer fact ordinal");
-        if self
-            .terms
-            .admit_coverage_range((origin, owner.0), [start, end], order, source)
-            && let Some(block) = block
-        {
-            // A block merge moves the lighter block, so its ranges count.
-            let weight = self.weight(&block) + 1;
-            self.weights.insert(block, weight);
-        }
+        self.terms
+            .admit_coverage_range((origin, owner.0), [start, end], order, source);
     }
 }
