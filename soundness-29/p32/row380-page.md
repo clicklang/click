@@ -17,7 +17,7 @@ accepts using the pointer to the first node, and can prove results that compiler
 **With the fix** Click refuses using that pointer after the call or loop, unless something the call or
 loop gives back could own the node.
 
-**Why it needs your yes.** It adds 420 net source lines, 270 of them in one new file. The changes it needed are on master.
+**Why it needs your yes.** It adds 441 net source lines, 270 of them in one new file. The changes it needed are on master.
 
 **Correct programs lost:** 1 of the 46 I tried, 4 in a second worker's set, and none of 5,139 in a third's,
 mostly random programs. In all five, a call keeps the list in an abstract resource that doesn't say it holds
