@@ -370,6 +370,10 @@ keeps its value there, although GCC may return null for it too.
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
 (`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
+So are they on a pointer that a known equality ties to `p`, such as the result of
+a call
+(`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

@@ -921,6 +921,8 @@ struct EqualityGraphState {
     /// The freed allocations filed in `freed_anchors` and in the address
     /// classes, as the last memory that asked recorded them.
     filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    /// The same for blocks passed to a `realloc` whose outcome is undecided.
+    filed_reallocating: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
     /// One freed allocation base per affine class, and the block of the class
     /// that names its start.
     freed_anchors: crate::persistent::PersistentMap<AddressBase, (AddressBase, Address)>,
@@ -1551,58 +1553,81 @@ impl EqualityGraph {
         state.storage_anchor(&coordinate.representative)
     }
 
-    /// File in the graph the allocations freed since the last call. Class
-    /// merges carry the entries from here on.
+    /// File in the graph the allocations freed since the last call, and those
+    /// passed since to a `realloc` whose outcome is undecided. Class merges
+    /// carry the entries from here on.
     pub(in crate::kernel) fn file_freed(
         &self,
         freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        reallocating: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
     ) {
         let mut state = self.state.lock().expect("equality graph");
-        if state.filed_freed.ptr_eq(freed) {
-            return;
+        if !state.filed_reallocating.ptr_eq(reallocating) {
+            let filed = std::mem::replace(&mut state.filed_reallocating, reallocating.clone());
+            self.file_blocks(&mut state, &filed, reallocating);
         }
-        let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
-        for change in filed.diff(freed) {
+        if !state.filed_freed.ptr_eq(freed) {
+            let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
+            self.file_blocks(&mut state, &filed, freed);
+        }
+    }
+
+    fn file_blocks(
+        &self,
+        state: &mut EqualityGraphState,
+        filed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        blocks: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    ) {
+        for change in filed.diff(blocks) {
             let base = change.key();
-            if !freed.contains_key(base) {
+            if !blocks.contains_key(base) {
                 continue;
             }
             // A pointer copied before the allocation's null check still has
             // the name the result had then.
             let unchecked = base.unchecked_allocation_name();
             for name in std::iter::once(base).chain(&unchecked) {
-                self.register_logical_read_values(&mut state, [name]);
+                self.register_logical_read_values(state, [name]);
                 state.register_blocks([name.base.clone()]);
+                // A block that may still be live never replaces a freed one.
+                let keeps = |state: &EqualityGraphState, filed: Option<&Address>| {
+                    filed.is_some_and(|filed| {
+                        filed != base
+                            && state.filed_freed.contains_key(filed)
+                            && !state.filed_freed.contains_key(base)
+                    })
+                };
                 let id = state.register_pointer_address(name);
-                state.terms.retain_freed_address(id, base);
                 let numeric = state.terms.numeric_address(name);
-                state.terms.retain_freed_address(numeric, base);
+                for id in [id, numeric] {
+                    if !keeps(state, state.terms.freed_address(id)) {
+                        state.terms.retain_freed_address(id, base);
+                    }
+                }
                 // Every external argument shares one block.
                 if name.base == AddressBase::ExternalArgument {
                     state.terms.file_freed_place(base);
                 } else {
                     let (root, _) = state.find(&name.base);
-                    let anchor = (name.base.clone(), base.clone());
-                    state.freed_anchors.insert(root, anchor);
+                    let filed = state.freed_anchors.get(&root).map(|(_, base)| base);
+                    if !keeps(state, filed) {
+                        let anchor = (name.base.clone(), base.clone());
+                        state.freed_anchors.insert(root, anchor);
+                    }
                 }
             }
         }
     }
 
     /// A few spellings of `pointer`, through the equalities this graph
-    /// holds, that may lie in one of the `freed` allocations. They select what
-    /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
+    /// holds, that may lie in one of the filed allocations. They select what
+    /// to ask the memory and prove nothing. A query
     /// is a fixed number of lookups. A class keeps the last freed base it is
     /// given. False beside them if the graph was given more equalities for
     /// `pointer` than it keeps, so the pointer may lie in another block.
-    pub(in crate::kernel) fn freed_spellings(
-        &self,
-        pointer: &Address,
-        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    ) -> (Vec<Address>, bool) {
+    pub(in crate::kernel) fn freed_spellings(&self, pointer: &Address) -> (Vec<Address>, bool) {
         let address = self.register_address(pointer);
         let additive = self.additive_address_for_term(pointer, address);
-        self.file_freed(freed);
         let mut state = self.state.lock().expect("equality graph");
         let mut spellings: Vec<_> = state
             .terms

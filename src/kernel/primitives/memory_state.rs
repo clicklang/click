@@ -6893,25 +6893,26 @@ impl SymbolicMemory {
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
+        let freed = &self.heap.deallocated_allocations;
+        Self::heap_allocation_reaching(freed, pointer, false, assumptions)
     }
 
-    /// [`Self::deallocated_heap_allocation_holding`], where a block named from
+    /// [`Self::deallocated_heap_allocation_holding`] for `blocks`, where one named from
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
-    fn deallocated_heap_allocation_reaching(
-        &self,
+    fn heap_allocation_reaching(
+        blocks: &HashedOrdMap<Address, AllocationSize>,
         pointer: &Address,
         at_end: bool,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        if self.heap.deallocated_allocations.is_empty() {
+        if blocks.is_empty() {
             return None;
         }
         let candidates = AliasCandidates::only_block(&pointer.base);
         let mut visited = 0usize;
         let found = candidates
-            .entries(&self.heap.deallocated_allocations)
+            .entries(blocks)
             .find(|(base, size)| {
                 visited += 1;
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
@@ -6944,14 +6945,45 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
     ) -> Option<Address> {
-        let freed = &self.heap.deallocated_allocations;
-        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer, freed);
+        self.heap_allocation_equal_to(
+            &self.heap.deallocated_allocations,
+            pointer,
+            assumptions,
+            is_live,
+        )
+    }
+
+    /// [`Self::deallocated_heap_allocation_equal_to`] for the blocks passed to
+    /// a `realloc` whose outcome is undecided.
+    pub(in crate::kernel) fn reallocating_block_equal_to(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        is_live: impl Fn(FreedPlace) -> bool,
+    ) -> Option<Address> {
+        let blocks = &self.heap.reallocating_blocks;
+        if blocks.is_empty() {
+            return None;
+        }
+        self.heap_allocation_equal_to(blocks, pointer, assumptions, is_live)
+    }
+
+    /// `blocks` is one of this memory's two maps of blocks that ended or may
+    /// have.
+    fn heap_allocation_equal_to(
+        &self,
+        blocks: &HashedOrdMap<Address, AllocationSize>,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        is_live: impl Fn(FreedPlace) -> bool,
+    ) -> Option<Address> {
+        self.retain_freed_allocations(assumptions);
+        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer);
         spellings
             .iter()
             .find_map(|spelling| {
-                let base =
-                    self.deallocated_heap_allocation_reaching(spelling, true, assumptions)?;
-                let size = self.heap.deallocated_allocations.get(&base)?;
+                let base = Self::heap_allocation_reaching(blocks, spelling, true, assumptions)?;
+                let size = blocks.get(&base)?;
                 let by = spelling.offset_from_base(&base);
                 let bounds = by
                     .as_ref()
@@ -6970,17 +7002,20 @@ impl SymbolicMemory {
             })
             .or_else(|| {
                 let unplaced = FreedPlace::default();
-                let base = freed.keys().next().filter(|_| !complete)?;
+                let base = blocks.keys().next().filter(|_| !complete)?;
                 (!is_live(unplaced)).then(|| base.clone())
             })
     }
 
-    /// File this memory's freed allocations in a context that outlives one
+    /// File the allocations this memory freed, or may have by an undecided
+    /// `realloc`, in a context that outlives one
     /// evaluation, so that each is filed once on a path and not once per use.
     pub fn retain_freed_allocations(&self, assumptions: &PureFactContext) {
-        assumptions
-            .equality_graph
-            .file_freed(&self.heap.deallocated_allocations);
+        let graph = &assumptions.equality_graph;
+        graph.file_freed(
+            &self.heap.deallocated_allocations,
+            &self.heap.reallocating_blocks,
+        );
     }
 
     /// Registers the exact base named by an allocation contract. Unlike a
@@ -7318,7 +7353,7 @@ impl SymbolicMemory {
             .any(|(_, cell)| cell.keeps_written_machine_producer());
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
-            .insert(pending.old_pointer.clone(), base.clone());
+            .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
         heap.pending_reallocations.insert(base, pending);
         self.record_diagnostic_transform(
             "register pending reallocation",

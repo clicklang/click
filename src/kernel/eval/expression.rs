@@ -1241,6 +1241,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
+    if ended_allocation_at(state, &address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+    .is_some()
+    {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
     freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
 }
 
@@ -1249,6 +1256,21 @@ pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory
+            .deallocated_heap_allocation_holding(place, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
+    })
+}
+
+/// The allocation `find` gives for `address`, or for the pointer it was read
+/// as before the last few steps. `find` takes a test for a live place.
+fn ended_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
 ) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
@@ -1263,16 +1285,11 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
-        let freed = memory
-            .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .or_else(|| {
-                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(address, freed) || known_apart(&earlier, freed)
-                })
-            });
-        if freed.is_some() {
-            return freed;
+        let ended = find(state.memory(), &earlier, &|freed| {
+            known_apart(address, freed) || known_apart(&earlier, freed)
+        });
+        if ended.is_some() {
+            return ended;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
