@@ -1394,6 +1394,56 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
 }
 
 #[test]
+fn prepared_footprint_tracks_branch_merges_and_live_ownership() {
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
+    let parent = PureFactContext::new();
+    let p = Address::symbolic(Variable(896_500));
+    let q = Address::symbolic(Variable(896_501));
+    let range =
+        |base: &Address| int32_width_range(base.clone(), 0, int32_var(Variable(896_502)), 1);
+    let held = ResourceFact::own_memory(range(&p));
+    let resources = ResourceContext::new_with_equalities(&parent).unchecked_with_fact(held.clone());
+    let wanted = range(&q);
+    let registrations = || ADDRESS_CLASS_REGISTRATIONS.with(|count| count.get());
+    let before = registrations();
+    let prepared = MemoryQuery::Footprint(&wanted).register(&parent.equality_graph);
+    // The start coincides with the base. Each distinct term, including
+    // any selected offset parts, is registered exactly once.
+    assert_eq!(registrations() - before, prepared.classes.len());
+    let sibling = parent.clone();
+    let child = parent
+        .clone()
+        .assume_condition_field(StoredConditionTerm::address_equal(&p, &q), true);
+    let selects = |resources: &ResourceContext, facts: &PureFactContext| {
+        let index = resources
+            .current_memory_index(&facts.equality_graph)
+            .unwrap();
+        let before = registrations();
+        let graph = &index.graph;
+        let nodes = graph.term_count();
+        let cursor = graph.class_cursor();
+        let inputs = graph.input_key();
+        let query = prepared.clone().resolve(graph);
+        let class = query.footprint.unwrap();
+        let entries = index.symbolic.footprint_entries(class, true);
+        assert_eq!(registrations(), before);
+        assert_eq!(nodes, graph.term_count());
+        assert_eq!(cursor, graph.class_cursor());
+        assert!(inputs == graph.input_key());
+        entries.is_some_and(|ids| ids.len() == 1)
+    };
+    assert!(selects(&resources, &child));
+    assert!(!selects(&resources, &parent));
+    assert!(!selects(&resources, &sibling));
+    let consumed = resources
+        .fork_with_equalities(&child)
+        .without_exact_representation(&held)
+        .unwrap();
+    assert!(!selects(&consumed, &child));
+    assert!(selects(&resources, &child));
+}
+
+#[test]
 fn prepared_access_selection_does_not_extend_the_graph() {
     use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
     let facts = PureFactContext::new();

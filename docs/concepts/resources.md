@@ -419,8 +419,13 @@ given the token may therefore change any memory the caller does not keep.
 Abstract resources currently have exact-match behavior only. They do not split,
 rejoin, imply other resources, authorize C statements, or define custom algebra
 rules. Resource arguments currently support current-state C expressions such as
-parameters, constants, arithmetic, pointer expressions, and indexes. Arguments
-are checked against the types declared in the resource definition.
+parameters, constants, arithmetic, pointer expressions, and indexes.
+Function contracts can also use a specification function's result in
+an argument or combine it with `+`, `-`, `*`, `/` and `%`. In
+[`observed_resource_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/observed_resource_arguments.md)
+the argument `key(old(*p)) / 2u64` selects the original ticket after a
+write through `p`. Arguments are checked against the types declared in
+the resource definition.
 A matching `constructs` clause authorizes
 `create(open_fd(result))` at the function outcome. See
 [Creating abstract tokens](../reference/tactics/index.md#creating-abstract-tokens).
@@ -1384,6 +1389,12 @@ determines which folded state the caller receives with the guard.
     produces held: mutex_guard(m);
     produces data: type_of(u.payload);
 ```
+
+A call can transfer several guards. Each `type_of` selects its own permission
+by name, even when two permissions protect instances of the same resource
+family. See [two projected payloads](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_two_payloads.md).
+A helper with a concrete payload type can unfold the state and expose just
+the [owned field](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md).
 
 The same call maps can name one owned memory segment. `owns bytes: *p`
 preserves the segment. `consumes` and `produces` can transfer it under a

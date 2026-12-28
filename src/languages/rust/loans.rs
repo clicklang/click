@@ -1,7 +1,7 @@
 //! A returned loan has one description from its opening contract to its
 //! expiry. The result shape determines which descriptions apply and where
 //! to find each returned handle. MIR blocks and caller step IDs stay local.
-use super::{names, schema::Type};
+use super::{names, schema::Type, standard_library::LoanObserver};
 use std::sync::Arc;
 
 /// The value of an argument to the operation opening a returned loan.
@@ -10,6 +10,11 @@ use std::sync::Arc;
 pub enum LoanInput {
     Parameter(usize),
     Usize(u64),
+    /// The observer's value on the parameter's referent at entry.
+    Observed {
+        receiver: usize,
+        observer: LoanObserver,
+    },
     Computed(Arc<LoanCalculation>),
 }
 

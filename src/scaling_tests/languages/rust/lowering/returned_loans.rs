@@ -382,7 +382,8 @@ fn computed_inputs_resolve_shared_copies_once() {
             .iter()
             .map(|(key, value)| (key, Some(Definition::Copy(value))))
             .collect();
-        let mut inputs = Inputs::new(&f, definitions);
+        let functions = BTreeMap::new();
+        let mut inputs = Inputs::new(&f, &functions, definitions, BTreeMap::new());
         let arguments = [add(previous.clone(), previous)];
         let (values, work) = crate::instrumentation::measure_deterministic_work(|| {
             inputs.arguments(&arguments).unwrap()
@@ -405,5 +406,72 @@ fn computed_inputs_resolve_shared_copies_once() {
             inputs.arguments(&arguments).unwrap()
         });
         assert_eq!(lookup, 5, "lookup n={n}");
+    }
+}
+
+/// Pick one retained result out of many calls of the same method. The
+/// selected call's argument, not the method's name, determines the receiver.
+#[test]
+fn observed_origins_index_retained_results_once() {
+    let index = library();
+    let mut name = names::qualified_name(["Vec", "len"]);
+    names::push_type_argument(&mut name, "u32");
+    let len = charon::core_declaration(
+        &name,
+        Type::Usize,
+        [("v", index.parameters[0].value_type.clone())],
+        "Vec::len".into(),
+        index.span.clone(),
+    );
+    let functions = BTreeMap::from([(index.name.as_str(), &index), (len.name.as_str(), &len)]);
+    for n in [8usize, 64, 512] {
+        let mut f = wrapper("observed", &index.name);
+        f.parameters[1].name = "other".into();
+        f.parameters[1].value_type = f.parameters[0].value_type.clone();
+        let mir = f.mir.as_mut().unwrap();
+        let mut open = mir.blocks.remove(0);
+        let exit = mir.blocks.pop().unwrap();
+        let selected = n / 2;
+        for i in 0..n {
+            mir.blocks.push(MirBlock {
+                statements: vec![],
+                terminator_site: None,
+                terminator: T::Call {
+                    function: name.clone().into(),
+                    arguments: vec![E::Local {
+                        name: if i == selected { "other" } else { "v" }.into(),
+                    }],
+                    owned_arguments: vec![],
+                    destination: None,
+                    result: Some(i as u32),
+                    target: i + 1,
+                },
+            });
+        }
+        let T::Call {
+            arguments, target, ..
+        } = &mut open.terminator
+        else {
+            unreachable!()
+        };
+        *target = n + 1;
+        arguments[1] = E::CallResult {
+            call: selected as u32,
+            function: name.clone().into(),
+            keeps: false,
+        };
+        mir.blocks.extend([open, exit]);
+        let ((call, _), work) = crate::instrumentation::measure_deterministic_work(|| {
+            returned_call(&f, &functions).unwrap()
+        });
+        assert!(matches!(
+            &call.inputs[..],
+            [
+                LoanInput::Parameter(0),
+                LoanInput::Observed { receiver: 1, .. }
+            ]
+        ));
+        assert!(!call.transparent);
+        assert!(work >= n && work <= 8 * n + 16, "n={n}, work={work}");
     }
 }

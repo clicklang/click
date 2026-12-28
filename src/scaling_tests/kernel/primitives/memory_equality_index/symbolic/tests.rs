@@ -6,6 +6,71 @@ use super::*;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 6.0s CPU in an unoptimized kernel test build"]
+fn prepared_footprint_lookup_is_read_only() {
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS;
+    for same_base in [true, false] {
+        let samples = [16u64, 64, 256, 1024].map(|size| {
+            let facts = PureFactContext::new();
+            let graph = &facts.equality_graph;
+            let base = Address::symbolic(Variable(912_000));
+            let at = |base: &Address, n| range(base, int32_literal(0), int32_var(Variable(n)));
+            let wanted = at(&base, 910_001);
+            let missing = at(&base, 910_002);
+            let held = ResourceFact::own_memory(wanted.clone());
+            let others = (0..size).map(|i| {
+                let other = if same_base {
+                    base.clone()
+                } else {
+                    Address::symbolic(Variable(913_000 + i))
+                };
+                ResourceFact::view_memory(at(&other, 915_000 + i))
+            });
+            let resources = ResourceContext::new_with_equalities(&facts)
+                .unchecked_with_facts(std::iter::once(held).chain(others));
+            let ((queries, prepare), prepare_maps) =
+                crate::persistent::measure_persistent_work(|| {
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        [&wanted, &missing].map(|r| MemoryQuery::Footprint(r).register(graph))
+                    })
+                });
+            let index = resources.current_memory_index(graph).unwrap();
+            let graph = &index.graph;
+            let inputs = graph.input_key();
+            let cursor = graph.class_cursor();
+            let nodes = graph.term_count();
+            let registrations = ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get());
+            let (((), lookup), lookup_maps) = crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    let [hit, miss] = queries.map(|q| q.resolve(graph).footprint.unwrap());
+                    for _ in 0..2 {
+                        assert_eq!(
+                            index.symbolic.footprint_entries(hit, false).unwrap().len(),
+                            1
+                        );
+                        assert!(index.symbolic.footprint_entries(miss, false).is_none());
+                    }
+                })
+            });
+            assert_eq!(registrations, ADDRESS_CLASS_REGISTRATIONS.with(|n| n.get()));
+            assert_eq!(nodes, graph.term_count());
+            assert_eq!(cursor, graph.class_cursor());
+            assert!(inputs == graph.input_key());
+            [prepare, prepare_maps, lookup, lookup_maps]
+        });
+        for sample in &samples {
+            for (cost, initial) in sample.iter().zip(samples[0]) {
+                assert!(
+                    *cost <= 2 * initial + 64,
+                    "same_base={same_base}, {samples:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     let base = Address::symbolic(Variable(920_000));
