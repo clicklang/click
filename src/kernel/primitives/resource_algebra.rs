@@ -9139,6 +9139,31 @@ impl ResourceContext {
         Some(owners)
     }
 
+    /// Whether independent owners here hold all of an unwritten object.
+    pub(in crate::kernel) fn owns_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            return self.owners_of_object(object, size, assumptions).is_some();
+        }
+        // No piece shows where a clause of unknown length ended, so the clause
+        // itself is still held.
+        self.unwritten_clauses(object).is_some_and(|(_, clauses)| {
+            clauses
+                .iter()
+                .any(|(_, range)| range.start_pointer() == *object || range.base() == object)
+                && clauses.iter().all(|(_, range)| {
+                    let own = ResourceFact::own_memory((*range).clone());
+                    let held = self.storage.index.exact.get(&own);
+                    held.and_then(|entries| entries.iter().next())
+                        .is_some_and(|entry| self.source_entry(*entry) == Some(*entry))
+                })
+        })
+    }
+
     /// The owners that together supply `range`, where the facts decide them.
     pub(in crate::kernel) fn owners_of_range<'a>(
         &'a self,

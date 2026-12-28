@@ -19481,7 +19481,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = next.naming_resource_cells(
+        let named = next.naming_resource_cells_beside(
+            Some(state.resources()),
+            &next.program_point(),
             evaluated.iter().filter_map(|checked| {
                 let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
                 Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
@@ -20027,8 +20029,13 @@ fn construct_composite_resource_body_with_source(
             && let (Some(layout), Some(range)) =
                 (contained.cell_layout.as_deref(), child.memory_range())
         {
-            **named =
-                named.naming_resource_cells_at(point, [(layout, range)], &evaluation_assumptions);
+            let beside = (!composite.is_view()).then_some(&expansion_base);
+            **named = named.naming_resource_cells_beside(
+                beside,
+                point,
+                [(layout, range)],
+                &evaluation_assumptions,
+            );
             state.keep_memory_of(named);
         }
         state.resources = state
