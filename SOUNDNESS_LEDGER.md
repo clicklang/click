@@ -4132,3 +4132,4 @@ generated in resource bodies. Speed not measured.
 - 08:23 (real, 12-28): 425: audit 0 of 813,098; 732 more false programs all refused (master accepts 324). Text final. Follow-ups building.
 - 08:25 (real, 12-28): #8141 merged (repair).
 - 08:27 (real, 12-28): stored+381 = 420c5ddcfc PUSHED, all checks ok (138 lines); lane 26 counts 311d341cff and 420c5ddcfc, then both on the NEXT LIST. v = same(d) is row 412, no wrong value. Trial 3df8f3f23b: join cause fixed, totals starting.
+- 08:31 (real, 12-28): 425 attack by lane 21 CLEAN: 130 false on master, 0 with fix (C/C++/Rust), +45 new refused; 36 of 224 correct lost (13 k > 0 test, 21 implied counts, 2 Rust &i32 needing views *p; authorized no way round). Lane 20 still to report. Long 'or' fixed locally by lane 21 (113 s -> 2 s), gate running.
