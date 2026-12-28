@@ -1,6 +1,7 @@
 # Experimental Rust imports
 
-Click accepts a small safe, monomorphic subset of Rust 2021 and 2024. Its Rust importer
+Click accepts a safe subset of Rust 2021 and 2024, including generic code.
+Its Rust importer
 uses pinned, unmodified [Charon](https://github.com/AeneasVerif/charon) after rustc
 type and borrow checking. Every imported body follows the native ULLBC control
 flow path into Click's shared execution, memory, and certificate rules.
@@ -960,10 +961,11 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. A struct whose drop runs the crate's code, one with an
-`impl Drop` or a box field, is refused as a type argument, and so is a box of
-one: generic code drops a `T` by the abstract drop, whose contract states no
-effect on memory. A type parameter can own memory, so a
+calling generic code. Generic code drops a `T` by the abstract drop, whose contract states no
+effect on memory. An argument that invokes a crate's `Drop` method is
+refused, including a type that reaches it through fields or nested type
+arguments. The restriction also covers a struct with separately verified
+box-field cleanup. A type parameter can own memory, so a
 generic contract cannot say that every value is unchanged, `ensures forall
 (v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
 writes through another parameter. `at(point, v)` of a quantified value is
@@ -1017,10 +1019,9 @@ The struct's own methods are written once in a generic `impl` block,
 { ... } }`, named `generic_structs::Cell<T>::get`; a call at `u32` calls
 `generic_structs::Cell<u32>::get`, whose contract is the block's at `u32`,
 and an `impl` block at an instance, `impl generic_structs::Cell<u32>`, is
-refused. A generic struct's field is of one of its type parameters, a
-scalar type, or a box or an option of a box of a struct, a generic one's
-instance included, laid out at eight bytes; its inherent `impl` blocks name
-its parameters in order, and it has no `Drop`
+refused. A generic struct's field can have a parameter, scalar, enum,
+vector or box type. Its inherent `impl` blocks name its parameters in
+order, and it has no `Drop`
 ([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
 A struct's type parameter declared `T: ?Sized` is refused, and so is a
 function's unless a crate trait bounds it: a box of an unsized type is wider
@@ -1909,6 +1910,11 @@ can be named as `f.compound_literal(i)`. The index counts written array
 and struct literals in the function from zero, including repeat expressions
 such as `[x; 2]`. For example, read the array's first element as
 `f.compound_literal(0)[0]` or a struct's field as `f.compound_literal(0).value`.
+A constructor materialized for an enum's `Drop` method also has a
+literal selector. Additional enum constructors follow the array and
+struct literals in source order. For `drop(Cleanup::Value(x))` in the
+[enum destructor example](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-drop/slot.click)
+use `enum_drop::constructed.compound_literal(0)` at call entry.
 Use a program point where the object's storage is live. A recorded point can
 still name the object that was live there.
 
@@ -2526,10 +2532,22 @@ a view. A caller cannot create it by folding facts about the value.
 An imported enum derives its resource from the fields of the active
 variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
 It owns nothing inside `None`. The slot's storage is separate from both.
-The current derivation supports one owning variant, which can hold
-multiple resources. Other variants can carry values such as a scalar
-error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
-use the same resources as the implicit transfers.
+Each variant can own zero, one or several resources. For example,
+`Result<Box<T>, Box<E>>(input)` owns `Box<T>(b)` in the `Ok(b)` arm
+and `Box<E>(e)` in the `Err(e)` arm. Even when `T` and `E` are the same
+type, exactly one box moves with the result.
+
+A function can pass the folded resource on without inspecting the value.
+To use its contents, establish the constructor, usually with `match input`,
+then write `unfold(Result<Box<T>, Box<E>>(input));` in the arm. Only that
+arm's fields are available. A nested enum remains folded until its own
+constructor is known. A `fold` consumes the selected payload, and Rust's
+drop visits just those fields. Explicit `owns`, `consumes` and `produces`
+use the same resources as the implicit transfers. The
+[owning variant proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-variants/slot.click)
+cover moving a payload to another variant, passing a folded result
+through a vector, and dropping a crate enum that holds either a
+`Vec<Option<Box<T>>>` or a `Box<E>`.
 
 A wrapper that calls `slot.take()` needs only two value postconditions.
 Click derives the storage and payload permissions from the mutable
@@ -2763,9 +2781,9 @@ name.
 A crate enum payload is that enum's own `spec enum`: `Result<u32, ParseError>`
 constructs `Result<u32, ParseError>::Err(ParseError::TooBig(x))`, a `match`
 arm `Result::Err(e)` binds `e` as a `ParseError`, and a Rust `match` on
-`Err(ParseError::Empty)` tests the error as it tests any enum local. So may an
-`Option`'s payload be a crate enum. Enums are imported from single-file units
-only ([coverage](coverage.md)).
+`Err(ParseError::Empty)` tests the error as it tests any enum local.
+An `Option` can also hold a crate enum. Single-file units use the local
+enum name. Crate units use its [qualified path](#enums-and-match).
 [`design/charon-trial/result-errors`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-errors/errors.click)
 verifies `check`, which returns either `ParseError` variant, `forwarded`,
 whose `?` returns whichever it met, `doubled`, `describe`, a nested
@@ -3357,11 +3375,13 @@ tuple value.
 
 ## Enums and `match`
 
-A non-generic enum declared in the selected file is the `spec enum` of the
-same name, and the import declares it for the sidecar: `Shape` below is
-`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields may be
-the supported integers or `bool`. A struct variant's fields are positional
-in the sidecar, in declaration order: `Shape::Rect { width, height }` is
+The import declares a corresponding `spec enum` for the sidecar.
+For example, `Shape` below is
+`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields
+can hold a supported integer, `bool`, a type parameter, a box, a vector,
+another imported enum or a supported record by value.
+The sidecar reads a struct variant's fields in declaration order.
+For example, `Shape::Rect { width, height }` is
 `Shape::Rect(width, height)`. Contracts use the enum's constructors, equality
 and spec-level `match`:
 
@@ -3410,12 +3430,52 @@ Signed arithmetic in an arm contributes a definedness obligation guarded by
 that constructor, universally quantified over its payloads. Only a selected
 arm owes that obligation; checking reduces the term using the branch facts.
 
-Not yet supported: generic crate enums and options other than the
-[scalar options](#option-values) and the `Option<Box<R>>` above, enums declared in
-crate units, enum fields of other enum or struct types,
-enums in struct fields, and reducing a callee's `match` precondition over a call result
-whose constructor the caller knows only from the call's postcondition
-(`perimeter(square(side))`).
+A single-file unit can use a local enum at concrete arguments, such as
+`Either<Box<u32>, Box<u64>>`. To verify a function generic over the
+payload types, use a crate unit and the enum's crate path. For an enum
+`Either<A, B> { Left(A), Right(B) }` in crate `choices`, a signature can
+use `choices::Either<Box<T>, Box<E>>`, a constructor can use
+`choices::Either<Box<T>, Box<E>>::Left(b)`, and a proof pattern uses
+`choices::Either::Left(b)`. The type arguments determine the fields'
+[resources](#type-resources) at each instance. An arm can combine a scalar
+tag with several owners or have no fields at all.
+
+[Nested variant fields](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-composition/slot.click)
+can mention several type constructors directly, as in
+`Batch<T, E> { Items(Vec<Option<Box<T>>>), Error(Box<E>) }`. The
+`Many(Batch<B, A>)` variant of `Envelope<A, B>` reverses the arguments,
+so the inner error owns a `Box<A>`. Match and unfold each selected
+enum in turn. A record stored by value
+has one constructor, named after the record. Match a `Tagged<U>`
+payload as `enum_composition::Tagged::Tagged(value, tag)` in declaration
+order. In `Tagged<Vec<Option<Box<A>>>>`, the first field owns the vector.
+For a boxed field, match the record before opening the outer owner so
+its pointer has a bound name.
+
+A stored enum uses the target size and alignment from the capture.
+The [layout examples](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-layouts/slot.click)
+show `sizeof(Option<u32>) == 8u64`, `alignof(Option<u32>) == 4u64`
+and preservation of adjacent fields through assignment and `take`.
+
+A generic enum can implement `Drop`. Write its contract and proof in
+`impl<T> Drop for enum_drop::Cleanup<T> { fn drop(&mut self) { ... } }`.
+The method gets the receiver's storage and type resource under the
+usual mutable-reference rules. Scope exit and explicit `drop(a)` must
+establish its preconditions. A proof can stop at
+`call(enum_drop::Cleanup<T>::drop, 0).entry`, step through the call,
+then match the **current** value and open its resources for field cleanup.
+The [destructor proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-drop/slot.click)
+check a store through a boxed field and rule out a panicking variant.
+An unchanged discriminant requires a guarantee from the method.
+
+Crate enums with lifetime or const parameters and recursive variant
+definitions remain unsupported. A custom destructor needs an addressable
+receiver. Click refuses to call one on a projected variant field or to hide
+one in an abstract type argument. A record with its own `Drop` method
+cannot be embedded by value.
+Click also cannot yet reduce a callee's `match` precondition over a call
+result whose constructor the caller knows only from the call's
+postcondition (`perimeter(square(side))`).
 
 The [enum example](https://github.com/clicklang/click/tree/master/examples/rust-enums)
 covers construction, field reads, a requirement instantiated per arm,

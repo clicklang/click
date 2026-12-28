@@ -8083,6 +8083,361 @@ fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
+fn check_rust_round_trip(directory: &str, sidecar: &str) -> String {
+    let p = Project::from_fixture(directory);
+    // `Project::cli` leaves audits out unless the whole nightly suite runs.
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["audit", "raise-lower", "--records"])
+        .arg(p.root.join("records"))
+        .arg(p.root.join(sidecar))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    // The audit reports a failing fact without failing, and also succeeds
+    // when a proof does not verify and it checks nothing.
+    assert!(!report.contains("did not verify"), "{report}");
+    assert!(!report.contains(" of 0 facts checked"), "{report}");
+    assert!(report.contains("audit: 0 failing of "), "{report}");
+    fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_enum_payload_containment_round_trips_through_nested_binders() {
+    let records = check_rust_round_trip("design/charon-trial/owned-variants", "slot.click");
+    let mut facts = records.lines().filter_map(|row| row.split('\t').nth(6));
+    // The same pattern binding is both an owned child of Err and the
+    // parent of Some's box. Check that both facts actually occurred.
+    assert!(
+        facts
+            .clone()
+            .any(|fact| fact.starts_with("contains(Result<")
+                && fact.ends_with(", Option<Box<E>>(o))"))
+    );
+    assert!(facts.any(|fact| fact == "contains(Option<Box<E>>(o), Box<E>(b))"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested enum owners and search-free proof replay"]
+fn charon_declared_enum_fields_compose_at_their_actual_arguments() {
+    let source = include_str!("../design/charon-trial/enum-composition/slot.click");
+    let prepared = replay_rust_functions(
+        "enum-composition",
+        source,
+        &["collect", "unpack", "dispose", "pack", "take"],
+    );
+    for (function, before, after, expected) in [
+        (
+            "dispose",
+            "match batch {",
+            "unfold(enum_composition::Batch<E, T>(batch));\n            match batch {",
+            "needs a known enum constructor",
+        ),
+        (
+            "dispose",
+            "unfold(Box<T>(e));",
+            "unfold(Box<E>(e));",
+            "does not match the parameter type",
+        ),
+        (
+            "unpack",
+            "fold(Result<Vec<Option<Box<T>>>, Box<E>>(result));",
+            "fold(enum_composition::Batch<T, E>(input));\n            fold(Result<Vec<Option<Box<T>>>, Box<E>>(result));",
+            "missing resource fact",
+        ),
+        (
+            "take",
+            "fold(Option<T>(result));",
+            "fold(Option<enum_composition::Tagged<T>>(input));\n                    fold(Option<T>(result));",
+            "missing resource fact",
+        ),
+        // The layout of Option<u32> is no guarantee about Option<T>.
+        (
+            "take",
+            "-> Option<T> {",
+            "-> Option<T> {\n    ensures sizeof(Option<T>) == 8u64;",
+            "unclosed goal",
+        ),
+        (
+            "take",
+            "-> Option<T> {",
+            "-> Option<T> {\n    ensures alignof(Option<T>) == 4u64;",
+            "unclosed goal",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let head = format!("fn enum_composition::{function}<");
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an instance must respect its own field types, resources and layout");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+    let records = check_rust_round_trip("design/charon-trial/enum-composition", "slot.click");
+    let mut facts = records.lines().filter_map(|row| row.split('\t').nth(6));
+    assert!(
+        facts.any(|fact| fact == "contains(enum_composition::Envelope<T, E>(input), Box<T>(b))")
+    );
+    assert!(facts.any(|fact| fact.starts_with("contains(Option<enum_composition::Tagged<T>>(input), T(")));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a recursive enum"]
+fn charon_refuses_recursive_enum_payloads() {
+    let project = Project::new(
+        "pub enum List { Many(Vec<List>), Empty }
+         pub fn dispose(x: List) { let _ = x; }",
+    );
+    let error = project.refresh().unwrap_err();
+    assert!(error.contains("recursive enum payload"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: stored enum layouts and adjacent field writes"]
+fn charon_stored_enums_use_the_compiler_size_and_alignment() {
+    let source = include_str!("../design/charon-trial/enum-layouts/slot.click");
+    let prepared = replay_rust_functions(
+        "enum-layouts",
+        source,
+        &["store", "store_count", "take", "read", "write", "tiny"],
+    );
+    for (function, before, after) in [
+        (
+            "store",
+            "sizeof(Option<u32>) == 8u64",
+            "sizeof(Option<u32>) == 4u64",
+        ),
+        (
+            "store",
+            "alignof(Option<u32>) == 4u64",
+            "alignof(Option<u32>) == 8u64",
+        ),
+        ("store", "s.count == old(s.count)", "s.count == n"),
+        (
+            "store_count",
+            "s.value == old(s.value)",
+            "s.value == Option<u32>::None",
+        ),
+        ("write", "f.after == old(f.after)", "f.after == n"),
+        (
+            "tiny",
+            "alignof(enum_layouts::Mark<u8>) == 1u64",
+            "alignof(enum_layouts::Mark<u8>) == 4u64",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let head = format!("fn enum_layouts::{function}(");
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("layout and preserved fields must agree with the capture");
+        let report = error.report();
+        assert!(report.contains("unclosed goal"), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: generic enum Drop and post-destructor field cleanup"]
+fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
+    let source = include_str!("../design/charon-trial/enum-drop/slot.click");
+    let prepared =
+        replay_rust_functions("enum-drop", source, &["dispose", "explicit", "constructed"]);
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // The destructor reads a materialized constructor. The proof can
+    // name the same storage that the precondition raiser uses.
+    let fold = "fold(enum_drop::Cleanup<T>(enum_drop::Cleanup<T>::Value(x)));";
+    for path in [
+        "enum_drop::constructed",
+        r#""slot.rs"::enum_drop::constructed"#,
+    ] {
+        let named = source.replacen(
+            fold,
+            &format!(
+                "have {path}.compound_literal(0) == enum_drop::Cleanup<T>::Value(x);\n    {fold}"
+            ),
+            1,
+        );
+        assert_ne!(named, source);
+        verify_rust_proof_after(&named, &prepared, "fn enum_drop::constructed<")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+    let records = check_rust_round_trip("design/charon-trial/enum-drop", "slot.click");
+    assert!(
+        records
+            .lines()
+            .any(|row| row.contains(".compound_literal(0)") && row.contains("Pending"))
+    );
+    for (function, before, after, expected) in [
+        (
+            "fn drop(&",
+            "have *n == 0u32;",
+            "have *n == 1u32;",
+            "could not establish",
+        ),
+        (
+            "fn enum_drop::dispose<",
+            "requires a != enum_drop::Cleanup<T>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn enum_drop::explicit(",
+            "requires a != enum_drop::Cleanup<u32>::Pending;",
+            "",
+            "precondition clause",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let error = verify_rust_proof_after(&invalid, &prepared, function)
+            .expect_err("destructors and their callers must each prove their obligations");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+    // A destructor need not guarantee the same variant. It is sufficient
+    // to exclude Pending for these callers, who match the resulting value.
+    let changed = source.replace(
+        "ensures *self == old(*self);",
+        "ensures *self != enum_drop::Cleanup<T>::Pending;",
+    );
+    let (matching_callers, _) = changed.split_once("fn enum_drop::constructed").unwrap();
+    ProgramVerificationSession::new_program_prepared(matching_callers, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // The temporary's proof instead opens the original Value(x).
+    // The weaker contract no longer gives it that resource.
+    let error = verify_rust_proof_after(&changed, &prepared, "fn enum_drop::constructed<")
+        .expect_err("the method may have replaced the constructed value");
+    assert!(
+        error.report().contains("missing resource fact"),
+        "{}",
+        error.report()
+    );
+    // Cleanup inspects the value *after* the call. Its old value alone
+    // cannot justify the choice of fields to drop.
+    let weak = source
+        .replace("ensures *self == old(*self);", "ensures true;")
+        .replacen("match a {", "have a == old(a);\n    match a {", 1);
+    let error = verify_rust_proof_after(&weak, &prepared, "fn enum_drop::dispose<")
+        .expect_err("the called contract no longer preserves the discriminant");
+    let report = error.report();
+    assert!(
+        report.contains("could not establish") && report.contains("old(a)"),
+        "{report}"
+    );
+
+    let (_, callers) = source.split_once("fn enum_drop::dispose").unwrap();
+    let absent = format!("verifying \"slot.rs\";\nfn enum_drop::dispose{callers}");
+    for head in ["fn enum_drop::dispose<", "fn enum_drop::explicit("] {
+        let error = verify_rust_proof_after(&absent, &prepared, head)
+            .expect_err("neither an abstract nor a concrete call may bypass Drop");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(
+            report.contains("no contract") && report.contains("Drop>::drop"),
+            "{report}"
+        );
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const OWNED_VARIANTS: &str = include_str!("../design/charon-trial/owned-variants/slot.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust enum payload transfers and negative contracts"]
+fn charon_enum_owners_transfer_only_the_active_payload() {
+    let p = Project::from_fixture("design/charon-trial/owned-variants");
+    fs::write(p.root.join("borrow.click"), OWNED_VARIANTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VARIANTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after, expected) in [
+        // A folded owner can move without a case split. Its children cannot.
+        (
+            "drop_result",
+            "    match input {",
+            "    unfold(Result<Box<T>, Box<E>>(input));\n    match input {",
+            "needs a known enum constructor",
+        ),
+        (
+            "drop_result",
+            "unfold(Box<E>(e));",
+            "unfold(Box<T>(e));",
+            "does not match the parameter type",
+        ),
+        // Neither a library enum nor a crate enum may retain a payload
+        // that the opposite constructor already returned.
+        (
+            "flip",
+            "fold(Result<E, T>(result));",
+            "fold(Result<T, E>(input));\n            fold(Result<E, T>(result));",
+            "missing resource fact",
+        ),
+        (
+            "reverse",
+            "fold(owned_variants::Either<B, A>(result));",
+            "fold(owned_variants::Either<A, B>(input));\n            fold(owned_variants::Either<B, A>(result));",
+            "missing resource fact",
+        ),
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "unfold(Box<E>(a));",
+            "does not match the parameter type",
+        ),
+        // After dropping the first box, the other cannot close the pair.
+        // The missing projection should name the original program value.
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "fold(owned_variants::Packet<T, E>(input));\n            unfold(Box<E>(b));",
+            "missing resource fact `Box<T>((input as Pair).1)`",
+        ),
+    ] {
+        let head = format!("fn owned_variants::{function}<");
+        let (prefix, rest) = OWNED_VARIANTS.split_once(&head).unwrap();
+        let invalid = format!("{prefix}{head}{}", rest.replacen(before, after, 1));
+        assert_ne!(invalid, OWNED_VARIANTS);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an inactive, mistyped or spent payload cannot supply ownership");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(report.contains(expected), "{function}: {report}");
+        assert!(!report.contains("AlgebraicTerm {"), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust multiple owning variant certificates"]
+fn charon_enum_payload_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "owned-variants",
+        OWNED_VARIANTS,
+        &[
+            "drop_result",
+            "flip",
+            "into_inner",
+            "reverse",
+            "drop_either",
+            "drop_packet",
+            "drop_word",
+            "drop_nested",
+            "round_trip",
+            "unbox",
+            "box_both",
+        ],
+    );
+}
+
 // The value a clause reads at another point needs an origin in the entry
 // state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
 // clause does not read the value itself, which the call may have dropped.
@@ -8792,6 +9147,9 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
         pub fn discard<T>(x: T) { let _ = x; }
         pub fn set<T>(r: &mut T, x: T) { *r = x; }
         pub struct Wrap<T> { value: T }
+        pub enum Cleanup<T> { First(Box<T>), Last(Box<T>) }
+        impl<T> Drop for Cleanup<T> { fn drop(&mut self) {} }
+        pub enum Envelope<U> { First(Cleanup<U>), Other }
     ";
     let project = |body: &str| {
         let p = Project::isolated(&format!("{GUARD}{body}"));
@@ -8829,6 +9187,18 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "pub fn caller(x: u32) { discard(Held { cell: Box::new(x) }); }",
             "`Held`",
         ),
+        (
+            "pub fn caller<T>(x: Cleanup<T>) { discard(x); }",
+            "`Cleanup<T>`",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { let _ = xs; }",
+            "`Cleanup<T>`",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Envelope<T>>) { let _ = xs; }",
+            "`Envelope<T>`",
+        ),
     ] {
         let error = project(body).refresh().unwrap_err();
         assert!(
@@ -8836,6 +9206,12 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "{body}: {error}"
         );
     }
+
+    // A projection has no standalone receiver for a user destructor.
+    let error = project("pub fn caller<T>(x: Envelope<T>) { let _ = x; }")
+        .refresh()
+        .unwrap_err();
+    assert!(error.contains("requires an addressable payload"), "{error}");
 
     let p =
         project("pub fn caller(slot: &mut i32) { *slot = 5; let g = Guard { slot }; drop(g); }");

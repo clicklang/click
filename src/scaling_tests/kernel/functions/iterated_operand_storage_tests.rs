@@ -76,7 +76,7 @@ fn owned_resource_quantity_handoffs_share_growing_machine_dags() {
             )
             .unwrap()
             .unwrap();
-            let deferred = crate::kernel::threads::DeferredMemberExchange {
+            let deferred = MemberExchange {
                 block: AddressBase::ExternalArgument,
                 description: ResourceDescription::new(
                     "quantity".into(),
