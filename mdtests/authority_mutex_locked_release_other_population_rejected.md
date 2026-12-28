@@ -18,6 +18,7 @@ void release(struct object *obj, struct object *other) {
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "authority_mutex_locked_release_other_population_rejected.c";
+abstract resource ticket();
 authorized resource reference(obj: struct object*) {}
 resource control(obj: struct object*) {
     field refs: int32;
@@ -28,6 +29,7 @@ resource control(obj: struct object*) {
 }
 void release(struct object *obj, struct object *other) {
     owns access: mutex_use(&obj->mu, control(obj));
+    owns ticket();
     consumes reference(other);
 } by {
     let { guard: guard, state: state } = step(pthread_mutex_lock, { access: access });
