@@ -2045,6 +2045,7 @@ mod tests {
                 logical_source: "scale.rs".into(),
                 records: vec![record.clone()],
                 enums: vec![],
+                enum_templates: Default::default(),
                 value_layouts: vec![],
                 functions: vec![owned.clone()],
             };
