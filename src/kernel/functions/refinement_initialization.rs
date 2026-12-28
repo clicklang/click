@@ -69,10 +69,11 @@ fn clauses_agree_on_initialization(
                 .is_some_and(MemorySegment::is_uninitialized)
         };
         supplier.len() == receiver.len()
-            && supplier
-                .iter()
-                .zip(receiver)
-                .all(|(supplier, receiver)| !unwritten(supplier) || unwritten(receiver))
+            && supplier.iter().zip(receiver).all(|(supplier, receiver)| {
+                !unwritten(supplier)
+                        // What a contract only borrows keeps what was written.
+                        || (unwritten(receiver) && supplier.role() == receiver.role())
+            })
     };
     supplies(contract.resource_requires(), function.resource_requires())
         && supplies(function.resource_ensures(), contract.resource_ensures())
@@ -168,6 +169,7 @@ pub(super) fn refinement_preserves_initialization(
     let entry = function_entry.clone().with_memory(memory);
     if call_initialization::call_input_initialization(
         &entry,
+        None,
         function,
         inputs.iter().filter(|input| {
             input
@@ -187,6 +189,7 @@ pub(super) fn refinement_preserves_initialization(
         function_entry,
         function_post,
         function,
+        &[],
         &mut returned,
         assumptions,
         budget,
@@ -219,6 +222,26 @@ pub(super) fn refinement_preserves_initialization(
     else {
         return Ok(false);
     };
+    // What the contract only borrows comes back as its caller wrote it.
+    if contract.borrows_memory_its_caller_may_have_written()
+        && promised.iter().any(|output| {
+            output.role == ResourceTransferRole::Borrow
+                && memory_clauses(contract.resource_ensures(), std::slice::from_ref(output)).any(
+                    |(segment, range)| {
+                        segment.is_uninitialized()
+                            && !borrowed_range_keeps_initialization(
+                                &entry,
+                                &returned,
+                                range,
+                                segment.value_runs(),
+                                assumptions,
+                            )
+                    },
+                )
+        })
+    {
+        return Ok(false);
+    }
     Ok(memory_clauses(contract.resource_ensures(), &promised)
         .filter(|(segment, _)| !segment.is_uninitialized())
         .all(|(segment, range)| {
@@ -230,6 +253,7 @@ pub(super) fn refinement_preserves_initialization(
                     &returned.memory_point(),
                     range,
                     segment.value_runs(),
+                    segment.padding(),
                     assumptions,
                 )
         }))

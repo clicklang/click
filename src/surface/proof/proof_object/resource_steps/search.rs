@@ -28,7 +28,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             || definition.is_sealed()
             || !definition.is_fieldless()
             || !definition.resource_parameters().is_empty()
-            || body.condition().is_some()
+            || body.has_conditional_body()
             || !body.facts().is_empty()
             || !body.witnesses().is_empty()
             || body.matched.is_some()
@@ -131,7 +131,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     held.resource(),
                     context.function.composite_resource_definitions(),
                     state,
-                    &assumptions.clone().assume_entry_clause_spans(),
+                    &assumptions
+                        .clone()
+                        .assume_entry_clause_spans()
+                        .assume_held_resource_domains(),
                 ) else {
                     continue;
                 };

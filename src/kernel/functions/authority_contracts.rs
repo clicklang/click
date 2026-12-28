@@ -160,12 +160,7 @@ pub(super) fn locked_helper_member_effects(
 pub(super) fn authority_mutex_member_helper_contract(
     interface: &FunctionContractInterface,
 ) -> bool {
-    if !interface.resource_constructors().is_empty()
-        || !matches!(
-            super::super::mutexes::helper_contracts::classify(interface),
-            Ok(None)
-        )
-    {
+    if !interface.resource_constructors().is_empty() {
         return false;
     }
     let Some(effects) = locked_helper_member_effects(interface) else {
@@ -190,7 +185,7 @@ pub(super) fn authority_mutex_member_helper_contract(
         ) && spec.role() == ResourceTransferRole::Borrow
             && !spec.is_view()
             && spec.guard().is_none()
-            && spec.mutex_authority_binding().is_some()
+            && spec.authority_binding().is_some()
     };
     typed(input)
         && typed(output)
@@ -809,35 +804,27 @@ pub(super) fn authority_returned_control(
     Some(clause)
 }
 
-/// Every mutex resource in this contract is borrowed whole and returned
-/// unchanged: a typed `mutex_use` share, a guard or a lifetime. The contract
-/// is no acquiring or releasing helper. A body that locks through a borrowed
-/// share is checked at return by `check_acquired_control_member_effects`; a
-/// body holding only a borrowed guard or lifetime cannot reacquire a deposited
-/// control, and returning the same mutex resources leaves the mutex state as it
-/// was. Preserving its other resources therefore changes no population the
-/// caller holds.
-pub(super) fn authority_borrows_only_mutex_resources(
-    interface: &FunctionContractInterface,
-) -> bool {
-    matches!(
-        super::super::mutexes::helper_contracts::classify(interface),
-        Ok(None)
-    ) && interface
-        .resource_requires()
-        .iter()
-        .chain(interface.resource_ensures())
-        .filter(|spec| spec_contains_mutex_authority(interface, spec))
-        .all(|spec| {
-            matches!(
-                spec.family(),
-                ResourceFamily::MutexUse | ResourceFamily::MutexGuard | ResourceFamily::MutexLive
-            ) && spec.role() == ResourceTransferRole::Borrow
-                && spec.access() == ResourceAccessMode::Own
-                && spec.quantity() == &ResourceQuantity::One
-                && spec.guard().is_none()
-                && !spec.is_view()
-        })
+/// Guard transfers move the right to open an existing escrow. Their
+/// ordinary payload clauses must meet the same population checks as any
+/// other input or output. Borrowed use and lifetime inputs stay intact.
+fn authority_admits_mutex_resources(interface: &FunctionContractInterface) -> bool {
+    interface.resource_transfer_rule.guards.refusal.is_none()
+        && interface
+            .resource_requires()
+            .iter()
+            .chain(interface.resource_ensures())
+            .filter(|spec| spec_contains_mutex_authority(interface, spec))
+            .all(|spec| {
+                (spec.family() == ResourceFamily::MutexGuard
+                    || (matches!(
+                        spec.family(),
+                        ResourceFamily::MutexUse | ResourceFamily::MutexLive
+                    ) && spec.role() == ResourceTransferRole::Borrow))
+                    && spec.access() == ResourceAccessMode::Own
+                    && spec.quantity() == &ResourceQuantity::One
+                    && spec.guard().is_none()
+                    && !spec.is_view()
+            })
 }
 
 pub(super) fn authority_preserves_resource_contract(interface: &FunctionContractInterface) -> bool {
@@ -847,7 +834,7 @@ pub(super) fn authority_preserves_resource_contract(interface: &FunctionContract
             .iter()
             .chain(interface.resource_ensures())
             .any(|spec| spec_contains_mutex_authority(interface, spec))
-            && !authority_borrows_only_mutex_resources(interface))
+            && !authority_admits_mutex_resources(interface))
     {
         return false;
     }
@@ -896,7 +883,8 @@ pub(super) fn authority_preserves_resource_contract(interface: &FunctionContract
 pub(in crate::kernel) fn authority_preserves_assumed_resource_contract(
     interface: &FunctionContractInterface,
 ) -> bool {
-    if !authority_preserves_resource_contract(interface)
+    if !interface.resource_transfer_rule.guards.by_use.is_empty()
+        || !authority_preserves_resource_contract(interface)
         || authority_protected_families(interface).is_empty()
             && !interface
                 .resource_requires()
@@ -1434,43 +1422,8 @@ pub(super) fn authority_release_retires_control(
     .map(|result| result.map(|returned| !returned))
 }
 
-/// An acquiring or releasing helper moves one guard and the protected state
-/// between its caller and the mutex. Its standalone body cannot open an
-/// acquired authority-bearing state, so it changes no population; the caller
-/// applies the checked runtime exchange. Any other clause leaves this subset.
-pub(super) fn authority_mutex_helper_contract(interface: &FunctionContractInterface) -> bool {
-    let Ok(Some(helper)) = super::super::mutexes::helper_contracts::classify(interface) else {
-        return false;
-    };
-    let mut accesses = 0;
-    let mut guards = 0;
-    let mut payloads = 0;
-    for spec in interface
-        .resource_requires()
-        .iter()
-        .chain(interface.resource_ensures())
-    {
-        if spec.term() == helper.access.term()
-            && spec.role() == helper.access.role()
-            && spec.mutex_authority_binding() == helper.access.mutex_authority_binding()
-        {
-            accesses += 1;
-        } else if spec == &helper.guard {
-            guards += 1;
-        } else if helper.payload.as_ref() == Some(spec) {
-            payloads += 1;
-        } else {
-            return false;
-        }
-    }
-    accesses == 2 && guards == 1 && payloads == usize::from(helper.payload.is_some())
-}
-
 pub(super) fn authority_supports_resource_contract(interface: &FunctionContractInterface) -> bool {
-    if interface.resource_constructors().is_empty()
-        && (authority_mutex_helper_contract(interface)
-            || authority_mutex_member_helper_contract(interface))
-    {
+    if authority_mutex_member_helper_contract(interface) {
         return true;
     }
     if !interface.resource_constructors().is_empty() {

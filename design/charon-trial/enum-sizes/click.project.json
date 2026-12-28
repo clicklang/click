@@ -1,0 +1,8 @@
+{
+  "units": {
+    "enum_sizes": {
+      "language": "rust",
+      "sources": { "sizes.rs": {} }
+    }
+  }
+}

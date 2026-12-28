@@ -231,7 +231,7 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
             }
         };
         check(&context);
-        context.rebuild_condition_match_indexes();
+        context = context.restricted_to_stored_facts(&[(equation.clone(), polarity)], &[]);
         check(&context);
     }
 }
@@ -247,9 +247,9 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
     for polarity in [true, false] {
         let equation = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
         let stored = StoredConditionTerm::from_root(equation.clone()).unwrap();
-        let source = Proposition::condition_is(stored, polarity);
+        let source = Proposition::condition_is(stored.clone(), polarity);
         let mut context = PureFactContext::new().assume_proposition(source);
-        context.rebuild_condition_match_indexes();
+        context = context.restricted_to_stored_facts(&[(stored, polarity)], &[]);
         let partners = context
             .bool_equation_partners
             .get_by(|operand| {
@@ -361,7 +361,7 @@ fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
 
         let fingerprint = context.content_fingerprint;
         context.recompute_content_fingerprint();
-        context.rebuild_condition_match_indexes();
+        context = context.restricted_to_stored_facts(&[(condition.clone(), truth)], &[]);
         assert_eq!(context.content_fingerprint, fingerprint);
 
         let native = applied(name, 597);

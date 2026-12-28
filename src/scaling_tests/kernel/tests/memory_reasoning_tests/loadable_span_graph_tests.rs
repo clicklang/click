@@ -158,9 +158,8 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
             "the fork rebuilt the bucket of an untouched load {id}"
         );
     }
-    let mut rebuilt = fork.clone();
-    rebuilt.rebuild_memory_load_condition_facts();
-    for context in [&fork, &rebuilt] {
+    let selected = fork.restricted_to_stored_facts(&[(admitted.clone(), true)], &[]);
+    for context in [&fork, &selected] {
         let candidates = context
             .exact_memory_load_condition_candidates(&pointer(1_000))
             .collect::<Vec<_>>();

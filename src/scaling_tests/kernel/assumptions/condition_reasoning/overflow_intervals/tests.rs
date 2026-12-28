@@ -782,3 +782,38 @@ fn retained_overflow_source_lookup_ignores_unrelated_guards() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+/// `n <= n + m` reads the recorded bound of `n` and of `m`. Neither unrelated
+/// bounds nor more bounds on the two lengths are visited.
+#[test]
+fn a_summand_below_its_sum_reads_only_the_two_recorded_bounds() {
+    let le = root_condition::uint64_less_equal;
+    let measure = |unrelated: u64, related: u64, bounded: bool| {
+        let n = uint64_var(Variable(510_001));
+        let m = uint64_var(Variable(510_002));
+        let mut facts = PureFactContext::new();
+        for index in 0..unrelated {
+            let other = uint64_var(Variable(520_000 + index));
+            facts = facts.assume_condition_field(le(other, uint64_literal(1000 + index)), true);
+        }
+        for index in 0..=related {
+            let bound = || uint64_literal((1 << 62) + index);
+            facts = facts.assume_condition_field(le(n.clone(), bound()), true);
+            if bounded {
+                facts = facts.assume_condition_field(le(m.clone(), bound()), true);
+            }
+        }
+        let query = le(n.clone(), binary_root!(UInt64, Add, n.clone(), m.clone()));
+        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.decide_summand_at_most_unsigned_sum(query.producer_view())
+        });
+        assert_eq!(answer, bounded);
+        work
+    };
+    for bounded in [true, false] {
+        let base = measure(8, 0, bounded);
+        for (unrelated, related) in [(32, 0), (128, 0), (8, 8), (8, 32), (8, 128)] {
+            assert_eq!(measure(unrelated, related, bounded), base);
+        }
+    }
+}

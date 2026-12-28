@@ -376,7 +376,11 @@ impl TermRewrite<'_> {
                         if !preserve && crate::kernel::shared_machine_syntax_equal(&left, &right) {
                             left
                         } else {
-                            KernelTerm::machine_if_shared(format, [guard, left, right])
+                            KernelTerm::rewritten_machine_if(
+                                format,
+                                [&arguments[1], &arguments[2]],
+                                [guard, left, right],
+                            )
                         }
                     }
                 }

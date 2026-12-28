@@ -2,11 +2,6 @@ verifying "arraylist.c";
 import click::integer;
 import click::separation;
 
-extern void* memmove(void* dest, const void* src, uint64 count) {
-    requires count == 0u64;
-    ensures result == dest;
-}
-
 contract void ReleaseEntry(void* data) {
     ensures true;
 }
@@ -30,6 +25,9 @@ int32 array_list_del_idx(struct array_list *arr, uint64 idx, uint64 count) {
     ensures arr->array == entries;
     ensures observed < idx implies entries[observed] == old(entries[observed]);
 } by {
+    // The move's zero-byte ranges still need non-null pointers.
+    apply(separation::viewable_offset_nonnull(arr->array, 0u64, arr->length, idx));
+    apply(separation::viewable_offset_nonnull(arr->array, 0u64, arr->length, arr->length));
     have to_integer(idx) + to_integer(count) <= 18446744073709551615 by { close(); }
     apply(integer::uint64_add_to_integer(idx, count));
     apply(integer::uint64_subtract_to_integer(18446744073709551615u64, count));
@@ -79,6 +77,11 @@ int32 array_list_del_idx(struct array_list *arr, uint64 idx, uint64 count) {
             step_until(loop.back_edge);
         }
     }
+    step_until(statement(5).entry);
+    have arr->length - program::stop == 0u64 by { close(); }
+    have (arr->length - program::stop) * 8u64 == 0u64 by { close(); }
+    have to_integer((arr->length - program::stop) * 8u64) == 0 by { close(); }
+    step(memmove, { before: 0u64, after: 0u64 });
     step_until(statement(6).entry);
     have observed < idx implies arr->array[observed] == old(arr->array[observed]) by {
         intro() {

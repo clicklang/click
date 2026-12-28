@@ -577,20 +577,18 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
                     binding.name
                 )));
             }
+            // An owned occurrence has no model fields. This holds for
+            // named memory even in a file that declares fielded resources.
+            if binding.identity.authority().is_some() {
+                bindings.insert(binding.identity, binding.clone());
+                continue;
+            }
             let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                 return Err(ClickError::new(
                     "named ownership requires a declared resource",
                 ));
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                 bindings.insert(binding.identity, binding.clone());
                 continue;
             }
@@ -612,21 +610,11 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             {
                 if let Some(entry) = bindings.get(&binding.identity) {
                     *binding = entry.clone();
-                } else {
+                } else if binding.identity.instance().is_some() {
                     let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                         unreachable!()
                     };
-                    if matches!(
-                        name.as_str(),
-                        "mutex_live"
-                            | "mutex_guard"
-                            | "mutex_use"
-                            | "authority"
-                            | "publisher"
-                            | "subscriber"
-                    ) {
-                        // Primitive authority binders have no model-field
-                        // schema, whether they are inputs or new outputs.
+                    if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                         continue;
                     }
                     binding.schema = Some(
@@ -1082,16 +1070,10 @@ pub(in crate::surface) fn lower_composite_resource_condition(
 }
 
 pub(in crate::surface) struct LoweredResourceBody {
+    pub contains: Vec<ResourceSpec>,
     pub facts: Vec<SpecProposition>,
     pub fact_source_indices: Vec<usize>,
     pub children: Vec<crate::kernel::ResourceChildSpec>,
-}
-
-pub(in crate::surface) fn lower_composite_resource_body(
-    definition: &ResourceDefinition,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<LoweredResourceBody, ClickError> {
-    lower_composite_resource_body_with_bindings(definition, spec_definitions, &[], &BTreeMap::new())
 }
 
 /// A resource fact the specification lowering refuses is a type error in the
@@ -1100,8 +1082,10 @@ fn resource_fact_type_error(message: String) -> ClickError {
     ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
 }
 
-pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
+pub(in crate::surface) fn lower_composite_resource_body(
     definition: &ResourceDefinition,
+    resources: &ResourceEnvironment,
+    parameters: &[crate::languages::interface::ImportedParameter],
     spec_definitions: SpecDefinitions<'_>,
     bindings: &[(String, ClickType)],
     integer_binding_variables: &BTreeMap<String, crate::kernel::Variable>,
@@ -1175,22 +1159,44 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
                     .arguments
                     .iter()
                     .map(|argument| {
-                        // Keep ordinary C argument evaluation on its existing checked path.
-                        match resource_argument_to_program_expression(argument) {
-                            Ok(expression) => Ok(SpecExpression::ProgramExpression(expression)),
-                            Err(_) => lowerer
-                                .lower_written_native_term(argument, &environment)
-                                .map_err(|message| {
-                                    ClickError::new(message)
-                                        .with_kind(crate::surface::ClickErrorKind::Type)
-                                }),
+                        if !resource_argument_has_division(argument)
+                            && let Ok(expression) =
+                                resource_argument_to_program_expression(argument)
+                        {
+                            return Ok(SpecExpression::ProgramExpression(expression));
                         }
+                        lowerer
+                            .lower_written_native_term(argument, &environment)
+                            .map_err(resource_fact_type_error)
                     })
                     .collect::<Result<_, _>>()?,
             })
         })
         .collect::<Result<_, ClickError>>()?;
+    // Named children and ordinary members share the definition's types,
+    // field bindings and match arm. Build no per-member parameter index.
+    let lowerer = std::cell::RefCell::new(lowerer);
+    let lower_argument = |argument: &SyntaxTerm, _| {
+        lowerer
+            .borrow_mut()
+            .lower_written_native_term(argument, &environment)
+            .map_err(resource_fact_type_error)
+    };
+    let contains = body
+        .contains()
+        .iter()
+        .map(|resource| {
+            crate::surface::verification::compile_resource_body_clause(
+                resources,
+                resource,
+                parameters,
+                body,
+                &lower_argument,
+            )
+        })
+        .collect::<Result<_, _>>()?;
     Ok(LoweredResourceBody {
+        contains,
         facts,
         fact_source_indices,
         children,
@@ -1611,11 +1617,11 @@ pub(in crate::surface) fn annotated_loop_function_extending(
             &mut budget,
         ) {
             Ok(Ok(function)) => function.body().clone(),
-            Ok(Err(message)) => {
-                return Err(ClickError::new(format!(
-                    "could not establish resource-derived loop frames for `{}`: {message}",
-                    parsed_function.name()
-                )));
+            Ok(Err(refusal)) => {
+                return Err(resource_derived_loop_frame_error(
+                    refusal,
+                    parsed_function.name(),
+                ));
             }
             Err(limit) => {
                 return Err(ClickError::new(format!(
@@ -2079,7 +2085,7 @@ fn annotate_function(
     {
         function = function.with_construction_parameter(index, layout.clone());
     }
-    let mut function = function
+    let function = function
         .with_global_variables(parsed_kernel_function.global_variables().to_vec())
         .with_global_arrays(parsed_kernel_function.global_arrays().to_vec())
         .with_global_aggregates(parsed_kernel_function.global_aggregates().to_vec())
@@ -2107,7 +2113,9 @@ fn annotate_function(
             contract_mutable,
             contract_claims,
             opaque_contract_supported,
-        )
+        );
+    let mut function = function_block
+        .apply_dependent_transfers(function)?
         .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor
@@ -2165,11 +2173,11 @@ fn annotate_function(
                 &mut budget,
             ) {
                 Ok(Ok(function)) => function,
-                Ok(Err(message)) => {
-                    return Err(ClickError::new(format!(
-                        "could not establish resource-derived loop frames for `{}`: {message}",
-                        parsed_function.name()
-                    )));
+                Ok(Err(refusal)) => {
+                    return Err(resource_derived_loop_frame_error(
+                        refusal,
+                        parsed_function.name(),
+                    ));
                 }
                 Err(limit) => {
                     return Err(ClickError::new(format!(
@@ -2217,6 +2225,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2264,6 +2273,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             elaborated,
             &SpecElaborationContext {
                 integer_values: integer_values.clone(),
+                algebraic_values: algebraic_values.clone(),
                 ..Default::default()
             },
         )
@@ -2944,7 +2954,8 @@ fn contract_term_lowerer<'a>(
     }
 }
 
-/// Index parameters only once per scope, and only if an argument uses a spec call.
+/// Check names against the linked declaration. Build a full lowering
+/// environment for specification calls and division, once per scope.
 pub(in crate::surface) fn resource_argument_lowerer<'a>(
     function: &'a crate::languages::interface::ImportedFunction,
     entry_state: impl Fn() -> &'a ExecutionState + 'a,
@@ -2953,7 +2964,33 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
 {
     let entry = std::cell::OnceCell::new();
     let exit = std::cell::OnceCell::new();
+    let parameters = std::cell::OnceCell::new();
     move |expression, result_type, binder| {
+        // The earlier scalar type pass knows only the function signature.
+        // A plain name can also denote a global or an iteration index.
+        if let SyntaxTerm::ProgramExpression(value @ ProgramExpression::Variable(binding)) =
+            expression
+        {
+            if let Some(name) = binding.named()
+                && binder != Some(name)
+                && !parameters
+                    .get_or_init(|| {
+                        function
+                            .parameters()
+                            .iter()
+                            .map(|p| p.name())
+                            .collect::<BTreeSet<_>>()
+                    })
+                    .contains(name)
+                && !function.global_declarations().declares(binding)
+            {
+                return Err(ClickError::new(format!(
+                    "unbound variable `{name}` in resource argument"
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+            return Ok(SpecExpression::ProgramExpression(value.clone()));
+        }
         let scope = if result_type.is_some() { &exit } else { &entry };
         let lowerer = scope.get_or_init(|| {
             let parameters = function.parameters().iter().collect::<Vec<_>>();
@@ -4297,12 +4334,13 @@ impl<'a> AnnotationLowerer<'a> {
             retained_states: None,
             reads_retired_instances: false,
             unfolding_predicates: None,
+            denied: false,
             loop_records: None,
         }
     }
 }
 
-struct AnnotationLowerer<'a> {
+pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// Local declarations shared by all clauses and loop annotations.
     local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
@@ -4367,6 +4405,9 @@ struct AnnotationLowerer<'a> {
     /// being unfolded, so a recursive one is refused. A composite resource
     /// lowers its condition and facts this way, as its primitive definition.
     unfolding_predicates: Option<UnfoldingPredicates>,
+    /// Whether the clause being lowered denies the part being lowered: an odd
+    /// number of `not`s and `implies` premises enclose it, or a condition does.
+    denied: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -5753,8 +5794,8 @@ impl AnnotationLowerer<'_> {
     }
 
     /// A range over `item` between the lowered `start` and `end`: for all
-    /// (`all`) or some item in the range, the body holds. A `wide` range
-    /// ranges over `uint64` values, any other over `int32` ones.
+    /// (`all`) or some item in the range, the body holds. The item has
+    /// `item_type`, the type elaboration gives it from the endpoints.
     #[allow(clippy::too_many_arguments)]
     /// Binder numbering is a de Bruijn level: whatever this lowering binds,
     /// it hands the level back, so one written term lowers to one term
@@ -5763,14 +5804,14 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         self.binder_scope(|lowerer| {
-            lowerer.lower_range_binder_at_level(all, item, wide, start, end, body, environment)
+            lowerer.lower_range_binder_at_level(all, item, item_type, start, end, body, environment)
         })
     }
 
@@ -5778,7 +5819,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
@@ -5789,11 +5830,10 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let item_carrier = if wide {
-            crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
-        } else {
-            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
-        };
+        let integer_type = crate::kernel::MachineIntegerType::from_program_type(item_type)
+            .ok_or("a range's item is a machine integer")?;
+        let wide = integer_type != crate::kernel::MachineIntegerType::Int32;
+        let item_carrier = integer_type.symbolic_value(variable);
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(item);
@@ -5818,7 +5858,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ForAllMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     written_range: true,
                     body,
                 }
@@ -5836,7 +5876,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ExistsMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     body,
                 }
             } else {
@@ -7059,9 +7099,25 @@ impl AnnotationLowerer<'_> {
             Some(instance) => instance,
             None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
         };
-        Ok(Some(SpecResource::Value(Resource::Instance(
-            instance.clone(),
-        ))))
+        let described = self.described_instance(instance, state);
+        Ok(Some(SpecResource::Value(described)))
+    }
+
+    /// The definitions a description of a resource consults.
+    fn description_definitions(&self) -> &[crate::kernel::CompositeResourceDefinition] {
+        self.spec_definitions
+            .resources
+            .and_then(|resources| resources.compiled_definitions.get())
+            .map_or(&[], |definitions| definitions)
+    }
+
+    fn described_instance(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+        state: &crate::kernel::ExecutionState,
+    ) -> Resource {
+        Resource::Instance(instance.clone())
+            .described_in(self.description_definitions(), &state.description())
     }
 
     /// The held resource instance `identity`: `at(point, name)` reads the
@@ -7090,10 +7146,18 @@ impl AnnotationLowerer<'_> {
                 Some(instance) => instance,
                 None => self.unheld_point_instance(state, point, identity.into(), name)?,
             };
-            Ok(SpecResource::Value(Resource::Instance(instance.clone())))
+            Ok(SpecResource::Value(
+                self.described_instance(instance, state),
+            ))
         } else {
             Ok(SpecResource::Instance {
                 identity,
+                definitions: crate::kernel::DescriptionDefinitions(
+                    self.spec_definitions
+                        .resources
+                        .map(|resources| resources.compiled_definitions.clone())
+                        .unwrap_or_default(),
+                ),
                 at_entry: environment.at_function_entry,
             })
         }
@@ -8163,7 +8227,7 @@ impl AnnotationLowerer<'_> {
 
     /// Whether `name` is a name-table entry of the built-in slice or `str`
     /// type, which lowering reads as the kernel's slice operation.
-    pub(super) fn is_slice_operation(name: &str) -> bool {
+    pub(in crate::surface) fn is_slice_operation(name: &str) -> bool {
         matches!(
             generic_instance_source_name(name),
             crate::surface::RUST_STR_LEN
@@ -8843,11 +8907,19 @@ mod quantifier_capture_scaling_tests {
 #[cfg(test)]
 mod old_aggregate_tests;
 
+#[derive(Clone)]
+enum OpaqueContractRefusal {
+    /// The clause has no meaning at the contract's types.
+    DoesNotLower(ClickError),
+    /// The clause means something, in a form a call cannot take.
+    UnusableAtACall(ClickError),
+}
+
 thread_local! {
     /// Why a function's contract could not be lowered for opaque use: the
     /// first clause's lowering error, by function name. A diagnostic only;
     /// the verdict is the contract's own.
-    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, ClickError>> =
+    static OPAQUE_CONTRACT_REFUSALS: std::cell::RefCell<BTreeMap<String, OpaqueContractRefusal>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -8858,29 +8930,45 @@ fn clear_opaque_contract_refusal(function: &str) {
 }
 
 fn note_opaque_contract_refusal(function: &str, error: ClickError) {
+    note_first_refusal(function, OpaqueContractRefusal::DoesNotLower(error));
+}
+
+fn note_first_refusal(function: &str, refusal: OpaqueContractRefusal) {
     OPAQUE_CONTRACT_REFUSALS.with(|refusals| {
         refusals
             .borrow_mut()
             .entry(function.to_string())
-            .or_insert(error);
+            .or_insert(refusal);
     });
+}
+
+/// The error of `function`'s first refused clause, when that clause has no
+/// meaning at the contract's types.
+pub(in crate::surface) fn clause_lowering_refusal(function: &str) -> Option<ClickError> {
+    OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function)? {
+        OpaqueContractRefusal::DoesNotLower(error) => Some(error.clone()),
+        OpaqueContractRefusal::UnusableAtACall(_) => None,
+    })
 }
 
 /// Notes a clause no call can use, such as one
 /// `proposition_supported_in_opaque_contract` refuses.
 fn note_clause_unusable_at_a_call(function: &str) {
-    note_opaque_contract_refusal(
+    note_first_refusal(
         function,
-        ClickError::new(
+        OpaqueContractRefusal::UnusableAtACall(ClickError::new(
             "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
-        ),
+        )),
     );
 }
 
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
     let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
-        Some(reason) => reason.clone().with_context(message),
+        Some(
+            OpaqueContractRefusal::DoesNotLower(reason)
+            | OpaqueContractRefusal::UnusableAtACall(reason),
+        ) => reason.clone().with_context(message),
         None => ClickError::new(message),
     });
     // A clause's own classified error keeps its kind.
@@ -9008,11 +9096,21 @@ fn declared_resource(
     kind: ResourceKind,
     name: &str,
     arguments: Vec<SpecExpression>,
+    moment: Option<crate::kernel::SpecResourceMoment>,
 ) -> SpecResource {
     match kind {
         ResourceKind::Composite => SpecResource::Composite {
             name: name.to_string(),
             arguments,
+            moment,
+        },
+        ResourceKind::Completion => SpecResource::Completion {
+            handle: Box::new(
+                arguments
+                    .into_iter()
+                    .next()
+                    .expect("checked completion handle"),
+            ),
         },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),
@@ -9184,9 +9282,13 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 }
 
 /// A member offset as byte elements of a pointer offset: its number, or a
-/// symbolic layout's 64-bit `offsetof` term.
+/// symbolic layout's 64-bit `offsetof` term. A pointer offset reads an `int32`
+/// number as signed, so an offset of 2 GiB or more is a `uint64` one.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
+        crate::kernel::LayoutOffset::Bytes(bytes) if i32::try_from(bytes).is_err() => {
+            SpecExpression::uint64_literal(u64::from(bytes))
+        }
         crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
         crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }
@@ -9932,6 +10034,21 @@ fn resource_derived_loop_entry_error(refusal: Option<String>, function: &str) ->
         None => ClickError::new(format!(
             "could not construct the resource-derived loop entry for `{function}`"
         )),
+    }
+}
+
+fn resource_derived_loop_frame_error(
+    refusal: crate::kernel::LoopFrameRefusal,
+    function: &str,
+) -> ClickError {
+    let error = ClickError::new(format!(
+        "could not establish resource-derived loop frames for `{function}`: {}",
+        refusal.message
+    ));
+    if refusal.contract {
+        error.with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    } else {
+        error
     }
 }
 

@@ -335,6 +335,10 @@ pub(in crate::surface) fn add_pointer_offset(
     }
 }
 
+/// The offset of the pointer argument that `variable` names, aligned to its
+/// pointee's `byte_width`. An incomplete pointee has width 0, which says
+/// nothing about alignment: scaling by it would give every such argument the
+/// same address.
 pub(in crate::surface) fn scale_int32_variable(
     variable: Variable,
     byte_width: i64,
@@ -342,7 +346,7 @@ pub(in crate::surface) fn scale_int32_variable(
     let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
     AddressOffset::int32_scaled(
         MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32),
-        byte_width,
+        byte_width.max(1),
     )
 }
 

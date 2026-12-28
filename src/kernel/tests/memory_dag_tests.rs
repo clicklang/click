@@ -2734,7 +2734,7 @@ fn an_abstract_value_seeded_unchanged_is_its_source_states_load() {
         original.clone(),
     );
     assert_eq!(
-        crate::kernel::eval::abstract_value_source(&seeded, &address),
+        crate::kernel::eval::abstract_value_source(&seeded, &address, 8),
         Some(ProgramPoint::at(&original))
     );
     // A word written since is not the source's, so neither is the value.
@@ -2742,7 +2742,7 @@ fn an_abstract_value_seeded_unchanged_is_its_source_states_load() {
         .clone()
         .store(address.offset_by_bytes(4), int32_value(7));
     assert_eq!(
-        crate::kernel::eval::abstract_value_source(&changed, &address),
+        crate::kernel::eval::abstract_value_source(&changed, &address, 8),
         None
     );
     // Only the value's first word was seeded: its second is unknown.
@@ -2755,7 +2755,7 @@ fn an_abstract_value_seeded_unchanged_is_its_source_states_load() {
         original.clone(),
     );
     assert_eq!(
-        crate::kernel::eval::abstract_value_source(&partial, &address),
+        crate::kernel::eval::abstract_value_source(&partial, &address, 8),
         None
     );
 }

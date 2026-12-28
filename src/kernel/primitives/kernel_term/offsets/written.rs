@@ -459,6 +459,12 @@ impl AddressOffset {
         }
         Self::raw_add(left, right)
     }
+
+    /// The least sum whose left operand is `left`, in the offset order. Only
+    /// for a range bound: its right operand is not a displacement.
+    pub(in crate::kernel::primitives) fn first_sum_from(left: Self) -> Self {
+        Self::raw_add(left, Self::constant(i64::MIN))
+    }
 }
 
 impl PartialEq for AddressOffset {

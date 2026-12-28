@@ -16,7 +16,7 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                         .collect(),
                 );
             }
-            let mut resources = split_credits(2);
+            let mut resources = split_credits_in(ResourceContext::new_with_equalities(&facts), 2);
             if axis == "aliases" {
                 resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                     crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1),
@@ -56,7 +56,7 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                 };
                 resources = resources.unchecked_with_fact(fact);
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let caller = ExecutionState::new().with_resource_context(resources);
             let function = Arc::new(program_function(
                 ProgramType::Void,

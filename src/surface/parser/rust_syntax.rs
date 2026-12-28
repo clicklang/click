@@ -378,9 +378,11 @@ impl Parser {
                 declared_loadable_bytes: Vec::new(),
                 rust_spelling: super::RustSignatureSpelling::rust(
                     self.rust_declared_values.clone(),
+                    self.rust_layout_names.clone(),
                 ),
             },
             reference_params: BTreeSet::new(),
+            rust_shared_result: parsed_return_type.pointee_constant,
         })
     }
 
@@ -527,6 +529,11 @@ impl Parser {
                 Some(Token::Ident(method)) => Some(method.clone()),
                 _ => None,
             };
+            // The clause proofs of a method written out at concrete types are
+            // checked on the generic method.
+            if written && external {
+                self.rust_written_instances.insert(self.position);
+            }
             match self.parse_function_block(external) {
                 Ok(block) => {
                     if let (Some(trait_name), Some(method)) = (&self.rust_impl_trait, method)
@@ -709,13 +716,15 @@ impl Parser {
                         _ => break,
                     }
                 }
-                let pointee = self.expect_ident("type argument")?;
-                if pointee != "str" && rust_scalar_type(&pointee).is_none() {
-                    return Err(self.error(
-                        "a reference type argument must be a shared scalar reference or `&str`",
-                    ));
+                let mutable = self.peek_ident() == Some("mut");
+                if mutable {
+                    self.position += 1;
                 }
-                arguments.push(format!("&{pointee}"));
+                let (pointee, closed) = self.expect_rust_nested_type_name()?;
+                arguments.push(format!("&{}{pointee}", if mutable { "mut " } else { "" }));
+                if closed {
+                    return Ok(arguments);
+                }
             } else {
                 let (argument, closed) = self.expect_rust_nested_type_name()?;
                 arguments.push(argument);
@@ -897,6 +906,21 @@ impl Parser {
     /// Also whether its own list ended in `>>`, which closes the list around
     /// it too.
     fn expect_rust_nested_type_name(&mut self) -> Result<(String, bool), ClickError> {
+        if self.peek() == Some(&Token::Amp) {
+            self.position += 1;
+            let mutable = self.peek_ident() == Some("mut");
+            if mutable {
+                self.position += 1;
+            }
+            if self.peek() == Some(&Token::Amp) {
+                return Err(self.error("nested reference type argument"));
+            }
+            let (pointee, closed) = self.expect_rust_nested_type_name()?;
+            return Ok((
+                format!("&{}{pointee}", if mutable { "mut " } else { "" }),
+                closed,
+            ));
+        }
         let path = self.expect_rust_path("type argument")?;
         let mut arguments = Vec::new();
         let mut closes_enclosing = false;
@@ -1107,6 +1131,8 @@ impl Parser {
         if let Some(copy) = self.rust_copy_parameters.get(name)
             && let Some(parameter) = self.rust_copy_bounds.difference(copy).next()
         {
+            let parameter = crate::languages::rust::names::scoped_parameter_source(parameter)
+                .unwrap_or(parameter);
             return Err(self.error(format!(
                 "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
                  parameter with the bounds the source gives it",
@@ -1314,8 +1340,17 @@ impl Parser {
             return Ok(None);
         }
         self.position = bracket + 1;
-        let spelling = self.expect_ident("slice element type")?;
+        let spelling = self.expect_rust_type_name("slice element type")?;
         let Some(element) = rust_scalar_type(&spelling) else {
+            // A generic slice crosses a boundary as the imported loan
+            // handle, including when it is a component of a split pair.
+            let mut handle = String::from(if mutable { "SliceMut" } else { "SliceRef" });
+            crate::languages::rust::names::push_type_argument(&mut handle, &spelling);
+            if let Some(ty) = self.rust_enum_types.get(&handle).copied() {
+                self.expect(Token::RBracket)?;
+                self.implied_library_modules.insert(VEC_MODULE);
+                return Ok(Some(InterfaceType::Parameter(ty)));
+            }
             return Err(self.error(format!(
                 "a slice of `{spelling}` in a `fn` signature is not supported; the Rust importer reads slices of scalars only"
             )));
@@ -2063,6 +2098,9 @@ impl Parser {
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
+                // A borrowed library slice is one opaque program value.
+                let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
+                    if !ty.is_type_parameter() && matches!(ty.algebraic_type().name(), "SliceRef" | "SliceMut"));
                 let scalar_component = matches!(
                     interface_type,
                     InterfaceType::Int8
@@ -2077,7 +2115,7 @@ impl Parser {
                 );
                 Ok((!component.reference
                     && component.interface_type.base_type().struct_name().is_none()
-                    && scalar_component)
+                    && (scalar_component || slice_handle))
                     .then(|| interface_type.to_kernel_type()))
             })?;
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {
@@ -2181,9 +2219,17 @@ impl Parser {
     /// A resource parameter can carry an imported enum as one program
     /// value. Use the complete source type, just as in a Rust signature.
     pub(super) fn rust_enum_parameter(&mut self) -> Result<Option<ParsedType>, ClickError> {
-        if self.peek_ident().is_none()
-            || !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon))
-        {
+        let Some(head) = self.peek_ident() else {
+            return Ok(None);
+        };
+        if !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon)) {
+            if self
+                .rust_enum_types
+                .get(head)
+                .is_some_and(|ty| ty.is_enum())
+            {
+                return self.parse_rust_type().map(Some);
+            }
             return Ok(None);
         }
         let start = self.position;
@@ -2292,15 +2338,21 @@ impl Parser {
                     reference: false,
                 }));
             }
-            // A raw pointer to a crate struct, `*const crate::S`, as a
-            // `fn` signature reads its references to one.
+            // A raw pointer in a resource uses the same carrier as a
+            // reference in a signature, including Option<Box<T>>.
             if self
                 .peek_ident()
                 .is_some_and(|word| rust_scalar_type(word).is_none())
             {
                 let spelling = self.expect_rust_type_name("pointee type")?;
+                let pointee = self
+                    .rust_enum_types
+                    .get(&spelling)
+                    .copied()
+                    .map(InterfaceType::Parameter)
+                    .unwrap_or_else(|| InterfaceType::struct_type(&spelling));
                 return Ok(Some(ParsedType {
-                    interface_type: InterfaceType::struct_type(&spelling).ptr(),
+                    interface_type: pointee.ptr(),
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2308,7 +2360,9 @@ impl Parser {
             }
             let spelling = self.expect_ident("pointee type")?;
             let Some(interface_type) = rust_scalar_type(&spelling)
-                .filter(|pointee| *pointee != InterfaceType::Bool)
+                // A resource can cover the cell of any scalar, including
+                // a bool. Pure functions retain their binder restrictions.
+                .filter(|pointee| self.in_resource_definition || *pointee != InterfaceType::Bool)
                 .map(InterfaceType::ptr)
             else {
                 return Err(self.error(format!(

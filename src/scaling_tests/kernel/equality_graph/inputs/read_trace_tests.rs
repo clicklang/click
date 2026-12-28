@@ -28,12 +28,10 @@ fn admitted_read_trace_walks_only_the_selected_delta() {
     assert_eq!(samples, vec![3, 3, 3]);
 }
 
-/// A read definition can reach the shared table after a resource index's
-/// graph registered that read; the index's graph then never derives it. The
-/// source logs the definition when it derives it, so appending the source's
-/// inputs reproduces it, at constant cost as unrelated inputs grow.
+/// A graph fork after a read definition inherits the checked union and
+/// diagnostic history in constant work, regardless of unrelated inputs.
 #[test]
-fn a_read_definition_derived_after_an_index_registered_the_read_replays_in_constant_work() {
+fn a_late_read_definition_forks_in_constant_work() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -42,22 +40,21 @@ fn a_read_definition_derived_after_an_index_registered_the_read_replays_in_const
             graph.add_equality(&pointer(303_000 + index * 2), &pointer(303_001 + index * 2));
         }
         let read = pointer(309_000);
-        let mut index = graph.clone().for_resource_index();
-        // The index registers the read before any definition exists.
-        assert!(!index.are_equal(&read, &pointer(309_001)));
+        let earlier = graph.clone();
+        // Register the name before its definition arrives.
+        assert!(!earlier.are_equal(&read, &pointer(309_001)));
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let site = crate::kernel::ProgramPoint::at(&memory);
         let cell = Address::new("cells".into(), AddressOffset::constant(0));
         graph.register_pointer_read_definition_at(&read, &site, &cell);
         let application = Address::loaded_value_at(&site, &cell);
         assert!(graph.are_equal(&read, &application));
-        // Deriving the definition logged it: the source's inputs moved on.
-        assert!(graph.input_key() != index.input_key());
-        let (appended, work) =
-            crate::instrumentation::measure_deterministic_work(|| index.append_inputs_from(&graph));
-        assert!(appended);
-        assert!(graph.input_key() == index.input_key());
-        assert!(index.are_equal(&read, &application));
+        assert!(graph.input_key() != earlier.input_key());
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let fork = graph.clone();
+            assert!(graph.input_key() == fork.input_key());
+            assert!(fork.are_equal(&read, &application));
+        });
         samples.push(work);
     }
     assert!(

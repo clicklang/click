@@ -5,6 +5,7 @@ use super::*;
 #[ignore = "nightly: source-level store proofs across context sizes"]
 fn indexed_store_bounds_preparation_ignores_order_chain_length() {
     let mut samples = Vec::new();
+    let mut written_samples = Vec::new();
     let mut solver_samples = Vec::new();
     for related in [false, true] {
         for size in [16, 31, 32, 64] {
@@ -50,10 +51,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let [work] = work.as_slice() else {
-                panic!("expected one store preparation at size {size}: {work:?}");
+            // A refused step prepares the bare store, then the form a written
+            // proof would check, since that form may owe nothing.
+            let [bare, written] = work.as_slice() else {
+                panic!("expected two store preparations at size {size}: {work:?}");
             };
-            samples.push((related, size, *work));
+            samples.push((related, size, *bare));
+            written_samples.push((related, size, *written));
 
             if related {
                 let sources = [("store.c", c.as_str())];
@@ -96,11 +100,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
             }
         }
     }
-    eprintln!("indexed store preparation: {samples:?}");
-    assert!(
-        samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
-        "{samples:?}"
-    );
+    for samples in [samples, written_samples] {
+        eprintln!("indexed store preparation: {samples:?}");
+        assert!(
+            samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
+            "{samples:?}"
+        );
+    }
     eprintln!("indexed store bounds solver: {solver_samples:?}");
     assert!(
         solver_samples
@@ -396,6 +402,69 @@ void pack(int32* p) {{
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 64),
         "{samples:?}"
     );
+}
+
+/// Finishing a written fold files its exchanged resources in the graph of
+/// the obligation proofs. The work follows that exchange, not the other
+/// owners held or the other spellings of the folded address, and the read
+/// through an equal pointer still finds the owner the later unfold returns.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: written folds beside growing owners and aliases"]
+fn written_fold_files_its_exchange_beside_owners_and_aliases() {
+    for related in [false, true] {
+        let mut samples = Vec::new();
+        for size in [2, 8, 32] {
+            let parameters = (0..size).map(|i| format!(", int32 *k{i}"));
+            let parameters = parameters.collect::<String>();
+            let ambient = (0..size)
+                .map(|i| {
+                    if related {
+                        format!("requires k{i} == p; ")
+                    } else {
+                        format!("owns *k{i}; ")
+                    }
+                })
+                .collect::<String>();
+            let source = format!(
+                r#"
+verifying "fold.c";
+resource cell(p: int32*) {{ owns *p; fact 2 <= *p; }}
+int32 check(int32 *p, int32 *q{parameters}) {{
+    requires q == p; {ambient} owns *p; requires 2 <= *p; ensures 2 <= result;
+}} by {{
+    fold(cell(q)) by {{ close(); }}
+    unfold(cell(q));
+    step();
+    close();
+}}
+"#
+            );
+            let c = format!("int32 check(int32 *p, int32 *q{parameters}) {{ return *p; }}");
+            let sources = [("fold.c", c.as_str())];
+            let (result, events) =
+                crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+            result.unwrap_or_else(|error| panic!("related={related}, size={size}: {error}"));
+            let filed = events
+                .iter()
+                .filter_map(|event| match event {
+                    crate::instrumentation::VerificationEvent::OperationFinished {
+                        name,
+                        work,
+                        ..
+                    } if name == "resource fold: finish prepared instance" => Some(*work),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(filed.len(), 1, "related={related}, size={size}: {filed:?}");
+            samples.push(filed[0]);
+        }
+        assert!(samples[0] > 0, "related={related}: {samples:?}");
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 16),
+            "related={related}: {samples:?}"
+        );
+    }
 }
 
 #[test]
@@ -1497,5 +1566,100 @@ fn repeated_outcome_folds_keep_the_checked_cell() {
             assert!(work <= 3 * before, "{count} exchanges: {before} -> {work}");
         }
         previous = Some(work);
+    }
+}
+
+/// Padded objects are filed under their names once for a proof, not again by
+/// each statement that reads or stores beside them.
+#[test]
+fn a_statement_does_not_file_the_padded_objects_again() {
+    let work = |objects: usize| {
+        let parameters = |star: &str| {
+            (0..objects)
+                .map(|i| format!("struct s{star}p{i}, "))
+                .collect::<String>()
+        };
+        let owned: String = (0..objects).map(|i| format!("owns p{i}[0..1]; ")).collect();
+        let c = format!(
+            "struct s {{ char a; int b; }};\n\
+             void f({}struct s *z) {{ int t; {} }}",
+            parameters(" *"),
+            "t = z->b; ".repeat(3)
+        );
+        let click = format!(
+            "verifying \"p.c\";\nvoid f({}struct s* z) {{ requires z == p0; {owned} }}",
+            parameters("* ")
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&click, &[("p.c", &c)]));
+        result.unwrap_or_else(|error| panic!("{objects}: {error}"));
+        let work: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name, work, ..
+                } if name == "verification statement: assign" => Some(*work),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(work.len(), 3, "{work:?}");
+        work
+    };
+    let few = work(2);
+    for objects in [5, 10] {
+        let many = work(objects);
+        for (few, many) in few.iter().zip(&many) {
+            assert!(*many <= few + 12, "{objects}: {few} then {many}");
+        }
+    }
+}
+
+/// The work of one call that writes `written` beside `views` viewed structs. A
+/// call asks of each cell whether it may write it. A cell some view holds is
+/// told apart by the fact about that view, not by a walk of all the facts,
+/// whether or not the written pointer has another name.
+fn work_of_a_call_beside_views(views: usize, written: &str) -> usize {
+    let parameters = |star: &str| {
+        (0..=views)
+            .map(|i| format!("struct s{star}p{i}, "))
+            .collect::<String>()
+    };
+    let viewed: String = (1..=views).map(|i| format!("views p{i}[0..1]; ")).collect();
+    let c = format!(
+        "struct s {{ int a; int b; }};\nvoid fill(struct s *d);\n\
+             void f({}struct s *z) {{ fill({written}); }}",
+        parameters(" *")
+    );
+    let click = format!(
+        "verifying \"p.c\";\nextern void fill(struct s* d) {{ owns d[0..1]; }}\n\
+             void f({}struct s* z) {{ requires z == p0; owns p0[0..1]; {viewed} }}",
+        parameters("* ")
+    );
+    let (result, events) =
+        crate::instrumentation::collect(|| verify_c_sources(&click, &[("p.c", &c)]));
+    result.unwrap_or_else(|error| panic!("{views}: {error}"));
+    events
+        .iter()
+        .find_map(|event| match event {
+            crate::instrumentation::VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verification statement: call" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .expect("one call")
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3.0s in the parallel gate"]
+fn a_call_beside_views_is_linear_in_them() {
+    for written in ["p0", "z"] {
+        let work = [8, 16, 32].map(|views| work_of_a_call_beside_views(views, written));
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 200,
+            "{written}: {work:?}"
+        );
     }
 }

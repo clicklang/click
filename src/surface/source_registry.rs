@@ -646,6 +646,7 @@ mod tests {
         parameter_names: &[&str],
     ) -> FunctionBlock {
         FunctionBlock {
+            dependent_transfers: Vec::new(),
             body: Default::default(),
             program_object_names: Default::default(),
             local_object_names: Default::default(),
@@ -691,6 +692,7 @@ mod tests {
             moves_in: Default::default(),
             moves_out: Default::default(),
             iterated_views: Vec::new(),
+            named_string_literals: Default::default(),
             ensure_source_clauses: Vec::new(),
             grouped_proof: None,
         }

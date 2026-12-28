@@ -171,11 +171,14 @@ pub(super) fn matched_resource_instance_case_read_projection(
         .filter(|fact| matches!(fact, Proposition::MemoryLoadable { .. }))
         .cloned()
         .collect::<Vec<_>>();
+    let described = state.description();
     for fact in evaluation.resources.facts() {
         if let Some(child) = fact.owned_resource() {
             read_projection.push(Proposition::ResourceContains {
-                parent: Box::new(Resource::Instance(instance.clone())),
-                child: Box::new(child.clone()),
+                parent: Box::new(
+                    Resource::Instance(instance.clone()).described_in(definitions, &described),
+                ),
+                child: Box::new(child.described_in(definitions, &described)),
             });
         }
     }
@@ -587,6 +590,7 @@ pub(super) fn instance_body_clauses_are_exchangeable(contains: &[ResourceSpec]) 
                 ResourceFamily::Parameter => false,
                 ResourceFamily::Memory
                 | ResourceFamily::Iterated
+                | ResourceFamily::Completion
                 | ResourceFamily::MutexGuard
                 | ResourceFamily::MutexLive
                 | ResourceFamily::MutexUse => true,
@@ -609,7 +613,7 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
         .matched
         .as_ref()
         .ok_or("missing resource match body")?;
-    if definition.condition.is_some()
+    if definition.has_conditional_body()
         || !definition.contains.is_empty()
         || !definition.children.is_empty()
         || !definition.facts.is_empty()
@@ -920,11 +924,9 @@ pub(in crate::kernel) fn instance_body_evaluation(
             .instance_field_scope
             .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance.clone())));
     }
-    if definition.matched.is_some() {
-        // An arm's C names are lexical parameters and constructor bindings,
-        // never incidental locals of the function currently opening it.
-        evaluation.locals = LocalEnvironment::default();
-    }
+    // A body's names are its parameters, fields, witnesses and constructor
+    // bindings, never incidental locals of the function currently opening it.
+    evaluation.locals = LocalEnvironment::default();
     let mut bindings = ResourceBindings::new();
     bindings.bind_body(instance.identity);
     evaluation.resource_bindings = Some(std::sync::Arc::new(bindings));

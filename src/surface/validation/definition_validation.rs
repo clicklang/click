@@ -281,11 +281,14 @@ pub(in crate::surface) fn validate_module_definitions(
             &click_function_types,
             &predicate_definition_map,
             &click_function_definition_map,
-            SpecDefinitions::of_file(
-                &predicate_environment,
-                &click_function_environment,
-                &file.record_sizes,
-            ),
+            SpecDefinitions {
+                type_bounds: file.bounds.resource_scope(definition.name()),
+                ..SpecDefinitions::of_file(
+                    &predicate_environment,
+                    &click_function_environment,
+                    &file.record_sizes,
+                )
+            },
         )?;
     }
     // A containment cycle cannot cross an acyclic file import.
@@ -722,6 +725,7 @@ pub(in crate::surface) fn validate_module_definitions(
 
         if function.ensures().is_empty()
             && function.exceptional_ensures().is_empty()
+            && function.dependent_transfers.is_empty()
             && !function
                 .requires()
                 .iter()
@@ -818,11 +822,14 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
         .ensures()
         .iter()
         .filter(|clause| clause.condition().is_none())
-        .filter_map(|clause| match clause.ensure() {
-            Ensure::Resource(ResourceClause::OwnMemory(segment)) => {
-                Some((segment, clause.borrowed()))
-            }
-            _ => None,
+        .filter_map(|clause| {
+            let Ensure::Resource(resource) = clause.ensure() else {
+                return None;
+            };
+            let ResourceClause::OwnMemory(segment) = resource.without_name() else {
+                return None;
+            };
+            Some((segment, clause.borrowed()))
         })
         .collect::<Vec<_>>();
     for (index, (left, left_borrowed)) in returned.iter().enumerate() {
@@ -870,7 +877,8 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
 /// (`consumes list(node->next); produces list(node->next);`) can name another
 /// object at exit; that pair is a real transformation and stays. A pair whose
 /// instances carry different names, or whose produced resource is guarded,
-/// also stays.
+/// also stays. So does a pair of `uninitialized(...)` memory: `owns` promises
+/// the caller that what it wrote there survives, and the pair does not.
 fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<(), ClickError> {
     let mut borrowed = function
         .ensures()
@@ -901,7 +909,10 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
         let Ensure::Resource(produced) = clause.ensure() else {
             continue;
         };
-        if !resource_names_one_place_at_entry_and_exit(produced) || !consumed.contains(&produced) {
+        if !resource_names_one_place_at_entry_and_exit(produced)
+            || resource_is_unwritten_memory(produced)
+            || !consumed.contains(&produced)
+        {
             continue;
         }
         let target = crate::surface::printing::format_resource_target(produced);
@@ -917,6 +928,17 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
         .with_kind(ClickErrorKind::Type));
     }
     Ok(())
+}
+
+/// Whether a resource clause names memory as `uninitialized(...)`.
+fn resource_is_unwritten_memory(resource: &ResourceClause) -> bool {
+    match resource.without_name() {
+        ResourceClause::OwnMemory(segment) => segment.is_uninitialized(),
+        ResourceClause::MemoryAggregate { segments, .. } => {
+            segments.iter().any(ContractSegment::is_uninitialized)
+        }
+        _ => false,
+    }
 }
 
 /// Whether an unconditional resource clause names the same resource read at
@@ -3833,7 +3855,9 @@ fn constant_segment_covers_index(
     start <= index && index < end
 }
 
-fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
+pub(in crate::surface) fn constant_program_expression_i64(
+    expression: &ProgramExpression,
+) -> Option<i64> {
     match expression {
         ProgramExpression::Value(value) => match value.value().written_machine()? {
             (crate::kernel::MachineIntegerType::Int32, word) => {
@@ -3904,7 +3928,7 @@ fn reject_composite_resource_cycles<'a>(
                     dependency != definition.name()
                         || definition
                             .composite_body()
-                            .is_none_or(|body| body.condition().is_none())
+                            .is_none_or(|body| !body.has_conditional_body())
                 })
                 // A matched arm's children are containment too, and a child
                 // may name another definition. The arm itself is the guard
@@ -4291,7 +4315,7 @@ mod contract_name_tests {
             ("ensures forall (k: int32) { k == absent };", "absent"),
         ] {
             let source = format!("int32 f(int32 x) {{ {clause} }} by {{ close(); }}");
-            let file = crate::surface::parser::parse_file_items(&source).unwrap();
+            let file = crate::surface::parser::parse_file_items_with_library(&source).unwrap();
             let error = validate_click_definitions(&file).unwrap_err();
             assert!(
                 error.message().contains(&format!("unknown name `{name}`")),
@@ -4308,6 +4332,120 @@ mod contract_name_tests {
     }
 
     #[test]
+    fn a_resource_body_reads_only_names_its_declaration_binds() {
+        let parse = |declaration: &str| {
+            parser::parse(&format!(
+                "spec enum tree {{ leaf, node(int32) }}\n\
+                 abstract resource tok(k: int32);\n\
+                 resource plain(q: int32*) {{ owns *q; }}\n\
+                 resource cell(q: int32*) {{ field v: int32; owns *q; fact *q == v; }}\n\
+                 {declaration}"
+            ))
+        };
+        let iterated = |range: &str, guard: &str, base: &str| {
+            format!(
+                "resource r(g: int32*, b: int32*, m: int32) {{ owns g[0..m]; \
+                 forall (k: int32) where 0 <= k and k < {range} {{ \
+                 if g[k] == {guard} {{ owns {base}[k..k + 1]; }} }} }}"
+            )
+        };
+        let body = |clauses: &str| format!("resource r(p: int32*) {{ {clauses} }}");
+        for declaration in [
+            // Memory, borrowed memory, a named child and an unnamed one.
+            body("owns *n;"),
+            body("owns p[0..n];"),
+            body("owns p[0..program::n];"),
+            body("views p[n..4];"),
+            body("owns c: cell(n);"),
+            body("field w: int32; owns c: cell(p + n); fact c.v == w;"),
+            body("owns plain(n);"),
+            body("views plain(n);"),
+            // A token's argument and quantity, and an allocation's size.
+            body("owns tok(n);"),
+            body("owns n of tok(1);"),
+            body("owns allocation(p, n as uint64);"),
+            // The guard, a fact, a field equation and a witness's condition.
+            body("if n != 0 { owns *p; }"),
+            body("owns *p; fact *p == n;"),
+            body("owns *p; fact viewable(n[0..1]);"),
+            body("field w: int32; owns *p; fact w == n;"),
+            body("let q: int32* where q == n; owns *q;"),
+            // A binder ends with its own clause or arm, and the guard comes
+            // before the witnesses.
+            body("owns *p; fact (forall (n: int32) { n == n }) and n == 0;"),
+            body("if n != 0 { let n: int32* where n == p; owns *n; }"),
+            "resource r(p: int32*) { field m: tree; match m { \
+             tree::leaf => { owns *p; fact *p == n; }, \
+             tree::node(n) => { owns *p; fact *p == n; } } }"
+                .to_owned(),
+            // Iterated ownership, and an abstract resource's memory.
+            iterated("n", "1", "b"),
+            iterated("m", "n", "b"),
+            iterated("m", "1", "n"),
+            "abstract resource r(p: int32*) { field w: int32; owns p[0..n]; }".to_owned(),
+        ] {
+            let error = parse(&declaration).expect_err(&declaration);
+            assert!(
+                error.message().contains("unknown name `n` in `")
+                    && error.message().contains("(resource `r` body)"),
+                "{declaration}: {}",
+                error.message()
+            );
+        }
+        for declaration in [
+            body("field n: int32; owns p[0..n]; fact n == 0;"),
+            body("let n: int32* where n == p; owns *n;"),
+            body("owns *p; fact forall (n: int32) { n == n };"),
+            "resource r(p: int32*) { field m: tree; match m { \
+             tree::leaf => { owns *p; }, \
+             tree::node(n) => { owns *p; fact *p == n; } } }"
+                .to_owned(),
+            iterated("m", "1", "b"),
+            // A program function's name is a constant.
+            "contract void clears(int32* q) { owns *q; }\n\
+             void n(int32* q) { owns *q; }\n\
+             resource r(p: int32*) { owns *p; fact clears(&n); }"
+                .to_owned(),
+        ] {
+            parse(&declaration)
+                .unwrap_or_else(|error| panic!("{declaration}: {}", error.message()));
+        }
+    }
+
+    #[test]
+    fn a_resource_parameter_type_and_a_predicate_read_only_bound_names() {
+        let cell = "resource cell(q: int32*) { field v: int32; owns *q; }\n";
+        let error = |declaration: &str| {
+            parser::parse(&format!("{cell}{declaration}"))
+                .expect_err(declaration)
+                .message()
+                .to_owned()
+        };
+        let refused = error("resource r(p: int32*, t: cell(n)) { field w: int32; }");
+        assert!(
+            refused.contains("unknown name `n` in `t: cell(n)` (resource `r` parameter)"),
+            "{refused}"
+        );
+        for body in ["x > n", "(forall (n: int32) { n == n }) and n == x"] {
+            let refused = error(&format!("predicate q(x: int32) {{ {body} }}"));
+            assert!(
+                refused.contains("predicate `q` reads the C object `n` by name"),
+                "{refused}"
+            );
+        }
+        for declaration in [
+            "resource r(p: int32*, t: cell(p)) { field w: int32; owns t; fact t.v == w; }",
+            "predicate q(x: int32) { forall (n: int32) { n == x implies x == n } }",
+            "contract void clears(int32* q) { owns *q; }\n\
+             void n(int32* q) { owns *q; }\n\
+             predicate q(x: int32) { clears(&n) and x > 0 }",
+        ] {
+            parser::parse(&format!("{cell}{declaration}"))
+                .unwrap_or_else(|error| panic!("{declaration}: {}", error.message()));
+        }
+    }
+
+    #[test]
     fn true_and_false_are_bool_literals_that_compare_only_with_bool_values() {
         for (clause, accepted) in [
             ("ensures result == true;", false),
@@ -4318,7 +4456,7 @@ mod contract_name_tests {
             ("ensures result == 1 or flag != true;", true),
         ] {
             let source = format!("int32 f(int32 x, bool flag) {{ {clause} }} by {{ close(); }}");
-            let file = crate::surface::parser::parse_file_items(&source).unwrap();
+            let file = crate::surface::parser::parse_file_items_with_library(&source).unwrap();
             let result = validate_click_definitions(&file);
             if accepted {
                 result.unwrap_or_else(|error| panic!("{clause}: {}", error.message()));
@@ -4341,13 +4479,13 @@ mod contract_name_tests {
     #[test]
     fn a_c_parameter_spelled_true_keeps_its_c_meaning() {
         let source = "int32 f(int32 true) { ensures result == true + 1; } by { close(); }";
-        let file = crate::surface::parser::parse_file_items(source).unwrap();
+        let file = crate::surface::parser::parse_file_items_with_library(source).unwrap();
         validate_click_definitions(&file).unwrap();
     }
 
     #[test]
     fn contract_names_respect_parameters_lets_and_quantifier_scope() {
-        let file = crate::surface::parser::parse_file_items(
+        let file = crate::surface::parser::parse_file_items_with_library(
             r#"
 int32 f(int32 x) {
     let saved = x;

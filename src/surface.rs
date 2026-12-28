@@ -259,6 +259,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "close",
     "deduce",
     "close_invariants",
+    "completion",
     "constructs",
     "create",
     "destroy",
@@ -329,6 +330,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "predicate",
     "prop",
     "produces",
+    "projects",
     "read",
     "read_event",
     "requires",
@@ -357,6 +359,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "intn",
     "uintn",
     "unfold",
     "unpack",
@@ -407,6 +410,7 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "region-parameter",
     "string-literal-reference",
     "read-event-result",
+    "completion-result",
     "auto",
     "bool",
     "by",
@@ -495,7 +499,16 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
+    "Vec",
+    "SliceRef",
+    "SliceMut",
+    "Iter",
+    "IterMut",
+    "type",
+    "any",
+    "Representation",
+];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -737,9 +750,13 @@ pub(crate) fn is_click_value_name(name: impl Into<crate::kernel::BindingName>) -
 
 /// Whether `name` is a loop's pass count as the parser spells it.
 pub(crate) fn is_loop_iterations_spelling(name: &str) -> bool {
-    name.strip_prefix("loop(")
-        .and_then(|rest| rest.strip_suffix(").iterations"))
-        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+    loop_iterations_digits(name).is_some()
+}
+
+fn loop_iterations_digits(name: &str) -> Option<&str> {
+    name.strip_prefix("loop(")?
+        .strip_suffix(").iterations")
+        .filter(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// All Click library modules as `(identity, source)` pairs in declaration
@@ -765,16 +782,24 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/result.click"),
     ),
     (
+        "library/int_range.click",
+        include_str!("../library/int_range.click"),
+    ),
+    (
         "library/permutation.click",
         include_str!("../library/permutation.click"),
+    ),
+    (
+        "library/integer.click",
+        include_str!("../library/integer.click"),
     ),
     (
         "library/bytes.click",
         include_str!("../library/bytes.click"),
     ),
     (
-        "library/integer.click",
-        include_str!("../library/integer.click"),
+        "library/range.click",
+        include_str!("../library/range.click"),
     ),
     ("library/utf8.click", include_str!("../library/utf8.click")),
     ("library/fold.click", include_str!("../library/fold.click")),
@@ -809,10 +834,6 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/cpp/vector_state.click",
         include_str!("../library/cpp/vector_state.click"),
-    ),
-    (
-        "library/cpp/span_state.click",
-        include_str!("../library/cpp/span_state.click"),
     ),
     (
         "library/rust/i8.click",
@@ -1482,6 +1503,7 @@ pub struct CompositeResourceBody {
     children: Vec<ResourceChildBody>,
     fields: Vec<ResourceFieldDefinition>,
     matched: Option<ResourceMatchBody>,
+    payloads: Option<crate::kernel::ProgramResourceArms>,
     condition: Option<SyntaxProposition>,
     contains: Vec<ResourceClause>,
     facts: Vec<SyntaxProposition>,
@@ -1668,7 +1690,7 @@ pub struct CallBinderBinding {
     /// The caller's resource name.
     instance: String,
     /// The binder number of the caller's resource; the callee's clause for
-    /// `binder` says whether it names an instance or a mutex authority.
+    /// `binder` says whether it names an instance or an authority.
     identity: crate::kernel::ResourceBinder,
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
@@ -1956,6 +1978,8 @@ impl ClickFunctionParameterType {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FunctionBlock {
+    /// Input-dependent resource types that remain abstract at declaration.
+    dependent_transfers: Vec<crate::kernel::DependentTransfer>,
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
@@ -1983,10 +2007,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
-    /// Source clauses of an assumed interface that transfer a resource
-    /// intact. Indices precede expansion, as for the diagnostic positions.
+    /// Source clauses that transfer a resource intact. Indices precede
+    /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
-    moves_out: BTreeSet<usize>,
+    moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -1997,6 +2021,9 @@ pub struct FunctionBlock {
     constructs: Vec<ResourceClause>,
     ensures: Vec<EnsureClause>,
     exceptional_ensures: Vec<EnsureClause>,
+    /// The string literals the clauses name (`f.string_literal(0)`). A
+    /// caller's entry views them, as it does the callee's own.
+    named_string_literals: std::sync::Arc<BTreeSet<crate::kernel::StringLiteralId>>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
@@ -2099,6 +2126,10 @@ pub struct FunctionSignature {
     rust_spelling: RustSignatureSpelling,
 }
 
+/// Source names of imported applications, indexed once for the sidecar.
+/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
+type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.
 #[derive(Clone, Debug, Default)]
@@ -2107,15 +2138,18 @@ pub(crate) struct RustSignatureSpelling {
     loop_iterators: std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
     /// Rust ownership information used when printing an equality.
     declared_values: std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+    layout_names: RustLayoutNames,
 }
 
 impl RustSignatureSpelling {
     pub(in crate::surface) fn rust(
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
+        layout_names: RustLayoutNames,
     ) -> Self {
         Self {
             rust: true,
             declared_values: declared_values.into(),
+            layout_names,
             ..Self::default()
         }
     }
@@ -2148,6 +2182,13 @@ pub(in crate::surface) struct FieldPlace {
     offset_bytes: u32,
     value_type: ProgramType,
     pointee_constant: bool,
+}
+
+impl FieldPlace {
+    /// The member's path from the start of the record, `inner.x`.
+    pub(in crate::surface) fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 /// The fields of `layout` a typed read can name: its scalar fields, and
@@ -2317,7 +2358,7 @@ pub struct EnsureClause {
     /// was lent, so the clause is evaluated at entry, not at exit.
     borrowed: bool,
     /// Source requirement index (before aggregate expansion) selected by `from`.
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
     /// A resource ensure nested in a contract `if`. The condition is a
     /// pre-state proposition; the clause is present in the post-state only
     /// when that proposition is established at the call boundary.
@@ -2500,6 +2541,25 @@ pub enum ResourceClause {
     Iterated(Box<IteratedResourceClause>),
 }
 
+impl ResourceClause {
+    /// The clause a proof name is written on, or the clause itself. A name
+    /// changes how proofs refer to a resource, never what the clause promises.
+    pub(in crate::surface) fn without_name(&self) -> &Self {
+        match self {
+            Self::Named { resource, .. } => resource,
+            _ => self,
+        }
+    }
+
+    /// Whether this clause states memory directly.
+    pub(in crate::surface) fn names_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
+        )
+    }
+}
+
 struct AuthorityAnchor<'a> {
     clause: ResourceClause,
     schema: &'a crate::kernel::ResourceFieldSchema,
@@ -2602,8 +2662,8 @@ pub struct ResourceInstanceBinding {
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
     name: String,
-    /// What the binder names comes from its resource: an instance, or a
-    /// mutex authority for a named mutex live, use or guard clause.
+    /// A folded instance or the authority for a memory range, mutex
+    /// resource or completion.
     identity: crate::kernel::ResourceBinder,
     children: Vec<String>,
     schema: Option<crate::kernel::ResourceFieldSchema>,
@@ -2625,13 +2685,11 @@ impl ResourceInstanceBinding {
         Ok((self.instance()?, &self.children))
     }
 
-    /// The instance this binding names. A binding of a named mutex live,
-    /// use or guard authority names no instance, so a use that needs one
-    /// (a field, a fold or unfold, a child, an instance argument) is refused.
+    /// Fields, child slots, fold and unfold require a resource instance.
     pub(crate) fn instance(&self) -> Result<crate::kernel::InstanceId, ClickError> {
         self.identity.instance().ok_or_else(|| {
             ClickError::new(format!(
-                "`{}` names a mutex authority, not a resource instance",
+                "`{}` names an authority with no resource body",
                 self.name
             ))
         })
@@ -2744,6 +2802,9 @@ pub enum ResourceAccessMode {
 pub enum ResourceKind {
     Composite,
     Token,
+    /// The selected runtime's exclusive deferred call. A user declaration
+    /// of the same spelling remains a composite or token.
+    Completion,
 }
 
 #[derive(Debug, Eq, PartialEq, Hash)]
@@ -3906,7 +3967,87 @@ impl RecordedScalar {
 #[derive(Clone, Default)]
 struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
 
-type RecordedCallResults = crate::persistent::PersistentMap<usize, RetainedProgramValue>;
+/// The C result and the worker results belong to one call occurrence.
+/// Replacements, branch copies and snapshots carry them together.
+#[derive(Clone, Eq, PartialEq)]
+struct RecordedCall {
+    result: Option<RetainedProgramValue>,
+    completions: Option<crate::kernel::CollectedResults>,
+}
+
+impl RecordedCall {
+    /// Keep each agreed value independently. A collector can return a
+    /// different status in two arms that release the same worker result.
+    fn common(&self, other: &Self) -> Option<Self> {
+        let mut call = self.clone();
+        if self.result != other.result {
+            call.result = None;
+        }
+        if self.completions != other.completions {
+            call.completions = match (&self.completions, &other.completions) {
+                (Some(left), Some(right)) if left.len() == right.len() => {
+                    let values: crate::kernel::CollectedResults = left
+                        .iter()
+                        .zip(right.iter())
+                        .map(|(a, b)| if a == b { a.clone() } else { None })
+                        .collect();
+                    values.iter().any(Option::is_some).then_some(values)
+                }
+                _ => None,
+            };
+        }
+        (call.result.is_some() || call.completions.is_some()).then_some(call)
+    }
+
+    fn collected(&self) -> impl Iterator<Item = (Option<usize>, &RetainedProgramValue)> {
+        let results = self.completions.as_deref().unwrap_or_default();
+        results.iter().enumerate().filter_map(move |(i, value)| {
+            Some(((results.len() != 1).then_some(i), value.as_ref()?))
+        })
+    }
+}
+
+impl From<RetainedProgramValue> for RecordedCall {
+    fn from(result: RetainedProgramValue) -> Self {
+        Self {
+            result: (result.program_type() != ProgramType::Void).then_some(result),
+            completions: None,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct RecordedCallResults {
+    calls: crate::persistent::PersistentMap<usize, RecordedCall>,
+}
+
+impl RecordedCallResults {
+    fn get(&self, index: &usize) -> Option<&RetainedProgramValue> {
+        self.calls.get(index)?.result.as_ref()
+    }
+
+    fn completion(&self, index: usize, slot: Option<usize>) -> Option<&RetainedProgramValue> {
+        let results = self.calls.get(&index)?.completions.as_deref()?;
+        match (slot, results) {
+            (Some(i), _) => results.get(i)?.as_ref(),
+            (None, [only]) => only.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn intersection(&self, other: &Self) -> Self {
+        let mut shared = self.clone();
+        for (index, left, right) in self.calls.diff(&other.calls) {
+            let Some(left) = left else { continue };
+            if let Some(call) = right.and_then(|right| left.common(right)) {
+                shared.calls.insert(*index, call);
+            } else {
+                shared.calls.remove(index);
+            }
+        }
+        shared
+    }
+}
 
 /// Why a point inside a loop names no one state after it.
 #[derive(Clone, Copy)]
@@ -3986,13 +4127,16 @@ struct RecordedRegionPoints {
         ExecutionState,
         Option<RecordedCallResults>,
     )>,
-    call_results: Vec<(usize, RetainedProgramValue)>,
+    call_results: Vec<(usize, RecordedCall)>,
     /// The proof names in scope at each of those points where it was recorded.
     scopes: Vec<(ProgramPointSelector, ProofScopeNames)>,
 }
 
 #[derive(Default)]
 struct EntrySeparationSources {
+    /// The checked memory input for each name, installed after the
+    /// canonical entry partition has established occurrence identities.
+    named_ranges: Vec<(crate::kernel::AuthorityId, MemoryRange)>,
     facts: Vec<Proposition>,
     ranges: BTreeMap<MemoryRange, ContractSegment>,
 }
@@ -4030,6 +4174,13 @@ impl RecordedPointNames {
         let previous = std::mem::replace(&mut self.newest, selector);
         self.ranks.insert(previous.clone(), rank);
         self.older.insert(rank, previous);
+    }
+
+    fn oldest(&self) -> &ProgramPointSelector {
+        self.older
+            .iter()
+            .next()
+            .map_or(&self.newest, |(_, selector)| selector)
     }
 
     /// Returns true when the last spelling was removed.
@@ -4201,6 +4352,10 @@ struct RecordedStates {
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
     pointer_call_results: crate::persistent::PersistentMap<crate::kernel::Address, usize>,
+    /// Index each collection separately. Two invocations can return the
+    /// same address, and replacing one occurrence must keep the other.
+    pointer_completions:
+        crate::persistent::PersistentMap<(crate::kernel::Address, usize, Option<usize>), ()>,
     /// Each exited loop's pass count, the head's `iterations`, which the
     /// facts past the loop state over: spelled `loop(i).iterations`.
     loop_iterations: crate::persistent::PersistentMap<usize, crate::kernel::KernelTerm>,
@@ -4476,6 +4631,7 @@ impl Default for RecordedStates {
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
+            pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
             loop_iteration_variables: crate::persistent::PersistentMap::default(),
             last_locals: None,
@@ -5024,6 +5180,22 @@ impl RecordedStates {
         CodeRegionRef::Path(steps)
     }
 
+    /// Select the exact collecting call from the named-call index, even
+    /// when its statement contains other calls. A body without source
+    /// paths records the numbered region directly.
+    fn completion_region(&self, index: usize, slot: Option<usize>) -> CodeRegionRef {
+        let mut steps = match self
+            .source_layout
+            .as_ref()
+            .and_then(|layout| layout.call_region_source(index))
+        {
+            Some(CodeRegionRef::Path(steps)) => steps,
+            _ => vec![SourcePathStep::Region(index)],
+        };
+        steps.push(SourcePathStep::Completion(slot));
+        CodeRegionRef::Path(steps)
+    }
+
     fn add_read_event_name<T: Ord + Clone>(
         names: &mut ReadEventNames<T>,
         value: &T,
@@ -5240,6 +5412,22 @@ impl RecordedStates {
         region: &CodeRegionRef,
         selector: Option<&ProgramPointSelector>,
     ) -> Result<RetainedProgramValue, String> {
+        if let Some((call, slot)) = region.completion_call() {
+            let index = self.result_region_index(&call)?;
+            let results = match selector {
+                Some(point) if self.records_call_snapshots() => self.call_results_at(point),
+                _ => Some(&self.call_results),
+            };
+            return results
+                .and_then(|calls| calls.completion(index, slot))
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "`{}.result` has no collected return value",
+                        diagnostics::describe_code_region_ref(region)
+                    )
+                });
+        }
         if let CodeRegionRef::Path(steps) = region
             && let Some((SourcePathStep::ReadEvent(event), parent)) = steps.split_last()
         {
@@ -5337,7 +5525,7 @@ impl RecordedStates {
                     points.scopes.push((entry.selector.clone(), scope.clone()));
                 }
                 if *kind == ProgramPointKind::Exit
-                    && let Some(value) = self.call_results.get(index)
+                    && let Some(value) = self.call_results.calls.get(index)
                 {
                     points.call_results.push((*index, value.clone()));
                 }
@@ -5453,7 +5641,7 @@ impl RecordedStates {
             self.scope_at.insert(selector.clone(), scope.clone());
         }
         for (index, value) in &points.call_results {
-            self.record_retained_call_result(*index, Some(value.clone()));
+            self.record_call(*index, Some(value.clone()));
         }
     }
 
@@ -5476,7 +5664,7 @@ impl RecordedStates {
         &mut self,
         index: usize,
         kind: ProgramPointKind,
-        value: &RetainedProgramValue,
+        value: &RecordedCall,
     ) {
         if self.records_call_snapshots() {
             let point = ProgramPointSelector::from(ProgramPointRef {
@@ -5484,17 +5672,29 @@ impl RecordedStates {
                 kind,
             });
             if let Some(results) = self.call_result_snapshots.get_mut(&point) {
-                results.insert(index, value.clone());
+                results.calls.insert(index, value.clone());
             }
         }
     }
 
     /// Some transition certificates expose the return value separately
     /// from the state recorded at the call's exit.
-    fn record_call_transition_result(&mut self, index: usize, value: RetainedProgramValue) {
+    fn record_call_transition_result(
+        &mut self,
+        index: usize,
+        result: Option<RetainedProgramValue>,
+        completions: Option<crate::kernel::CollectedResults>,
+    ) {
+        if result.is_none() && completions.is_none() {
+            return;
+        }
+        let value = RecordedCall {
+            result,
+            completions,
+        };
         self.record_result_at_call_point(index, ProgramPointKind::Effect, &value);
         self.record_result_at_call_point(index, ProgramPointKind::Exit, &value);
-        self.record_retained_call_result(index, Some(value));
+        self.record_call(index, Some(value));
     }
 
     fn record_call_result(&mut self, index: usize, value: Option<ProgramValue>) {
@@ -5502,47 +5702,67 @@ impl RecordedStates {
     }
 
     fn record_retained_call_result(&mut self, index: usize, value: Option<RetainedProgramValue>) {
+        self.record_call(index, value.map(RecordedCall::from));
+    }
+
+    fn record_call(&mut self, index: usize, call: Option<RecordedCall>) {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(previous) = self.call_results.get(&index) {
-            if previous.value().written_machine().is_some() {
-                self.machine_call_results
-                    .remove(&(previous.clone().into(), index));
+        if let Some(old) = self.call_results.calls.get(&index) {
+            for (slot, value) in old.collected() {
+                if let Some(pointer) = value.value().pointer() {
+                    self.pointer_completions
+                        .remove(&(pointer.address().clone(), index, slot));
+                }
             }
-            if let Some(key) = Self::call_scalar_key(previous) {
-                self.call_result_points.remove(&(key, index));
-            }
-            if let Some(key) = Self::recorded_algebraic_key(previous)
-                && self.algebraic_call_results.get(&key) == Some(&index)
-            {
-                self.algebraic_call_results.remove(&key);
-            }
-            if let Some(pointer) = previous.value().pointer()
-                && self.pointer_call_results.get(pointer.address()) == Some(&index)
-            {
-                self.pointer_call_results.remove(pointer.address());
+            if let Some(previous) = &old.result {
+                if previous.value().written_machine().is_some() {
+                    self.machine_call_results
+                        .remove(&(previous.clone().into(), index));
+                }
+                if let Some(key) = Self::call_scalar_key(previous) {
+                    self.call_result_points.remove(&(key, index));
+                }
+                if let Some(key) = Self::recorded_algebraic_key(previous)
+                    && self.algebraic_call_results.get(&key) == Some(&index)
+                {
+                    self.algebraic_call_results.remove(&key);
+                }
+                if let Some(pointer) = previous.value().pointer()
+                    && self.pointer_call_results.get(pointer.address()) == Some(&index)
+                {
+                    self.pointer_call_results.remove(pointer.address());
+                }
             }
         }
-        self.call_results.remove(&index);
-        if let Some(value) = value.filter(|value| value.program_type() != ProgramType::Void) {
-            if value.value().written_machine().is_some() {
-                self.machine_call_results
-                    .insert((value.clone().into(), index), ());
+        self.call_results.calls.remove(&index);
+        if let Some(call) = call.filter(|v| v.result.is_some() || v.completions.is_some()) {
+            for (slot, value) in call.collected() {
+                if let Some(pointer) = value.value().pointer() {
+                    self.pointer_completions
+                        .insert((pointer.address().clone(), index, slot), ());
+                }
             }
-            if let Some(key) = Self::call_scalar_key(&value) {
-                self.call_result_points.insert((key, index), ());
+            if let Some(value) = &call.result {
+                if value.value().written_machine().is_some() {
+                    self.machine_call_results
+                        .insert((value.clone().into(), index), ());
+                }
+                if let Some(key) = Self::call_scalar_key(value) {
+                    self.call_result_points.insert((key, index), ());
+                }
+                if let Some(key) = Self::recorded_algebraic_key(value)
+                    && self.algebraic_call_results.get(&key).is_none()
+                {
+                    self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(pointer) = value.value().pointer()
+                    && self.pointer_call_results.get(pointer.address()).is_none()
+                {
+                    self.pointer_call_results
+                        .insert(pointer.address().clone(), index);
+                }
             }
-            if let Some(key) = Self::recorded_algebraic_key(&value)
-                && self.algebraic_call_results.get(&key).is_none()
-            {
-                self.algebraic_call_results.insert(key, index);
-            }
-            if let Some(pointer) = value.value().pointer()
-                && self.pointer_call_results.get(pointer.address()).is_none()
-            {
-                self.pointer_call_results
-                    .insert(pointer.address().clone(), index);
-            }
-            self.call_results.insert(index, value);
+            self.call_results.calls.insert(index, call);
         }
     }
 
@@ -5640,7 +5860,6 @@ impl RecordedStates {
 
     /// Records the pass count `iterations` of loop `loop_index`'s head,
     /// which the facts of a path past the loop state over.
-    #[cfg(test)]
     pub(crate) fn record_loop_iterations(
         &mut self,
         loop_index: usize,
@@ -5674,6 +5893,17 @@ impl RecordedStates {
         let index = *self.loop_iteration_variables.get(&variable)?;
         matches!(self.loop_iterations.get(&index).map(|root| root.node()), Some(crate::kernel::KernelTermNode::Variable(held)) if *held == variable)
             .then_some(index)
+    }
+
+    /// Resolve just the pass count a written proof argument names.
+    fn loop_iterations_named(&self, name: &str) -> Option<crate::kernel::SharedIntegerTerm> {
+        let index = loop_iterations_digits(name)?.parse::<usize>().ok()?;
+        let root = self.loop_iterations.get(&index)?;
+        Some(
+            crate::kernel::KernelTermExport::default()
+                .integer(root)
+                .expect("recorded Integer output"),
+        )
     }
 
     /// Selected diagnostic output; retained loop counts remain common roots.
@@ -5730,27 +5960,28 @@ impl RecordedStates {
         })
     }
 
-    /// Each recorded call's result with the source spelling that names it,
-    /// `<call>.result`. Diagnostics only.
+    /// Each recorded return value with its source spelling. Diagnostics only.
     pub(in crate::surface) fn call_result_bindings(
         &self,
     ) -> Vec<(String, &crate::kernel::ExecutionValue)> {
         let Some(layout) = self.source_layout.as_ref() else {
             return Vec::new();
         };
-        self.call_results
-            .iter()
-            .filter_map(|(index, value)| {
-                let steps = layout.source_path_spelling(*index, ProgramPointKind::Exit)?;
-                Some((
-                    format!(
-                        "{}.result",
-                        diagnostics::describe_code_region_ref(&CodeRegionRef::Path(steps))
-                    ),
-                    value.value(),
-                ))
-            })
-            .collect()
+        let mut names = Vec::new();
+        for (index, call) in self.call_results.calls.iter() {
+            if let Some(result) = &call.result
+                && let Some(steps) = layout.source_path_spelling(*index, ProgramPointKind::Exit)
+            {
+                let region = diagnostics::describe_code_region_ref(&CodeRegionRef::Path(steps));
+                names.push((format!("{region}.result"), result.value()));
+            }
+            for (slot, value) in call.collected() {
+                let region =
+                    diagnostics::describe_code_region_ref(&self.completion_region(*index, slot));
+                names.push((format!("{region}.result"), value.value()));
+            }
+        }
+        names
     }
 
     /// The call that produced the algebraic value `term`: one index lookup.
@@ -5765,23 +5996,33 @@ impl RecordedStates {
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
-    /// The call that returned the pointer at `pointer`'s address: one index
-    /// lookup, checked against the recorded value.
+    /// The call returning or collecting this pointer. Each index selects
+    /// by address, independently of how many calls the path has taken.
     fn call_result_naming_pointer(
         &self,
         pointer: &crate::kernel::Address,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let index = *self.pointer_call_results.get(pointer)?;
         // A slice result is named only as the slice
         // ([`Self::call_result_naming_slice`]); its data pointer is
         // `R.as_ptr()`, never `R`.
-        self.call_results
-            .get(&index)?
-            .value()
-            .pointer()
-            .is_some_and(|held| held.address() == pointer && !held.is_wide())
-            .then_some(CodeRegionRef::Region(index))
+        if let Some(&index) = self.pointer_call_results.get(pointer)
+            && let Some(held) = self.call_results.get(&index)?.value().pointer()
+            && held.address() == pointer
+            && !held.is_wide()
+        {
+            return Some(CodeRegionRef::Region(index));
+        }
+        if self.pointer_completions.is_empty() {
+            return None;
+        }
+        // An exact address match is sufficient for the worker's thin pointer.
+        let first = (pointer.clone(), 0, None);
+        let ((held, index, slot), _) = self
+            .pointer_completions
+            .get_key_value(&first)
+            .or_else(|| self.pointer_completions.get_greater_than(&first))?;
+        (held == pointer).then(|| self.completion_region(*index, *slot))
     }
 
     /// The region whose call returned the slice whose data pointer is
@@ -6655,6 +6896,52 @@ impl RecordedStates {
             .then_some((selector, state))
     }
 
+    /// As [`Self::point_naming_read`], at the point's oldest name: the
+    /// locals there are the ones the point was reached with, before any
+    /// later assignment that made no point of its own.
+    fn first_point_naming_read(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&point.id()?)?.oldest();
+        let state = self.get_exact(selector)?;
+        state
+            .program_point()
+            .names_read_view(point)
+            .then_some((selector, state))
+    }
+
+    /// A recorded point in the state a resource is described in: the point it
+    /// was described at, or else where that memory first occurred. Two hash
+    /// lookups.
+    fn point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        moment
+            .point_id()
+            .and_then(|id| self.recorded_point_holding(id))
+            .filter(|(_, state)| moment.is_of(state))
+            .or_else(|| {
+                self.point_holding_shared_memory(moment.shared_memory())
+                    .filter(|(_, state)| moment.is_of(state))
+            })
+    }
+
+    /// As [`Self::point_describing`], at the point's oldest name: the state
+    /// the point was reached with, before a proof step there opened or folded
+    /// anything.
+    fn first_point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&moment.point_id()?)?.oldest();
+        let state = self.get_exact(selector)?;
+        moment.is_of(state).then_some((selector, state))
+    }
+
     /// The recorded point a memory first occurred at, when it has a name.
     fn point_holding_shared_memory(
         &self,
@@ -7049,10 +7336,11 @@ impl RecordedStates {
                             )))
                         }
                     });
+            let result = result.map(RecordedCall::from);
             if let Some(value) = &result {
                 self.record_result_at_call_point(*index, ProgramPointKind::Effect, value);
             }
-            self.record_retained_call_result(*index, result);
+            self.record_call(*index, result);
         }
         if self.records_call_snapshots() {
             self.call_result_snapshots
@@ -7250,15 +7538,9 @@ impl RecordedStates {
                         self.call_result_snapshots.get(&selector),
                         other.call_result_snapshots.get(&selector),
                     ) {
-                        let mut results = left.clone();
-                        for (index, left, _) in left.diff(right) {
-                            if left.is_some() {
-                                results.remove(index);
-                            }
-                        }
                         common
                             .call_result_snapshots
-                            .insert(selector.clone(), results);
+                            .insert(selector.clone(), left.intersection(right));
                     } else {
                         common.call_result_snapshots.remove(&selector);
                     }
@@ -7267,6 +7549,14 @@ impl RecordedStates {
                         kind: ProgramPointKind::Exit,
                     }) = selector
                     {
+                        // The shared C state alone cannot recover a discarded
+                        // result or the return of a collected invocation.
+                        if let Some(left) = self.call_results.calls.get(&index)
+                            && let Some(right) = other.call_results.calls.get(&index)
+                            && let Some(call) = left.common(right)
+                        {
+                            common.record_call(index, Some(call));
+                        }
                         if self
                             .read_event_values(index)
                             .eq(other.read_event_values(index))
@@ -8055,6 +8345,13 @@ impl ContractSegment {
                     Some((_, None))
                 ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
             })
+    }
+
+    /// Whether the segment is the whole object of an abstract type, `*p`.
+    /// The parser refuses the range spelling of one: `p[0..sizeof(T)]` counts
+    /// `T`s, not bytes, once an instance gives `T` a size.
+    pub(crate) fn is_abstract_object(&self) -> bool {
+        matches!(self.element_type, Some(ProgramType::Parameter(_))) && self.spans_symbolic_object()
     }
 
     /// The width of the elements this range steps by, where its surface
@@ -9842,6 +10139,8 @@ pub enum SourcePathStep {
     Read(usize),
     /// One completed volatile read within an atomic region; only `.result`.
     ReadEvent(usize),
+    /// Worker return at this call. Omit the slot for a single worker.
+    Completion(Option<usize>),
     /// The statement's `j`th `&&`, `||` or ternary operator whose operands
     /// run as steps, in executable order: `and(j)`, `or(j)` or `ternary(j)`;
     /// a chain's end. Its `.result` is the operator's value.
@@ -9849,6 +10148,20 @@ pub enum SourcePathStep {
 }
 
 impl CodeRegionRef {
+    /// The existing source call that collects this result. Collection adds
+    /// no statement, call or program point to the caller's source tree.
+    fn completion_call(&self) -> Option<(Self, Option<usize>)> {
+        let Self::Path(steps) = self else { return None };
+        let (SourcePathStep::Completion(slot), parent) = steps.split_last()? else {
+            return None;
+        };
+        let call = match parent {
+            [SourcePathStep::Region(index)] => Self::Region(*index),
+            _ => Self::Path(parent.to_vec()),
+        };
+        Some((call, *slot))
+    }
+
     /// The C code region this written region names, through the one binding
     /// of each loop label: the structural clause that declared it. Assignment and
     /// read selectors are resolved by the execution layout.
@@ -10787,7 +11100,7 @@ impl<'a> SpecDefinitions<'a> {
                     && self.stand_in_elements.contains(parameter.name())) =>
             {
                 let name = parameter.name();
-                return Err(if parameter.has_abstract_size() {
+                return Err(if parameter.is_type_parameter() {
                     format!(
                         "a pointer to the type parameter `{name}` has no known step: the size of `{name}` differs between its instances"
                     )
@@ -11089,12 +11402,15 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // unless lowering reads the call as the kernel's slice operation,
+        // which computes with the slice's data pointer and length alone.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !lowering::AnnotationLowerer::is_slice_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {
@@ -11261,6 +11577,8 @@ pub(super) struct ResourceEnvironment {
     /// The same definitions prepared once for every function of the file.
     prepared_definitions:
         std::sync::Arc<std::sync::OnceLock<crate::kernel::PreparedCompositeResourceDefinitions>>,
+    /// The defined resources whose bodies name memory, worked out once.
+    naming_memory: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -11293,6 +11611,7 @@ impl ResourceEnvironment {
             fold_sources: Default::default(),
             compiled_definitions: Default::default(),
             prepared_definitions: Default::default(),
+            naming_memory: Default::default(),
             iterated_projections: std::sync::Arc::new(
                 definitions
                     .iter()
@@ -11330,6 +11649,17 @@ impl ResourceEnvironment {
         self.definitions.get(name)
     }
 
+    /// Whether the resource `name` has a body that names no memory in any
+    /// case, itself or through a resource it holds. Read from the
+    /// declarations, so it is known while the bodies are lowered.
+    fn names_no_memory(&self, name: &str) -> bool {
+        self.definitions.contains_key(name)
+            && !self
+                .naming_memory
+                .get_or_init(|| resources_naming_memory(&self.definitions))
+                .contains(name)
+    }
+
     fn fold_source(&self, name: &str) -> Result<&ResourceFoldSource, ClickError> {
         self.fold_sources
             .get()
@@ -11340,6 +11670,62 @@ impl ResourceEnvironment {
     fn struct_layouts(&self) -> &BTreeMap<String, crate::languages::interface::RecordLayout> {
         &self.struct_layouts
     }
+}
+
+/// The resources whose bodies name memory, directly or through a resource they
+/// hold. One that `definitions` lacks may name some; an abstract one names
+/// none. Linear in the bodies.
+fn resources_naming_memory(definitions: &BTreeMap<String, ResourceDefinition>) -> BTreeSet<String> {
+    let mut naming = BTreeSet::new();
+    let mut pending = Vec::new();
+    let mut holders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for definition in definitions.values() {
+        let mut bodies: Vec<_> = definition.composite_body().into_iter().collect();
+        let mut names_memory = false;
+        while let Some(body) = bodies.pop() {
+            bodies.extend(
+                body.matched
+                    .iter()
+                    .flat_map(|body| &body.arms)
+                    .map(|arm| &arm.body),
+            );
+            let mut held: Vec<&str> = body.children.iter().map(|c| c.resource.as_str()).collect();
+            for mut clause in &body.contains {
+                while let ResourceClause::Conditional { resource, .. }
+                | ResourceClause::Named { resource, .. }
+                | ResourceClause::Quantified { resource, .. } = clause
+                {
+                    clause = resource;
+                }
+                match clause {
+                    ResourceClause::Declared {
+                        kind: ResourceKind::Token,
+                        ..
+                    } => {}
+                    ResourceClause::Declared { name, .. } => held.push(name),
+                    _ => names_memory = true,
+                }
+            }
+            for name in held {
+                crate::instrumentation::record_deterministic_work(1);
+                names_memory |= !definitions.contains_key(name);
+                holders.entry(name).or_default().push(definition.name());
+            }
+        }
+        if names_memory {
+            naming.insert(definition.name().to_owned());
+            pending.push(definition.name());
+        }
+    }
+    while let Some(name) = pending.pop() {
+        for holder in holders.get(name).into_iter().flatten() {
+            crate::instrumentation::record_deterministic_work(1);
+            if naming.insert((*holder).to_owned()) {
+                pending.push(holder);
+            }
+        }
+    }
+    naming
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12285,10 +12671,20 @@ impl ResourceDefinition {
 }
 
 impl CompositeResourceBody {
+    fn has_conditional_body(&self) -> bool {
+        self.condition.is_some() || self.payloads.is_some()
+    }
+
+    fn contains_direct_authority(&self) -> bool {
+        self.payloads.is_none() && self.contains().iter().any(|clause| {
+            matches!(clause, ResourceClause::Declared { name, .. } if name == "authority")
+        })
+    }
+
     fn names_plain_scalar_body_at_entry(&self) -> bool {
         self.fields.is_empty()
             && self.facts().is_empty()
-            && self.condition().is_none()
+            && !self.has_conditional_body()
             && self.matched.is_none()
             && matches!(self.contains(), [ResourceClause::OwnMemory(_)])
     }
@@ -12450,6 +12846,38 @@ impl TheoremExecution {
 }
 
 impl ContractDefinition {
+    /// Reads each ensured `p and q` as the two clauses `p` and `q`, which a
+    /// refinement check decides one at a time.
+    fn split_ensured_conjunctions(&mut self) {
+        let block = &mut self.function_block;
+        let mut sources = Vec::with_capacity(block.ensures.len());
+        let mut ensures = Vec::with_capacity(block.ensures.len());
+        for (index, clause) in std::mem::take(&mut block.ensures).into_iter().enumerate() {
+            let source = block.ensure_source_clauses.get(index).copied();
+            let mut pending = vec![clause];
+            while let Some(mut clause) = pending.pop() {
+                match clause.ensure {
+                    Ensure::Proposition(SyntaxProposition::And(left, right))
+                        if clause.condition.is_none() =>
+                    {
+                        clause.proof_goal = None;
+                        clause.ensure = Ensure::Proposition(*right);
+                        pending.push(clause.clone());
+                        clause.ensure = Ensure::Proposition(*left);
+                        pending.push(clause);
+                    }
+                    ensure => {
+                        clause.ensure = ensure;
+                        sources.push(source.unwrap_or(index));
+                        ensures.push(clause);
+                    }
+                }
+            }
+        }
+        block.ensures = ensures;
+        block.ensure_source_clauses = sources;
+    }
+
     fn from_block(function_block: FunctionBlock, value_parameters: Vec<String>) -> Self {
         // A named `owns` or `consumes` clause declares one of the contract's
         // resource handles. In declaration order they are the contract's
@@ -12761,6 +13189,12 @@ impl FunctionBlock {
 
     pub fn is_external(&self) -> bool {
         self.external
+    }
+
+    pub(in crate::surface) fn named_string_literals(
+        &self,
+    ) -> &BTreeSet<crate::kernel::StringLiteralId> {
+        &self.named_string_literals
     }
 
     pub fn requires(&self) -> &[Requirement] {
@@ -15138,6 +15572,14 @@ impl Eq for ClickError {}
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod resource_memory_tests {
+    use super::*;
+    mod scaling_tests {
+        include!("scaling_tests/surface/resource_memory.rs");
+    }
+}
 
 #[cfg(test)]
 mod retained_frame_tests {

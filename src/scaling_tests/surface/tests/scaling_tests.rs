@@ -6851,6 +6851,62 @@ fn applying_an_element_law_does_not_scan_unrelated_facts() {
     }
 }
 
+/// Applying a decoding law builds one read, one snapshot and one equality. It
+/// reads neither the other facts nor the other cells of the block, and the
+/// stores between them do not make it walk.
+#[test]
+fn applying_a_decoding_law_does_not_scan_unrelated_state() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let measure = |facts: usize, cells: usize| {
+        let parameters = (0..facts)
+            .map(|k| format!(", int32 x{k}"))
+            .collect::<String>();
+        let c_parameters = parameters.replace("int32", "int");
+        let requires = (1..facts)
+            .map(|k| format!("requires x{} != x{k};\n", k - 1))
+            .collect::<String>();
+        let stores = (1..=cells)
+            .map(|k| format!("d[{k}] = {k};\n"))
+            .collect::<String>();
+        let steps = "step();\n".repeat(cells);
+        let extent = cells + 1;
+        let source = format!(
+            "import click::bytes; verifying \"f.c\";
+             void f(int32 *d{parameters}) {{
+                 {requires}
+                 owns d[0..{extent}];
+                 ensures d[0] == bytes::decode<int32>(
+                     representation((d as Pointer) as (uint8*), 0u64, 4u64));
+             }} by {{ {steps} apply(bytes::decode_signed(d)); step(); close(); }}"
+        );
+        let c = format!("void f(int *d{c_parameters}) {{ {stores} }}");
+        let (verified, events) = collect(|| verify_c_sources(&source, &[("f.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{facts} facts, {cells} cells: {}", error.report()));
+        events
+            .into_iter()
+            .find_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, work, .. }
+                    if tactic.tactic_name == "apply" =>
+                {
+                    Some(work)
+                }
+                _ => None,
+            })
+            .expect("one application")
+    };
+    measure(8, 8);
+    let facts = [8, 32, 128].map(|size| measure(size, 1));
+    let cells = [8, 32, 128].map(|size| measure(1, size));
+    eprintln!("decoding law: facts={facts:?} cells={cells:?}");
+    for work in [facts, cells] {
+        assert!(work[0] > 0);
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{work:?} at 8, 32 and 128"
+        );
+    }
+}
+
 /// Carry the checked value of the first cell across a store to a later index.
 fn step_preserving_first_ordered_cell(
     array: &str,
@@ -7357,6 +7413,47 @@ fn loop_with_break_exits_work(exits: usize, c_branches: bool) -> usize {
     work
 }
 
+/// Checking a written claim at a single unchanged exit must not index
+/// that exit's invariants a second time.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies six single-exit loops at increasing invariant counts"]
+fn a_single_loop_exit_reuses_the_joined_fact_indexes() {
+    let c = "void paint(int32 k) { while (true) { break; } }";
+    let indexed = |size, claim| {
+        let invariants = (0..size)
+            .map(|i| format!("invariant k < {i} implies k < {i};\n"))
+            .collect::<String>();
+        let proof = format!(
+            "verifying \"paint.c\";
+void paint(int32 k) {{ ensures 1 == 1; }} by {{
+    loop {{
+        decreases 0;
+        {invariants}
+        initialize by close();
+        maintain by {{ {claim} step(); }}
+    }}
+    step();
+    close();
+}}"
+        );
+        crate::kernel::proof::take_fact_entry_counts();
+        verify_c_sources(&proof, &[("paint.c", c)])
+            .unwrap_or_else(|error| panic!("single exit: {}", error.message()));
+        crate::kernel::proof::take_fact_entry_counts().0
+    };
+    let samples = [1, 4, 12].map(|size| {
+        let without = indexed(size, "");
+        let with = indexed(size, "have k == k by close();");
+        (size, without, with.saturating_sub(without))
+    });
+    assert!(samples[2].1 > samples[0].1, "{samples:?}");
+    assert!(
+        samples[2].2 <= samples[0].2 + 3,
+        "a claim reindexed the joined facts: (invariants, base, extra) {samples:?}"
+    );
+}
+
 /// A loop exit fact that one exit states and the next does not stops at that
 /// next exit, so checking it builds the scopes of those exits only: the work
 /// the claim adds is the same however many exits the loop has.
@@ -7524,6 +7621,75 @@ fn loop_exit_join_scaling_on_this_thread() {
         matches!((earlier, later), (Some(earlier), Some(later)) if later * 3 <= earlier * 8),
         "loop-exit work increments must remain near linear: {samples:?}"
     );
+}
+
+/// A loop with `exits` `break`s, each after a store to one of eight cells,
+/// and `invariants` invariants about those cells.
+fn loop_with_writing_breaks(exits: usize, invariants: usize) -> (String, String) {
+    let breaks = (0..exits)
+        .map(|exit| {
+            format!(
+                "        if (n == {}) {{\n            p[{}] = {};\n            break;\n        }}\n",
+                exit + 1,
+                exit % 8,
+                exit % 7
+            )
+        })
+        .collect::<String>();
+    let c_source = format!(
+        "void f(int32* p, int32 n) {{\n    while (n > 0) {{\n{breaks}        n = n - 1;\n    }}\n}}\n"
+    );
+    let bounds = |keyword: &str| {
+        (0..invariants)
+            .map(|index| {
+                let cell = index % 8;
+                format!(
+                    "    {keyword} 0 <= p[{cell}] and p[{cell}] <= {};\n",
+                    100 + index
+                )
+            })
+            .collect::<String>()
+    };
+    let click_source = format!(
+        "verifying \"f.c\";\n\nvoid f(int32* p, int32 n) {{\n    owns p[0..8];\n    requires n >= 0;\n{}    ensures 0 <= p[0];\n}} by {{\n    loop {{\n    decreases n;\n    invariant n >= 0;\n{}    }}\n    step_until(function.exit);\n    close();\n}}\n",
+        bounds("requires"),
+        bounds("invariant")
+    );
+    (c_source, click_source)
+}
+
+/// Exits that hold cells differently owe each invariant about them, checked
+/// in the exit's own state. That is one check per exit and invariant, so with
+/// either count fixed the work grows with the other alone.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-loop verification at five sizes"]
+fn invariants_owed_at_writing_exits_scale_linearly_in_exits_and_invariants() {
+    let work = |(exits, invariants)| {
+        let (c_source, click_source) = loop_with_writing_breaks(exits, invariants);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&click_source, &[("f.c", &c_source)])
+        });
+        result.unwrap_or_else(|error| {
+            panic!(
+                "{exits} exits and {invariants} invariants should verify: {}",
+                error.message()
+            )
+        });
+        work
+    };
+    // The first verification in a process also pays one-time setup.
+    work((2, 2));
+    for sizes in [[(4, 8), (8, 8), (16, 8)], [(8, 4), (8, 8), (8, 16)]] {
+        let samples = sizes.map(work);
+        eprintln!("work at (exits, invariants) {sizes:?}: {samples:?}");
+        let [first, second, third] = samples;
+        // Linear growth doubles the increment; quadratic growth quadruples it.
+        assert!(
+            first < second && (third - second) * 3 <= (second - first) * 8,
+            "work at (exits, invariants) {sizes:?} must grow linearly: {samples:?}"
+        );
+    }
 }
 
 /// Each selected arm follows an earlier checked `have`, rather than a
@@ -11252,6 +11418,87 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 }
 
 #[test]
+fn recorded_completion_results_survive_replacement_and_branching() {
+    use crate::kernel::{Address, ProgramType, Variable};
+    let pointer = |index: usize| {
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(730_000 + index as u64)),
+            ProgramType::Void.ptr(),
+        )
+    };
+    let status = || RetainedProgramValue::from(t::int32_literal_value(0));
+    let address = Address::symbolic(Variable(730_000));
+    for size in [1usize, 16, 256, 1024] {
+        let mut points = RecordedStates::new();
+        for i in 0..size {
+            points.record_call_transition_result(
+                i,
+                Some(status()),
+                Some([Some(pointer(i).into())].into()),
+            );
+        }
+        let expected = CodeRegionRef::Path(vec![
+            SourcePathStep::Region(0),
+            SourcePathStep::Completion(None),
+        ]);
+        let branch = points.clone();
+        let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let named = points.call_result_naming_pointer(&address).unwrap();
+                assert_eq!(named, expected);
+                assert_eq!(
+                    points.region_result_value(&named).unwrap(),
+                    pointer(0).into()
+                );
+                assert_eq!(
+                    points
+                        .region_result_value(&CodeRegionRef::Region(0))
+                        .unwrap(),
+                    status()
+                );
+                // A second worker returned the same address. Only this
+                // occurrence still names it after a new pass replaces #0.
+                points.record_call_transition_result(
+                    size,
+                    Some(status()),
+                    Some([Some(pointer(0).into())].into()),
+                );
+                points.record_call_result(0, Some(t::int32_literal_value(0)));
+                assert!(points.region_result_value(&named).is_err());
+                assert_eq!(
+                    points.call_result_naming_pointer(&address),
+                    Some(CodeRegionRef::Path(vec![
+                        SourcePathStep::Region(size),
+                        SourcePathStep::Completion(None)
+                    ]))
+                );
+                points.record_call_result(size, None);
+                assert!(points.call_result_naming_pointer(&address).is_none());
+            })
+        });
+        assert_eq!(branch.call_result_naming_pointer(&address), Some(expected));
+        let height = (usize::BITS - size.leading_zeros()) as usize;
+        assert!(work <= 16, "{size}: {work} non-index work");
+        assert!(indexed <= 48 * height + 64, "{size}: {indexed} index work");
+
+        // The two arms share every other recorded call. Intersecting the
+        // snapshots visits the changed paths and retains their common status.
+        let (common, merge) = crate::persistent::measure_persistent_work(|| {
+            branch.call_results.intersection(&points.call_results)
+        });
+        assert_eq!(common.get(&0), Some(&status()));
+        assert!(common.completion(0, None).is_none());
+        if size > 1 {
+            assert_eq!(
+                common.completion(size - 1, None),
+                Some(&pointer(size - 1).into())
+            );
+        }
+        assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
+    }
+}
+
+#[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
@@ -11611,6 +11858,52 @@ fn two_read_transport_replay_cost(indexed: bool) {
         costs.windows(2).all(|pair| pair[1] <= pair[0] * 3),
         "{costs:?}"
     );
+}
+
+/// Each conjunct is lowered where the ones before it hold. That context is
+/// carried along the chain, so a conjunction of `n` reads costs a constant
+/// factor of the same reads written as `n` separate `ensures`.
+#[test]
+fn an_ensured_conjunction_of_reads_costs_a_constant_factor_of_separate_clauses() {
+    let work = |fields: usize, joined: bool| {
+        let each = |write: &dyn Fn(usize) -> String| (0..fields).map(write).collect::<Vec<_>>();
+        let c = format!(
+            "struct r {{ {} }}; void copy(struct r *a, const struct r *b) {{ {} }}",
+            each(&|i| format!("int f{i};")).concat(),
+            each(&|i| format!("a->f{i} = b->f{i};")).concat(),
+        );
+        let claims = each(&|i| format!("a->f{i} == b->f{i}"));
+        let ensures = if joined {
+            format!("ensures {};", claims.join(" and "))
+        } else {
+            claims
+                .iter()
+                .map(|claim| format!("ensures {claim};"))
+                .collect()
+        };
+        let source = format!(
+            r#"
+            verifying "copy.c";
+            void copy(struct r* a, const struct r* b) {{
+                owns *a; views *b;
+                requires separate(memory(*a), memory(*b));
+                {ensures}
+            }}
+        "#
+        );
+        let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("copy.c", c.as_str())])
+        });
+        verified.unwrap();
+        work
+    };
+    let samples = [4, 8, 16].map(|fields| (work(fields, true), work(fields, false)));
+    eprintln!("joined and separate read claims: {samples:?}");
+    let base = |index: usize| samples[index].0.saturating_sub(samples[index].1);
+    // What joining adds doubles with the leaves; assuming the prefix again at
+    // each leaf made it grow fourfold.
+    assert!(base(2) <= base(1) * 5 / 2, "{samples:?}");
+    assert!(base(1) <= base(0) * 5 / 2, "{samples:?}");
 }
 
 #[test]
@@ -13752,6 +14045,318 @@ fn representation_prefix_step() {
         assert!(
             samples[0] > 0 && samples.iter().all(|w| *w <= samples[0] + samples[0] / 10),
             "{store}: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
+    use crate::instrumentation::measure_deterministic_work;
+    let program =
+        "void touch(int32* q); int32 caller(int32* p) { int32 r = p[1]; touch(p); return 1; }";
+    // The first size only warms what the session keeps.
+    let samples = [2u32, 16, 1_024, 1 << 20].map(|size| {
+        let source = format!(
+            "verifying \"range.c\"; extern void touch(int32* q) {{ owns q[0..{size}]; }} \
+             int32 caller(int32* p) {{ owns p[0..{size}]; ensures result == 1; }}"
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("range.c", program)]));
+        result.expect("the caller keeps nothing it needs");
+        work
+    });
+    assert!(
+        samples[2..].iter().all(|work| *work <= samples[1] + 64),
+        "{samples:?}"
+    );
+}
+
+const REFOLDED_VECTOR: &str = r#"
+resource vec(p: struct vec*) {
+    field cap: int32;
+    owns *p;
+    owns p->data[0..4];
+    fact p->cap == cap;
+}
+resource cell(p: int32*) { owns *p; }
+"#;
+
+/// The work of every tactic of a program that verifies.
+fn verified_tactic_work(c: &str, click: &str) -> usize {
+    verified_work_of(c, click, |_| true)
+}
+
+/// The work of the tactics named so in a program that verifies.
+fn verified_work_of(c: &str, click: &str, named: impl Fn(&str) -> bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
+    verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+    events
+        .iter()
+        .map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if named(&tactic.tactic_name) =>
+            {
+                *work
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> String {
+    (0..count).map(item).collect::<Vec<_>>().join(separator)
+}
+
+/// A separation outlives a refold whatever else is held.
+#[test]
+fn a_refolded_separation_holds_beside_unrelated_resources() {
+    let works = [0, 1, 4, 8].map(|count| {
+        let c = format!(
+            "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int *z{}) {{ n->len = 1; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32* z{}) {{
+    owns l: vec(n);
+    {}
+    requires separate(l, memory(*z));
+    ensures separate(l, memory(*z));
+}} by {{
+    unfold(l);
+    step();
+    fold(l);
+    step_until(function.exit);
+    close();
+}}
+"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, " ", |i| format!("owns cell(u{i});")),
+        );
+        verified_tactic_work(&c, &click)
+    });
+    let per_resource = works[2].saturating_sub(works[1]) / 3;
+    assert!(works[3] <= works[2] + 8 * per_resource + 256, "{works:?}");
+}
+
+/// The work of a loop whose body refolds a resource, keeping `count` stated
+/// separations of it, in the tactics named so.
+fn refolding_loop_work(count: usize, named: impl Fn(&str) -> bool) -> usize {
+    let c = format!(
+        "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
+        pointers(count, "", |i| format!(", int *u{i}"))
+    );
+    let each = |kind: &str| {
+        pointers(count, "\n    ", |i| {
+            format!("{kind} separate(l, memory(*u{i}));")
+        })
+    };
+    let click = format!(
+        r#"{REFOLDED_VECTOR}
+verifying "probe.c";
+void probe(struct vec* n, int32 k{}) {{
+    owns l: vec(n);
+    requires 0 <= k;
+    {}
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        owns l;
+        invariant 0 <= i;
+        invariant i <= k;
+        {}
+        decreases k - i;
+        maintain by {{ unfold(l); step(); fold(l); step(); close(); }}
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(count, "", |i| format!(", int32* u{i}")),
+        each("requires"),
+        each("invariant"),
+    );
+    verified_work_of(&c, &click, named)
+}
+
+/// Each separation a loop keeps across a refold is proved from the few facts
+/// about its own cells. Eight add half the work of the loop without them;
+/// trying every other separation for each one adds more than three times it.
+#[test]
+fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
+    let [none, eight] = [0, 8].map(|count| refolding_loop_work(count, |_| true));
+    assert!(eight <= 2 * none, "{eight} against {none}");
+}
+
+/// The closer finds a separation kept across a refold by its own key, before
+/// it plans the invariant beside every earlier one.
+#[test]
+fn a_loop_does_not_plan_the_separations_a_refold_keeps() {
+    let works = [8, 16, 32].map(|count| refolding_loop_work(count, |name| name == "solve"));
+    assert!(works[0] > 0 && works[2] <= 2 * works[0], "{works:?}");
+}
+
+/// A call that borrows from a folded resource opens the one that publishes
+/// the view, not each held resource in turn.
+#[test]
+fn a_call_opens_the_folded_resource_it_borrows_from() {
+    let works = [4, 8, 16].map(|count| {
+        let c = format!(
+            "int rd(const int *p);\nint probe({}, int *p) {{ return rd(p); }}\n",
+            pointers(count, ", ", |i| format!("int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(p: int32*) {{ owns p[0..2]; }}
+extern int32 rd(const int32* p) {{ views p[0..1]; ensures result == p[0]; }}
+int32 probe({}, int32* p) {{
+    {}
+    owns buf(p);
+    ensures result == old(p[0]);
+}} by {{ step(); step_until(function.exit); close(); }}"#,
+            pointers(count, ", ", |i| format!("int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns buf(u{i});")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    });
+    assert!(works[0] > 0 && works[2] <= 4 * works[0], "{works:?}");
+}
+
+/// The first call of a function, which finds the resources as entry left them,
+/// reads what it gives up or lends and none of the lists held beside that.
+#[test]
+fn a_functions_first_call_does_not_read_the_lists_it_leaves_alone() {
+    for (interface, step) in [
+        ("consumes x: list_at(p);", "step(g, { x: x });"),
+        ("views buf(q);", "step();"),
+        ("ensures 0 == 0;", "step();"),
+    ] {
+        for node in ["owns allocation(p, sizeof(struct node));", ""] {
+            let works = [2, 16].map(|count| {
+                let c = format!(
+                    "struct node {{ struct node *next; int v; }};\nvoid g(struct node *p, int *q);\nvoid f(struct node *p, int *q, {}) {{ g(p, q); }}\n",
+                    pointers(count, ", ", |i| format!("struct node *u{i}"))
+                );
+                let gives = interface.starts_with("consumes");
+                let click = format!(
+                    r#"verifying "probe.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource buf(q: int32*) {{ owns *q; }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {node}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+extern void g(struct node* p, int32* q) {{ {interface} }}
+void f(struct node* p, int32* q, {}) {{
+    {} x: list_at(p);
+    owns buf(q);
+    {}
+    ensures 0 == 0;
+}} by {{ {step} step_until(function.exit); close(); }}"#,
+                    pointers(count, ", ", |i| format!("struct node* u{i}")),
+                    if gives { "consumes" } else { "owns" },
+                    pointers(count, "\n    ", |i| format!(
+                        "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
+                    )),
+                );
+                verified_work_of(&c, &click, |name| name == "step")
+            });
+            assert!(
+                works[0] > 0 && works.iter().all(|work| *work <= works[0] + 8),
+                "{interface} {node}: {works:?}"
+            );
+        }
+    }
+}
+
+/// A loop's head keeps the cells its writes miss, one question per cell. Each
+/// must read the owners of that cell and of the write, not every other owned
+/// cell the loop leaves alone.
+#[test]
+fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |kind: &str, size: usize| {
+        let (c_type, click_type) = if kind == "cells" {
+            ("int *", "int32*")
+        } else {
+            ("struct node *", "struct node*")
+        };
+        let mut c_parameters = String::new();
+        let mut parameters = String::new();
+        let mut owned = String::new();
+        for index in 0..size {
+            c_parameters += &format!(", {c_type}p{index}");
+            parameters += &format!(", {click_type} p{index}");
+            owned += &match kind {
+                "cells" => format!("owns *p{index};\n"),
+                _ => format!("owns x{index}: list_at(p{index});\n"),
+            };
+        }
+        let c_source = format!(
+            "struct node {{ struct node *next; int v; }};\n\
+             void f(int *a{c_parameters}) {{\n\
+             int i = 0;\n while (i < 3) {{ *a = i; i = i + 1; }}\n *a = 4;\n}}\n"
+        );
+        let source = format!(
+            r#"verifying "loop.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+void f(int32* a{parameters}) {{
+    owns *a;
+    {owned}
+}} by {{
+    step();
+    step();
+    loop {{
+        invariant 0 <= i;
+        invariant i <= 3;
+        owns *a;
+        decreases 3 - i;
+        initialize by close();
+        maintain by {{ step(); step(); close(); }}
+    }}
+    step();
+    step_until(function.exit);
+    close();
+}}
+"#
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("loop.c", &c_source)]));
+        result.unwrap_or_else(|error| panic!("{kind} {size}: {}", error.message()));
+        work
+    };
+    for kind in ["cells", "lists"] {
+        // The first size only warms what the session keeps.
+        let samples = [4, 16, 32, 64].map(|size| measure(kind, size));
+        // Twice as many more resources cost about twice as much more work.
+        let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
+        assert!(
+            first > 0 && second * 10 <= first * 22,
+            "{kind}: {samples:?}"
         );
     }
 }

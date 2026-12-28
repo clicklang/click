@@ -48,20 +48,20 @@ summary call using the typed permission also forgets the concrete escrow's
 old fields and memory observations. Neither passing the type nor retaining an
 old instance name supplies current ownership.
 
-Initial implementation boundaries: the protected type must be a declared,
-field-bearing, unconditional leaf resource; its memory
-footprint must not depend on changing model fields. Model fields currently
-support C and integer types. Nested type/reference arguments, owned children,
-and resource-type parameters on user-defined resource constructors remain
-unsupported and are rejected. As with the concrete mutex path, unlock currently
-requires outstanding memory borrows to have returned. Named lock/unlock payload transport currently
-applies to independent typed-use contracts; the existing implicit concrete
-mutex path remains available. Typed permissions also cross worker boundaries:
-create retains a parent share, transfers a checked worker share, and leaves
-both unchanged on failure. Joins return shares into the current ledger in
-either order; only complete recovery returns lifetime authority. No additional
-surface syntax is needed. Parent acquisitions and releases forget protected
-observations while workers remain outstanding.
+A typed acquisition uses a declared, field-bearing, unconditional resource.
+It may own named children and memory reached through a pointer cell.
+See `mdtests/mutex_unlock_named_child.md` and
+`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`.
+Matched, recursive and witness-bearing definitions and protected types
+with reference arguments remain unsupported. A helper can pass the owned
+fields separately or forward a folded instance with `type_of(access.payload)`.
+Several permissions can project their own types in one call.
+
+Typed permissions also cross worker boundaries. Creation retains a parent
+share and transfers a checked worker share on success. Failure changes
+neither. Joins return shares into the current ledger in either order. Only
+complete recovery restores lifetime authority. Parent acquisitions and
+releases forget protected observations while workers remain outstanding.
 
 The unchanged worker and parent safety proof live in
 `design/concurrency-probes/mutex_counter.click` and the
@@ -289,8 +289,8 @@ uses these rules to establish two conserved increments.
 
 This supersedes the old proposal to transport resource descriptions as
 function proof parameters and the instruction to connect ordinary typed state
-transfer. Named storage transport and destruction's named state output remain
-proposals in the mutex contract design. New transport must preserve resource
+transfer. Named storage and the returned protected state use the same
+call maps as other named resources. New transport must preserve resource
 type, initialization/acquisition identity and actual authority, with fresh
 observations after acquisition and no recovery while borrows or guards survive.
 

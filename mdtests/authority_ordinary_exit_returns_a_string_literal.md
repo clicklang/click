@@ -1,9 +1,8 @@
-# A contract producing a string literal exits ordinarily
+# A contract returning a string literal exits ordinarily
 
-The entry state owns the function's own string literals. The contract
-produces that storage and reaches no population, so it takes the ordinary
-exit, which returns the body's resources, rather than composing the produced
-literal onto a caller frame that already owns it.
+The entry state views the function's own string literals. The contract names
+the literal it returns and reaches no population, so it takes the ordinary
+exit. The caller views the callee's literal itself.
 
 ```c filename=string_literals_call.c
 uint8* literal_source() {
@@ -23,7 +22,7 @@ mode "kernel";
 verifying "string_literals_call.c";
 
 uint8* literal_source() {
-    produces result[0..3];
+    ensures result == literal_source.string_literal(0) as (uint8 *);
     ensures result[0] == 'o';
     ensures result[1] == 'k';
     ensures result[2] == '\0';

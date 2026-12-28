@@ -84,10 +84,10 @@ pub(super) fn check(
         if origin.shared.contains(source) {
             continue;
         }
-        let same = if let ProgramSource::Program { execution, .. } = &c_sources.source {
+        let same = if let ProgramSource::Program { import, execution } = &c_sources.source {
             comparison.captured(origin).and_then(|theirs| match theirs {
                 UnitSelection::Program(theirs) => {
-                    programs.same_function(execution, &origin.module, theirs, function)
+                    programs.same_function(import, execution, &origin.module, theirs, function)
                 }
                 UnitSelection::C(_) => {
                     Err("Click does not compare definitions in two languages".into())

@@ -2193,8 +2193,9 @@ impl Printer<'_> {
             if !self.source_mode() {
                 return None;
             }
-            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-                return Some(atom(crate::languages::display_source_names(&layout)));
+            if let Some(layout) = crate::surface::diagnostics::source_layout_term(name, words.len())
+            {
+                return Some(atom(layout));
             }
             if name == "c_float32_to_float64" && words.len() == 1 {
                 let child = words.iter().next()?;
@@ -3348,6 +3349,14 @@ impl Printer<'_> {
                     crate::surface::diagnostics::describe_mutex_pointer(carrier.mutex(), binding);
                 format!("if {condition} {{ owns mutex_guard({mutex}); }}")
             }
+            Resource::Completion(handle) => {
+                let word = source_machine_word(
+                    handle.operand_view(),
+                    MachineIntegerType::UInt64,
+                    self.labels,
+                );
+                format!("completion({word})")
+            }
             Resource::MutexGuard(identity) => format!(
                 "mutex_guard({})",
                 crate::surface::diagnostics::describe_mutex_pointer(identity.mutex(), binding)
@@ -3982,7 +3991,11 @@ impl Printer<'_> {
                     return None;
                 }
                 let scrutinee = self.algebraic(scrutinee, depth + 1)?;
-                if let [arm] = arms.as_slice()
+                // In a proof a retained result's type is only known at
+                // execution. Keep the tuple pattern to supply its arity
+                // when the proof is parsed before replay.
+                if !scrutinee.text.ends_with(".result")
+                    && let [arm] = arms.as_slice()
                     && let AlgebraicTermNode::Variable(body) = arm.body.node
                     && let Some(index) = projected_binding(&arm.variant, &arm.bindings, body)
                 {

@@ -3,10 +3,17 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+pub use overwritten_locals::LocalsLeftFreed;
+pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
+use overwritten_locals::{
+    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
+    with_equal_pointers_freed,
+};
 
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
+mod overwritten_locals;
 
 #[cfg(test)]
 mod empty_loop_rule_tests;
@@ -227,22 +234,40 @@ pub(super) fn execute_program_call_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
-    if let Some(operation) = execution_context
-        .environment
-        .thread_runtime
-        .as_ref()
-        .and_then(|binding| binding.thread_operation(function_name))
-    {
-        return super::pthread::execute_paths(
-            operation,
-            function_name,
-            state,
-            result_call,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
+    let environment = execution_context.environment;
+    if let Some(runtime) = environment.thread_runtime.as_ref() {
+        // A suspended output defers application of the selected worker to
+        // this caller. Existing completions go through ordinary summaries.
+        let declaration = runtime
+            .thread_operation(function_name)
+            .map(|op| (op, runtime.interface(function_name)))
+            .or_else(|| {
+                let interface = environment
+                    .get_verified_function_rule(function_name)?
+                    .function
+                    .contract_interface();
+                interface
+                    .dependent_transfers()
+                    .iter()
+                    .any(|t| t.source.is_invocation())
+                    .then_some((
+                        super::thread_runtime::ThreadOperation::Create,
+                        Some(interface),
+                    ))
+            });
+        if let Some((operation, interface)) = declaration {
+            return super::pthread::execute_paths(
+                operation,
+                interface,
+                function_name,
+                state,
+                result_call,
+                arguments,
+                assumptions,
+                environment,
+                budget,
+            );
+        }
     }
     if !matches!(
         state.locals.object_type(function_name),
@@ -407,9 +432,12 @@ fn call_statement_paths(
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -438,9 +466,12 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
             loop_invariant_correspondence: Default::default(),
             call_result: match &path.outcome {
                 FunctionOutcome::Return { value, .. }
-                    if value.program_type() != ProgramType::Void =>
+                    if value.program_type() != ProgramType::Void || path.completions.is_some() =>
                 {
-                    Some(value.clone())
+                    Some(super::primitives::CallReturn {
+                        value: value.clone(),
+                        completions: path.completions.clone(),
+                    })
                 }
                 _ => None,
             },
@@ -667,6 +698,7 @@ fn execute_program_indirect_call_paths(
                 call_path.facts = merged_facts;
                 call_path.obligations = merged_obligations;
                 paths.push(FunctionPath {
+                    completions: call_path.completions,
                     outcome: call_path.outcome,
                     facts: call_path.facts,
                     obligations: call_path.obligations,
@@ -1064,7 +1096,7 @@ fn loop_state_components_match_at_back_edge_inner(
         preserves_mutex_protocols: _,
         mutex_input_reservations: _,
         opaque_mutex_acquisitions: _,
-        named_mutex_authorities: _,
+        named_authorities: _,
         pending_thread_create: _,
         population_access: _,
         observed_population_families: _,
@@ -1080,9 +1112,13 @@ fn loop_state_components_match_at_back_edge_inner(
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
         returns_record: _,
+        resource_definitions: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
+        held_since: _,
+        kept_since: _,
+        maybe_freed: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1107,27 +1143,22 @@ fn loop_state_components_match_at_back_edge_inner(
     // that instance, which the head derives again on every visit. Ownership
     // is what a back edge has to return, so the two contexts are compared
     // without it.
-    let top_resources = top_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
-    let next_resources = next_state
-        .resources()
-        .clone()
-        .without_owned_instance_read_views();
     // The next pass starts in the memory this one ends in, so a named resource
     // the head holds covers what its body reads there. Read in the head's own
     // memory, `owns d[0..*n]` would be returned by the old cells after a store
     // to `*n`.
     let back_edge = next_state.program_point();
-    if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
-        composite_resource_definitions,
-        &back_edge,
-        &top_resources,
-        &back_edge,
-        &next_resources,
-        assumptions,
-    ) {
+    if !top_state.resources_match_beside_open_members(next_state, assumptions, |top, next| {
+        crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
+            composite_resource_definitions,
+            &back_edge,
+            &top.clone().without_owned_instance_read_views(),
+            &back_edge,
+            &next.clone().without_owned_instance_read_views(),
+            assumptions,
+            true,
+        )
+    }) {
         changed.push("resource ownership");
     }
     if !crate::kernel::api::population_observations_equal(top_state, next_state)
@@ -1135,7 +1166,12 @@ fn loop_state_components_match_at_back_edge_inner(
     {
         changed.push("counted resource populations");
     }
-    if top_state.borrow_ledger != next_state.borrow_ledger {
+    let returns_authority = match (top_state.borrow_ledger(), next_state.borrow_ledger()) {
+        (Some(head), Some(next)) => next.returns_loop_authority(head),
+        (None, None) => true,
+        _ => false,
+    };
+    if !returns_authority {
         changed.push("stable-view borrow authority");
     }
     // The head keeps a pointer local's subobject only if every back edge
@@ -1178,12 +1214,16 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
     }
-    if top_state.borrow_bindings() != next_state.borrow_bindings() {
+    if !next_state.borrow_bindings().returns_loop_bindings(
+        &top_state.borrow_bindings(),
+        top_state,
+        next_state,
+    ) {
         changed.push("stable-view occurrence bindings");
     }
     // Joining a thread consumes its completion right, so a pass that joins
     // one the head still holds would let the next pass join it again.
-    if !super::threads::ThreadLedger::same_live_rights(
+    if !super::threads::ThreadLedger::same_pending_invocations(
         top_state.thread_ledger.as_ref(),
         next_state.thread_ledger.as_ref(),
     ) {
@@ -1198,10 +1238,8 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.opaque_mutex_acquisitions != next_state.opaque_mutex_acquisitions {
         changed.push("opaque mutex acquisitions");
     }
-    let same_named_authorities = match (
-        &top_state.named_mutex_authorities,
-        &next_state.named_mutex_authorities,
-    ) {
+    let same_named_authorities = match (&top_state.named_authorities, &next_state.named_authorities)
+    {
         (None, None) => true,
         (Some(top), Some(next)) => top.same_logical_bindings(next),
         _ => false,
@@ -1209,7 +1247,7 @@ fn loop_state_components_match_at_back_edge_inner(
     // Checked preserving calls may refresh occurrence indexes. The raw
     // resource/protocol checks still require the same authority at the edge.
     if !same_named_authorities {
-        changed.push("named mutex authority bindings");
+        changed.push("named memory and mutex authority bindings");
     }
     if top_state.mutex_input_reservations != next_state.mutex_input_reservations {
         changed.push("mutex input storage reservations");
@@ -1701,6 +1739,11 @@ fn join_loop_exits(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> Option<StatementExecutionPath> {
+    let mut exits = exits;
+    for (state, facts, _, _, context) in &mut exits {
+        head.settled_marks.apply(head, state);
+        *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
+    }
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
@@ -1711,6 +1754,7 @@ fn join_loop_exits(
         .iter()
         .all(|other| exit_state.eq_with_memories_from(other, head.top.memory()));
     let mut join_requirements = Vec::new();
+    let mut differing_cells = Vec::new();
     let (mut exit_state, restatements, mismatch) = if invariant_state_unchanged {
         (exit_state, unchanged(), None)
     } else {
@@ -1734,19 +1778,20 @@ fn join_loop_exits(
             variables,
             budget,
         ) {
-            Ok((state, restatements)) => (state, restatements, None),
+            Ok((state, restatements, writes)) => {
+                differing_cells = writes;
+                (state, restatements, None)
+            }
             Err(mismatch) => (exit_state, unchanged(), Some(mismatch)),
         }
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
     }
-    let source_exits = exit_fact_scope.map(|_| {
-        exits
-            .iter()
-            .map(|(state, facts, _, _, _)| (state.clone(), facts.clone()))
-            .collect::<Vec<_>>()
-    });
+    let source_exits = exits
+        .iter()
+        .map(|(state, facts, _, _, _)| (state.clone(), facts.clone()))
+        .collect::<Vec<_>>();
     let (mut facts, mut obligations, borrow_evidence) = join_loop_exit_paths(
         exits
             .into_iter()
@@ -1764,13 +1809,26 @@ fn join_loop_exits(
             .collect(),
         mode,
     )?;
-    if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
+    let cells_differ = !differing_cells.is_empty();
+    if cells_differ {
+        exit_state = with_differing_exit_cells_written(
+            exit_state,
+            &head.top,
+            &source_exits,
+            differing_cells,
+            invariant_propositions,
+            assumptions,
+        );
+    }
+    if let Some(scope) = exit_fact_scope {
         let (admitted, written_exports) = scope(
             &exit_state,
+            &head.top,
             &head.iterations,
             &source_exits,
             &facts,
             check_interface,
+            cells_differ,
         );
         facts = facts
             .into_iter()
@@ -1805,6 +1863,72 @@ fn join_loop_exits(
         obligations,
         borrow_evidence,
     })
+}
+
+/// The joined state `state` after a write of an unknown value to each cell
+/// some exit holds differently from another.
+///
+/// The joined point still has the first exit's memory, where a read of a cell
+/// another exit wrote would be its value at the first exit. After the write
+/// that read is a new one. A cell the invariants read keeps its value when
+/// each exit's own facts and ownership separate it from the cells that exit
+/// holds, by the evidence a C store keeps a cell on.
+///
+/// Costs the invariants' terms, and one store per exit and differing cell.
+fn with_differing_exit_cells_written(
+    state: ExecutionState,
+    head: &ExecutionState,
+    exits: &[(ExecutionState, ExecutionFacts)],
+    differing_cells: Vec<(Address, ProgramValue)>,
+    invariants: &crate::kernel::proof::PersistentSequence<Proposition>,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    // While the joined memory is still the head's, its cells are the ones the
+    // invariants read. Name them at the head, as the invariants do.
+    let point = if state.memory().eq_relative_to(head.memory(), head.memory()) {
+        head.program_point()
+    } else {
+        state.program_point()
+    };
+    let mut observed = invariants
+        .iter()
+        .flat_map(crate::kernel::resource_tracker::scalar_cells_read_by)
+        .filter_map(|(pointer, kind)| {
+            let kind = kind.scalar_read_type()?;
+            let value = cached_symbolic_storage_cell_value(&point, &pointer, kind)?;
+            Some((pointer, value))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut read = state.memory().clone();
+    for (pointer, value) in &observed {
+        read = read.materialize_named_cell(pointer.clone(), value.clone());
+    }
+    for (exit, facts) in exits {
+        if observed.is_empty() {
+            break;
+        }
+        let context = assumptions_with_path_context(assumptions, facts, &[]);
+        let owner = crate::kernel::eval::current_store_owner(exit, &context);
+        let context = context.with_store_owner(owner);
+        let written = differing_cells
+            .iter()
+            .filter(|(pointer, _)| exit.memory().cells.contains_key(pointer))
+            .fold(read.clone(), |memory, (pointer, value)| {
+                crate::instrumentation::record_deterministic_work(1);
+                memory.store_invalidating_with_context(pointer.clone(), value.clone(), &context)
+            });
+        observed.retain(|pointer, value| written.cells.get(pointer).as_ref() == Some(value));
+    }
+    let mut memory =
+        differing_cells
+            .into_iter()
+            .fold(state.memory().clone(), |memory, (pointer, value)| {
+                memory.store_invalidating_with_context(pointer, value, assumptions)
+            });
+    for (pointer, value) in observed {
+        memory = memory.materialize_named_cell(pointer, value);
+    }
+    state.with_memory(memory)
 }
 
 /// Associate only this producer's surviving facts with the original clause
@@ -1870,6 +1994,10 @@ mod loop_invariant_correspondence_tests;
 ///   declared binder — the loop body owns nothing else — and which a proof
 ///   after the loop therefore reads back through that binder's model.
 ///
+/// The returned writes are the cells some exit holds differently from another,
+/// each with the value the successor gives it, for the caller to store once
+/// the exits' points are joined.
+///
 /// The returned restatement is per exit: it pins every fresh name to the value
 /// that exit reached, so the caller's disjunction says exactly "the successor
 /// is what one of these exits reached" and never more, and it renames the
@@ -1897,7 +2025,14 @@ fn abstract_loop_exit_states(
     join_requirements: &mut Vec<ProofObligation>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<(ExecutionState, Vec<LoopExitRestatement>), String> {
+) -> Result<
+    (
+        ExecutionState,
+        Vec<LoopExitRestatement>,
+        Vec<(Address, ProgramValue)>,
+    ),
+    String,
+> {
     // This join already restates and exports each exit's facts. Index that
     // explicit input once per exit, shared by all binder equality checks;
     // never rebuild the path context for each binder or argument.
@@ -1921,6 +2056,18 @@ fn abstract_loop_exit_states(
             }
         }
     }
+    if rebound.len() > 1 {
+        for (index, state) in rebound.iter_mut().enumerate() {
+            let assumptions = contexts.get(index).unwrap_or(assumptions);
+            if let Some(kept) = crate::kernel::functions::without_drops_written_again(
+                &head.body,
+                state,
+                assumptions,
+            ) {
+                *state = kept;
+            }
+        }
+    }
     discard_loop_exit_partial_value_bindings(&head.top, body, &mut rebound);
     retain_proven_loop_exit_cells(
         &mut rebound,
@@ -1930,6 +2077,9 @@ fn abstract_loop_exit_states(
         binders.is_empty(),
     )?;
     let mut successor = rebound[0].clone();
+    for state in &rebound[1..] {
+        successor.keep_maybe_freed_of(state);
+    }
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
     // initialization in the successor. Keep the changed names in binding
@@ -1945,6 +2095,8 @@ fn abstract_loop_exit_states(
         &mut successor,
         &rebound,
         changed_locals,
+        &contexts,
+        assumptions,
         &mut restatements,
         variables,
         budget,
@@ -2004,7 +2156,30 @@ fn abstract_loop_exit_states(
     }) {
         return Err(mismatch);
     }
-    Ok((successor, restatements))
+    // Every byte an exit wrote inside the loop is in one of `cells` or held
+    // alike by every exit, unless an exit has forgotten a cell or called a
+    // function. The bookkeeping join has then replaced the forget mark, and
+    // the successor's memory is already related to no other.
+    let mut writes = Vec::new();
+    if successor.memory().forgotten == rebound[0].memory().forgotten {
+        for pointer in &cells {
+            crate::instrumentation::record_deterministic_work(rebound.len());
+            // Exits can hold one address at two widths; the write covers both.
+            let held = rebound
+                .iter()
+                .filter_map(|state| state.memory().cells.get(pointer))
+                .max_by_key(|value| value.byte_width())
+                .expect("a differing cell is held by some exit");
+            let value = match successor.memory().cells.get(pointer) {
+                Some(value) if value.byte_width() == held.byte_width() => value.clone(),
+                _ => fresh_loop_local_value(held.program_type(), variables, budget)
+                    .map_err(exhausted_identities)?
+                    .ok_or("a cell only one exit wrote has no abstract value of its type")?,
+            };
+            writes.push((pointer.clone(), value));
+        }
+    }
+    Ok((successor, restatements, writes))
 }
 
 fn loop_exit_argument_contexts(
@@ -2235,10 +2410,6 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
-}
-
-fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
-    block.is_havoc_block() || block.is_call_havoc_block() || block.starts_with("call-write-set:")
 }
 
 #[cfg(test)]
@@ -2942,6 +3113,8 @@ fn abstract_loop_exit_initialization(
 ///   (in `heap.initialized`, or in a dropped automatic cell that exit still
 ///   caches).
 ///
+/// - **Memory a call handed back unwritten: the union.**
+///
 /// Applied only when an exit differs from the successor in one of these, so
 /// a loop whose exits agree keeps its memory's identity and every read
 /// equality through it. Returns whether it applied.
@@ -2959,6 +3132,13 @@ fn join_loop_exit_storage_bookkeeping(
     let initialized_differ = exits
         .iter()
         .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
+    let dropped = crate::kernel::primitives::join_dropped_objects(
+        &successor.memory().heap.dropped_objects,
+        exits
+            .iter()
+            .map(|state| &state.memory().heap.dropped_objects),
+    );
+    let dropped_differ = dropped != successor.memory().heap.dropped_objects;
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -2979,7 +3159,7 @@ fn join_loop_exit_storage_bookkeeping(
     for state in exits {
         for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
-            if is_loop_exit_state_marker(change.key()) {
+            if change.key().is_memory_history_marker() {
                 marker_delta.insert(change.key().clone());
             }
         }
@@ -2987,6 +3167,7 @@ fn join_loop_exit_storage_bookkeeping(
     let markers_differ = !marker_delta.is_empty();
     if !forgotten_differ
         && !initialized_differ
+        && !dropped_differ
         && !counters_differ
         && !frames_differ
         && !markers_differ
@@ -2995,8 +3176,9 @@ fn join_loop_exit_storage_bookkeeping(
     }
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
-    if forgotten_differ || markers_differ || initialized_differ {
+    if forgotten_differ || markers_differ || initialized_differ || dropped_differ {
         let mut memory = successor.memory().clone();
+        std::sync::Arc::make_mut(&mut memory.heap).dropped_objects = dropped;
         if forgotten_differ || markers_differ {
             for key in marker_delta {
                 std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
@@ -3020,8 +3202,13 @@ fn join_loop_exit_storage_bookkeeping(
                 .iter()
                 .flat_map(|state| state.memory().forgotten.retired_heap_blocks.iter().cloned())
                 .collect::<crate::kernel::HashedOrdSet<_>>();
+            let taken_statics = exits
+                .iter()
+                .flat_map(|state| state.memory().forgotten.taken_static_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
             let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
             forgotten.retired_heap_blocks = retired_heap;
+            forgotten.taken_static_blocks = taken_statics;
             forgotten.ended_local_blocks = ended;
             forgotten.ended_addressable_local_blocks = ended_addressable;
             let marker = variables.next_in(budget).map_err(exhausted_identities)?;
@@ -3083,6 +3270,8 @@ fn abstract_loop_exit_locals(
     successor: &mut ExecutionState,
     exits: &[ExecutionState],
     changed_locals: BTreeSet<BindingName>,
+    contexts: &[PureFactContext],
+    assumptions: &PureFactContext,
     restatements: &mut [LoopExitRestatement],
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
@@ -3158,6 +3347,19 @@ fn abstract_loop_exit_locals(
             }
             _ => fresh,
         };
+        if let Some(pointer) = fresh.pointer()
+            && let Some(mark) = exits
+                .iter()
+                .enumerate()
+                .filter_map(|(index, state)| {
+                    local_freed_mark(state, &name, contexts.get(index).unwrap_or(assumptions))
+                })
+                .reduce(|left, right| FreedMark::either(Some(left), right))
+        {
+            successor
+                .maybe_freed
+                .insert(pointer.address().base.clone(), mark);
+        }
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
@@ -3248,7 +3450,14 @@ fn abstract_loop_exit_memory(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        if no_binders || !assumptions.ranges_proven_disjoint_from_pointer(declared_memory, &pointer)
+        if no_binders
+            || !held.iter().all(|value| {
+                assumptions.ranges_proven_disjoint_from_access(
+                    declared_memory,
+                    &pointer,
+                    crate::kernel::assumptions::access_extent_of_value(value),
+                )
+            })
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
@@ -3465,14 +3674,15 @@ fn loop_exit_residual_difference(
         witness.next_local_lifetime = seated.next_local_lifetime;
         let diagnostic_base = witness.memory().clone();
         witness.memory_mut().forgotten = seated.memory().forgotten.clone();
-        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
-            seated.memory().heap.initialized.clone();
+        let heap = std::sync::Arc::make_mut(&mut witness.memory_mut().heap);
+        heap.initialized = seated.memory().heap.initialized.clone();
+        heap.dropped_objects = seated.memory().heap.dropped_objects.clone();
         let changes = witness
             .memory()
             .blocks
             .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
-            .filter(is_loop_exit_state_marker)
+            .filter(|block| block.is_memory_history_marker())
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
@@ -3529,9 +3739,10 @@ fn loop_exit_residual_difference(
 }
 
 /// Whether two exits hold the same resources: structurally, or after each
-/// context drops only its exact owner-supported observations and identity
-/// expansion caches, then is normalized once. An independent view, a live
-/// borrow-bound view, a nontrivial expansion, or different quantities stay distinct.
+/// context drops only its exact owner-supported observations, its unbound
+/// views of a range it owns, and identity expansion caches, then is
+/// normalized once. An independent view, a live borrow-bound view, a
+/// nontrivial expansion, or different quantities stay distinct.
 fn loop_exit_resources_agree(
     left: &ResourceContext,
     right: &ResourceContext,
@@ -3607,12 +3818,17 @@ fn loop_exit_state_difference(
         borrow_participant,
         // Provenance, like the mint log below.
         opened_resource_views: _,
+        held_since: _,
+        kept_since: _,
+        // The function's own, the same on every path.
+        resource_definitions: _,
+        maybe_freed: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
         mutex_input_reservations,
         opaque_mutex_acquisitions,
-        named_mutex_authorities,
+        named_authorities,
         pending_thread_create,
         population_access,
         observed_population_families,
@@ -3703,7 +3919,10 @@ fn loop_exit_state_difference(
     );
     component!(mutex_input_reservations, "mutex input reservations");
     component!(opaque_mutex_acquisitions, "opaque mutex acquisitions");
-    component!(named_mutex_authorities, "named mutex authority bindings");
+    component!(
+        named_authorities,
+        "named memory and mutex authority bindings"
+    );
     component!(pending_thread_create, "pending thread creation");
     component!(population_access, "population access");
     component!(observed_population_families, "observed population families");
@@ -3780,7 +3999,12 @@ fn execute_program_loop_exit_paths(
             // The head's identities were invented before this rule; what it
             // invents now comes after them.
             budget.continue_past_mark(proof.next_kernel_variable);
-            (*proof.head).clone()
+            let mut head = (*proof.head).clone();
+            // Only a local some pass, or the entry, leaves freed stays
+            // unusable once the loop is done.
+            let passes = back_edges.iter().map(|proof| &proof.freed_locals);
+            settle_marks(&mut head, passes, state, assumptions);
+            head
         }
         None => prepare_loop_top_state(
             state,
@@ -3789,6 +4013,7 @@ fn execute_program_loop_exit_paths(
             resource_specs,
             &composite_resource_definitions,
             body,
+            Some(environment),
             assumptions,
             budget,
             variables,
@@ -4149,7 +4374,7 @@ fn execute_program_loop_exit_paths(
             })
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
-            let proven = prove(&head.entry, &state, &facts, points_index);
+            let proven = prove(&head.entry, &state, &head.iterations, &facts, points_index);
             let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
             facts = facts.filtered(ExecutionPureFact::is_public);
             match proven {
@@ -4282,12 +4507,16 @@ fn execute_program_loop_exit_paths(
         path.loop_invariant_correspondence.head = Some(head_state.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
+                let exit = state.clone();
                 state.record_point_writes(
                     crate::kernel::program_point::PointWrites::loop_iterations(
                         *head_point,
                         writes.clone(),
                     ),
                 );
+                // The head already accounts for these writes, and the exit's
+                // record starts there or at a resource they cannot reach.
+                state.continue_held_since(&exit);
             }
         }
     }
@@ -5027,6 +5256,9 @@ pub(super) fn collect_loop_preservation_summary(
                                 composite_resource_definitions,
                             )
                             .err()
+                            .or_else(|| {
+                                freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                            })
                         };
                         if let Some(message) = join_failure {
                             state_obligations.push(
@@ -5297,6 +5529,11 @@ pub(super) struct LoopHead {
     /// The memory the head forgot: the loop's write set with the automatic
     /// objects its body may write. `None` when it forgot all memory.
     pub(super) forgotten: Option<Vec<MemoryRange>>,
+    /// The locals a pass may end with freed, by the block of the head's
+    /// unknown value of each: every pass assigns them before reading them.
+    overwritten: BTreeMap<BindingName, AddressBase>,
+    /// What became of these marks once every pass was checked.
+    settled_marks: overwritten_locals::SettledMarks,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -5357,7 +5594,12 @@ impl LoopHead {
         assumptions: &PureFactContext,
     ) -> ExecutionState {
         if !self.narrows_resources() {
-            return state.clone();
+            return restore_loop_exit_lineage(
+                state,
+                self.body.resources(),
+                self.top.resources(),
+                assumptions,
+            );
         }
         restore_loop_exit_state(
             state,
@@ -5368,14 +5610,38 @@ impl LoopHead {
     }
 }
 
+/// A loop that declares every resource its frame holds withholds nothing, but
+/// its body still runs on resources built for the loop. The exit applies the
+/// body's changes to the frame's own resources, so later facts and lookups
+/// continue from the revision the enclosing branch knows.
+pub(crate) fn restore_loop_exit_lineage(
+    state: &ExecutionState,
+    body: &ResourceContext,
+    frame: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if state.resources().shares_lineage(frame) {
+        return state.clone();
+    }
+    match state
+        .resources()
+        .restore_whole_frame_after_exchange(body, frame, assumptions)
+    {
+        Some(resources) => state.clone().with_resource_context(resources),
+        None => state.clone(),
+    }
+}
+
 pub(crate) fn restore_loop_exit_state(
     state: &ExecutionState,
     body: &ResourceContext,
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    let mut state = state.clone();
+    state.leave_loop_held_since();
     if state.resources() == body {
-        return state.clone().with_resource_context(frame.clone());
+        return state.with_resource_context(frame.clone());
     }
     let Some(resources) = state
         .resources()
@@ -5383,9 +5649,9 @@ pub(crate) fn restore_loop_exit_state(
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
-        return state.clone();
+        return state;
     };
-    state.clone().with_resource_context(resources)
+    state.with_resource_context(resources)
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -5528,6 +5794,7 @@ pub(super) fn prepare_loop_top_state(
     resource_specs: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
     body: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
@@ -5590,7 +5857,11 @@ pub(super) fn prepare_loop_top_state(
             .is_none()
             .then(|| checked_owned_entry_footprint(entry_state.resources()))
             .flatten();
-        loop_head_borrow_requirements(ledger, loop_havoc_ranges.as_deref().or(fallback.as_deref()))
+        loop_head_borrow_requirements(
+            ledger,
+            loop_havoc_ranges.as_deref().or(fallback.as_deref()),
+            entry_state.resources(),
+        )
     } else {
         Ok(Vec::new())
     };
@@ -5617,6 +5888,14 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
+    let may_leave_a_block = statement_may_make_a_block(body, environment)
+        && loop_may_hold_a_block(entry_state, resource_specs, definitions);
+    let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
+        |kept| match may_leave_a_block {
+            true => kept.opening_folded(definitions),
+            false => kept,
+        },
+    );
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5624,10 +5903,48 @@ pub(super) fn prepare_loop_top_state(
         variables,
         budget,
         loop_havoc_ranges.as_deref(),
-        withheld
-            .as_ref()
-            .map(|frame| CallKeptRanges::new(frame.clone(), Vec::new(), None)),
+        kept,
+        may_leave_a_block
+            || entry_state.memory().has_a_new_block()
+                && statement_may_store_a_new_block(body, entry_state, &escaped),
     )?;
+    let mut overwritten = BTreeMap::new();
+    for name in pointers_overwritten_before_read(
+        entry_state,
+        body,
+        &escaped,
+        include_mutable_summaries,
+        &overwritten_locals::CallsThatFree::new(environment, definitions),
+        invariant_checks,
+        resource_specs,
+        &effect_checks,
+    ) {
+        if let Some(block) = top_state
+            .locals
+            .get(&name)
+            .and_then(|value| value.pointer())
+        {
+            let block = block.address().base.clone();
+            top_state
+                .maybe_freed
+                .insert(block.clone(), FreedMark::of_head(&block));
+            overwritten.insert(name, block);
+        }
+    }
+    // The first pass may read a local that was freed before the loop.
+    if !entry_state.has_no_stale_pointers() {
+        let mut names = BTreeSet::new();
+        collect_loop_modified_locals(body, &mut names);
+        names.extend(escaped.iter().cloned());
+        for name in names.iter().filter(|name| !overwritten.contains_key(*name)) {
+            if let Some(pointer) = top_state.locals.get(name).and_then(|value| value.pointer())
+                && let Some(mark) = local_freed_mark(entry_state, name, assumptions)
+            {
+                let block = pointer.address().base.clone();
+                top_state.maybe_freed.insert(block, mark);
+            }
+        }
+    }
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();
         resources.havoc_owned_structural_witnesses();
@@ -5654,9 +5971,9 @@ pub(super) fn prepare_loop_top_state(
     // iterated fact counts every element it could ever hold), so a cell the
     // function owns can sit inside it without being writable; the partition
     // at entry is what keeps it apart.
-    let kept_by_function = |pointer: &Address, bytes: u32| {
+    let kept_by_function = |pointer: &Address, extent: crate::kernel::AccessExtent| {
         withheld.as_ref().is_some_and(|withheld| {
-            assumptions.access_held_by_owned_member(withheld, pointer, bytes)
+            assumptions.access_held_by_owned_member(withheld, pointer, extent)
         })
     };
     // A run is reinstalled whole where a summary's mutable ranges are proven
@@ -5746,12 +6063,10 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let extent = value.cell_extent();
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
-        }) || kept_by_function(
-            pointer,
-            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
-        );
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
+        }) || kept_by_function(pointer, extent);
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
                 .insert_retained(pointer.clone(), value.clone());
@@ -5761,8 +6076,12 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let extent = crate::kernel::assumptions::access_extent_of_type(
+            *program_type,
+            program_type.byte_width(),
+        );
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
         });
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
@@ -5893,7 +6212,8 @@ pub(super) fn prepare_loop_top_state(
     // The loop's declarations are evaluated where the loop starts, over the
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
-    if let Ok((declared, _)) = loop_declared_and_withheld_resources(
+    let mut kept_with_frame = None;
+    if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
         &ordinary_specs,
         assumptions,
@@ -5909,6 +6229,7 @@ pub(super) fn prepare_loop_top_state(
             None,
         );
         top_state = top_state.with_resource_context(refreshed);
+        kept_with_frame = Some(withheld);
     }
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
@@ -5927,9 +6248,12 @@ pub(super) fn prepare_loop_top_state(
             .into_iter()
             .filter(|fact| !body_state.resources().contains_exact_representation(fact))
             .collect::<Vec<_>>();
-        body_state = body_state
-            .clone()
-            .with_resource_context(body_state.resources().clone().unchecked_with_facts(missing));
+        body_state = body_state.clone().with_resource_context(
+            body_state
+                .resources()
+                .fork_with_equalities(assumptions)
+                .unchecked_with_facts(missing),
+        );
     }
     // A declaring loop's body does not hold the frame's iterated ownership
     // facts, so a guard cell it writes escapes the store rule; the frame
@@ -5955,7 +6279,9 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
-    let guard_state = with_selected_arm_views_attached(
+    // The guard and the exit are both read at the head, so one decision
+    // serves them; only the guard goes on to add the remaining views.
+    let attached_top_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
         &entry_state,
@@ -5965,6 +6291,7 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    let before_views = body_state.resources().clone();
     let body_state = with_selected_arm_views_attached(
         body_state,
         &top_state,
@@ -5976,7 +6303,7 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     let guard_state = with_selected_arm_views(
-        &guard_state,
+        &attached_top_state,
         &top_state,
         &entry_state,
         invariant_checks,
@@ -5995,18 +6322,33 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    // Carry just the selected views into the preservation fork, without
+    // importing the temporary invariant assumptions used to select them.
+    body_state
+        .resources()
+        .publish_memory_changes_from(&before_views, assumptions);
     // The exit also keeps each observation attached to its owned instance.
-    let premise_state = top_state.clone();
-    let top_state = with_selected_arm_views_attached(
-        top_state,
-        &premise_state,
-        &entry_state,
-        invariant_checks,
-        &iterations,
-        definitions,
-        assumptions,
-        budget,
-    )?;
+    let mut top_state = attached_top_state;
+    let mut body_state = body_state;
+    let left_with_frame = if resource_specs.is_empty() {
+        None
+    } else {
+        kept_with_frame.as_ref()
+    };
+    if resource_specs.is_empty() || left_with_frame.is_some() {
+        ExecutionState::enter_loop_held_since(
+            &entry_state,
+            &mut top_state,
+            &mut body_state,
+            left_with_frame,
+            include_mutable_summaries || writes_reachable_local(&entry_state, body),
+        );
+    } else {
+        top_state.forget_held_since();
+        body_state.forget_held_since();
+    }
+    let mut guard_state = guard_state;
+    guard_state.share_held_since_of(&top_state);
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -6017,6 +6359,8 @@ pub(super) fn prepare_loop_top_state(
         borrow_requirements,
         effect_checks,
         forgotten: loop_havoc_ranges,
+        overwritten,
+        settled_marks: Default::default(),
     })
 }
 
@@ -6365,7 +6709,7 @@ fn with_loop_frame_resources(
             viewed
         };
         match body_resources
-            .clone()
+            .fork_with_equalities(assumptions)
             .install_established_partition(std::iter::once(supplied), assumptions)
         {
             Ok((composed, inserted)) => {
@@ -6404,7 +6748,7 @@ fn loop_body_resource_context(
         Err(failure) => return Ok((top_state.clone(), vec![failure])),
     };
     let mut body_resources = with_loop_frame_resources(
-        declared.clone(),
+        declared.fork_with_equalities(assumptions),
         &withheld,
         !resource_specs.iter().any(resource_spec_is_view),
         top_state,
@@ -6419,6 +6763,9 @@ fn loop_body_resource_context(
         assumptions,
         Some(entry_state),
     );
+    if top_state.memory().has_unwritten_objects() {
+        body_resources = body_resources.with_withheld(withheld);
+    }
     // Only bindings attached to newly produced views are listed here. The
     // inherited map is shared, not scanned or reconstructed from contexts.
     let mut body_bindings = top_state.borrow_bindings();
@@ -7148,6 +7495,7 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
             | Resource::PopulationAuthority(_)
             | Resource::Instance(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -7170,11 +7518,16 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
 /// `produces`, is owned at the head and outside that set.
 pub(super) fn unabstracted_loop_write(
     head: &LoopHead,
+    function: &FunctionContractInterface,
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+        return Some(refusal);
+    }
     let entry_locals = &head.entry.locals;
+    let points = std::cell::LazyCell::new(|| (head.body.program_point(), state.program_point()));
     for name in head.body.locals.differing_names(&state.locals) {
         // A pass may initialize a local the head reads as uninitialized: a
         // read there is refused, so no stale value is used.
@@ -7193,11 +7546,43 @@ pub(super) fn unabstracted_loop_write(
                 "the loop body writes the local `{name}` through a pointer the loop head does not know points to it"
             ));
         }
+        // The head's reads of a `_Bool` rest on every pass leaving 0 or 1.
+        if let LocalBinding::Object {
+            program_type: ProgramType::Bool,
+            slot,
+            ..
+        } = at_head
+            && crate::kernel::primitives::local_byte_can_be_written(slot)
+            && points.0.stores_boolean(slot)
+            && !crate::kernel::eval::holds_boolean_byte(&points.1, slot, assumptions)
+        {
+            return Some(format!(
+                "the loop body may leave the `_Bool` local `{name}` holding a byte other than 0 or 1; state `(&{name} as (uint8*))[0] <= 1u8` as a loop invariant"
+            ));
+        }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !state.memory().keeps_initialization_of(head.body.memory()) {
+    if !state.memory().keeps_initialization_of(head.body.memory())
+        || crate::kernel::functions::loop_body_loses_written_padding(
+            &head.body,
+            state.memory(),
+            assumptions,
+        )
+    {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    if function.borrows_memory_its_caller_may_have_written()
+        && !crate::kernel::functions::dropped_memory_is_written_again(
+            &head.body,
+            state,
+            assumptions,
+        )
+    {
+        return Some(
+            "a call in the loop body returned bytes unwritten that the function's caller may have written; write them again before the pass ends, or produce them as initialized memory"
                 .to_owned(),
         );
     }
@@ -7240,15 +7625,17 @@ pub(super) fn unabstracted_loop_write(
     let outside = |pointer: &Address| {
         is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
     };
+    let joined =
+        super::functions::JoinedFootprint::new(forgotten, head.entry.memory(), assumptions);
     let accesses = recorded
         .accesses
         .iter()
-        .filter(|(pointer, bytes)| {
+        .filter(|(pointer, extent)| {
             outside(pointer)
-                && !bytes.bytes().is_some_and(|bytes| {
+                && !extent.bytes().is_some_and(|bytes| {
                     forgotten.iter().any(|range| {
                         loop_effect_segment_contains_pointer(range, pointer, bytes, assumptions)
-                    })
+                    }) || joined.covers(&MemoryRange::of_access(pointer, *extent))
                 })
         })
         .collect::<Vec<_>>();
@@ -7287,9 +7674,17 @@ pub(super) fn unabstracted_loop_write(
                     range == *owned || loop_effect_segment_contains_range(range, owned, assumptions)
                 })
         }) {
-            let may_reach = accesses.iter().any(|(pointer, _)| {
-                !assumptions
-                    .ranges_proven_disjoint_from_pointer(std::slice::from_ref(gained), pointer)
+            let may_reach = accesses.iter().any(|(pointer, bytes)| {
+                !bytes.bytes().map_or_else(
+                    || gained.base().blocks_proven_distinct(pointer),
+                    |bytes| {
+                        assumptions.ranges_proven_disjoint_from_access(
+                            std::slice::from_ref(gained),
+                            pointer,
+                            bytes,
+                        )
+                    },
+                )
             }) || ranges
                 .iter()
                 .any(|written| !written.base().blocks_proven_distinct(gained.base()));
@@ -7328,13 +7723,24 @@ pub(super) fn collect_loop_effect_check_obligations(
         .filter(|pointer| {
             // Only a cell every recorded write range misses can still hold
             // its value; the memory walk below decides whether it does.
+            let mut extents = [after_state, before_state]
+                .iter()
+                .filter_map(|state| state.memory().known_value(pointer))
+                .map(|value| crate::kernel::assumptions::access_extent_of_value(&value))
+                .collect::<BTreeSet<_>>();
+            if extents.is_empty() {
+                extents.insert(crate::kernel::reasoning::nonzero_cell_access_width(0).into());
+            }
             let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
                 !writes.ranges.is_empty()
                     && writes.ranges.iter().all(|(range, _)| {
-                        effective_assumptions.ranges_proven_disjoint_from_pointer(
-                            std::slice::from_ref(range),
-                            pointer,
-                        )
+                        extents.iter().all(|extent| {
+                            effective_assumptions.ranges_proven_disjoint_from_access(
+                                std::slice::from_ref(range),
+                                pointer,
+                                *extent,
+                            )
+                        })
                     })
             });
             // The cell is read at the kind it holds; a cell neither state
@@ -7760,6 +8166,22 @@ pub(super) fn evaluate_loop_effect_segment_value_retained(
     .map(|(value, _)| value))
 }
 
+/// Whether an operand's obligation is that a cell it reads was written, and
+/// the operand belongs to a held body. The fold of that body read the cell, so
+/// it was written, and it cannot change while the body is held. This covers
+/// what the operand reads and no other cell of the body, which a fold does not
+/// read. A division's own domain stays owed.
+pub(super) fn held_body_defines_read(
+    obligation: &ProofObligation,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.should_assume_held_resource_domains()
+        && matches!(
+            obligation.proposition(),
+            Proposition::MemoryReadDefined { .. }
+        )
+}
+
 fn evaluate_loop_effect_segment_value_retained_capturing(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -7811,17 +8233,8 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
             "{label} had no evaluation path"
         ))));
     };
-    // The fold of a held body read this cell, so it was written, and it cannot
-    // change while the body is held. This covers what the operand reads and
-    // no other cell of the body, which a fold does not read.
-    if assumptions.should_assume_held_resource_domains() {
-        path.obligations.retain(|obligation| {
-            !matches!(
-                obligation.proposition(),
-                Proposition::MemoryReadDefined { .. }
-            )
-        });
-    }
+    path.obligations
+        .retain(|obligation| !held_body_defines_read(obligation, assumptions));
     if !path.obligations.is_empty() {
         // Named by the sentences their lowering wrote; the kernel has no
         // source spelling of the conditions themselves.
@@ -8518,6 +8931,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
+    may_leave_a_block: bool,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8529,6 +8943,7 @@ pub(super) fn havoc_loop_modified_locals(
         names.extend(escaped.iter().cloned());
     }
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
+    let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
@@ -8548,11 +8963,12 @@ pub(super) fn havoc_loop_modified_locals(
                 mutable_ranges,
                 state.borrow_ledger(),
                 kept_by_function,
+                may_leave_a_block,
             )
     } else {
         state.memory().clone()
     };
-    state.set_loop_head_memory(memory);
+    state.set_loop_head_memory(memory, &booleans);
     Ok(state)
 }
 
@@ -8573,22 +8989,86 @@ fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<Memo
         .collect()
 }
 
+/// The memory the loop's step records as kept: what the function withholds
+/// from the body and, when the body may write memory no range names, what its
+/// live views protect. The loop owes separation from those views
+/// ([`loop_head_borrow_requirements`]).
+fn kept_across_loop(
+    entry_state: &ExecutionState,
+    ranges: Option<&[MemoryRange]>,
+    withheld: Option<&ResourceContext>,
+) -> Option<CallKeptRanges> {
+    let viewed = entry_state
+        .borrow_ledger()
+        .filter(|_| {
+            ranges.is_some_and(|ranges| ranges.iter().any(MemoryRange::is_unnamed_footprint))
+        })
+        .map(super::borrows::BorrowLedger::protected_resources)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|resource| match resource {
+            Resource::Memory(range) => Some(ResourceFact::own_memory(range)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if withheld.is_none() && viewed.is_empty() {
+        return None;
+    }
+    let kept = withheld
+        .cloned()
+        .unwrap_or_default()
+        .unchecked_with_facts(viewed);
+    Some(CallKeptRanges::new(kept, Vec::new(), None))
+}
+
 /// Retain separation from the entry ledger for each checked write range.
+///
+/// A body that may write memory no range names writes only what the function
+/// owns where the loop is entered, so each of those owners is separated from
+/// the borrowed memory instead, as a call's opaque write bound is. An owner
+/// held beside the views, as members of one partition, is separate from them.
 fn loop_head_borrow_requirements(
     ledger: &super::borrows::BorrowLedger,
     ranges: Option<&[MemoryRange]>,
+    owned: &ResourceContext,
 ) -> Result<Vec<ProofObligation>, &'static str> {
-    let Some(ranges) =
-        ranges.filter(|ranges| ranges.iter().all(|range| !range.is_unnamed_footprint()))
-    else {
+    let Some(ranges) = ranges else {
         return Err(
             "loop memory havoc has no checked write set while a stable-view borrow is active",
         );
     };
-    Ok(ranges
+    let context = "loop head write separation";
+    let mut requirements = ranges
         .iter()
-        .filter_map(|range| loop_borrow_separation(ledger, range, "loop head write separation"))
-        .collect())
+        .filter(|range| !range.is_unnamed_footprint())
+        .filter_map(|range| loop_borrow_separation(ledger, range, context))
+        .collect::<Vec<_>>();
+    if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        let partitioned = ledger.protects_only_views_of(owned);
+        for fact in owned.facts().iter().filter(|fact| fact.is_own()) {
+            crate::instrumentation::record_deterministic_work(1);
+            if partitioned && owned.holds_as_member(fact.resource()) {
+                continue;
+            }
+            // The right to free a block, or custody of a population, holds
+            // no bytes.
+            if matches!(fact.resource(), Resource::PopulationAuthority(_))
+                || matches!(fact.resource(), Resource::Token { name, .. }
+                    if name == ResourceFact::ALLOCATION_RESOURCE_NAME)
+            {
+                continue;
+            }
+            requirements.extend(ledger.resource_access_requirement(fact.resource()).map(
+                |requirement| {
+                    ProofObligation::verification_condition(requirement)
+                        .with_live_view_write()
+                        .with_statement_entry_required(true)
+                        .with_context(context)
+                },
+            ));
+        }
+    }
+    Ok(requirements)
 }
 
 fn loop_borrow_separation(
@@ -8601,6 +9081,126 @@ fn loop_borrow_separation(
             .with_statement_entry_required(true)
             .with_context(context)
     })
+}
+
+/// Whether what a loop keeps from one iteration to the next can own a block: a
+/// resource it declares, or without declarations one it is entered with.
+fn loop_may_hold_a_block(
+    entry_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let may_hide = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .is_ok_and(|index| definitions[index].may_hide_a_block())
+    };
+    if resource_specs.is_empty() {
+        let resources = entry_state.resources();
+        return resources.has_owned_allocation_tokens()
+            || resources.may_hide_a_block(may_hide)
+            || resources
+                .owned_subscribers()
+                .any(|(_, payload)| may_hide(payload));
+    }
+    resource_specs.iter().any(|spec| {
+        spec.may_hide_a_block(may_hide)
+            || spec.access() == ResourceAccessMode::Own
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+    })
+}
+
+/// Whether running `statement` can produce an allocation: it allocates, or calls
+/// a function not known to return none.
+fn statement_may_make_a_block(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment.is_some_and(|environment| returns_no_block(environment, function_name)),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_make_a_block(child, environment)
+        }),
+    }
+}
+
+/// Whether a call of `name` can leave no block with its caller: its contract
+/// returns neither an allocation nor a resource that may hold one. A call can
+/// also be checked against a named contract, so none may be declared.
+fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                !interface.resource_ensures().iter().any(|clause| {
+                    clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                        || clause.may_hide_a_block(|family| {
+                            interface
+                                .composite_resource_definition(family)
+                                .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+                        })
+                })
+            })
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().is_new_heap_object(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 pub(super) fn statement_may_write_memory(
@@ -8661,6 +9261,38 @@ pub(super) fn statement_may_write_memory(
 
 #[cfg(test)]
 mod v10_tests;
+
+/// Whether `statement` assigns a local by name that a resource `entry` holds
+/// can own. A proof may name the address of a local whose address the C never
+/// takes, so only a local without storage, or one whose cell `entry` owns
+/// itself, is outside every resource. One indexed lookup per assigned local.
+fn writes_reachable_local(entry: &ExecutionState, statement: &ProgramStatement) -> bool {
+    let mut names = BTreeSet::new();
+    collect_loop_modified_locals(statement, &mut names);
+    names.iter().any(|name| {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(
+            LocalBinding::Object {
+                slot, program_type, ..
+            }
+            | LocalBinding::UninitializedObject {
+                slot, program_type, ..
+            },
+        ) = entry.locals.binding(name)
+        else {
+            return true;
+        };
+        if !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base) {
+            return true;
+        }
+        let owner = ResourceFact::own_automatic_scalar(slot.clone(), *program_type);
+        entry.memory().has_block(&slot.base)
+            && entry
+                .resources()
+                .unique_owned_occurrence_for_fact(&owner)
+                .is_none()
+    })
+}
 
 pub(super) fn collect_loop_modified_locals(
     statement: &ProgramStatement,

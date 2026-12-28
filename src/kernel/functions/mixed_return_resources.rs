@@ -272,6 +272,7 @@ impl ConsumedCellReturns {
         if definition.is_recursive()
             || !definition.children.is_empty()
             || definition.matched.is_some()
+            || definition.payloads.is_some()
             || !definition.witnesses.is_empty()
             || !active.insert(name.clone())
         {
@@ -1093,6 +1094,7 @@ fn take_returned_footprint(
         assumptions,
         &mut MemorySplitOrigins::default(),
     )?;
+    next.publish_memory_changes_from(frontier, assumptions);
     *frontier = next;
     Some(ConsumedCellReturn { input })
 }
@@ -1109,13 +1111,15 @@ pub(super) struct ReturnFrontierAdmission {
 
 impl ReturnFrontierAdmission {
     fn finish_group(&mut self, assumptions: &PureFactContext) {
+        // The next head checks its boundary against all previous
+        // outputs, including the group that has just been accepted.
         self.outputs = self
             .outputs
-            .clone()
+            .fork_with_equalities(assumptions)
             .unchecked_with_facts(self.group.facts().iter().cloned());
         self.unclassified = self
             .unclassified
-            .clone()
+            .fork_with_equalities(assumptions)
             .unchecked_with_facts(self.group_unclassified.facts().iter().cloned());
         self.group = ResourceContext::new_with_equalities(assumptions);
         self.group_unclassified = ResourceContext::new_with_equalities(assumptions);
@@ -1170,6 +1174,76 @@ impl ReturnFrontierAdmission {
                 .unchecked_with_fact(fact.clone());
         }
         Some(transferred)
+    }
+}
+
+/// Classify the fixed part of each return family once. An enum's payload
+/// remains folded until its constructor is known. Classify its children
+/// only along the selected path, with the same cache as the outer family.
+struct ReturnFamilies<'a> {
+    definitions: &'a [CompositeResourceDefinition],
+    supported: BTreeMap<String, bool>,
+    active: BTreeSet<String>,
+}
+
+impl ReturnFamilies<'_> {
+    fn supports(&mut self, name: &str) -> bool {
+        if let Some(supported) = self.supported.get(name) {
+            return *supported;
+        }
+        let definitions = self.definitions;
+        let Ok(index) = definitions.binary_search_by(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name().cmp(name)
+        }) else {
+            return false;
+        };
+        let definition = &definitions[index];
+        if !self.active.insert(name.to_owned()) {
+            return false;
+        }
+        // Existential migration retains pointer witness bindings and
+        // nested child occurrences. Specialized authority and matched
+        // fragments have their own constructor.
+        let explicit_witnesses = definition.witnesses.iter().all(|witness| {
+            crate::instrumentation::record_deterministic_work(1);
+            witness.program_type().is_thin_pointer()
+        });
+        let valid = !definition.has_model_fields()
+            && definition.matched.is_none()
+            && explicit_witnesses
+            && definition.children.is_empty()
+            && (definition.payloads.is_some()
+                || definition
+                    .contains()
+                    .iter()
+                    .all(|child| self.supports_member(definition, child)));
+        self.active.remove(name);
+        self.supported.insert(name.to_owned(), valid);
+        valid
+    }
+
+    fn supports_member(
+        &mut self,
+        definition: &CompositeResourceDefinition,
+        child: &ResourceSpec,
+    ) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        if child.guard().is_some() {
+            return false;
+        }
+        match child.term() {
+            ResourceTerm::Memory(_)
+            | ResourceTerm::Token { .. }
+            | ResourceTerm::Completion { .. }
+            | ResourceTerm::Iterated(_) => true,
+            ResourceTerm::Composite { name, .. } => {
+                child.quantity() == &ResourceQuantity::One
+                    && ((name == definition.name() && definition.is_recursive())
+                        || self.supports(name))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1239,7 +1313,11 @@ impl ConstructedReturnBodies {
                 })
         };
         let mut bodies = BTreeMap::new();
-        let mut supported = BTreeMap::new();
+        let mut families = ReturnFamilies {
+            definitions,
+            supported: BTreeMap::new(),
+            active: BTreeSet::new(),
+        };
         for occurrence in &evaluated.occurrences {
             let Some(support) = evaluated
                 .resources
@@ -1324,7 +1402,7 @@ impl ConstructedReturnBodies {
             }
             // A family outside the finite constructor fragment is a bounded
             // refusal, never permission to rediscover a body in a consumer.
-            if !Self::supports(name, definitions, &mut supported, &mut BTreeSet::new()) {
+            if !families.supports(name) {
                 return None;
             }
             let borrowed = composition.body_return().is_some()
@@ -1335,7 +1413,7 @@ impl ConstructedReturnBodies {
                 Self::build(
                     support,
                     occurrence.source,
-                    definitions,
+                    &mut families,
                     state,
                     composition,
                     assumptions,
@@ -1364,66 +1442,11 @@ impl ConstructedReturnBodies {
             })
     }
 
-    // Classify definitions before producing any body. Existential migration
-    // retains pointer witness bindings and nested child occurrences. Its binder
-    // examines only this definition, never held children.
-    // Direct recursion emits a finite frontier and retains its child
-    // folded. Non-pointer witnesses and named child schemas refuse here;
-    // specialized authority/matched fragments have their own constructor.
-    fn supports(
-        name: &str,
-        definitions: &[CompositeResourceDefinition],
-        supported: &mut BTreeMap<String, bool>,
-        active: &mut BTreeSet<String>,
-    ) -> bool {
-        if let Some(supported) = supported.get(name) {
-            return *supported;
-        }
-        let Ok(index) = definitions.binary_search_by(|definition| {
-            crate::instrumentation::record_deterministic_work(1);
-            definition.name().cmp(name)
-        }) else {
-            return false;
-        };
-        let definition = &definitions[index];
-        if !active.insert(name.to_string()) {
-            return false;
-        }
-        let explicit_witnesses = definition.witnesses.iter().all(|witness| {
-            crate::instrumentation::record_deterministic_work(1);
-            witness.program_type().is_thin_pointer()
-        });
-        let valid = !definition.has_model_fields()
-            && definition.matched.is_none()
-            && explicit_witnesses
-            && definition.children.is_empty()
-            && definition.contains().iter().all(|child| {
-                crate::instrumentation::record_deterministic_work(1);
-                if child.guard().is_some() {
-                    return false;
-                }
-                match child.term() {
-                    ResourceTerm::Memory(_)
-                    | ResourceTerm::Token { .. }
-                    | ResourceTerm::Iterated(_) => true,
-                    ResourceTerm::Composite { name, .. } => {
-                        child.quantity() == &ResourceQuantity::One
-                            && ((name == definition.name() && definition.is_recursive())
-                                || Self::supports(name, definitions, supported, active))
-                    }
-                    _ => false,
-                }
-            });
-        active.remove(name);
-        supported.insert(name.to_string(), valid);
-        valid
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn build(
         support: &ResourceFact,
         source: ResourceOccurrenceId,
-        definitions: &[CompositeResourceDefinition],
+        families: &mut ReturnFamilies<'_>,
         state: &ExecutionState,
         composition: ReturnResourceComposition,
         assumptions: &PureFactContext,
@@ -1442,7 +1465,7 @@ impl ConstructedReturnBodies {
             support,
             inserted[0].1,
             source,
-            definitions,
+            families,
             state,
             composition,
             assumptions,
@@ -1490,7 +1513,7 @@ impl ConstructedReturnBodies {
         support: &ResourceFact,
         selected: ResourceOccurrenceId,
         parent: ResourceOccurrenceId,
-        definitions: &[CompositeResourceDefinition],
+        families: &mut ReturnFamilies<'_>,
         state: &ExecutionState,
         composition: ReturnResourceComposition,
         assumptions: &PureFactContext,
@@ -1509,6 +1532,7 @@ impl ConstructedReturnBodies {
         let Resource::Composite { name, .. } = support.resource() else {
             return None;
         };
+        let definitions = families.definitions;
         let definition = &definitions[definitions
             .binary_search_by(|definition| {
                 crate::instrumentation::record_deterministic_work(1);
@@ -1548,8 +1572,12 @@ impl ConstructedReturnBodies {
         let mut context = body.expanded;
         let mut viewed_children = Vec::new();
         for (index, (fact, child_source)) in body.occurrences.into_iter().enumerate() {
-            let spec = &definition.contains()[index];
-            path.push(index);
+            let member = body.first_member + index;
+            let spec = &definition.contains()[member];
+            if definition.payloads.is_some() && !families.supports_member(definition, spec) {
+                return None;
+            }
+            path.push(member);
             if fact.is_view() {
                 viewed_children.push((fact.clone(), child_source));
             }
@@ -1630,7 +1658,7 @@ impl ConstructedReturnBodies {
                     &fact,
                     child_source,
                     child_source,
-                    definitions,
+                    families,
                     state,
                     composition,
                     assumptions,
@@ -1698,6 +1726,7 @@ impl PreparedReturnComposition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ReturnedBorrowSource {
     Input(usize),
+    Projection(usize),
     Forwarded(ResourceOccurrenceId),
 }
 

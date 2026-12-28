@@ -1320,6 +1320,8 @@ are not provable without one
 (`mdtests/a_specification_quotient_needs_no_divisor_premise.md`,
 `mdtests/a_quotient_by_zero_is_not_zero.md`,
 `mdtests/a_quotient_by_a_divisor_that_may_be_zero_is_not_bounded.md`).
+The same rule applies to [quotients and remainders in resource arguments](https://github.com/clicklang/click/blob/master/mdtests/quotients_in_resource_arguments.md),
+including an argument of a resource held inside another resource.
 Signed `MIN / -1` and `MIN % -1` overflow their format, so a signed quotient
 still owes `a != MIN or b != -1`, as signed `+`, `-` and `*` owe their range
 (`mdtests/a_signed_specification_quotient_still_owes_its_overflow_exclusion.md`).
@@ -1328,6 +1330,14 @@ C and Rust division keep their undefined-behavior and panic checks: a C
 function whose contract says `result == a / b` is still refused where `b`
 may be zero
 (`mdtests/a_total_specification_quotient_does_not_define_the_c_division.md`).
+A range fold with an `int32` accumulator owes its step's conditions. A constant
+range owes them one iteration at a time. Any other range owes them for every
+item of the range, so an empty one owes nothing of its step, and, where a
+condition mentions the accumulator, for every accumulator; `defined(..)` refuses such a condition, since it would claim more
+than an evaluation of the fold needs
+(`mdtests/a_machine_fold_step_is_owed_for_every_item.md`,
+`mdtests/a_machine_fold_step_is_owed_where_its_range_runs.md`,
+`mdtests/defined_of_one_fold_does_not_prove_another_defined.md`).
 `truncating_quotient` and `truncating_remainder` still require a nonzero
 divisor.
 
@@ -1400,6 +1410,14 @@ For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
 A static `type_of` checks the type. Evaluating `pack` also requires the
 calculation to be defined.
 
+Branches of two C integer types convert to one type by C's usual arithmetic
+conversions, before the guard selects a branch:
+`if b == 1 { x } else { y }` is `uint32` for `x: int32` and `y: uint32`, so a
+negative `x` is read modulo 2^32 even where the guard is known. Branches of one
+type keep it. A 128-bit branch beside another type needs a written conversion
+(`mdtests/an_if_has_one_type_whatever_its_guard.md`,
+`mdtests/an_if_of_types_without_a_common_type_is_refused.md`).
+
 With no independent type, an unsuffixed numeral or a calculation of
 unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
 This includes the result positions of `if`, `match`, `let`, `old` and `at`.
@@ -1451,7 +1469,9 @@ branch's sum is exact, even at `INT32_MAX` or `UINT32_MAX`
 (`mdtests/an_int32_branch_in_an_integer_comparison_is_exact.md`,
 `mdtests/an_unsigned_branch_in_an_integer_comparison_does_not_wrap.md`).
 `to_integer(if ...)` written out observes the C conditional instead, with
-its branches' C obligations. An
+its branches' C obligations and its one C type: an `int32` branch beside a
+`uint32` one is read as `uint32`, so a negative value there is not the value
+it has in an Integer position. An
 untyped `let` of a plain machine value, such as `t`, or of arithmetic on
 Integers and literals alone, such as `k`, needs no annotation; one of
 literals alone is an Integer
@@ -1705,6 +1725,8 @@ a `T*` has no step, in its contract or in C++ code
 ([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
 A pointer to a library type, such as Rust's `Option<u8>` or `Vec<u8>`, never has
 a step, because Click does not know the type's size.
+A theorem with a proof cannot take a `T**`
+([`a_theorem_over_a_pointer_to_a_generic_pointer_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_theorem_over_a_pointer_to_a_generic_pointer_is_refused.md)).
 
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
@@ -2277,7 +2299,10 @@ the element's read
 in the object the operand designates: all of member `c`, or the position
 `p + i`, which may be one past the end. Converting the address, as in
 `defined((p + i) as (int32 *))`, does not change the claim
-(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). For a sum on
+a member, such as `&q->c + i`, the claim is the range of `i` that stays in the
+member or one past its end
+(`mdtests/defined_of_a_member_position_bounds_the_index.md`). The claim is
 the same in every position. A requirement tells the body the bounds, so the C may form the
 pointer, and each call shows them; a postcondition is proved before the caller
 learns it. A pointer parameter alone does not show the claim. A held range of
@@ -2374,7 +2399,11 @@ verifier's resource context rather than copied as pure facts.
 
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
-(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). That holds for a
+named resource too, and when the call decides where the memory is, as
+`produces box(*p)` does if the call may change `*p`, the caller keeps earlier
+values only of memory it still holds
+(`mdtests/a_resource_that_moves_with_a_pointer_keeps_no_earlier_value.md`). A function may
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
 
@@ -2387,12 +2416,51 @@ It grants no access before return. These are separate promises. A call
 can move a resource into a sealed container and a later call can move it
 out. Neither clause protects memory against intervening writes.
 
+A contract with either clause also promises that the call leaves the
+memory and allocations held by any other abstract owner it is given
+unchanged. Any other call given an abstract owner may take out what the
+owner holds, so it may
+[change that memory](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_change_the_memory_it_holds.md)
+or [free it](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_free_the_block_it_holds.md).
+A separation from the owner that held earlier, before memory was
+[moved into it](https://github.com/clicklang/click/blob/master/mdtests/an_abstract_owner_separate_at_entry_may_hold_the_memory_later.md),
+does not show that the call misses that memory.
+After such a call the caller keeps the values of memory it
+[owns or views itself](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_abstract_owners_keeps_a_cell_of_a_range.md)
+and of `static const` objects. It does not keep the values behind another
+abstract owner it holds, of the same family or not: which memory each owner
+holds is not recorded, so a contract that leaves them alone must say so.
+A call given no owner
+[changes nothing an owner holds](https://github.com/clicklang/click/blob/master/mdtests/an_unrelated_call_keeps_the_memory_an_abstract_owner_holds.md).
+
+A block returned by `moves_out` is the one moved in only when a clause such
+as `ensures result == p` says so. Freeing one that nothing identifies
+[may free any block still held](https://github.com/clicklang/click/blob/master/mdtests/freeing_a_block_moved_out_unnamed_may_free_the_one_moved_in.md),
+even one another owner holds, so the values in those blocks are lost too.
+Take a block out before such a free to keep its value.
+
 The clauses apply to unconditional, unit, owned resources. They cannot
 be used in a body proof, even when selecting a previously assumed
 interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
 apply the promises to the element. The vector slot remains writable.
+For a [Rust getter](../rust.md#returning-a-borrowed-element) that only
+forwards an intact output, Click carries the library's preservation of
+that owner through the call. A store or another call in the getter
+requires proving the returned value and its resources without that
+preservation. The getter cannot declare its own `moves_out` promise.
 In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
 two external functions transfer a generic cell through an opaque handle.
+
+An assumed interface can also describe read access to the hidden
+representation of an abstract resource. Give the input view a name with
+`views R(x) as input;` and return one composite with
+`projects S(result) from input;`. Its body must expose only views.
+The interface promises that this specific input covers the read-only
+pieces. The caller holds them through the returned composite, and
+consuming the composite releases the loan. An ordinary
+`produces S(result) from input;` still requires evidence of coverage.
+The [Rust indexing contracts](../library/index.md#vect-methods) use this
+rule to borrow an element without disclosing a vector's storage layout.
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
@@ -2473,6 +2541,16 @@ initialized by its own contract. A byte counts when a store wrote it or a fact
 such as a callee's `ensures defined(p[k])` covers it. Padding holds no value:
 a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
+So the callee may not read the padding of such a clause until it writes it or
+holds `defined` evidence
+(`mdtests/a_viewed_structs_padding_is_unwritten.md`,
+`mdtests/an_owned_structs_padding_reads_what_was_written.md`), and may not pass
+the object on as initialized bytes
+(`mdtests/a_viewed_struct_is_not_passed_on_as_bytes.md`). The same holds after
+unfolding a resource whose body names the object, and for the caller after a
+call that borrowed it with `owns`
+(`mdtests/a_callee_may_leave_a_lent_structs_padding_unwritten.md`). To let a
+callee read every byte, name them as bytes: `views (s as (uint8*))[0..8]`.
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
 object it constructs are exempt, since it runs on raw storage. A callee
@@ -2499,6 +2577,41 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
+
+Lending a range with `owns uninitialized` takes no initialization away unless
+the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+what the caller wrote before the call it may still read after it. Consuming the
+range and producing it `uninitialized` does take it away. The caller then needs
+a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`). When the call
+consumes a named resource, this takes away every write to memory the resource
+owns, through stored pointers and nested resources too
+(`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
+memory of a recursive resource such as a list. Consuming one takes away every
+earlier write that may lie in it, except where the caller still knows the value
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+way the bytes are lost, they are lost under every pointer equal to theirs
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
+about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
+is `a[3]`
+(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
+A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning. So must one that holds it as `owns uninitialized`, since
+its own caller may have written there
+(`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
+no call took away may stay unwritten
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A copy
+of written bytes over them counts as storing them
+(`mdtests/a_copy_writes_borrowed_bytes_a_call_lost.md`). A loop
+pass that loses such bytes stores to them before it ends
+(`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
+function `produces` them written
+(`mdtests/a_loop_may_lose_bytes_a_later_write_produces.md`). A function that
+also borrows a raw view may leave them lost.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
@@ -2563,7 +2676,8 @@ return, Click can automatically construct a missing token directly owed by
 Write `create(open_fd(result));` to create an intermediate token, for
 example before folding it into a composite resource.
 
-An abstract resource may declare fields, and nothing else:
+An abstract resource may declare fields, and after them the memory its
+instances own:
 `abstract resource obj(p: int32*) { field size: int32; }`. Its instances are
 named and carry their fields, as a declared resource's do, but it has no body:
 no proof folds, unfolds, or observes one. Only a contract produces or consumes
@@ -2584,6 +2698,30 @@ extern void pack(int32* p) {
     ensures o.size == old(p[0]);
 }
 ```
+
+`owns p[0..1];` after the fields makes each instance own that memory. A
+holder of the instance cannot write it, and cannot own it separately, so
+fields that describe it stay true
+(`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
+clause, `views`, `fact`, another resource, or a guard, is refused.
+
+An abstract resource without such a clause names no memory and holds no other
+resource, so it is separate from every range. `contains(box(c), memory(p[0..1]))`
+is refused wherever it is written
+(`mdtests/an_abstract_resource_does_not_contain_memory.md`), and so is one whose
+container is a declared resource that owns only abstract ones
+(`mdtests/a_resource_of_abstract_resources_does_not_contain_memory.md`). A
+clause may not rely on such a separation failing either. `separate` of abstract
+resources means held side by side, so two of the same one, `box(c)` and
+`box(c)`, are separate when both are held. A `separate` with a side that names no
+memory is refused under `not`, in an `implies` premise and in a condition
+(`mdtests/a_contract_cannot_deny_an_abstract_resource_s_separation.md`,
+`mdtests/two_of_an_abstract_resource_are_separate.md`). A
+library handle that keeps a caller's memory owns it by the clause above
+(`mdtests/an_abstract_resource_keeps_the_memory_it_owns.md`). A declared
+resource holds what its body says and nothing else: a trusted contract that puts
+other memory in one is false, and Click does not refuse it when the body names
+some memory.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared
@@ -3253,6 +3391,12 @@ resource list(node: struct node*) {
 }
 ```
 
+A body reads only the names its declaration binds: its parameters, fields and
+witnesses, a match arm's constructor bindings, a clause's own binder, and
+program functions by address, as in `Contract(&f)`. Any other name, including
+a C global or a variable of the function that folds the resource, is refused
+at the declaration as an unknown name; pass its value as a parameter instead.
+
 A body may also bind an existential pointer with `let name: type where
 proposition;`. The witness is in scope for every later clause, and the `where`
 proposition is one of the body's pure facts:
@@ -3430,7 +3574,11 @@ place and arguments are built from parameters and constants. A place reached
 through memory the function may change, such as `consumes p->data[0..1];`
 with `produces p->data[0..1];` or `consumes list(node->next);` with
 `produces list(node->next);`, is read at entry by `consumes` and at exit by
-`produces`, can name a different object, and stays a pair. Keep the separate
+`produces`, can name a different object, and stays a pair. So does
+`consumes uninitialized(X);` with `produces uninitialized(X);`: unlike
+`owns uninitialized(X);`, it lets the function return bytes unwritten that its
+caller had written
+(`mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md`). Keep the separate
 verbs for one-way transfers and resource transformations.
 
 A return-side clause is the caller's view, so its arguments are read that way.
@@ -3914,15 +4062,27 @@ library's `strlen` declares `let n: uint64;` and views `cstr_at(bytes, n)`,
 so a sidecar writes `step(strlen, { n: 2u64 })`
 (`mdtests/cstr_readable_witness_stated_before_call.md`).
 
-The selected `modeled-pthread` runtime declares named mutex binders too.
-Initialization takes `state` and produces `lifetime`; destruction takes
-`lifetime`. For example, initialization can be written
-`let { lifetime: life } = step(pthread_mutex_init, { state: initial });`
-and destruction as
-`step(pthread_mutex_destroy, { lifetime: life });`.
-The input/output names belong to the runtime declaration; `life` and `initial`
-are caller names. The former initialization key `invariant` is no longer
-accepted. See the [checked lifecycle example](https://github.com/clicklang/click/blob/master/mdtests/mutex_lifetime_named_runtime.md).
+The [pthread contracts](../library/index.md#pthread-contracts) choose the keys
+in their call maps. The caller names the instances. In
+[`mdtests/type_of_lifecycle.md`](https://github.com/clicklang/click/blob/master/mdtests/type_of_lifecycle.md),
+`bytes` names the storage and `before` names the folded state to protect.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes, state: before });
+    let { guard: g, state: prior } = step(pthread_mutex_lock, { access: live });
+```
+
+The proof unfolds `prior`, writes the cell and folds `replacement`.
+
+<!-- verified-example: mdtests/type_of_lifecycle.md -->
+```click
+    step(pthread_mutex_unlock, { access: live, guard: g, state: replacement });
+    let { storage: raw, state: after } = step(pthread_mutex_destroy, { lifetime: live });
+```
+
+An empty mutex has no `state` instance. Automatic storage needs no
+`storage` binder. The old initialization key `invariant` is unavailable.
 
 A preserving helper may declare `owns lifetime: mutex_live(mu)` or
 `owns guard: mutex_guard(mu)` and receive the named authority through an
@@ -3937,10 +4097,20 @@ authority and name when the helper returns. Nested helper calls follow the same
 rule. Unary `mutex_use` permits balanced locking without granting protected
 payload ownership. See the [checked nested example](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_named_nested_call.md).
 
-Named primitive children and theorem parameters, and general
-consuming/producing primitive helper clauses remain unsupported. The complete
-[mutex contract design](../../internals/mutex-resource-contracts.md) distinguishes
-these supported forms from the planned protected-state and storage outputs.
+A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+depends on a preserved use of the same mutex. Ordinary clauses can
+transfer the folded state, its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
+or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+with `type_of(access.payload)`. A call can transfer several guards and
+borrow other resources. A consumed and produced guard on one use requires
+a new acquisition. Named primitive children and theorem parameters remain
+unsupported.
+
+With the same call syntax, `let { child: writing } = step(pthread_create);`
+names a [completion](../../concepts/resources.md#thread-completions). On
+success, `step(pthread_join, { child: writing });` collects that invocation's
+outputs. The failure branch owns no such right. A verified forwarding
+helper chooses its own input or output name.
 
 Every call step has one output bundle. The `result` key names the C value;
 other keys name the contract's produced resources. The pattern selects names
@@ -4015,11 +4185,12 @@ and heap allocation.
 resource has exclusive unit ownership, no view, and no memory authority.
 Use `owns mutex_guard(mu)` inside a declared-resource body. Folding consumes
 the existing guard and unfolding returns it; proving `held(mu)` cannot create
-it. Contracts may preserve a direct `owns mutex_guard(mu)` input or a folded
-guard-bearing instance. Independently checked helpers can unfold and refold
-wrappers, but cannot change mutex protocols. Direct clauses return the entry
-acquisition. Named primitive binders and consumed/produced guards remain
-unsupported.
+it. A preserving helper returns the same acquisition it received, either
+through a direct `owns g: mutex_guard(mu)` clause or a folded wrapper.
+A helper with a named preserved `mutex_use` may instead declare
+`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. Its proof
+must acquire or release the selected mutex and transfer any exposed state
+in the same direction as the guard. A worker cannot receive a guard.
 
 As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
 the current state. `at(point, mutex_guard(mu))` describes the acquisition at
@@ -4035,8 +4206,9 @@ reacquired. Describing an acquisition confers no ownership.
 **Declaration:** `abstract resource mutex_live(mutex: void*);`
 
 **Meaning:** Owns the lifecycle authority for one initialization of a modeled
-mutex. Initialization creates this exclusive unit resource. Locking currently
-requires it to be available; destruction consumes it. A previous initialization's
+mutex. Initialization creates this exclusive unit resource. The lifecycle
+owner can lock the mutex or lend use permission. Destruction consumes the
+owner once all uses and acquisitions have ended. A previous initialization's
 owner cannot authorize operations after reinitialization at the same address.
 It supplies neither an acquisition nor memory access, and cannot be viewed or
 counted.
@@ -4051,9 +4223,9 @@ the current state. Use `at(point, mutex_live(mu))` to describe a saved
 initialization, including one that has since been destroyed.
 
 Initialization requires owned, aligned storage and reserves it against ordinary
-writes until destruction. Synchronous helpers can borrow lifetime permission
-through `mutex_use`. Worker transfer, named primitive binders, and lifecycle
-`consumes`/`produces` contracts remain unsupported.
+writes until destruction. A preserving contract can name its input with
+`owns life: mutex_live(mu)`. Helpers and workers can borrow permission
+through `mutex_use`. Only the runtime can create or retire a lifetime.
 
 Automatic objects containing initialized mutexes cannot leave scope until
 those mutexes are destroyed, even when their authority is folded away. This
@@ -4075,13 +4247,13 @@ helper contract. Calls borrow an available `mutex_live(mu)` owner or reborrow
 an existing use permission; returning restores that exact source. A helper's
 input grants neither lifecycle ownership nor protected-memory access.
 
-The current implementation supports synchronous preserving helpers and nested
-calls, including contracts with ordinary owned memory and stable views. It
-retains the protocol freeze: initialization, destruction, acquisition, and
-release inside these helpers remain unsupported. `views`, quantities, named
-primitive binders, consumed/produced use permissions, and worker transfer are
-also unsupported. Missing call-site authority is reported as
-`Requires owns mutex_use(mu)`.
+A helper may name this permission, lend it to a nested call, or lock and
+unlock the mutex. A typed permission `mutex_use(mu, P(args))` lets the
+helper access a fresh instance of `P(args)` while holding the guard.
+A worker borrows its permission until join, leaving the parent a retained
+share. Neither borrower can initialize or destroy that mutex. Use permissions
+do not admit `views`, quantities or direct `consumes`/`produces` clauses.
+Missing call-site authority is reported as `Requires owns mutex_use(mu)`.
 
 **Verified use:** [`mdtests/mutex_use_contract.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_contract.md)
 and [`mdtests/mutex_use_mixed.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_mixed.md).
@@ -4191,6 +4363,9 @@ An equality between snapshots is an ordinary proposition. Use it in a
 postcondition, an invariant or a `have` step. A whole-range copy can
 preserve a complete pointer. Equal numbers alone cannot establish equal
 representations. Neither equality gives permission to access storage.
+To read a typed value from equal snapshots, apply
+[`bytes::decode_signed`](../library/index.md#bytesdecode_signed) or its
+unsigned or pointer counterpart at both pointers.
 See [byte representations](../../internals/byte-representation.md).
 
 **Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
@@ -4506,7 +4681,10 @@ Range proposition helpers:
 
 `.all` lowers to a guarded bounded universal proposition. `.any` lowers to a
 bounded existential proposition when its bounds are symbolic; concrete `.any`
-ranges still unroll to a finite disjunction. While lowering the range body, the
+ranges still unroll to a finite disjunction. The endpoints
+are machine integers, and the item has the type C compares the two at:
+`(0..n)` ranges over `int64` where `n` is one
+(`mdtests/a_range_item_has_its_endpoints_type.md`). While lowering the range body, the
 elaborator assumes the item is inside the range, so bodies such as `p[k] == x`
 can use `viewable(p[lo..hi])` for memory safety.
 
@@ -4625,7 +4803,8 @@ including a typed struct pointer, field, or resource parameter. A pointer to
 a struct's initial member converted this way points to the struct (C11
 6.7.2.1p15), so its bounds are the struct's. `pointer as (uint8 *) as (struct T
 *)` converts from the byte view of the pointer's allocation, as C code that
-steps back from a member with `container_of` does. This explicit
+steps back from a member with `container_of` does. The converted pointer may be
+displaced first, as in `((pointer as (uint8 *)) + 8) as (struct T *)`. This explicit
 form retains the target layout on the expression and does not assign a layout
 to the source parameter. Integer and function-pointer operands are rejected.
 Source const qualifications survive the conversion; field reads and writes
@@ -4633,6 +4812,7 @@ still require their ordinary memory permissions. Put `old(...)` or `at(...)`
 around the complete cast or field expression to read at another point.
 
 <!-- verified-example: mdtests/contract_object_pointer_casts.md -->
+<!-- verified-example: mdtests/a_contract_casts_a_displaced_byte_view_to_a_struct.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_missing_view.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_const_write.md -->
 <!-- verified-example: mdtests/contract_object_pointer_casts_rejects_integer.md -->
@@ -4911,7 +5091,7 @@ comparison or a connective of comparisons: `function positive(x: int32) ->
 bool { x > 0 }`. A call of it written alone is a claim, `ensures
 positive(3);`. See [Booleans](#booleans).
 
-A range's endpoints are both `int32`, both `uint64`, or both `Integer`, and
+A fold's endpoints are both `int32`, both `uint64`, or both `Integer`, and
 its item has that type. A `uint64` range is what a function over a `size_t`
 or `usize` index uses, `(0..end).fold(...)` with `end: uint64`; a nonnegative
 literal at the other end is that number

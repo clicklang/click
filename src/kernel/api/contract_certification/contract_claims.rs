@@ -1594,14 +1594,12 @@ fn prepare_closing_path(
         });
     }
 
-    // A certificate can instantiate exit terms by variable substitution,
-    // which intentionally rebuilds structural resources without old graph
-    // equalities. Publish that explicit output once at path preparation,
-    // before any individual claim consumes it. Already published persistent
-    // outputs keep their pairing; claim lookup must never attach a cold frame.
+    // Bind the exit revision to this path's graph before checking claims.
+    // A producer that instantiates exit terms must have registered the
+    // resulting resources without importing the previous graph's equalities.
     claim_exit_state
         .resources()
-        .synchronize_memory_equalities(&assumptions);
+        .admit_memory_input(&assumptions);
 
     Ok(CertifiedFunctionClaimPath {
         completion_path_origin: None,
@@ -1997,24 +1995,11 @@ fn function_claim_holds_on_prepared_path(
                 .map_err(|error| {
                     ContractClosingRefusal::ReturnResource(claim.key().clone(), error)
                 })?;
-            if !expected.facts().iter().all(|fact| {
-                resource_context_satisfies_definitional_fact(
-                    exit_state.resources(),
-                    fact,
-                    function.composite_resource_definitions(),
-                    &exit_state.program_point(),
-                    assumptions,
-                )
-            }) {
-                return Ok(false);
-            }
-            // Definitional validation answers each clause from the whole exit
-            // state. The prefix is one multiset: consume it jointly so one
-            // exclusive unit, or a folded composite and its own body child,
-            // cannot certify two clauses.
-            crate::kernel::functions::jointly_consume_returned_resource_units(
+            // The prefix is one multiset, so no unit certifies two clauses.
+            crate::kernel::functions::returned_resources_established(
                 exit_state.resources(),
                 &expected,
+                &exit_state.program_point(),
                 exit_state,
                 function.contract_interface(),
                 assumptions,

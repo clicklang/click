@@ -168,7 +168,7 @@ pub(super) fn select_comparison_identity(
     let (memory, pointer, kind) = selected.as_ref().unwrap_or(&written).written_read_parts();
     let bytes = narrow_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, kind.access_extent(bytes))
         .unwrap_or_else(|| memory.clone().for_exact_read());
     (
         ScalarReadComparisonIdentity::new(version, original_pointer, kind),

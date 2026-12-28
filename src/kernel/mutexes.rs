@@ -10,9 +10,9 @@
 //! and initialization before a pthread call can use these transitions.
 
 mod assumed_protocol;
-pub(super) mod helper_contracts;
+pub(super) mod guard_transfers;
 pub(super) use assumed_protocol::{
-    OpaqueMutexAcquisitions, opaque_runtime_transition_with_payload,
+    OpaqueMutexAcquisitions, opaque_runtime_transition_with_selected_use,
 };
 mod direct_loop_guard;
 #[cfg(any(test, feature = "test-support"))]
@@ -86,7 +86,8 @@ use super::borrows::{BorrowHoldId, BorrowLedger, BorrowParticipantId, MutexUseBi
 use crate::persistent::PersistentMap;
 
 use super::{
-    Address, ExecutionState, PureFactContext, Resource, ResourceFact, StoredConditionTerm,
+    Address, ExecutionState, InstanceId, PureFactContext, Resource, ResourceFact,
+    StoredConditionTerm,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -542,7 +543,7 @@ pub(super) struct MutexInputReservations {
     guard_unnamed: bool,
     guards: PersistentMap<Address, ResourceFact>,
     lifetimes: PersistentMap<Address, ResourceFact>,
-    helper_return: Option<Arc<helper_contracts::HelperReturnPermission>>,
+    exports: Arc<std::collections::BTreeMap<Address, guard_transfers::GuardOutput>>,
 }
 
 // Input descriptions are immutable after entry. Compare their identity, not
@@ -579,7 +580,7 @@ impl MutexInputReservations {
             guard_unnamed: false,
             guards: PersistentMap::default(),
             lifetimes: PersistentMap::default(),
-            helper_return: None,
+            exports: Default::default(),
         }
     }
 
@@ -810,6 +811,26 @@ pub(super) fn use_resource(state: &ExecutionState, mutex: &Address) -> ResourceF
                 initialization: None,
                 mutex: mutex.clone(),
             }))
+        })
+}
+
+/// An omitted unlock input normally continues the acquisition's binder.
+/// A call may instead have supplied the state under an ordinary output
+/// binder, or the body may have folded a replacement. Use the same unique
+/// owned shape lookup as a call only when a declaration authorizes
+/// replacement. Release still checks the actual type.
+fn implicit_release_instance<'a>(
+    state: &'a ExecutionState,
+    acquired: Option<&super::ResourceInstance>,
+    declared: Option<&super::ResourceDescription>,
+) -> Option<&'a super::ResourceInstance> {
+    acquired
+        .and_then(|instance| state.resources.owned_instance(instance.identity()))
+        .or_else(|| {
+            let description = declared?;
+            state
+                .resources
+                .unique_owned_instance_of_shape(description.family(), description.arguments().len())
         })
 }
 
@@ -1083,21 +1104,37 @@ impl MutexContext {
         mut self,
         mutex: &Address,
         bytes: u32,
+        selected: Option<super::AuthorityId>,
         assumptions: &PureFactContext,
     ) -> Result<Self, &'static str> {
         if storage_is_automatic(&self.state, mutex, bytes, assumptions) {
-            return Ok(self);
+            return if selected.is_none() {
+                Ok(self)
+            } else {
+                Err("automatic mutex storage is already supplied by its local object")
+            };
         }
         let ledger = self.state.mutex_ledger.as_ref().expect("mutex ledger");
         if ledger.get(mutex).is_none() {
             return Err("initialized mutex storage is missing from its ledger");
         }
+        let selected = selected
+            .map(|name| {
+                self.state
+                    .resolve_named_authority(name)
+                    .ok_or("mutex initialization requires the selected owned storage")
+            })
+            .transpose()?;
         self.state.resources = self
             .state
             .resources
-            .clone()
-            .without_owned_storage_access(mutex, bytes, assumptions)
-            .ok_or("mutex initialization requires owned storage")?;
+            .fork_with_equalities(assumptions)
+            .without_selected_storage(mutex, bytes, selected, assumptions)
+            .ok_or(if selected.is_some() {
+                "selected storage does not own the mutex object"
+            } else {
+                "mutex initialization requires owned storage"
+            })?;
         self.state.mutex_ledger = Some(ledger.with_storage_consumed(mutex));
         Ok(self)
     }
@@ -1123,7 +1160,7 @@ impl MutexContext {
         let mut state = self.state.clone();
         state.resources = state
             .resources
-            .insert_checked_mutex_authority(initialization.resource_fact(&mutex))
+            .insert_checked_exclusive_authority(initialization.resource_fact(&mutex))
             .map_err(|_| "mutex lifetime authority conflicts with current resources")?;
         state.mutex_ledger = Some(ledger.with_inserted(
             mutex,
@@ -1234,7 +1271,7 @@ impl MutexContext {
         let mut state = self.state.clone();
         let initialization = MutexInitialization::fresh(storage_bytes)?;
         state.resources = resources
-            .insert_checked_mutex_authority(initialization.resource_fact(&mutex))
+            .insert_checked_exclusive_authority(initialization.resource_fact(&mutex))
             .map_err(|_| "mutex lifetime authority conflicts with current resources")?;
         state.mutex_ledger = Some(ledger.with_inserted(
             mutex,
@@ -1509,44 +1546,99 @@ impl MutexContext {
         })
     }
 
-    /// This entry is intentionally not exposed as surface syntax until calls
-    /// can transport use occurrences and returned guard dependencies.
+    /// Move the single escrowed assertion under its output binder, retaining
+    /// its recorded observations and mint. No projection can create a payload.
+    fn bind_payload(
+        &self,
+        invariant: &mut Option<ResourceFact>,
+        output: Option<InstanceId>,
+    ) -> Result<(), MutexTransitionError> {
+        let Some(identity) = output else {
+            return Ok(());
+        };
+        let Some(ResourceFact::Own(Resource::Instance(instance), _)) = invariant else {
+            return Err("this mutex has no protected state to bind".into());
+        };
+        if self.state.resources.owned_instance(identity).is_some() {
+            return Err("mutex state output is already owned".into());
+        }
+        instance.identity = identity;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(super) fn acquire_using(
         &self,
         mutex: &Address,
         usage: MutexUseBinding,
         assumptions: &PureFactContext,
     ) -> Result<(Self, MutexGuard), MutexTransitionError> {
-        self.acquire_with_use(mutex, Some(usage), assumptions)
+        self.acquire_with_use(mutex, Some(usage), None, assumptions)
     }
 
+    #[cfg(test)]
     pub(super) fn acquire(
         &self,
         mutex: &Address,
         assumptions: &PureFactContext,
     ) -> Result<(Self, MutexGuard), MutexTransitionError> {
-        self.acquire_with_use(mutex, None, assumptions)
+        self.acquire_with_use(mutex, None, None, assumptions)
     }
 
     fn acquire_with_use(
         &self,
         mutex: &Address,
         usage: Option<MutexUseBinding>,
+        output: Option<InstanceId>,
         assumptions: &PureFactContext,
     ) -> Result<(Self, MutexGuard), MutexTransitionError> {
         if let Some(opened) = self.open_direct_loop_guard(mutex, assumptions)? {
-            return opened.acquire_with_use(mutex, usage, assumptions);
+            return opened.acquire_with_use(mutex, usage, output, assumptions);
         }
         if let Some(concrete) = self.materialize_loop_mutex(mutex, assumptions)? {
-            return concrete.acquire_with_use(mutex, usage, assumptions);
+            return concrete.acquire_with_use(mutex, usage, output, assumptions);
         }
+        let (mut context, guard, invariant) =
+            self.begin_acquisition(mutex, usage, output, assumptions)?;
+        let resources = self.state.resources.clone();
+        let resources = if let Some(invariant) = &invariant {
+            resources
+                .try_compose_with_facts_delaying_normalization([invariant.clone()], assumptions)
+                .map_err(|error| {
+                    MutexTransitionError::OwnedRefusal(format!(
+                        "mutex invariant conflicts with current authority: {error}"
+                    ))
+                })?
+        } else {
+            resources
+        };
+        context.state.resources = resources
+            .insert_checked_exclusive_authority(guard.resource_fact())
+            .map_err(|error| {
+                MutexTransitionError::OwnedRefusal(format!(
+                    "mutex guard conflicts with current authority: {error}"
+                ))
+            })?;
+        Ok((context, guard))
+    }
+
+    /// Establish heldness and the lifetime hold. The direct operation hands
+    /// out the two resources above. A verified call supplies its own output
+    /// partition, which may describe the contents in an unfolded form.
+    fn begin_acquisition(
+        &self,
+        mutex: &Address,
+        usage: Option<MutexUseBinding>,
+        output: Option<InstanceId>,
+        assumptions: &PureFactContext,
+    ) -> Result<(Self, MutexGuard, Option<ResourceFact>), MutexTransitionError> {
         if self.state.preserves_mutex_protocols {
             return Err(MutexTransitionError::Refusal(
                 "preserving mutex contracts cannot change mutex protocols",
             ));
         }
         let ledger = self.state.mutex_ledger.as_ref().expect("mutex ledger");
-        let (initialization, invariant, interface) = match ledger.get(mutex) {
+        let (initialization, mut invariant, interface) = match ledger.get(mutex) {
             Some(MutexEntry::Unlocked {
                 initialization,
                 invariant,
@@ -1590,18 +1682,7 @@ impl MutexContext {
             }
             (self.state.borrow_ledger.clone(), None)
         };
-        let resources = self.state.resources.clone();
-        let resources = if let Some(invariant) = &invariant {
-            resources
-                .try_compose_with_facts_delaying_normalization([invariant.clone()], assumptions)
-                .map_err(|error| {
-                    MutexTransitionError::OwnedRefusal(format!(
-                        "mutex invariant conflicts with current authority: {error}"
-                    ))
-                })?
-        } else {
-            resources
-        };
+        self.bind_payload(&mut invariant, output)?;
         let epoch = fresh_acquisition_epoch()?;
         let mut state = self.state.clone();
         state.borrow_ledger = borrow_ledger;
@@ -1610,18 +1691,11 @@ impl MutexContext {
             initialization,
             epoch,
         };
-        state.resources = resources
-            .insert_checked_mutex_authority(guard.resource_fact())
-            .map_err(|error| {
-                MutexTransitionError::OwnedRefusal(format!(
-                    "mutex guard conflicts with current authority: {error}"
-                ))
-            })?;
         state.mutex_ledger = Some(ledger.with_inserted(
             mutex.clone(),
             MutexEntry::Locked {
                 initialization,
-                invariant,
+                invariant: invariant.clone(),
                 interface,
                 epoch,
                 lifetime_hold,
@@ -1632,17 +1706,25 @@ impl MutexContext {
                 state,
                 runtime_borrow_transition,
             },
-            MutexGuard {
-                mutex: mutex.clone(),
-                initialization,
-                epoch,
-            },
+            guard,
+            invariant,
         ))
     }
 
+    #[cfg(test)]
     pub(super) fn acquire_current(
         &self,
         mutex: &Address,
+        assumptions: &PureFactContext,
+    ) -> Result<Self, MutexTransitionError> {
+        self.acquire_selected(mutex, None, None, assumptions)
+    }
+
+    pub(super) fn acquire_selected(
+        &self,
+        mutex: &Address,
+        source: Option<&ResourceFact>,
+        output: Option<InstanceId>,
         assumptions: &PureFactContext,
     ) -> Result<Self, MutexTransitionError> {
         // The resource occurrence selects the borrow; an address or a borrow
@@ -1651,7 +1733,13 @@ impl MutexContext {
         // A use description without a binding selects no borrow either: the
         // lifecycle authority, when the frame holds it, is the acquisition
         // route, and only its absence reports the missing use.
-        let unbound_use = match self.state.resources.mutex_use_candidate_at(mutex) {
+        let candidate = match source.map(ResourceFact::resource) {
+            Some(Resource::MutexLive(_)) => None,
+            Some(Resource::MutexUse(_)) => source,
+            Some(_) => return Err(MutexTransitionError::MissingUse(mutex.clone())),
+            None => self.state.resources.mutex_use_candidate_at(mutex),
+        };
+        let unbound_use = match candidate {
             Some(fact) => {
                 let Resource::MutexUse(identity) = fact.resource() else {
                     unreachable!()
@@ -1659,15 +1747,18 @@ impl MutexContext {
                 match identity.binding {
                     Some(usage) => {
                         return self
-                            .acquire_using(mutex, usage, assumptions)
+                            .acquire_with_use(mutex, Some(usage), output, assumptions)
                             .map(|(context, _)| context);
+                    }
+                    None if source.is_some() => {
+                        return Err(MutexTransitionError::MissingUse(mutex.clone()));
                     }
                     None => true,
                 }
             }
             None => false,
         };
-        match self.acquire(mutex, assumptions) {
+        match self.acquire_with_use(mutex, None, output, assumptions) {
             Err(MutexTransitionError::MissingLive(_)) if unbound_use => {
                 Err(MutexTransitionError::MissingUse(mutex.clone()))
             }
@@ -1675,34 +1766,61 @@ impl MutexContext {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn release_current(
         &self,
         mutex: &Address,
         assumptions: &PureFactContext,
     ) -> Result<Self, MutexTransitionError> {
+        self.release_selected(mutex, None, None, assumptions)
+    }
+
+    pub(super) fn release_selected(
+        &self,
+        mutex: &Address,
+        source: Option<&ResourceFact>,
+        input: Option<InstanceId>,
+        assumptions: &PureFactContext,
+    ) -> Result<Self, MutexTransitionError> {
         if let Some(opened) = self.open_direct_loop_guard(mutex, assumptions)? {
-            return opened.release_current(mutex, assumptions);
+            return opened.release_selected(mutex, source, input, assumptions);
         }
         if let Some(concrete) = self.materialize_loop_mutex(mutex, assumptions)? {
-            return concrete.release_current(mutex, assumptions);
+            return concrete.release_selected(mutex, source, input, assumptions);
         }
         if self.state.preserves_mutex_protocols {
             return Err("preserving mutex contracts cannot change mutex protocols".into());
         }
         let ledger = self.state.mutex_ledger.as_ref().expect("mutex ledger");
-        let (previous, initialization, epoch) = match ledger.get(mutex) {
-            Some(MutexEntry::Locked {
-                invariant,
-                initialization,
-                epoch,
-                ..
-            }) => (invariant, *initialization, *epoch),
-            _ => return Err(MutexTransitionError::MissingGuard(mutex.clone())),
-        };
-        let guard = MutexGuard {
-            mutex: mutex.clone(),
+        let Some(MutexEntry::Locked {
+            invariant: previous,
             initialization,
             epoch,
+            lifetime_hold,
+            interface,
+        }) = ledger.get(mutex)
+        else {
+            return Err(MutexTransitionError::MissingGuard(mutex.clone()));
+        };
+        if let Some(source) = source {
+            let held_by = lifetime_hold.map(|(_, _, usage)| usage);
+            let selected = match source.resource() {
+                Resource::MutexUse(usage) => Some(
+                    usage
+                        .binding
+                        .ok_or_else(|| MutexTransitionError::MissingUse(mutex.clone()))?,
+                ),
+                Resource::MutexLive(_) => None,
+                _ => return Err(MutexTransitionError::MissingUse(mutex.clone())),
+            };
+            if selected != held_by {
+                return Err("guard lifetime belongs to a different selected mutex_use".into());
+            }
+        }
+        let guard = MutexGuard {
+            mutex: mutex.clone(),
+            initialization: *initialization,
+            epoch: *epoch,
         };
         if !self
             .state
@@ -1713,32 +1831,50 @@ impl MutexContext {
         }
         let restored = match previous {
             Some(ResourceFact::Own(Resource::Instance(instance), _)) => {
-                let current = self
-                    .state
-                    .resources
-                    .owned_instance(instance.identity())
-                    .ok_or_else(|| {
-                        MutexTransitionError::MissingInvariant(
-                            previous.clone().expect("guarded invariant"),
-                        )
-                    })?;
+                let current = match input {
+                    Some(id) => self.state.resources.owned_instance(id),
+                    None => implicit_release_instance(
+                        &self.state,
+                        Some(instance),
+                        interface.as_ref().map(|declared| declared.description()),
+                    ),
+                }
+                .ok_or_else(|| {
+                    MutexTransitionError::MissingInvariant(
+                        previous.clone().expect("guarded invariant"),
+                    )
+                })?;
                 Some(ResourceFact::own(Resource::Instance(current.clone())))
+            }
+            _ if input.is_some() => {
+                return Err("this mutex has no protected state to return".into());
             }
             _ => previous.clone(),
         };
         self.release_with_invariant(guard, restored, assumptions)
     }
 
+    #[cfg(test)]
     pub(super) fn destroy(
         &self,
         mutex: &Address,
         assumptions: &PureFactContext,
     ) -> Result<Self, MutexTransitionError> {
+        self.destroy_selected(mutex, None, None, assumptions)
+    }
+
+    pub(super) fn destroy_selected(
+        &self,
+        mutex: &Address,
+        output: Option<InstanceId>,
+        storage: Option<super::AuthorityId>,
+        assumptions: &PureFactContext,
+    ) -> Result<Self, MutexTransitionError> {
         if let Some(opened) = self.open_direct_loop_guard(mutex, assumptions)? {
-            return opened.destroy(mutex, assumptions);
+            return opened.destroy_selected(mutex, output, storage, assumptions);
         }
         if let Some(concrete) = self.materialize_loop_mutex(mutex, assumptions)? {
-            return concrete.destroy(mutex, assumptions);
+            return concrete.destroy_selected(mutex, output, storage, assumptions);
         }
         if self.state.preserves_mutex_protocols {
             return Err(MutexTransitionError::Refusal(
@@ -1746,7 +1882,7 @@ impl MutexContext {
             ));
         }
         let ledger = self.state.mutex_ledger.as_ref().expect("mutex ledger");
-        let invariant = match ledger.get(mutex) {
+        let mut invariant = match ledger.get(mutex) {
             Some(MutexEntry::Unlocked { invariant, .. }) => invariant.clone(),
             Some(MutexEntry::Locked { .. } | MutexEntry::ConditionalLoop { .. }) => {
                 return Err(MutexTransitionError::Refusal("cannot destroy a held mutex"));
@@ -1760,6 +1896,7 @@ impl MutexContext {
             .clone()
             .without_fact_delaying_normalization(&live, assumptions)
             .ok_or_else(|| MutexTransitionError::MissingLive(mutex.clone()))?;
+        self.bind_payload(&mut invariant, output)?;
         let resources = if let Some(invariant) = invariant {
             resources
                 .try_compose_with_facts_delaying_normalization([invariant], assumptions)
@@ -1771,6 +1908,7 @@ impl MutexContext {
         } else {
             resources
         };
+        let mut returned_storage = None;
         let resources = if ledger.storage_consumed(mutex) {
             // The ledger identifies the storage that initialization consumed.
             // Check its separation from the current frame, which may have
@@ -1780,21 +1918,27 @@ impl MutexContext {
                 .expect("initialized mutex")
                 .initialization()
                 .1;
+            let fact = ResourceFact::own_memory(storage_range(mutex, bytes));
+            returned_storage = storage.map(|id| (id, fact.clone()));
             resources
-                .try_compose_with_facts_delaying_normalization(
-                    [ResourceFact::own_memory(storage_range(mutex, bytes))],
-                    assumptions,
-                )
+                .try_compose_with_facts_delaying_normalization([fact], assumptions)
                 .map_err(|error| {
                     MutexTransitionError::OwnedRefusal(format!(
                         "destroyed mutex storage conflicts with current ownership: {error}"
                     ))
                 })?
+        } else if storage.is_some() {
+            return Err("automatic mutex storage returns to its local object".into());
         } else {
             resources
         };
         let mut state = self.state.clone();
         state.resources = resources;
+        if let Some((name, fact)) = returned_storage {
+            state = state
+                .bind_named_authority(name, &fact)
+                .map_err(|_| "returned storage requires a fresh name for its owned range")?;
+        }
         let next = ledger.without(mutex);
         state.mutex_ledger = next.has_any_mutex().then_some(next);
         Ok(Self {
@@ -1857,11 +2001,15 @@ impl MutexContext {
         };
         if !restores_description {
             if interface.is_some() {
-                return Err(MutexTransitionError::MissingInvariant(
-                    previous
-                        .clone()
-                        .expect("declared invariant has an escrowed assertion"),
-                ));
+                let required = previous
+                    .clone()
+                    .expect("declared invariant has an escrowed assertion");
+                return Err(match restored {
+                    Some(supplied) => {
+                        MutexTransitionError::MismatchedInvariant { required, supplied }
+                    }
+                    None => MutexTransitionError::MissingInvariant(required),
+                });
             }
             return Err("mutex release requires the same resource instance".into());
         }
@@ -1887,6 +2035,23 @@ impl MutexContext {
         } else {
             self.state.resources.clone()
         };
+        let mut context = self.end_acquisition(guard, lifetime_hold, interface, restored)?;
+        context.state.resources = resources
+            .without_fact_delaying_normalization(&guard_fact, assumptions)
+            .ok_or("mutex guard cannot be consumed")?;
+        Ok(context)
+    }
+
+    /// Return a checked deposit to its initialization and end the hold on
+    /// the share that established this acquisition.
+    fn end_acquisition(
+        &self,
+        guard: MutexGuard,
+        lifetime_hold: Option<(BorrowHoldId, BorrowParticipantId, MutexUseBinding)>,
+        interface: Option<Arc<InitializedMutexInterface>>,
+        restored: Option<ResourceFact>,
+    ) -> Result<Self, MutexTransitionError> {
+        let ledger = self.state.mutex_ledger.as_ref().expect("mutex ledger");
         let mut state = self.state.clone();
         let mut runtime_borrow_transition = None;
         if let Some((hold, participant, usage)) = lifetime_hold {
@@ -1912,9 +2077,6 @@ impl MutexContext {
             runtime_borrow_transition = Some((borrows.clone(), participant, transition));
             state.borrow_ledger = Some(next);
         }
-        state.resources = resources
-            .without_fact_delaying_normalization(&guard_fact, assumptions)
-            .ok_or("mutex guard cannot be consumed")?;
         state.mutex_ledger = Some(ledger.with_inserted(
             guard.mutex,
             MutexEntry::Unlocked {
@@ -1927,6 +2089,49 @@ impl MutexContext {
             state,
             runtime_borrow_transition,
         })
+    }
+}
+
+/// An acquisition follows the same checked exchanges as a proof name.
+/// Its epoch, holder and protected ownership never change. A sibling that
+/// was not part of this join cannot take over an acquisition.
+pub(super) fn follow_joined_uses(
+    state: &mut ExecutionState,
+    updates: &[super::borrows::mutex_calls::MutexAuthorityUpdate],
+) {
+    for update in updates {
+        let Resource::MutexUse(old) = update.source.resource() else {
+            continue;
+        };
+        let mutex = &old.mutex;
+        if let Some(held) = &mut state.opaque_mutex_acquisitions
+            && let Some(receipt) = held.receipts.get(mutex)
+            && receipt.protocol.use_fact == update.source
+        {
+            let Resource::MutexUse(new) = update.derived.resource() else {
+                unreachable!("an assumed use has no recoverable owner")
+            };
+            let mut receipt = (**receipt).clone();
+            receipt.protocol.usage = new.binding.expect("joined share");
+            receipt.protocol.use_fact = update.derived.clone();
+            held.receipts = held
+                .receipts
+                .with_inserted(mutex.clone(), Arc::new(receipt));
+            held.identity = MutexLedger::fresh_identity();
+        }
+        if let Some(ledger) = &mut state.mutex_ledger
+            && let Some(mut entry) = ledger.get(mutex).cloned()
+            && let MutexEntry::Locked { lifetime_hold, .. } = &mut entry
+            && let Some((hold, holder, binding)) = *lifetime_hold
+            && Some(binding) == old.binding
+        {
+            *lifetime_hold = match update.derived.resource() {
+                Resource::MutexUse(new) => Some((hold, holder, new.binding.expect("joined share"))),
+                Resource::MutexLive(_) => None,
+                _ => unreachable!("mutex share recovery"),
+            };
+            *ledger = ledger.with_inserted(mutex.clone(), entry);
+        }
     }
 }
 
@@ -1958,6 +2163,41 @@ impl MutexLedger {
 
     fn get(&self, mutex: &Address) -> Option<&MutexEntry> {
         self.storage.entries.get(mutex)
+    }
+
+    /// An empty initialized mutex still has lifetime and storage obligations,
+    /// but there are no protected observations for workers to invalidate.
+    pub(super) fn is_empty_unlocked(&self, mutex: &Address) -> bool {
+        matches!(
+            self.get(mutex),
+            Some(MutexEntry::Unlocked {
+                invariant: None,
+                interface: None,
+                ..
+            })
+        )
+    }
+
+    /// Only the hold on this exact retained sibling may accompany it back
+    /// to the concrete lifetime owner when the parent collects its last share.
+    pub(super) fn guard_hold_on(
+        &self,
+        source: &ResourceFact,
+        caller: BorrowParticipantId,
+    ) -> Option<(BorrowHoldId, ResourceFact)> {
+        let Resource::MutexUse(usage) = source.resource() else {
+            return None;
+        };
+        let MutexEntry::Locked {
+            initialization,
+            lifetime_hold: Some((hold, holder, binding)),
+            ..
+        } = self.get(&usage.mutex)?
+        else {
+            return None;
+        };
+        (*holder == caller && Some(*binding) == usage.binding)
+            .then(|| (*hold, initialization.resource_fact(&usage.mutex)))
     }
 
     /// The type authenticated by this initialization, without exposing an
@@ -2019,6 +2259,9 @@ impl MutexLedger {
     /// observed it; once it has been forgotten later derivations name only
     /// forgotten memory and forget nothing further. The fresh instance's
     /// footprint is not derived here: unfolding names it in current memory.
+    ///
+    /// `kept_owners` is what the running thread owns outside the mutex. It is
+    /// asked for only when part of the footprint has no name.
     pub(super) fn havoc_protected_for_call(
         state: &ExecutionState,
         mutex: &Address,
@@ -2027,6 +2270,7 @@ impl MutexLedger {
         assumptions: &PureFactContext,
         budget: &mut super::ExecutionBudget,
         site: ProtocolSite<'_>,
+        kept_owners: impl FnOnce() -> super::ResourceContext,
     ) -> Result<(ExecutionState, Vec<super::MemoryRange>), MutexTransitionError> {
         let Some(ledger) = state.mutex_ledger.as_ref() else {
             return Ok((state.clone(), Vec::new()));
@@ -2045,35 +2289,6 @@ impl MutexLedger {
         let Resource::Instance(previous) = invariant.resource() else {
             return Err("typed mutex call requires a folded protected resource".into());
         };
-        let ranges = super::functions::checked_owned_memory_ranges(
-            invariant,
-            definitions,
-            site.reads(state),
-            assumptions,
-        )
-        .ok_or("protected mutex resource has no checked memory footprint")?;
-        let memory = if ranges.is_empty() {
-            state.memory().clone()
-        } else {
-            let kept = ranges
-                .iter()
-                .any(super::MemoryRange::is_unnamed_footprint)
-                .then(|| {
-                    super::functions::call_kept_ownership(
-                        &state.owners_kept_outside_open_members(&state.resources, assumptions),
-                        definitions,
-                        assumptions,
-                    )
-                });
-            state.memory().clone().with_call_memory_havoc(
-                budget
-                    .allocate_kernel_variable()
-                    .map_err(|_| "protected memory forgetting exceeded its budget")?,
-                &ranges,
-                assumptions,
-                kept.as_ref(),
-            )
-        };
         let fresh = assumed_protocol::mint_protected_instance(
             interface.description(),
             Some(definition),
@@ -2088,7 +2303,15 @@ impl MutexLedger {
                 .and_then(|introduced| introduced.mint_id),
             crate::kernel::model_fields::minted_instance_origins(&fresh),
         );
-        site.install(&mut next, memory, &ranges, assumptions);
+        let ranges = Self::forget_escrow(
+            &mut next,
+            invariant,
+            definitions,
+            assumptions,
+            budget,
+            site,
+            kept_owners,
+        )?;
         next.mutex_ledger = Some(ledger.with_inserted(
             mutex.clone(),
             MutexEntry::Unlocked {
@@ -2098,6 +2321,48 @@ impl MutexLedger {
             },
         ));
         Ok((next, ranges))
+    }
+
+    /// Forget the entry footprint of an escrow that a call can open.
+    /// A guard output makes the protected pieces ordinary call outputs,
+    /// while a preserving use also replaces the folded deposit.
+    fn forget_escrow(
+        state: &mut ExecutionState,
+        invariant: &ResourceFact,
+        definitions: &Arc<[super::CompositeResourceDefinition]>,
+        assumptions: &PureFactContext,
+        budget: &mut super::ExecutionBudget,
+        site: ProtocolSite<'_>,
+        kept_owners: impl FnOnce() -> super::ResourceContext,
+    ) -> Result<Vec<super::MemoryRange>, MutexTransitionError> {
+        let ranges = super::functions::checked_owned_memory_ranges(
+            invariant,
+            definitions,
+            site.reads(state),
+            assumptions,
+        )
+        .ok_or("protected mutex resource has no checked memory footprint")?;
+        let memory = if ranges.is_empty() {
+            state.memory().clone()
+        } else {
+            let kept = ranges
+                .iter()
+                .any(super::MemoryRange::is_unnamed_footprint)
+                .then(|| {
+                    super::functions::call_kept_ownership(&kept_owners(), definitions, assumptions)
+                        .keeping_cells()
+                });
+            state.memory().clone().with_call_memory_havoc(
+                budget
+                    .allocate_kernel_variable()
+                    .map_err(|_| "protected memory forgetting exceeded its budget")?,
+                &ranges,
+                assumptions,
+                kept.as_ref(),
+            )
+        };
+        site.install(state, memory, &ranges, assumptions);
+        Ok(ranges)
     }
 
     /// Visit the queried block and provenance buckets that can alias it.
@@ -4493,6 +4758,7 @@ mod tests {
                 &assumptions,
                 &mut budget,
                 ProtocolSite::Own,
+                || state.resources.clone(),
             )
             .unwrap();
             let held = MutexContext::new(fresh)
@@ -4544,6 +4810,7 @@ mod tests {
             &assumptions,
             &mut budget,
             ProtocolSite::Own,
+            || released.state().resources.clone(),
         )
         .unwrap();
         let destroyed = MutexContext::new(fresh)

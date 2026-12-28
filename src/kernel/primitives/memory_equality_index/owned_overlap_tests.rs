@@ -37,7 +37,7 @@ fn indexed_ownership_overlap_keeps_geometry_and_persistent_branches() {
         );
     }
     let parent = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
-    parent.synchronize_memory_equalities(&empty);
+    parent.admit_memory_input(&empty);
     for (start, end, overlap) in [(0, 2, false), (0, 4, true), (6, 8, false)] {
         let added = owner(p.clone(), start, end);
         let _operation =
@@ -92,7 +92,7 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
         0,
         4,
     ));
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let field = at(11);
     let memory = SymbolicMemory::new().store(
         field.clone(),
@@ -132,7 +132,7 @@ fn incomplete_indexes_refuse_but_cold_maintained_coordinates_decide() {
         1,
     ));
     let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let _operation =
         crate::kernel::search::FastOperationScope::enter("unsupported ownership shape");
     assert!(matches!(
@@ -165,7 +165,7 @@ fn pooled_literal_ownership_keeps_the_existing_memory_algebra_policy() {
     );
     let resources =
         ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner(left, 0, 2));
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     assert!(matches!(
         resources.constant_owned_overlap(&owner(right.clone(), 0, 2), &facts),
         ConstantOwnedOverlap::Unsupported
@@ -281,7 +281,7 @@ fn a_complete_empty_class_is_clear_even_at_a_symbolic_coordinate() {
     let query = owner(pointer.clone(), 0, 4);
     let facts = PureFactContext::new();
     let context = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
-    context.synchronize_memory_equalities(&facts);
+    context.admit_memory_input(&facts);
     let _fast = crate::kernel::search::FastOperationScope::enter("empty symbolic-coordinate class");
     assert!(matches!(
         context.constant_owned_overlap(&query, &facts),
@@ -296,7 +296,7 @@ fn a_complete_empty_class_is_clear_even_at_a_symbolic_coordinate() {
         ),
         true,
     );
-    context.synchronize_memory_equalities(&alias);
+    context.admit_memory_input(&alias);
     assert!(!matches!(
         context.constant_owned_overlap(&query, &alias),
         ConstantOwnedOverlap::Clear

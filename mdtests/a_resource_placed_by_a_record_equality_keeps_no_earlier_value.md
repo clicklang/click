@@ -1,0 +1,58 @@
+# A resource placed by a record equality keeps no earlier value
+
+The contract says that `result.p` is the pointer it was passed, but not that `*result.p`
+is unchanged, so the value 2 of `y` from before the call is gone.
+
+```c filename=a_resource_placed_by_a_record_equality_keeps_no_earlier_value.c
+struct slot { int *p; };
+void hide(int *z);
+struct slot pass(struct slot x);
+void show(int *z);
+int f(void) {
+    int y = 2;
+    int z = 3;
+    struct slot a;
+    struct slot r;
+    a.p = &y;
+    hide(&z);
+    r = pass(a);
+    show(&z);
+    return y;
+}
+```
+
+```click
+abstract resource stash();
+resource box(q: int32*) { owns *q; }
+
+verifying "a_resource_placed_by_a_record_equality_keeps_no_earlier_value.c";
+
+extern void hide(int32* z) { moves_in box(z); produces stash(); }
+extern struct slot pass(struct slot x) {
+    consumes box(x.p);
+    produces box(result.p);
+    ensures result.p == x.p and *result.p > 0;
+}
+extern void show(int32* z) { consumes stash(); moves_out box(z); }
+
+int32 f() {
+    ensures result == 2;
+} by {
+    step_until(call(hide, 0).entry);
+    fold(box(&z));
+    step();
+    step_until(call(pass, 0).entry);
+    fold(box(&y));
+    step();
+    step_until(call(show, 0).entry);
+    step();
+    unfold(box(&y));
+    unfold(box(&z));
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+fail: result == 2
+```

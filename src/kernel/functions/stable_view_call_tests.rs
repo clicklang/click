@@ -3055,7 +3055,7 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
                 ResourceFact::own_memory(range)
             });
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(with_initialized_cells(

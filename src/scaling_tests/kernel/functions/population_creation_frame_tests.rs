@@ -186,8 +186,8 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                 )));
             let frontier = ResourceContext::new().unchecked_with_fact(head.clone());
             let mut facts = PureFactContext::new();
-            let mut resources =
-                ResourceContext::new().unchecked_with_facts([head.clone(), authority.clone()]);
+            let mut resources = ResourceContext::new_with_equalities(&facts)
+                .unchecked_with_facts([head.clone(), authority.clone()]);
             let mut retained = Vec::new();
             for index in 0..count {
                 let other = Address::symbolic(Variable(7_993_100 + index));
@@ -204,7 +204,7 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                     retained.push(owner);
                 }
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_resource_context(resources)

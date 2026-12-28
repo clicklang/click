@@ -1,4 +1,4 @@
-# Modeled pthread create/join, mutex, and publication specification, version 11
+# Modeled pthread create/join, mutex, and publication specification, version 15
 
 This trusted specification is an explicit assumption of a conditional Click
 client proof. It does not certify an operating system's pthread implementation.
@@ -49,9 +49,11 @@ Typed worker inputs `owns access: mutex_use(mu, counter_state(p))` receive a
 checked share of use authority. Creation lends the lifetime owner on the first
 use, retains a parent share, and splits a separate worker share on each success.
 Failure leaves the parent's authority unchanged. Join returns only that child's
-share into the current borrow ledger. Destruction requires every share to return;
-a saved pre-create state cannot replace the current state. Creation while the
-parent holds a guard remains outside this profile.
+share into the current borrow ledger. A guard on a reunited share follows that
+exchange, including the return of the original lifetime owner. The acquisition
+stays on the same thread and still requires unlock. Destruction requires every
+share to return. Creation while the parent holds a guard remains outside this
+profile.
 
 Protected observations are fresh at worker acquisition and at concrete summary
 calls. While workers remain, parent acquisition and release forget protected
@@ -66,9 +68,10 @@ not release this dependency. Distinct storage can still be released. Abstract
 preserving-guard contracts cannot yet retire allocations because their
 lifetime dependencies are not represented by checked lifecycle inputs.
 
-Functions cannot return with held guards or escrowed protected resources unless
-a preserving guard contract carries them. An unlocked empty mutex currently
-has no general return obligation. Automatic storage, however, cannot expire
+A function may preserve an input guard or return a guard it acquired on a
+preserved use share. Each exported guard must be owned at return and keep
+its own lifetime hold. Other local acquisitions must have been released.
+An unlocked empty mutex currently has no general return obligation. Automatic storage, however, cannot expire
 while it contains any initialized mutex: the mutex must be destroyed before
 normal or abrupt scope exit, including function return. Folding its owner into
 a resource does not remove this storage dependency. Unresolved symbolic mutex
@@ -82,26 +85,32 @@ the reservation; destruction does. Missing separation reports `Requires separate
 Every checked mutex runtime transition may change its opaque bytes, forgets their
 old values, and must respect active stable storage borrows.
 
-Reservations are retained in the concrete runtime ledger. Independently verified
-preserving helpers also retain the storage dependencies of their assumed owned
-mutex inputs, including inputs inside declared resources. These dependencies
-survive changes to the visible resource representation, do not grant runtime
-authority. Unknown dependencies are conservative. Direct preserving `mutex_use`
-helpers may perform balanced opaque lock/unlock: acquisition creates an exact
-local guard and lifetime hold, and release consumes both. These operations
-expose no protected assertion. Return requires the preserved use input with no
-outstanding acquisition or child borrow. Init/destroy and
-escaping acquisitions remain unsupported in this abstract path. Typed use inputs
-add an authenticated protected resource type: lock produces `guard` and `state`,
-and unlock consumes the guard and an owned replacement of that resource type.
+Independently verified functions reserve the storage of assumed mutex
+inputs, including those in folded resources. The reservation supplies no
+authority and survives changes to the visible resource representation.
+Unknown dependencies are conservative. These functions cannot initialize
+or destroy an assumed mutex.
 
-Every synchronous use contract currently permits balanced acquisition. Calls
-therefore conservatively require the selected concrete initialization to be
-unlocked and reject potentially aliased owned abstract guards, including guards
-hidden in entry wrappers. This is local availability, not a promise of global
-unlockedness, fairness, or termination. Such calls may change the opaque mutex
-representation: their checked summaries forget those storage bytes and respect
-stable storage borrows, even when the caller retains ordinary storage ownership.
+Lock through a use share produces a fresh guard and pins that share until
+unlock. A typed use also gives out a fresh instance of the protected type.
+Unlock consumes the exact guard and an owned replacement of that type.
+An unrelated view can remain live if the release footprint is separate.
+The released state cannot capture a borrowed view.
+
+Synchronous guard transfers keep each acquisition on its original thread.
+A consumed guard must match the selected initialization and use share.
+The callee must discharge its hold. A produced guard requires a new hold
+on that share. A preserved guard must return unchanged. Other resources
+travel under the ordinary input and output clauses. They may include
+pieces of the payload that the callee folds or unfolds. A helper that
+forwards an opaque payload must project its type from the corresponding
+use permission.
+
+In the absence of a consumed guard, a use call may acquire and therefore
+requires local availability. It must be separate from possibly aliasing
+guards, including guards in entry wrappers. This gives no guarantee of
+global availability, fairness or termination. Use calls invalidate the
+opaque representation bytes and respect stable storage borrows.
 
 The C client still owes its worker proof, creation failure paths, ownership
 separation, parent access checks, and every source-level continuation. The
@@ -111,19 +120,34 @@ before its status test, and a checked join after the status selects success.
 Other intervening operations and additional pending creates are refused until
 their guarded authority can be represented and checked.
 
-The runtime declares the mutex operation binder schemas centrally. The current
-named projection consumes initialization's `state` and produces `lifetime`:
-`let { lifetime: life } = step(pthread_mutex_init, { state: instance })`.
-Destruction accepts `step(pthread_mutex_destroy, { lifetime: life })`.
-The ordinary call-map checker validates these declarations, including missing,
-unknown, and duplicate binders. The kernel independently validates the selected
-binder identities and owned resources. A lifecycle name denotes the exact
-initialization, not merely its address; destruction and reinitialization cannot
-revive an old name. Named preserving lifecycle and guard helper contracts use
-the same call maps and preserve their selected authority through checked
-occurrence transfers. Typed-use lock and unlock accept the named `access`, `guard`, and `state`
-binders. A suspended worker's input name is local to its contract; create selects
-and checks the required authority without adding a proof argument to the C call.
+The selected `library/c/pthread.interface.click` declares the six contracts.
+Creation gives the parent one owned completion on the zero-status path.
+Failure leaves every earlier right unchanged. Only the parent can collect
+the completion. Joining by name or by handle requires and consumes the same
+owned occurrence. A name or a copy of the handle cannot substitute for it.
+The suspended application retains its loans and checked result while the
+parent holds the resource, including across a loop or preserving call.
+
+A launch helper must prove one suspension with the declared worker, argument
+and slot and return its status unchanged. A collecting helper must join each
+consumed completion on every returning path, directly or through a verified
+call. Its own return value follows its contract. Each collection releases
+the saved worker outputs into the current parent frame exactly once.
+
+The ordinary call map selects a named owned occurrence. An explicit `storage`
+input must own the entire mutex segment. At initialization an optional `state`
+deposits a folded instance and determines the protected type of `lifetime`.
+Without a deposit the assertion is empty. Automatic storage remains scoped
+to the local object. Naming an output cannot create a separate memory owner
+for an automatic object.
+
+Lock borrows the selected `access` and produces a fresh `guard`. A known
+payload can be taken under a fresh name. Unlock takes that guard and a
+folded instance of the associated type. A replacement with the same family,
+schema and arguments is valid. An opaque permission can forward the payload
+without observing it. Destruction retires that initialization and returns
+the storage and the current payload, when present. Reuse of the same address
+cannot revive a retired lifetime or guard.
 
 ## One-shot release/acquire publication
 

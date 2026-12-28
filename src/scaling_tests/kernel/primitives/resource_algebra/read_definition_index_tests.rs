@@ -4,15 +4,16 @@ fn candidate_work(steps: u64, unrelated: u64) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(977_000));
     let held = ResourceFact::own_allocation(base.clone(), 4);
-    let mut resources = ResourceContext::new().unchecked_with_fact(held.clone());
+    let mut facts = PureFactContext::new();
+    let mut resources =
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
     for i in 0..unrelated {
         resources = resources.unchecked_with_fact(ResourceFact::own_allocation(
             Address::symbolic(Variable(978_000 + i)),
             4,
         ));
     }
-    let mut facts = PureFactContext::new();
-    resources.synchronize_memory_equalities(&facts);
+    resources.admit_memory_input(&facts);
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         let mut previous = base;
         for i in 0..steps {

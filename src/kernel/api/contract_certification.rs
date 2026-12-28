@@ -1032,6 +1032,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::ElementAddressDefinedness => {
             RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        RuntimeError::FoldStepDefinedness => {
+            RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }
@@ -1433,30 +1436,96 @@ pub fn program_function_contract_entry(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, String> {
-    program_function_contract_entry_with_refusal(caller_state, function, arguments)
+    program_function_contract_entry_with_refusal(caller_state, function, arguments, None)
+        .map(|(entry, _)| entry)
         .map_err(ContractEntryRefusal::into_message)
+}
+
+/// The caller frame before any contract premises have been admitted.
+/// Certification and the body extend separate forks of this context.
+#[derive(Clone)]
+pub(crate) struct EntryResourceRoot(Box<PureFactContext>);
+
+/// The premise-free registration of the resources produced during startup
+/// and clause evaluation. Binding extends this revision before the fork.
+#[derive(Clone)]
+pub struct SurfaceEntryRoot {
+    resources: ResourceContext,
+    root: EntryResourceRoot,
+}
+
+impl SurfaceEntryRoot {
+    pub fn empty() -> Self {
+        Self {
+            resources: ResourceContext::new(),
+            root: EntryResourceRoot(Box::new(PureFactContext::new())),
+        }
+    }
+
+    pub(in crate::kernel) fn context(&self) -> &PureFactContext {
+        &self.root.0
+    }
+
+    pub(in crate::kernel) fn track(&mut self, resources: &ResourceContext) {
+        self.resources = resources.clone();
+    }
+
+    fn extend(mut self, resources: &ResourceContext) -> Self {
+        if !resources.shares_storage_with(&self.resources) {
+            resources.publish_memory_changes_from(&self.resources, self.context());
+            self.track(resources);
+        }
+        self
+    }
+
+    pub fn register_surface_entry(self, resources: &ResourceContext) -> Self {
+        let registered = self.extend(resources);
+        resources.admit_memory_input(registered.context());
+        registered
+    }
+
+    pub fn surface_facts(&self, facts: &[Proposition]) -> crate::kernel::proof::PureFactStore {
+        crate::kernel::proof::PureFactStore::from_entry_root(facts, self.root.0.as_ref().clone())
+    }
+}
+
+impl EntryResourceRoot {
+    pub(crate) fn into_context(self) -> PureFactContext {
+        *self.0
+    }
 }
 
 pub(crate) fn program_function_contract_entry_with_refusal(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-) -> Result<ContractEntry, ContractEntryRefusal> {
+    surface: Option<&SurfaceEntryRoot>,
+) -> Result<(ContractEntry, EntryResourceRoot), ContractEntryRefusal> {
     // A proof of consumption alone does not prove that the transferred
-    // allocations and their contents survived. Only an assumed interface
-    // can make that additional promise.
-    if function
+    // allocations and their contents survived. An authored promise is
+    // restricted to assumed interfaces. A frontend forwarding an intact
+    // output has already established that this call is the only effect.
+    for resource in function
         .resource_requires()
         .iter()
         .chain(function.resource_ensures())
-        .any(|resource| resource.intact_transfer)
     {
-        return Err(ContractEntryRefusal::Unsupported(
-            "moves_in and moves_out require an assumed function interface".into(),
-        ));
+        if resource.intact_transfer == Some(crate::kernel::IntactTransfer::Assumed) {
+            return Err(ContractEntryRefusal::Unsupported(
+                "moves_in and moves_out require an assumed function interface".into(),
+            ));
+        }
+        if matches!(
+            resource.view_source,
+            Some(crate::kernel::ResourceViewSource::Projection(_))
+        ) {
+            return Err(ContractEntryRefusal::Unsupported(
+                "projects requires an assumed function interface".into(),
+            ));
+        }
     }
-    let (assumptions, facts, resources) =
-        program_function_contract_entry_facts(caller_state, function, arguments)?;
+    let (assumptions, facts, resources, root) =
+        program_function_contract_entry_facts(caller_state, function, arguments, surface)?;
     let predicate_bodies = (0..function.contract_requires().len())
         .map(|index| function.requirement_unfolding(index).is_some())
         .collect::<Vec<_>>();
@@ -1509,17 +1578,20 @@ pub(crate) fn program_function_contract_entry_with_refusal(
         .iter()
         .map(|fact| fact.proposition.clone())
         .collect();
-    Ok(ContractEntry {
-        subject: ContractEntrySubject {
-            state: caller_state.clone(),
-            function: function.clone(),
-            arguments: arguments.to_vec(),
+    Ok((
+        ContractEntry {
+            subject: ContractEntrySubject {
+                state: caller_state.clone(),
+                function: function.clone(),
+                arguments: arguments.to_vec(),
+            },
+            assumptions,
+            facts: entry_facts.0,
+            stated,
+            resources,
         },
-        assumptions,
-        facts: entry_facts.0,
-        stated,
-        resources,
-    })
+        root,
+    ))
 }
 
 /// The span and optional pointer coverage claimed by a slice parameter,
@@ -1576,21 +1648,34 @@ fn program_function_contract_entry_facts(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
+    surface: Option<&SurfaceEntryRoot>,
 ) -> Result<
     (
         PureFactContext,
         Vec<ContractEntryFact>,
         ContractEntryResources,
+        EntryResourceRoot,
     ),
     ContractEntryRefusal,
 > {
-    let mut assumptions = PureFactContext::new();
     let mut entry_facts = ContractEntryFactLog(Vec::new());
     if let Some(message) =
         crate::kernel::functions::guard_contract_refusal(function.contract_interface())
     {
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
+    // The standalone entry API has no source of registered addresses.
+    // Refuse an unsupported input there before entering the checked path.
+    let root = match surface {
+        Some(surface) => surface.clone().extend(caller_state.resources()).root,
+        None if caller_state.resources().needs_memory_registration() => {
+            return Err(ContractEntryRefusal::InvalidResource(
+                "opening a resource-bearing entry requires its surface registration".into(),
+            ));
+        }
+        None => EntryResourceRoot(Box::new(PureFactContext::new())),
+    };
+    caller_state.resources().admit_memory_input(&root.0);
     let mut budget = ExecutionBudget::beside_live_state();
     let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
         caller_state,
@@ -1605,6 +1690,12 @@ fn program_function_contract_entry_facts(
             ));
         }
     };
+    // Binding an address-taken parameter can create storage. Both the body
+    // and certification need that revision before their premises diverge.
+    argument_state
+        .resources()
+        .publish_memory_changes_from(caller_state.resources(), &root.0);
+    let mut assumptions = root.0.as_ref().clone();
     let mut entry_state = argument_state.clone();
     if function
         .parameters()
@@ -1615,11 +1706,15 @@ fn program_function_contract_entry_facts(
         // proof's unfolded instance fields. The callee's own clauses provide
         // the spans while the entry resources are prepared.
         entry_state.instance_field_scope = ResourceContext::new();
+        // The transfer creates a callee frame with its own resource history.
+        // Keep the graph it registers in, then restore the ordinary policy
+        // before checking claims. Neither operation changes the body root.
+        assumptions = assumptions.assume_entry_clause_spans();
         entry_state = match crate::kernel::functions::prepare_bound_contract_entry_state(
             caller_state,
             function,
             entry_state,
-            &assumptions.clone().assume_entry_clause_spans(),
+            &assumptions,
             &mut budget,
         ) {
             Ok(Ok(state)) => state,
@@ -1636,6 +1731,10 @@ fn program_function_contract_entry_facts(
                 ));
             }
         };
+        assumptions = assumptions.with_reasoning_policy_of(&root.0);
+        entry_state
+            .resources()
+            .advance_prepared_memory_equalities(&assumptions);
     }
     // Rust slices and fixed array references are valid bounded references,
     // even when the contract observes only metadata. This supplies no readable bytes.
@@ -1792,15 +1891,8 @@ fn program_function_contract_entry_facts(
             proposition,
         );
     }
-    // The trusted contract-entry builder creates its admissible premise context.
-    // Attach the selected caller input to that context once, before the
-    // contract clauses are evaluated; clause reads never publish a frame.
-    caller_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
-    entry_state
-        .resources()
-        .synchronize_memory_equalities(&assumptions);
+    // Argument binding can introduce a distinct revision.
+    entry_state.resources().admit_memory_input(&assumptions);
     let (required_resources, required_entry_clauses) =
         match evaluate_function_resource_context_with_metadata(
             &entry_state,
@@ -2091,6 +2183,7 @@ fn program_function_contract_entry_facts(
                     }
                     Resource::Composite { name, .. } => format!("composite {name}"),
                     Resource::Token { name, .. } => format!("token {name}"),
+                    Resource::Completion(_) => "completion".to_string(),
                     Resource::MutexGuard(_) => "mutex guard".to_string(),
                     Resource::ConditionalMutexGuard(_) => "conditional mutex guard".to_string(),
                     Resource::MutexLive(_) => "mutex lifetime".to_string(),
@@ -2139,6 +2232,7 @@ fn program_function_contract_entry_facts(
             Resource::Instance(instance) => (instance.name(), instance.arguments()),
             Resource::Memory(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
@@ -2309,6 +2403,7 @@ fn program_function_contract_entry_facts(
             required: required_resources,
             checked: required_entry_clauses.into(),
         },
+        root,
     ))
 }
 
@@ -2735,7 +2830,140 @@ fn resource_contexts_definitionally_equal(
     )
 }
 
+/// Whether the two contexts are the same up to folding, unit for unit.
 pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    resource_contexts_equal_unit_for_unit(
+        composite_resource_definitions,
+        left_point,
+        left,
+        right_point,
+        right,
+        assumptions,
+        false,
+    )
+}
+
+/// Definitional equality in which each owned unit answers for one unit. With
+/// `right_may_hold_more`, the right side may own further units of what the
+/// left holds, where no allocation is in them: a function may drop those
+/// anywhere, so a loop pass that ends with them still returns to its head.
+pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+    right_may_hold_more: bool,
+) -> bool {
+    let definitions = composite_resource_definitions;
+    if left == right {
+        return true;
+    }
+    let same = |left: &ResourceContext, right: &ResourceContext| {
+        resource_contexts_definitionally_equal_ignoring_counts(
+            definitions,
+            left_point,
+            left,
+            right_point,
+            right,
+            assumptions,
+        )
+    };
+    let equal = same(left, right);
+    // That comparison uses nothing up, so one unit answers for every equal
+    // one. The units left once equal ones are taken off both sides have to
+    // supply each other.
+    let (left, right) = left
+        .clone()
+        .without_shared_units(right.clone(), assumptions);
+    let (right, left) = right.without_shared_units(left, assumptions);
+    if !equal && !same(&left, &right) {
+        return false;
+    }
+    let may_drop = |unit: &ResourceFact| {
+        let (Resource::Token { name, .. } | Resource::Composite { name, .. }) = unit.resource()
+        else {
+            return false;
+        };
+        match definitions.binary_search_by(|definition| definition.name().cmp(name)) {
+            Ok(index) => {
+                !definitions[index].may_own_allocation() && !definitions[index].reaches_population()
+            }
+            Err(_) => name != ResourceFact::ALLOCATION_RESOURCE_NAME,
+        }
+    };
+    let supplies = |available: &ResourceContext, required: &ResourceContext, at| {
+        crate::kernel::functions::resource_context_definitionally_contains(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+    };
+    let only_extra = |rest: &ResourceContext| {
+        right_may_hold_more && rest.owned_units().all(|(_, unit)| may_drop(unit))
+            || rest.owned_units().next().is_none()
+    };
+    if left.owned_units().next().is_none() && only_extra(&right) {
+        // Only memory is left, and the first comparison let a named resource
+        // answer for a range beside answering for itself. Each owned range has
+        // to come out of what the other side has left, and is used up there.
+        let supplies_ranges = |available: &ResourceContext, required: &ResourceContext, at| {
+            required
+                .facts()
+                .iter()
+                .filter(|fact| fact.memory_own_range().is_some())
+                .try_fold(available.clone(), |rest, range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    // A call may have split the range it borrowed from.
+                    rest.clone()
+                        .without_fact_incrementally(range, assumptions)
+                        .or_else(|| {
+                            crate::kernel::functions::consume_resource_fact_definitionally(
+                                &rest,
+                                range,
+                                definitions,
+                                at,
+                                assumptions,
+                            )
+                        })
+                })
+                .is_some()
+        };
+        return supplies_ranges(&right, &left, right_point)
+            && (right_may_hold_more || supplies_ranges(&left, &right, left_point));
+    }
+    if !supplies(&right, &left, left_point) {
+        return false;
+    }
+    // A call may have opened the further units: take the left's units out of
+    // the right's, opened or not, and look at what remains.
+    let remaining = || {
+        left.owned_units()
+            .try_fold(right.clone(), |rest, (_, unit)| {
+                crate::kernel::functions::consume_resource_fact_definitionally(
+                    &rest,
+                    unit,
+                    definitions,
+                    right_point,
+                    assumptions,
+                )
+            })
+    };
+    supplies(&left, &right, right_point)
+        || right_may_hold_more && remaining().is_some_and(|rest| only_extra(&rest))
+}
+
+fn resource_contexts_definitionally_equal_ignoring_counts(
     composite_resource_definitions: &[CompositeResourceDefinition],
     left_point: &crate::kernel::ProgramPoint,
     left: &ResourceContext,
@@ -2763,6 +2991,7 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                                     fact,
                                     composite_resource_definitions,
                                     point,
+                                    &crate::kernel::StateDescription::at_point(point),
                                     assumptions,
                                 )
                             })
@@ -3018,6 +3247,8 @@ pub(crate) fn propositions_alpha_equivalent_under_binders(
 /// Aligns a quantified fact with a goal binder only when that target name is
 /// not a free variable of the fact body. Reusing the goal binder otherwise
 /// would capture an unrelated free variable; callers must reject that match.
+/// Search runs this per candidate fact, so a body whose walk exhausts the
+/// tactic's budget is no match either: the exhaustion is already recorded.
 pub(crate) fn substitute_quantified_body_capture_free(
     body: &Proposition,
     binder: Variable,
@@ -3033,17 +3264,19 @@ pub(crate) fn substitute_quantified_body_capture_free(
     {
         return None;
     }
-    Some(if let Sort::Pointer(domain) = sort {
+    if let Sort::Pointer(domain) = sort {
         let pointer = domain.symbolic_address(target);
         let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
-        substitute_pointer_variable_in_proposition(&body, binder, &pointer)
+        Some(substitute_pointer_variable_in_proposition(
+            &body, binder, &pointer,
+        ))
     } else {
-        substitute_bitvector_variable_in_proposition(
+        try_substitute_bitvector_variable_in_proposition(
             body,
             binder,
             &crate::kernel::proof::term_rewrite::machine_variable_root(target),
         )
-    })
+    }
 }
 
 pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposition) -> bool {
@@ -3911,12 +4144,18 @@ mod prepared_entry_cases_tests {
     pub(super) fn fixture(
         guards: usize,
         unrelated: usize,
-    ) -> (ExecutionState, ProgramFunction, Vec<ProgramExpression>) {
+    ) -> (
+        ExecutionState,
+        ProgramFunction,
+        Vec<ProgramExpression>,
+        SurfaceEntryRoot,
+    ) {
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
         let mut definitions = Vec::new();
         let mut requirements = Vec::new();
-        let mut resources = ResourceContext::new();
+        let registration = SurfaceEntryRoot::empty();
+        let mut resources = ResourceContext::new_with_equalities(registration.context());
         for index in 0..guards {
             let name = format!("guarded_{index}");
             let parameter = format!("flag_{index}");
@@ -3973,23 +4212,26 @@ mod prepared_entry_cases_tests {
             true,
         )
         .with_composite_resource_definitions(definitions);
+        let registration = registration.register_surface_entry(&resources);
         (
             ExecutionState::new().with_resource_context(resources),
             function,
             arguments,
+            registration,
         )
     }
 
     #[test]
     fn opening_many_guarded_resources_keeps_one_symbolic_entry() {
         // Independent truth assignments would exceed the old 10,000-case cap.
-        let (state, function, arguments) = fixture(14, 0);
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let (state, function, arguments, registration) = fixture(14, 0);
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &state,
             &function,
             &arguments,
             &Vec::<Proposition>::new(),
             &ExecutionEnvironment::new(),
+            Some(&registration),
         )
         .unwrap();
         assert_eq!(opened.prepared_cases().case_count(), 1);

@@ -108,6 +108,9 @@ pub(crate) struct StepLog {
     produced: SharedMemory,
     previous: Option<Arc<StepLog>>,
     named_cells_origin: Option<NamedCellsOrigin>,
+    /// The memory before the allocation-claim changes that end this log.
+    claims_start: Option<SharedMemory>,
+    call_tail: Option<CallTail>,
     first_base: SharedMemory,
     contiguous: bool,
     // Every step in this batch is a direct non-static store or setup
@@ -115,6 +118,58 @@ pub(crate) struct StepLog {
     only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
+}
+
+/// The end of a log that only finishes a call: changes to allocation claims,
+/// retirements of blocks the callee held, and the storage declared for the
+/// call's result. Kept as steps are pushed, so a read after a call that
+/// freed many blocks does not walk them.
+#[derive(Clone, Default)]
+struct CallTail {
+    /// The call's `CallHavoc` step, and the memory before the claims recorded
+    /// for it; none when the whole log is the tail of an earlier point's call.
+    call: Option<(Arc<MemoryDerivation>, SharedMemory)>,
+    /// The result's block. A call declares at most one.
+    declared: Option<AddressBase>,
+}
+
+impl CallTail {
+    fn after(
+        previous: Option<&StepLog>,
+        claims_start: Option<&SharedMemory>,
+        step: &Arc<MemoryDerivation>,
+    ) -> Option<Self> {
+        if matches!(&**step, MemoryDerivation::CallHavoc { .. }) {
+            let start = claims_start.unwrap_or(step.base()).clone();
+            return Some(Self {
+                call: Some((step.clone(), start)),
+                declared: None,
+            });
+        }
+        let mut tail = match previous {
+            Some(log) => log.call_tail.clone()?,
+            None => Self::default(),
+        };
+        match &**step {
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. } => Some(tail),
+            MemoryDerivation::BlockDeclared { block, .. } if tail.declared.is_none() => {
+                tail.declared = Some(block.clone());
+                Some(tail)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A call found by [`PathLink::recorded_call_havoc_past_claims`].
+pub(in crate::kernel) struct CallPastClaims {
+    /// The call's `CallHavoc` edge.
+    pub(in crate::kernel) step: Arc<MemoryDerivation>,
+    /// The memory it started from, before the claims recorded for it.
+    pub(in crate::kernel) start: SharedMemory,
+    /// The point it was made from.
+    pub(in crate::kernel) before: PathLink,
 }
 
 /// The exact source of a suffix that only names existing cells. The log
@@ -189,11 +244,20 @@ impl StepLog {
                     crate::instrumentation::record_deterministic_work(1);
                     indexed_local(&range.base().base)
                 })));
+        let earlier_claims = previous.as_ref().and_then(|log| log.claims_start.clone());
+        let call_tail = CallTail::after(previous.as_deref(), earlier_claims.as_ref(), &step);
+        let claims_start = matches!(
+            &*step,
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+        )
+        .then(|| earlier_claims.unwrap_or_else(|| step.base().clone()));
         Arc::new(Self {
             step,
             produced,
             previous,
             named_cells_origin,
+            claims_start,
+            call_tail,
             first_base,
             contiguous,
             only_nonstatic_stores,
@@ -368,11 +432,32 @@ struct PointReadWrite {
     /// Where `source` stands in the version point's own step log, counted
     /// from its newest step.
     step: u32,
+    /// Whether the entry stands for more than one `_Bool` store: the arms of a
+    /// join, or the passes of a loop. The cell holds 0 or 1, and no one store
+    /// names its value.
+    joined_booleans: bool,
+}
+
+impl PointReadWrite {
+    /// Whether every path here last wrote the cell with a `_Bool` store.
+    fn stores_boolean(&self) -> bool {
+        matches!(self.source.as_ref(), MemoryDerivation::Store { value, .. }
+            if value.program_type() == ProgramType::Bool)
+    }
+
+    /// The entry two arms that wrote the cell differently leave at their join.
+    fn joined_with(&self, other: &Self) -> Option<Self> {
+        (self.end == other.end && self.stores_boolean() && other.stores_boolean()).then(|| Self {
+            joined_booleans: true,
+            ..self.clone()
+        })
+    }
 }
 
 impl PartialEq for PointReadWrite {
     fn eq(&self, other: &Self) -> bool {
         self.end == other.end
+            && self.joined_booleans == other.joined_booleans
             && self.version == other.version
             && Arc::ptr_eq(&self.source, &other.source)
     }
@@ -554,7 +639,7 @@ impl ExternalEntryWrites {
             return None;
         }
         let width = i64::from(step.single_write_extent()?.1.bytes()?);
-        if !(1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width) {
+        if !(1..=super::MAX_INDEXED_ACCESS_BYTES).contains(&width) {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -601,7 +686,7 @@ impl ExternalEntryWrites {
         bytes: u32,
         allow_materialized_entry: bool,
     ) -> Option<ProgramPoint> {
-        if !external_storage(&pointer.base) {
+        if !external_storage(&pointer.base) || i64::from(bytes) > super::MAX_INDEXED_ACCESS_BYTES {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -901,10 +986,12 @@ pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
 enum EntrySetup {
     #[default]
     Closed,
-    Open,
-    /// The entry view after setup, indexed in the materialized view's
-    /// arena. Loadability uses this view, including the input objects.
-    /// Reads still resolve at the node, before its own reads were seeded.
+    /// Holds the storage of the latest setup view, once there is one.
+    Open(Option<u32>),
+    /// The storage setup finished with, indexed in the materialized view's
+    /// arena: its blocks and objects, with only the cells the entry point
+    /// recorded. Loadability quotes it, so a fact holds the input objects
+    /// but no cell per owner.
     Seeded(u32),
 }
 
@@ -931,7 +1018,9 @@ enum PointTransition<'a> {
     /// calls' returned objects that its arguments point into.
     CallEffect(Option<&'a AddressBase>, &'a [&'a AddressBase]),
     Provisional,
-    LoopHead,
+    /// A loop's head. Holds the cells whose byte every pass leaves written by
+    /// a `_Bool` store.
+    LoopHead(&'a std::collections::BTreeSet<Address>),
 }
 
 /// Which view may use the execution point's versions. Proof-local views may
@@ -1104,9 +1193,14 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
-        if !self.is_entry_setup() {
-            self.2 = EntrySetup::Seeded(view.arena_id().1);
-        }
+        let recorded = self.node().expect("an entry root has a node");
+        let storage = view.memory().with_cells_of(recorded.memory.memory());
+        let storage = super::intern_memory(storage).arena_id().1;
+        self.2 = if self.is_entry_setup() {
+            EntrySetup::Open(Some(storage))
+        } else {
+            EntrySetup::Seeded(storage)
+        };
         self
     }
 
@@ -1141,7 +1235,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
@@ -1149,8 +1243,8 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
+        self.2 = match self.2 {
+            EntrySetup::Open(Some(storage)) => EntrySetup::Seeded(storage),
             _ => EntrySetup::Closed,
         };
         self
@@ -1177,18 +1271,19 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        self.2 == EntrySetup::Open
+        matches!(self.2, EntrySetup::Open(_))
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
     /// setup is open: setup names the entry's contents and reaches no point.
     fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
-        (self.2 == EntrySetup::Open).then(|| self.clone().with_entry_view(memory))
+        self.is_entry_setup()
+            .then(|| self.clone().with_entry_view(memory))
     }
 
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
@@ -1299,6 +1394,101 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
+    /// The call that produced `after`, apart from the changes to allocation
+    /// claims recorded around it and the retirements recorded after it. A
+    /// claim changes no byte, and a retired allocation is one the callee
+    /// held, never memory the caller kept. The declaration of the storage for
+    /// the call's result is passed too, unless it is `cell`'s own block. The
+    /// retirements may be a point of their own after the call's effect, so at
+    /// most one predecessor is asked.
+    pub(in crate::kernel) fn recorded_call_havoc_past_claims(
+        &self,
+        after: &SharedMemory,
+        cell: &Address,
+    ) -> Option<CallPastClaims> {
+        let tail_of = |steps: &StepLog| {
+            crate::instrumentation::record_deterministic_work(1);
+            steps
+                .call_tail
+                .clone()
+                .filter(|tail| steps.contiguous && tail.declared.as_ref() != Some(&cell.base))
+        };
+        let steps = self.steps()?;
+        if steps.produced != *after {
+            return None;
+        }
+        let (point, (step, start)) = match tail_of(&steps)?.call {
+            Some(call) => (self.clone(), call),
+            None => {
+                let [effect] = &*self.predecessors() else {
+                    return None;
+                };
+                if !effect.is_call_effect() || !effect.matches_indexed_view(&steps.first_base) {
+                    return None;
+                }
+                (effect.clone(), tail_of(&*effect.steps()?)?.call?)
+            }
+        };
+        let [before] = &*point.predecessors() else {
+            return None;
+        };
+        Some(CallPastClaims {
+            step,
+            start,
+            before: before.clone(),
+        })
+    }
+
+    /// The steps that led to `after`, newest first, through points reached from
+    /// one other point. Ends at a gap, a join, or a point that records writes
+    /// made off its path. Each step costs one node lookup at most.
+    pub(in crate::kernel) fn steps_back_from(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut point = Some(self.clone());
+        let mut log = self.steps();
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            crate::instrumentation::record_deterministic_work(1);
+            if log.is_none() {
+                let here = point.take()?;
+                if here.node()?.point_writes.is_some() {
+                    return None;
+                }
+                let [before] = &*here.predecessors() else {
+                    return None;
+                };
+                if !before.matches_indexed_view(&after) {
+                    return None;
+                }
+                after = before.memory()?;
+                log = before.steps();
+                point = Some(before.clone());
+            }
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
+    }
+
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -1308,8 +1498,9 @@ impl PathLink {
         &self,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
+        booleans: &std::collections::BTreeSet<Address>,
     ) -> Self {
-        self.after_with_index(memory, steps, PointTransition::LoopHead)
+        self.after_with_index(memory, steps, PointTransition::LoopHead(booleans))
     }
 
     fn after_with_index(
@@ -1404,7 +1595,7 @@ impl PathLink {
             .collect::<Box<[_]>>();
         let id = ProgramPointId::fresh();
         let point_read_index =
-            join_point_read_indexes(points).unwrap_or_else(|| PointReadIndex::empty(id));
+            join_point_read_indexes(points, id).unwrap_or_else(|| PointReadIndex::empty(id));
         let external_read_start = joined_external_entry(points).or_else(|| {
             // A single exit still has a successor point of its own. When it
             // carries the predecessor's certified view, the join adds no
@@ -1581,19 +1772,16 @@ impl PathLink {
         }
         // Setup can add blocks and loadable cells after the globals were
         // recorded. A verified unfold may name more cells, but cannot
-        // change that storage. Carry the setup view through such unfolds
+        // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(entry) = self.2
+        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.2
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
-            if view == entry {
-                return memory.clone();
-            }
             return super::C_MEMORY_ARENA.with(|current| {
                 let current = current.borrow();
                 debug_assert_eq!(arena, current.0);
-                current.1.memories[entry as usize].as_ref().clone()
+                current.1.memories[storage as usize].as_ref().clone()
             });
         }
         match shared.occurrence() {
@@ -1697,8 +1885,12 @@ fn read_origin(
 
 /// Intersect the versions carried by each checked incoming point. Diff each
 /// arm against the first arm, so an earlier removal is not revisited for
-/// every later arm.
-fn join_point_read_indexes(points: &[ProgramPoint]) -> Option<PointReadIndex> {
+/// every later arm. A cell that every arm wrote with a `_Bool` store keeps
+/// that much, whichever stores they were.
+fn join_point_read_indexes(
+    points: &[ProgramPoint],
+    joined: ProgramPointId,
+) -> Option<PointReadIndex> {
     fn index(point: &ProgramPoint) -> Option<PointReadIndex> {
         let node = point.path.node()?;
         point
@@ -1722,12 +1914,37 @@ fn join_point_read_indexes(points: &[ProgramPoint]) -> Option<PointReadIndex> {
                 result.blocks.remove(key);
                 continue;
             };
-            if left.generation != right.generation || left.origin != right.origin {
+            if left.origin != right.origin {
                 result.blocks.remove(key);
                 continue;
             }
-            for (start, _, _) in left.cells.diff(&right.cells) {
-                kept.cells.remove(start);
+            if left.generation != right.generation {
+                // The arms' maps have no common origin to diff from. Only the
+                // object's first cell is compared, which is all of a scalar.
+                let first = kept
+                    .cells
+                    .get(&0)
+                    .and_then(|_| left.cells.get(&0)?.joined_with(right.cells.get(&0)?));
+                kept.generation = joined;
+                kept.cells = PointReadCells::default();
+                if let Some(first) = first {
+                    kept.cells.insert(0, first);
+                }
+            } else {
+                for (start, left, right) in left.cells.diff(&right.cells) {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match left
+                        .zip(right)
+                        .and_then(|(left, right)| left.joined_with(right))
+                    {
+                        Some(write) if kept.cells.contains_key(start) => {
+                            kept.cells.insert(*start, write);
+                        }
+                        _ => {
+                            kept.cells.remove(start);
+                        }
+                    }
+                }
             }
             if kept.cells.is_empty() {
                 result.blocks.remove(key);
@@ -1900,10 +2117,39 @@ fn point_read_index(
     let Some(step) = edge.steps else {
         return index;
     };
-    let record_writes = transition != PointTransition::LoopHead;
+    let booleans = match transition {
+        PointTransition::LoopHead(booleans) => Some(booleans),
+        _ => None,
+    };
+    let mut kept = Vec::new();
     for (position, effect) in step.oldest_first() {
         let position = u32::try_from(position).expect("a point's step log fits a u32");
-        record_point_read_effect(&mut index, &effect.step, position, id, record_writes);
+        record_point_read_effect(&mut index, &effect.step, position, id, booleans.is_none());
+        if let MemoryDerivation::Store { pointer, .. } = effect.step.as_ref()
+            && booleans.is_some_and(|booleans| booleans.contains(pointer))
+        {
+            kept.push((pointer, &effect.step, position));
+        }
+    }
+    // The head's havoc is over, so nothing below clears what a pass keeps.
+    for (pointer, source, step) in kept {
+        index.blocks.insert(
+            pointer.base.clone(),
+            PointReadObject {
+                generation: id,
+                origin: None,
+                cells: PointReadCells::from_iter([(
+                    0,
+                    PointReadWrite {
+                        end: 1,
+                        version: id,
+                        source: source.clone(),
+                        step,
+                        joined_booleans: true,
+                    },
+                )]),
+            },
+        );
     }
     index
 }
@@ -1927,10 +2173,9 @@ fn record_point_read_effect(
             let bucket = read_bucket(&pointer.base).expect("indexed write bucket");
             // A symbolic-size write can overlap other fields of the object
             // even when its modeled carrier width does not.
-            if indexed_local(&pointer.base)
-                && step
-                    .single_write_extent()
-                    .is_some_and(|(_, extent)| extent.bytes().is_none())
+            if step
+                .single_write_extent()
+                .is_some_and(|(_, extent)| extent.bytes().is_none())
             {
                 index.blocks.remove(bucket);
             }
@@ -1948,7 +2193,7 @@ fn record_point_read_effect(
             };
             let Some(end) = start
                 .checked_add(width)
-                .filter(|_| (1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width))
+                .filter(|_| (1..=super::widest_access_bytes()).contains(&width))
             else {
                 index.blocks.remove(bucket);
                 return;
@@ -1984,6 +2229,7 @@ fn record_point_read_effect(
                         version: id,
                         source: step.clone(),
                         step: position,
+                        joined_booleans: false,
                     },
                 );
             }
@@ -2299,6 +2545,82 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
+    /// Cross one transition of a call. The effect writes the callee's
+    /// mutable ranges. The exit may then retire allocations whose full
+    /// extents must also miss the observed object. Check only the log
+    /// between the selected point and its immediate predecessor.
+    pub(in crate::kernel) fn before_separate_call_transition(
+        &self,
+        object: &MemoryRange,
+        facts: &crate::kernel::PureFactContext,
+    ) -> Option<Self> {
+        let node = self.path.node()?;
+        if self.seen_memory() != node.memory {
+            return None;
+        }
+        let [previous] = node.predecessors.as_ref() else {
+            return None;
+        };
+        let input = previous.node()?;
+        if !node.call_effect && !input.call_effect {
+            return None;
+        }
+        let last = node.steps.as_deref()?;
+        // The caller can already have named cells of the input, e.g. a
+        // vector header supplied at entry. Require the actual view carried
+        // by this path, including its certification, at the start of the log.
+        if !last.contiguous
+            || !previous.matches_indexed_view(&last.first_base)
+            || last.produced != node.memory
+        {
+            return None;
+        }
+        let misses = |ranges: &[MemoryRange]| {
+            crate::kernel::memory_history::writes_miss_object(ranges, object, facts)
+        };
+        let mut cursor = Some(last);
+        while let Some(change) = cursor {
+            crate::instrumentation::record_deterministic_work(1);
+            let separate = match change.step.as_ref() {
+                MemoryDerivation::CallHavoc { mutable_ranges, .. } if node.call_effect => {
+                    misses(mutable_ranges)
+                }
+                // Claim bookkeeping changes no bytes. The release itself
+                // records the size of the entire allocation, including
+                // bytes beyond its first element.
+                MemoryDerivation::ContractAllocationClaimsChanged { .. } if !node.call_effect => {
+                    true
+                }
+                // A call may initialize a returned cell at exit. The
+                // observed range must miss that entire cell as well.
+                MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. }
+                    if !node.call_effect =>
+                {
+                    misses(&[MemoryRange::of_access(
+                        pointer,
+                        crate::kernel::AccessExtent::Bytes(*bytes),
+                    )])
+                }
+                MemoryDerivation::HeapFreed {
+                    allocation_base,
+                    bytes,
+                    ..
+                }
+                | MemoryDerivation::ContractAllocationRetired {
+                    allocation_base,
+                    bytes,
+                    ..
+                } if !node.call_effect => misses(&[bytes.byte_range(allocation_base.clone())]),
+                _ => false,
+            };
+            if !separate {
+                return None;
+            }
+            cursor = change.previous.as_deref();
+        }
+        Some(Self::of_node(&input, ReadSelection::Unselected))
+    }
+
     /// The point `node` recorded, read with `read`.
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
@@ -2353,6 +2675,45 @@ impl ProgramPoint {
 
     fn memory_node(&self) -> Option<Arc<PointNode>> {
         self.path.node()
+    }
+
+    /// The ends of the arms that rejoin at this point. `None` when it is not a
+    /// branch join, or an arm's end is not recorded.
+    pub(in crate::kernel) fn arms_joined_here(&self) -> Option<Vec<Self>> {
+        let arms = self.path.predecessors();
+        if arms.len() < 2 {
+            return None;
+        }
+        arms.iter()
+            .map(|arm| Some(Self::of_fact(arm.memory()?.memory(), arm)))
+            .collect()
+    }
+
+    /// The point where the loop whose head this is was entered, when `holds`
+    /// accepts what the function kept across it. The head's other steps only
+    /// give the locals the body changes new values.
+    pub(in crate::kernel) fn loop_entry_keeping(
+        &self,
+        holds: &dyn Fn(&super::CallKeptRanges) -> bool,
+    ) -> Option<Self> {
+        let [before] = &*self.path.predecessors() else {
+            return None;
+        };
+        let mut log = self.path.steps()?;
+        if !log.contiguous || !before.matches_indexed_view(&log.first_base) {
+            return None;
+        }
+        while let MemoryDerivation::CellObserved { .. } = &*log.step {
+            crate::instrumentation::record_deterministic_work(1);
+            log = log.previous.clone()?;
+        }
+        match &*log.step {
+            MemoryDerivation::LoopHavoc {
+                kept_by_function: Some(kept),
+                ..
+            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), before)),
+            _ => None,
+        }
     }
 
     /// The point on a path a read through this point was made at: the
@@ -2585,7 +2946,7 @@ impl ProgramPoint {
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
-            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+            .or_else(|| self.unchanged_since_extent(pointer, kind.access_extent(kind.byte_width())))
     }
 
     /// The version of the complete pointer cell, including its upper bytes.
@@ -2594,11 +2955,15 @@ impl ProgramPoint {
             .unwrap_or_else(|| self.clone().for_exact_read())
     }
 
-    /// A read of `bytes` at `pointer` made at the site this read was made at:
+    /// A read of `extent` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address
     /// moves it this way rather than walking memory.
-    pub(crate) fn reread_at_site(&self, pointer: &Address, bytes: Option<u32>) -> Self {
+    pub(crate) fn reread_at_site(
+        &self,
+        pointer: &Address,
+        extent: Option<crate::kernel::AccessExtent>,
+    ) -> Self {
         let Some((site, node)) = self
             .read_site()
             .and_then(|site| site.node().map(|node| (site, node)))
@@ -2610,8 +2975,8 @@ impl ProgramPoint {
             path: site,
             read: ReadSelection::Unselected,
         };
-        bytes
-            .and_then(|bytes| at.unchanged_since(pointer, bytes))
+        extent
+            .and_then(|extent| at.unchanged_since_extent(pointer, extent))
             .unwrap_or_else(|| self.clone())
     }
 
@@ -2642,13 +3007,28 @@ impl ProgramPoint {
     /// precede a store on the way to its read site. Only a node where the
     /// snapshot is known to hold can supply the cell's version.
     pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
-        let node = self.memory_node()?;
+        let mut node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
-        let version = node
-            .touch_index
-            .last_change(stored.as_ref().unwrap_or(pointer), bytes)
-            .node()?;
-        Some(Self::of_node(&version, ReadSelection::CellVersion))
+        let cell = stored.as_ref().unwrap_or(pointer);
+        loop {
+            if let Some(start) = Self::constant_since(&node, &cell.base) {
+                return Some(start);
+            }
+            let version = node.touch_index.last_change(cell, bytes).node()?;
+            let point = Self::of_node(&version, ReadSelection::CellVersion);
+            // A call is a possible write. Only its recorded partition can
+            // show that the caller retained every byte of this selected cell.
+            // Follow that predecessor directly, without creating an equality
+            // between two loads or reading the querying context's premises.
+            let Some(before) =
+                crate::kernel::eval::call_kept_read_source_point(&point, pointer, bytes)
+                    .and_then(|before| before.memory_node())
+            else {
+                return Some(point);
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            node = before;
+        }
     }
 
     /// [`Self::unchanged_since`] for a read of `extent`. A value of an
@@ -2662,11 +3042,36 @@ impl ProgramPoint {
     ) -> Option<Self> {
         match extent {
             crate::kernel::AccessExtent::Bytes(bytes) => self.unchanged_since(pointer, bytes),
-            crate::kernel::AccessExtent::Object(_) => {
+            crate::kernel::AccessExtent::Object(parameter) => {
                 let stored = Self::stored_cell(pointer);
-                self.block_unchanged_since(&stored.as_ref().unwrap_or(pointer).base)
+                let block = &stored.as_ref().unwrap_or(pointer).base;
+                let mut point = self.block_unchanged_since(block)?;
+                // As for counted bytes, a call the caller kept the whole
+                // object across did not change it.
+                while let Some(before) =
+                    crate::kernel::eval::call_kept_object_source_point(&point, pointer, parameter)
+                        .and_then(|before| before.block_unchanged_since(block))
+                {
+                    crate::instrumentation::record_deterministic_work(1);
+                    point = before;
+                }
+                Some(point)
             }
         }
+    }
+
+    /// The path's start, when `block` is a constant of static storage there:
+    /// no store, call or loop changes its bytes.
+    fn constant_since(node: &PointNode, block: &AddressBase) -> Option<Self> {
+        if !node.memory.memory().is_permanent_constant_block(block) {
+            return None;
+        }
+        let start = node.touch_index.path_start().node()?;
+        start
+            .memory
+            .memory()
+            .is_permanent_constant_block(block)
+            .then(|| Self::of_node(&start, ReadSelection::CellVersion))
     }
 
     /// A cell reached through a pointer read is in the object that read's
@@ -2684,11 +3089,11 @@ impl ProgramPoint {
     /// [`Self::unchanged_since`] for every byte of the object `block`: the
     /// newest point after which nothing could have changed any of them.
     pub(crate) fn block_unchanged_since(&self, block: &AddressBase) -> Option<Self> {
-        let version = self
-            .memory_node()?
-            .touch_index
-            .last_block_change(block)
-            .node()?;
+        let node = self.memory_node()?;
+        if let Some(start) = Self::constant_since(&node, block) {
+            return Some(start);
+        }
+        let version = node.touch_index.last_block_change(block).node()?;
         Some(Self::of_node(&version, ReadSelection::CellVersion))
     }
 
@@ -3237,7 +3642,7 @@ impl ProgramPoint {
         let indexed_algebraic = matches!(value_type, ProgramType::Parameter(ty)
             if indexed_local(&pointer.base)
                 && matches!(pointer.offset.view(), OffsetView::Constant(_))
-                && !ty.has_abstract_size());
+                && !ty.is_type_parameter());
         if let Some(category) = super::PointerLoadCategory::of_type(value_type) {
             return self.indexed_pointer_version(pointer, Some(category));
         }
@@ -3292,21 +3697,24 @@ impl ProgramPoint {
         {
             return None;
         }
-        self.indexed_version(pointer, super::ABSTRACT_VALUE_WIDTH, |store| {
+        self.indexed_version(pointer, parameter.cell_width(), |store| {
             matches!(store, MemoryDerivation::Store { value, .. }
                 if value.program_type() == ProgramType::Parameter(parameter))
         })
+        .or_else(|| {
+            // A call can write an opaque local without an indexed scalar
+            // store. Use the same whole-object version as parameter_load.
+            // A different view cannot inherit the recorded block history.
+            if parameter.has_abstract_size() && self.has_certified_read_view() {
+                self.block_unchanged_since(&pointer.base)
+            } else {
+                None
+            }
+        })
     }
 
-    fn indexed_version(
-        &self,
-        pointer: &Address,
-        bytes: u32,
-        matches_source: impl FnOnce(&MemoryDerivation) -> bool,
-    ) -> Option<Self> {
-        if pointer.base.is_static_storage_block() {
-            return self.indexed_whole_static_store(pointer, bytes, matches_source);
-        }
+    /// The index entry for exactly the `bytes` bytes at `pointer`.
+    fn indexed_cell(&self, pointer: &Address, bytes: u32) -> Option<PointReadWrite> {
         let bucket = read_bucket(&pointer.base)?;
         let node = self.path.node()?;
         if !self.path.matches_indexed_view(&self.seen_memory()) {
@@ -3318,8 +3726,24 @@ impl ProgramPoint {
         if block.origin != read_origin(pointer, anchor) {
             return None;
         }
-        let write = block.cells.get(&start)?;
-        if write.end != end || !matches_source(&write.source) {
+        block
+            .cells
+            .get(&start)
+            .filter(|write| write.end == end)
+            .cloned()
+    }
+
+    fn indexed_version(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+        matches_source: impl FnOnce(&MemoryDerivation) -> bool,
+    ) -> Option<Self> {
+        if pointer.base.is_static_storage_block() {
+            return self.indexed_whole_static_store(pointer, bytes, matches_source);
+        }
+        let write = self.indexed_cell(pointer, bytes)?;
+        if write.joined_booleans || !matches_source(&write.source) {
             return None;
         }
         let version = session_nodes::node(write.version)?;
@@ -3371,6 +3795,18 @@ impl ProgramPoint {
         }
         version.read = ReadSelection::IndexedWrite(0);
         Some(version)
+    }
+
+    /// Whether every path to this point last wrote the byte at `pointer` with a
+    /// `_Bool` store.
+    pub(in crate::kernel) fn stores_boolean(&self, pointer: &Address) -> bool {
+        if pointer.base.is_static_storage_block() {
+            return self
+                .indexed_typed_version(pointer, ProgramType::Bool)
+                .is_some_and(|version| version.indexed_stored_value().is_some());
+        }
+        self.indexed_cell(pointer, 1)
+            .is_some_and(|write| write.stores_boolean())
     }
 
     /// The pointer this indexed read's defining store wrote to exactly `cell`.
@@ -3804,6 +4240,12 @@ mod tests {
                 crate::kernel::test_terms::int32_literal_value(2),
             ));
         assert_ne!(named(&own), named(&written));
+        for state in [&written, &elsewhere, &own] {
+            let local = state
+                .program_point()
+                .abstract_local_version(&value, parameter);
+            assert_eq!(local.and_then(|point| point.id()), named(state));
+        }
     }
 
     #[test]
@@ -4213,7 +4655,7 @@ mod tests {
                 Some(&[range]),
                 None,
             );
-        head.set_loop_head_memory(memory);
+        head.set_loop_head_memory(memory, &Default::default());
         assert_ne!(head.program_point_id(), written.program_point_id());
         assert_eq!(version(&head, &slot), expected);
         assert_eq!(version(&head, &other), None);

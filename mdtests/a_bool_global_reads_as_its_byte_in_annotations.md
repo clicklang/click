@@ -25,6 +25,7 @@ int read_set_flag(void) { return flag; }
 verifying "bool_globals.c";
 
 int32 read_flag() {
+    views flag;
     ensures result == 0 or result == 1;
     ensures (flag as int32) <= 1;
 } by {
@@ -33,11 +34,13 @@ int32 read_flag() {
 }
 
 Bool read_flag_bool() {
+    views flag;
     ensures result == old(flag);
     ensures result == exact(flag);
 }
 
 int32 read_set_flag() {
+    views flag;
     requires flag;
     ensures result == old(flag as int32);
 }

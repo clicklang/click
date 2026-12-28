@@ -524,14 +524,26 @@ fn collect_loop_exit_claims<'a>(
     }
 }
 
+/// The points a loop exit's facts are stated at: its entry, its head, where
+/// the invariants hold, and the exit. The proof after the loop records the
+/// same three. The head goes first, so a name the exit shares with it stays
+/// the exit's.
 fn loop_exit_recorded_states(
     loop_index: usize,
     state: &ExecutionState,
+    head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
 ) -> RecordedStates {
     let mut recorded_states = context.recorded_states.clone();
+    record_loop_program_state(
+        &mut recorded_states,
+        environment.function_block,
+        loop_index,
+        ProgramPointKind::Head,
+        head.clone(),
+    );
     for (kind, state) in [
         (ProgramPointKind::Entry, &context.state),
         (ProgramPointKind::Exit, state),
@@ -544,8 +556,7 @@ fn loop_exit_recorded_states(
             state.clone(),
         );
     }
-    let iterations = crate::kernel::KernelTermImport::default().integer(&iterations.clone().into());
-    recorded_states.record_loop_iterations_root(loop_index, iterations);
+    recorded_states.record_loop_iterations(loop_index, iterations);
     recorded_states
 }
 
@@ -597,17 +608,19 @@ fn loop_exit_scope<'a>(
 pub(super) fn scoped_loop_exit_facts(
     loop_index: usize,
     state: &ExecutionState,
+    head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
     exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
     facts: &crate::kernel::ExecutionFacts,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
     check_interface: bool,
+    cells_differ: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit;
 
     let recorded_states =
-        loop_exit_recorded_states(loop_index, state, iterations, context, environment);
+        loop_exit_recorded_states(loop_index, state, head, iterations, context, environment);
     // The proof after the loop has the joined exit facts as well as the
     // facts from before it. A value the loop assigned, such as a pointer the
     // body retyped, is described only by those exit facts; lowering a claim
@@ -628,7 +641,20 @@ pub(super) fn scoped_loop_exit_facts(
             .function_block
             .structural_clauses()
             .for_loop(loop_index)
-            .map_or_else(Vec::new, loop_exit_claims)
+            .map_or_else(Vec::new, |clause| {
+                // An exit can disagree with the loop head about an invariant
+                // that was not restated only through a cell it wrote.
+                let invariants = clause
+                    .items()
+                    .iter()
+                    .filter(|_| cells_differ)
+                    .map(|item| (item.proposition(), true));
+                loop_exit_claims(clause)
+                    .into_iter()
+                    .map(|claim| (claim, false))
+                    .chain(invariants)
+                    .collect()
+            })
     } else {
         Vec::new()
     };
@@ -659,12 +685,26 @@ pub(super) fn scoped_loop_exit_facts(
             .map(|_| std::cell::OnceCell::new())
             .collect::<Vec<_>>();
         let exit_scope = |index: usize| {
-            let (state, facts) = &exits[index];
+            let (state, source) = &exits[index];
             let (records, available) = exit_inputs[index].get_or_init(|| {
-                let mut available = context.pure_facts.clone();
-                available.extend(facts.iter().map(|fact| fact.proposition().clone()));
+                // A single unchanged exit passes its exact fact stream through
+                // the join. Only its program points and state are exit-local.
+                let available = if source.shares_storage_with(facts) {
+                    outer_facts.clone()
+                } else {
+                    let mut available = context.pure_facts.clone();
+                    available.extend(source.iter().map(|fact| fact.proposition().clone()));
+                    available
+                };
                 (
-                    loop_exit_recorded_states(loop_index, state, iterations, context, environment),
+                    loop_exit_recorded_states(
+                        loop_index,
+                        state,
+                        head,
+                        iterations,
+                        context,
+                        environment,
+                    ),
                     available,
                 )
             });
@@ -685,17 +725,24 @@ pub(super) fn scoped_loop_exit_facts(
                 scope.lower_surface_proposition(claim, "written loop exit fact")
             })
         };
-        for claim in claims {
+        for (claim, invariant) in claims {
             let Ok(joined) = lower(&outer, claim) else {
                 continue;
             };
-            if addresses_in_scope(&joined)
-                && (0..exits.len()).all(|index| {
-                    let exit = exit_scope(index);
-                    lower(exit, claim)
-                        .is_ok_and(|lowered| exit.facts().has_stated_conjunct(&lowered))
+            // What the join already kept needs no exit's own scope.
+            if invariant && outer.facts().has_stated_conjunct(&joined) {
+                continue;
+            }
+            let holds_at = |index: usize| {
+                let exit = exit_scope(index);
+                lower(exit, claim).is_ok_and(|lowered| {
+                    exit.facts().has_stated_conjunct(&lowered)
+                        || invariant
+                            && (exit.facts().pure_known_available(&lowered)
+                                || exit.facts().assumptions().proves_exact(&lowered))
                 })
-            {
+            };
+            if addresses_in_scope(&joined) && (0..exits.len()).all(holds_at) {
                 written_exports.insert(joined);
             }
         }
@@ -729,6 +776,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     tactics: &[ProofTactic],
     loop_entry: &ExecutionState,
     exit_state: &ExecutionState,
+    iterations: &crate::kernel::IntegerTerm,
     exit_facts: &crate::kernel::ExecutionFacts,
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
@@ -750,6 +798,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
         ProgramPointKind::Entry,
         loop_entry.clone(),
     );
+    recorded_states.record_loop_iterations(loop_index, iterations);
     if let Some(points) = guard_points {
         recorded_states.record_region_points(points);
     }
@@ -774,6 +823,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
     .with_observation_environment(environment.function, environment.resource_environment)
+    .with_loop_iterations(iterations)
     .with_nested_tactic_capture(
         expansion_capture
             .as_deref()
@@ -1435,6 +1485,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut freed_locals = crate::kernel::LocalsLeftFreed::default();
     let mut exits_at_head = false;
     let mut next_kernel_variable = preservation.next_kernel_variable();
 
@@ -1653,12 +1704,18 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
         {
             if let Some(reason) = preservation.unabstracted_write(
+                environment.function.contract_interface(),
                 boundary.state(),
                 environment.function.composite_resource_definitions(),
                 boundary.prepared_edge().assumptions(),
             ) {
                 return Err(checked.step_error(reason));
             }
+            preservation.note_locals_left_freed(
+                &mut freed_locals,
+                boundary.state(),
+                boundary.prepared_edge().assumptions(),
+            );
             back_edge_states.push(boundary.state().clone());
         }
         exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
@@ -1689,17 +1746,11 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             if !seen_nested_returns.insert(Arc::as_ptr(nested) as usize) {
                 continue;
             }
-            let (value, state) = match &pending.outcome {
-                FunctionOutcome::Return { value, state } => {
-                    (crate::kernel::LoopExitValue::Returned(value.clone()), state)
-                }
-                FunctionOutcome::Throw { value, state } => {
-                    (crate::kernel::LoopExitValue::Thrown(value.clone()), state)
-                }
-                _ => return Err(ClickError::new("nested loop exit has no outcome value")),
-            };
+            let (value, state) = pending
+                .loop_exit()
+                .ok_or_else(|| ClickError::new("nested loop exit has no outcome value"))?;
             return_exits.push(
-                LoopReturnExit::from_store(value, (**state).clone(), &pending.pure_facts)
+                LoopReturnExit::from_store(value, state.clone(), &pending.pure_facts)
                     .with_borrow_evidence(pending.borrow_evidence.clone()),
             );
             let mut nested = (**nested).clone();
@@ -1981,7 +2032,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return_exits,
         nested_loop_rules,
         exit_points,
-        back_edges: preservation.back_edges(back_edge_states, exits_at_head),
+        back_edges: preservation.back_edges(back_edge_states, freed_locals, exits_at_head),
     })
 }
 

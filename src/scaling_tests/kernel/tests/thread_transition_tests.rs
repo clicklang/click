@@ -184,10 +184,10 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
                     );
                 }
             }
-            let state = parent(if aliases { 1 } else { size + 1 });
-            state
-                .resources()
-                .synchronize_memory_equalities(&assumptions);
+            let state = parent_in(
+                ResourceContext::new_with_equalities(&assumptions),
+                if aliases { 1 } else { size + 1 },
+            );
             let context = ThreadContext::new(state).unwrap();
             let (context, handle) = context
                 .spawn(
@@ -231,5 +231,199 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
             samples.iter().all(|work| *work <= samples[0] + 64),
             "{aliases}: {samples:?}"
         );
+    }
+}
+
+#[test]
+fn a_worker_with_no_inputs_shares_the_frame_and_the_declarations() {
+    use crate::kernel::CompositeResourceDefinition;
+    use std::sync::Arc;
+    let samples = [1usize, 16, 256].map(|size| {
+        let definitions = (0..size)
+            .map(|index| {
+                CompositeResourceDefinition::new(
+                    format!("unrelated{index}"),
+                    vec![],
+                    None,
+                    false,
+                    vec![],
+                    vec![],
+                )
+            })
+            .collect();
+        let function = program_function(
+            ProgramType::Int32,
+            "empty_job",
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        )
+        .with_contract(
+            vec![],
+            vec![],
+            vec![],
+            vec![FunctionContractClaim::body_safety()],
+            true,
+        )
+        .with_composite_resource_definitions(definitions);
+        let (worker, termination) = certify_worker(function);
+        let caller = ThreadContext::new(parent(size)).unwrap();
+        let definitions = &worker
+            .function
+            .contract_interface()
+            .composite_resource_definitions;
+        let mut budget = ExecutionBudget::new();
+        let mut run = |parent: &ThreadContext| {
+            let references = Arc::strong_count(definitions);
+            crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    let (running, handle) = spawn(parent, 0, &worker, &termination, &mut budget);
+                    // The pending call retains the shared vocabulary for returning
+                    // outputs. Copying every definition would leave this count flat.
+                    assert!(Arc::strong_count(definitions) > references);
+                    running
+                        .join(
+                            handle,
+                            JoinRuntimeAssumption::ValidJoinSucceeds,
+                            &PureFactContext::new(),
+                        )
+                        .unwrap()
+                        .0
+                })
+            })
+        };
+        // Exercise the actual returned frame before repeating on the original
+        // input. Both must retain the variable ceilings of untouched subtrees.
+        let ((first, cold), cold_indexed) = run(&caller);
+        let ((joined, returned), returned_indexed) = run(&first);
+        let ((_, work), indexed) = run(&caller);
+        assert_eq!(joined.parent().resources(), caller.parent().resources());
+
+        // Inserting and removing the completion can rebalance the ownership
+        // indexes. Compare first-use costs on the same tree so cheaper paths
+        // after a join cannot be mistaken for extra visits on the first call.
+        assert!(
+            cold <= work + size + 16 && cold_indexed <= indexed + size + 16,
+            "initial reservation exceeded one visit per input fact at {size}: \
+             cold ({cold}, {cold_indexed}), warm ({work}, {indexed})"
+        );
+        assert!(
+            returned <= work + 8 && returned_indexed <= indexed + 16,
+            "join lost the indexed frame at {size}: \
+             returned ({returned}, {returned_indexed}), warm ({work}, {indexed})"
+        );
+        [(work, indexed), (returned, returned_indexed)]
+    });
+    for frame in [0, 1] {
+        for sample in &samples {
+            assert!(
+                sample[frame].0 <= samples[0][frame].0 + 8,
+                "empty invocation visited unrelated resources: {samples:?}"
+            );
+        }
+        // The private argument view and completion update several AVL
+        // indexes. Sixteen times as many owners may never double the work.
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1][frame].1 < 2 * pair[0][frame].1,
+                "frame indexing: {samples:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn joining_a_named_invocation_ignores_other_calls_of_the_same_worker() {
+    check_named_join([1, 4, 16]);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.35s in CI preparing 256 concurrent readers of one cell"]
+fn joining_a_named_invocation_among_256_other_readers() {
+    check_named_join([1, 16, 256]);
+}
+
+fn check_named_join(sizes: [usize; 3]) {
+    // Every invocation has the same worker, argument and footprint. Only
+    // the returned handle and the success binder can distinguish them.
+    let (worker, termination) = certify_worker(thread_reader_function());
+    let assumptions = PureFactContext::new();
+    let environment = ExecutionEnvironment::new();
+    let mut ids = crate::kernel::ResourceBinderIds::default();
+    let mut samples = Vec::new();
+    for size in sizes {
+        let mut budget = ExecutionBudget::new();
+        let owned = ResourceFact::own_memory(range(0, 0, 1));
+        let state =
+            parent(1).with_resource_context(ResourceContext::new().unchecked_with_fact(owned));
+        let mut context = ThreadContext::new(state).unwrap();
+        let mut children = Vec::new();
+        for _ in 0..=size {
+            let mut pending = context
+                .prepare_create(
+                    &worker,
+                    Some(&termination),
+                    ProgramValue::pointer(pointer(0)),
+                    &assumptions,
+                    &environment,
+                    &mut budget,
+                )
+                .unwrap()
+                .unwrap();
+            assert!(pending.take_obligations().is_empty());
+            let name = ids.authority();
+            let (next, handle) = pending.success_as(Some(name)).unwrap();
+            children.push((handle, name));
+            context = next;
+        }
+        let (handle, name) = children[0];
+        let absent = ids.authority();
+        let runtime = JoinRuntimeAssumption::ValidJoinSucceeds;
+        let ((recovery, work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                for wrong in [absent, children[size].1] {
+                    assert!(
+                        context
+                            .join_selected(handle, Some(wrong), runtime, &assumptions)
+                            .is_err()
+                    );
+                }
+                // A preserving helper only selects the right. A successful
+                // join also returns the loan through both interval indexes.
+                assert_eq!(
+                    context.parent().resolve_named_authority(name),
+                    Some(&handle.completion_fact())
+                );
+                let ((next, _), recovery) = crate::persistent::measure_persistent_work(|| {
+                    context
+                        .join_selected(handle, Some(name), runtime, &assumptions)
+                        .unwrap()
+                });
+                assert!(
+                    next.join_selected(handle, Some(name), runtime, &assumptions)
+                        .is_err()
+                );
+                assert!(next.parent().resolve_named_authority(name).is_none());
+                assert!(
+                    next.parent()
+                        .resolve_named_authority(children[size].1)
+                        .is_some()
+                );
+                recovery
+            })
+        });
+        samples.push((size, work, indexed - recovery, recovery));
+    }
+    for &(size, work, selection, _) in &samples {
+        let height = size.ilog2() as usize;
+        assert!(
+            work == samples[0].1 && selection <= samples[0].2 + 12 * height,
+            "one join visited unrelated children: {samples:?}"
+        );
+    }
+    // Removing the same loan updates a fixed number of interval ancestors.
+    // Only the height of the share and holder indexes can grow.
+    for pair in samples.windows(2) {
+        assert!(pair[1].3 < 2 * pair[0].3, "loan recovery: {samples:?}");
     }
 }

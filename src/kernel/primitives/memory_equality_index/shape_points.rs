@@ -50,7 +50,7 @@ pub(super) struct ShapePoints {
 
 pub(super) struct RegisteredShape {
     shape: Shape,
-    class: Option<u64>,
+    address: RegisteredAddress,
 }
 
 impl ShapePoints {
@@ -58,7 +58,7 @@ impl ShapePoints {
         let (shape, pointer) = shape_pointer(fact)?;
         Some(RegisteredShape {
             shape,
-            class: graph.address_class(pointer),
+            address: graph.register_address(pointer),
         })
     }
 
@@ -90,11 +90,9 @@ impl ShapePoints {
         registered: RegisteredShape,
         graph: &EqualityGraph,
     ) {
-        let RegisteredShape { shape, class } = registered;
+        let RegisteredShape { shape, address } = registered;
         let class = if insert {
-            let Some(class) = class.map(|id| graph.address_class_root(id)) else {
-                return;
-            };
+            let class = graph.address_class(address);
             self.entries.insert(entry, class);
             class
         } else {
@@ -153,15 +151,11 @@ impl ResourceContext {
         include_owners: bool,
     ) -> Option<ResourceEntryIds> {
         let (shape, pointer) = shape_pointer(fact)?;
-        let index = self.pair_memory_equalities_in_graph(
-            graph_for_memory_query(assumptions, pointer),
-            false,
-            Some(MemoryQuery::Address(pointer)),
-        );
+        let index = self.memory_query(assumptions, pointer);
         if !index.points_initialized {
             return None;
         }
-        let class = index.graph.address_class(pointer)?;
+        let class = index.query.class(pointer)?;
         let bucket = index.shapes.classes.get(&class);
         let entries = |shape: &Shape| {
             bucket

@@ -1,6 +1,7 @@
 # A folded pair of string literals is not lent
 
-Folding the two literals first changes nothing: they can still share storage.
+The function only views its literals, so it cannot fold them into a resource
+that owns both, whose pieces a callee would take to be separate.
 
 ```c filename=a_folded_pair_of_string_literals_is_not_lent.c
 int same(const unsigned char *s, const unsigned char *r) { return s == r; }
@@ -43,5 +44,5 @@ int32 run() { ensures result == 0; } by {
 ```
 
 ```expect
-fail: a composite view cannot join pieces of two string literals
+fail: missing resource fact `owns
 ```

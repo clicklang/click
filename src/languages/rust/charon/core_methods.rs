@@ -284,6 +284,62 @@ impl Adapter<'_> {
         Ok(Some(function))
     }
 
+    /// Both arguments must instantiate the same mutable place type. The
+    /// exchange itself is specified by the generic core library contract.
+    pub(super) fn mem_swap_call(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
+        if callee.item_meta.is_local
+            || !protocol::path(&callee.item_meta.name, &["core", "mem", "swap"])
+        {
+            return Ok(None);
+        }
+        let refused = || unsupported("core function `mem::swap` signature");
+        let [ty] = pointer.generics.types.as_raw_slice() else {
+            return Err(refused());
+        };
+        if !protocol::safe_rust_call(callee, call)
+            || !matches!(callee.src, a::FunSource::Normal)
+            || callee.generics.types.len() != 1
+            || !callee.generics.const_generics.is_empty()
+            || !pointer.generics.const_generics.is_empty()
+            || callee.signature.inputs.len() != 2
+            || !callee.signature.inputs.iter().all(|input| {
+                matches!(
+                    input.kind(), a::TyKind::Ref(_, t, a::RefKind::Mut) if protocol::variable(t)
+                )
+            })
+            || self.ty(&callee.signature.output)? != Type::Unit
+            || self.ty(&call.dest.ty)? != Type::Unit
+        {
+            return Err(refused());
+        }
+        let value = self.ty(ty)?;
+        let name = value.resource_type_name().ok_or_else(refused)?;
+        let reference = Type::Reference {
+            mutable: true,
+            pointee: Box::new(value),
+        };
+        let [left, right] = call.args.as_slice() else {
+            return Err(refused());
+        };
+        if self.ty(left.ty())? != reference || self.ty(right.ty())? != reference {
+            return Err(refused());
+        }
+        let mut function = super::super::names::qualified_name(["mem", "swap"]);
+        super::super::names::push_type_argument(&mut function, &name);
+        Ok(Some(self.register_core_method(
+            callee,
+            function,
+            Type::Unit,
+            [("x", reference.clone()), ("y", reference)],
+            "mem::swap".into(),
+        )))
+    }
+
     /// Resolve the library method at its actual payload. Keep the call
     /// through the mutable reference, including when the payload owns data.
     pub(super) fn option_take_method_call(

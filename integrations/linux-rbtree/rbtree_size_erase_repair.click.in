@@ -142,6 +142,7 @@ void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
                             });
                             step();
                         }
+                        step(); // Break from the left-side case 2.
                     } else {
                         have top->rb_right == 0;
                         have top->rb_left == leaf;
@@ -181,6 +182,7 @@ void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
                             });
                             step();
                         }
+                        step(); // Break from the right-side case 2.
                     }
                 },
             }

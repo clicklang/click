@@ -23,11 +23,11 @@
         "sources": {
           "countdown.rs": {
             "artifact": {
-              "bytes": 393254,
+              "bytes": 393374,
               "path": ".click/captures/countdown/countdown.rs.ullbc",
-              "sha256": "186515b1a70ba84707e769cccc3999767e99e68ba0a95085825ebead4f4cbe97"
+              "sha256": "a889e161bca1e3303ee2dcabf23589ffaf2a2307d3d42b519e062821e6900262"
             },
-            "identity": "e113fb39a02aac78e5caaedff622ad4dd71729250ea505379a749ffb19e710e7",
+            "identity": "7b82fe27251851098aa2d06d85f6c2911649af475972da0a12990d334e0b9e75",
             "inputs": {
               "countdown.rs": "76608ba086743f1a63091725b3246eab12a314ec6307e2e595df4804bbfdff0e"
             }

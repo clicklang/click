@@ -52,7 +52,7 @@ fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
         for index in 0..size {
             resources = resources.unchecked_with_fact(owned(989_000 + index));
         }
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let ((found, missed), work) = crate::instrumentation::measure_deterministic_work(|| {
             (
                 resources
@@ -92,7 +92,7 @@ fn equal_pointer_view_lookup_is_independent_of_other_views() {
         for i in 0..size {
             resources = resources.unchecked_with_fact(view(10 + i));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let expected = resources.indexed_view_witness(&view(1), &facts).unwrap();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(

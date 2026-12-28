@@ -431,6 +431,28 @@ fn separating_conjunction_laws_expand_without_implicit_search() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.29s in the parallel gate"]
+fn a_declared_resource_can_start_a_mixed_separating_conjunction() {
+    let source = r#"
+        import click::separation;
+        abstract resource tag(p: int32*);
+        theorem pair(p: int32*, q: int32*) {
+            ensures contains(tag(p) * memory(*q), tag(p) * memory(*q)) by {
+                apply(separation::contains_refl(tag(p) * memory(*q)));
+                close();
+            }
+            ensures contains(memory(*q) * tag(p), memory(*q) * tag(p)) by {
+                apply(separation::contains_refl(memory(*q) * tag(p)));
+                close();
+            }
+        }
+    "#;
+    without_implicit_solve(|| verify_click_theorems(source))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
 fn conjunction_nodes_keep_multiplicity_and_session_identity() {
     let _session = crate::kernel::VerificationSession::enter();
     let a = crate::kernel::Resource::Parameter(Variable(987));

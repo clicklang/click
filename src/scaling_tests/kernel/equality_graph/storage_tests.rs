@@ -93,3 +93,54 @@ fn declared_alignment_lookup_does_not_walk_alias_history() {
         "alignment walked aliases: {work:?}"
     );
 }
+
+#[test]
+fn stated_pointers_are_found_by_class_without_a_scan() {
+    let pointer = |id: u64| Address::symbolic(Variable(id));
+    let equal = |facts: PureFactContext, left: &Address, right: &Address| {
+        facts.assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let mut unrelated = Vec::new();
+    let mut related = Vec::new();
+    let mut merges = Vec::new();
+    for size in [16u64, 64, 256] {
+        let root = pointer(901_000);
+        let lookup = |facts: &PureFactContext, expected: usize| {
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let mut classes = Default::default();
+                let found = facts.stated_pointers_in_new_class(&root, &mut classes);
+                assert_eq!(found.len(), expected);
+                // The class is read once, whichever member asks again.
+                let again = facts.stated_pointers_in_new_class(&found[1], &mut classes);
+                assert!(again.is_empty());
+            });
+            work
+        };
+        // Equalities in other classes.
+        let mut facts = equal(PureFactContext::new(), &root, &pointer(901_001));
+        for id in 0..size {
+            facts = equal(facts, &pointer(902_000 + id), &pointer(904_000 + id));
+        }
+        unrelated.push(lookup(&facts, 2));
+        // One class that grows by a fresh pointer at a time.
+        let (facts, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..size).fold(PureFactContext::new(), |facts, id| {
+                equal(facts, &root, &pointer(906_000 + id))
+            })
+        });
+        related.push(lookup(&facts, size as usize + 1));
+        merges.push(work);
+    }
+    assert!(
+        unrelated.windows(2).all(|pair| pair[1] <= pair[0] + 8),
+        "other classes changed the lookup: {unrelated:?}"
+    );
+    assert!(
+        related.windows(2).all(|pair| pair[1] <= pair[0] * 5),
+        "a lookup is not linear in its class: {related:?}"
+    );
+    assert!(
+        merges.windows(2).all(|pair| pair[1] <= pair[0] * 6),
+        "growing a class moved its larger side: {merges:?}"
+    );
+}

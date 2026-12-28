@@ -120,13 +120,28 @@ pub(in crate::surface) fn verify_theorem_definition(
         );
     }
     let pointer_elements = element_size_use::pointer_element_parameters(theorem);
+    // An axiom has no proof, so only its statement's types are checked, and a
+    // `T**` names a program type `T`. A proved theorem over `T**` is refused:
+    // its proof could step a `T*` it reads, whose size the check that guards
+    // other element sizes does not see.
+    let stored_pointees = if theorem.is_axiom() {
+        theorem
+            .parameters()
+            .iter()
+            .filter_map(FunctionParameter::type_parameter_pointed_to)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let substitution = theorem
         .type_parameters()
         .iter()
         .map(|name| {
             (
                 name.clone(),
-                if pointer_elements.contains(name.as_str()) {
+                if pointer_elements.contains(name.as_str())
+                    || stored_pointees.contains(name.as_str())
+                {
                     ClickType::Program(InterfaceType::Parameter(
                         crate::kernel::TypeParameterName::intern(name),
                     ))
@@ -4315,7 +4330,7 @@ mod tests {
     // Supply a primitive through the environment, as an imported
     // library does. There is no body or theorem to reason from.
     fn verify_mixed_function(source: &str) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-        let mut file = crate::surface::parser::parse_file_items(source)?;
+        let mut file = crate::surface::parser::parse_file_items_with_library(source)?;
         let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
         file.click_function_definitions
             .push(crate::surface::ClickFunctionDefinition {

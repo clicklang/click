@@ -57,7 +57,7 @@ fn rust_import_refuses_a_type_parameter_that_may_be_unsized() {
     };
     let pair = "#[repr(C)]\npub struct Pair<TBOUND> { pub first: Box<T>, pub second: u64 }\npub fn set<TBOUND>(p: &mut Pair<T>) { p.second = 1; }";
     let sized = import("", pair).unwrap();
-    ProgramVerificationSession::new_program_prepared(claim, &sized.prepared().unwrap()).unwrap();
+    ProgramVerificationSession::new_program_prepared(claim, sized.prepared().unwrap()).unwrap();
     for source in [
         pair,
         "pub fn set<TBOUND>(p: &mut Option<Box<T>>, q: &mut Option<Box<T>>) { std::mem::swap(p, q); }",

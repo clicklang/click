@@ -23,11 +23,11 @@
         "sources": {
           "slot.rs": {
             "artifact": {
-              "bytes": 302487,
+              "bytes": 304235,
               "path": ".click/captures/owned_options/slot.rs.ullbc",
-              "sha256": "2b3d8975bba4472a761576912e1bc2558ef9664cd65b547dd7b19262f03b0140"
+              "sha256": "9aeba537cf3700295cd64daa15314415f4fdd8c938928ab10685f65f4cd90879"
             },
-            "identity": "11d261e07c3cc0b620c7291ce627288c5dc95a40ba07bd4ac4d425e715c5e179",
+            "identity": "e0f63391191fdaf78d6ac0b3eec0445354eec4543320c3a2494c1b2cf5a3b4fa",
             "inputs": {
               "slot.rs": "913d7cfc39195b0318d862e87e229785d1a633d3c241ec99c015363415bb673e"
             }

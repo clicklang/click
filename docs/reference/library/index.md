@@ -40,7 +40,9 @@ how far it is trusted:
 | [`click::option`](#clickoption) | implicit | specification |
 | [`click::result`](#clickresult) | implicit | specification |
 | [`click::fold`](#clickfold) | `import click::fold;` | specification |
+| [`click::int_range`](#clickint_range) | implicit | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
+| [`click::range`](#clickrange) | `import click::range;` | specification |
 | [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
 | [`click::bytes`](#clickbytes) | `import click::bytes;`, or with `click::c::string` | specification |
@@ -52,7 +54,6 @@ how far it is trusted:
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
-| [`click::cpp::span_state`](#c-standard-library-interfaces) | `import click::cpp::span_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
@@ -60,7 +61,7 @@ how far it is trusted:
 | [`click::rust::vec`](#clickrustvec) | `import click::rust::vec;` | specification, with trusted axioms |
 | [`click::rust::slice`](#clickrustslice) | `import click::rust::slice;` | specification |
 | [`click::rust::str`](#clickruststr) | `import click::rust::str;`, or with a Rust sidecar's `&str` value | specification |
-| [Rust core interfaces](#rust-core-interfaces), `library/rust/core.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
+| [Rust core interfaces](#rust-core-interfaces), `library/rust/core.interface.click` and `library/rust/index.interface.click` | when a Rust import calls one of its methods | Rust library interface |
 | [Rust integer methods](#rust-integer-methods), `library/rust/integers.interface.click` | when a Rust import calls one of its methods | Rust library interface |
 | [Rust string slice methods](#rust-string-slice-methods), `library/rust/str.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
 | [`click::separation`](#clickseparation) | `import click::separation;` | specification |
@@ -830,6 +831,1307 @@ theorem integer_last(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, 
 ```
 
 **Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+## `click::int_range`
+
+The implicit module `library/int_range.click` declares the open
+[bound](../language/grammar.md#bound-laws) `IntRange`. Write
+`IntRange::value(x)`, `IntRange::clamp<T>(n)` and
+`apply(IntRange::read<T>(n))`. The observing function is injective because
+`rebuild` recovers the input. The image is the whole inclusive interval
+because `read` gives the exact result inside its limits. This bound alone
+supplies neither literal syntax nor machine arithmetic.
+
+See [a user-defined instance](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md)
+and [the ten native formats](https://github.com/clicklang/click/blob/master/mdtests/int_range_native.md).
+
+```click
+// Total conversions between a logical value and its inclusive interval.
+function clip(n: Integer, l: Integer, h: Integer) -> Integer {
+    if n < l { l } else { if n > h { h } else { n } }
+}
+
+theorem clip_inside(n: Integer, l: Integer, h: Integer) {
+    requires l <= n;
+    requires n <= h;
+    ensures int_range::clip(n, l, h) == n by {
+        reveal(int_range::clip(n, l, h));
+        have not (n < l) by { close(); }
+        have not (n > h) by { close(); }
+        have (if n > h { h } else { n }) == n by { close(); }
+        have (if n < l { l } else { if n > h { h } else { n } }) ==
+            (if n > h { h } else { n }) by { close(); }
+        close();
+    }
+}
+
+theorem clip_range(x: Integer, l: Integer, h: Integer) {
+    requires l <= h;
+    ensures l <= int_range::clip(x, l, h) by {
+        reveal(int_range::clip(x, l, h));
+        if x < l { close(); } else {
+            if x > h { close(); } else { close(); }
+        }
+    }
+    ensures int_range::clip(x, l, h) <= h by {
+        reveal(int_range::clip(x, l, h));
+        if x < l { close(); } else {
+            if x > h { close(); } else { close(); }
+        }
+    }
+}
+
+bound IntRange<T> {
+    function lo() -> Integer;
+    function hi() -> Integer;
+    function value(x: T) -> Integer;
+    function clamp(n: Integer) -> T;
+
+    law limits() {
+        ensures lo() <= hi();
+    }
+    law read(n: Integer) {
+        ensures value(clamp(n)) == int_range::clip(n, lo(), hi());
+    }
+    law rebuild(x: T) {
+        ensures clamp(value(x)) == x;
+    }
+}
+```
+
+### Native range instances
+
+The specific functions and theorem names below are qualified by `int_range::`.
+Each declaration selects `to_integer` for its observation. Clipping keeps the
+input of every exact conversion in range.
+
+```click
+function lo_int8() -> Integer { -128 }
+function hi_int8() -> Integer { 127 }
+function clamp_int8(n: Integer) -> int8 {
+    to_int8(int_range::clip(n, -128, 127))
+}
+
+theorem limits_int8() {
+    ensures int_range::lo_int8() <= int_range::hi_int8() by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        close();
+    }
+}
+
+theorem read_int8(n: Integer) {
+    ensures to_integer(int_range::clamp_int8(n)) == int_range::clip(n, int_range::lo_int8(), int_range::hi_int8()) by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        rewrite(int_range::lo_int8(), (-128 : Integer));
+        rewrite(int_range::hi_int8(), (127 : Integer));
+        apply(int_range::clip_range(n, -128, 127));
+        have to_integer(to_int8(int_range::clip(n, -128, 127))) == int_range::clip(n, -128, 127);
+        reveal(int_range::clamp_int8(n));
+        close();
+    }
+}
+
+theorem rebuild_int8(x: int8) {
+    ensures int_range::clamp_int8(to_integer(x)) == x by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        have int_range::lo_int8() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int8();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int8(), int_range::hi_int8()));
+        apply(int_range::read_int8(to_integer(x)));
+        have to_integer(int_range::clamp_int8(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int8> {
+    function lo = int_range::lo_int8;
+    function hi = int_range::hi_int8;
+    function value = to_integer;
+    function clamp = int_range::clamp_int8;
+    law limits = int_range::limits_int8;
+    law read = int_range::read_int8;
+    law rebuild = int_range::rebuild_int8;
+}
+
+function lo_int16() -> Integer { -32768 }
+function hi_int16() -> Integer { 32767 }
+function clamp_int16(n: Integer) -> int16 {
+    to_int16(int_range::clip(n, -32768, 32767))
+}
+
+theorem limits_int16() {
+    ensures int_range::lo_int16() <= int_range::hi_int16() by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        close();
+    }
+}
+
+theorem read_int16(n: Integer) {
+    ensures to_integer(int_range::clamp_int16(n)) == int_range::clip(n, int_range::lo_int16(), int_range::hi_int16()) by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        rewrite(int_range::lo_int16(), (-32768 : Integer));
+        rewrite(int_range::hi_int16(), (32767 : Integer));
+        apply(int_range::clip_range(n, -32768, 32767));
+        have to_integer(to_int16(int_range::clip(n, -32768, 32767))) == int_range::clip(n, -32768, 32767);
+        reveal(int_range::clamp_int16(n));
+        close();
+    }
+}
+
+theorem rebuild_int16(x: int16) {
+    ensures int_range::clamp_int16(to_integer(x)) == x by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        have int_range::lo_int16() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int16();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int16(), int_range::hi_int16()));
+        apply(int_range::read_int16(to_integer(x)));
+        have to_integer(int_range::clamp_int16(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int16> {
+    function lo = int_range::lo_int16;
+    function hi = int_range::hi_int16;
+    function value = to_integer;
+    function clamp = int_range::clamp_int16;
+    law limits = int_range::limits_int16;
+    law read = int_range::read_int16;
+    law rebuild = int_range::rebuild_int16;
+}
+
+function lo_int32() -> Integer { -2147483648 }
+function hi_int32() -> Integer { 2147483647 }
+function clamp_int32(n: Integer) -> int32 {
+    to_int32(int_range::clip(n, -2147483648, 2147483647))
+}
+
+theorem limits_int32() {
+    ensures int_range::lo_int32() <= int_range::hi_int32() by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        close();
+    }
+}
+
+theorem read_int32(n: Integer) {
+    ensures to_integer(int_range::clamp_int32(n)) == int_range::clip(n, int_range::lo_int32(), int_range::hi_int32()) by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        rewrite(int_range::lo_int32(), (-2147483648 : Integer));
+        rewrite(int_range::hi_int32(), (2147483647 : Integer));
+        apply(int_range::clip_range(n, -2147483648, 2147483647));
+        have to_integer(to_int32(int_range::clip(n, -2147483648, 2147483647))) == int_range::clip(n, -2147483648, 2147483647);
+        reveal(int_range::clamp_int32(n));
+        close();
+    }
+}
+
+theorem rebuild_int32(x: int32) {
+    ensures int_range::clamp_int32(to_integer(x)) == x by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        have int_range::lo_int32() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int32();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int32(), int_range::hi_int32()));
+        apply(int_range::read_int32(to_integer(x)));
+        have to_integer(int_range::clamp_int32(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int32> {
+    function lo = int_range::lo_int32;
+    function hi = int_range::hi_int32;
+    function value = to_integer;
+    function clamp = int_range::clamp_int32;
+    law limits = int_range::limits_int32;
+    law read = int_range::read_int32;
+    law rebuild = int_range::rebuild_int32;
+}
+
+function lo_int64() -> Integer { -9223372036854775808 }
+function hi_int64() -> Integer { 9223372036854775807 }
+function clamp_int64(n: Integer) -> int64 {
+    to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))
+}
+
+theorem limits_int64() {
+    ensures int_range::lo_int64() <= int_range::hi_int64() by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        close();
+    }
+}
+
+theorem read_int64(n: Integer) {
+    ensures to_integer(int_range::clamp_int64(n)) == int_range::clip(n, int_range::lo_int64(), int_range::hi_int64()) by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        rewrite(int_range::lo_int64(), (-9223372036854775808 : Integer));
+        rewrite(int_range::hi_int64(), (9223372036854775807 : Integer));
+        apply(int_range::clip_range(n, -9223372036854775808, 9223372036854775807));
+        have to_integer(to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))) == int_range::clip(n, -9223372036854775808, 9223372036854775807);
+        reveal(int_range::clamp_int64(n));
+        close();
+    }
+}
+
+theorem rebuild_int64(x: int64) {
+    ensures int_range::clamp_int64(to_integer(x)) == x by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        have int_range::lo_int64() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int64();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int64(), int_range::hi_int64()));
+        apply(int_range::read_int64(to_integer(x)));
+        have to_integer(int_range::clamp_int64(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int64> {
+    function lo = int_range::lo_int64;
+    function hi = int_range::hi_int64;
+    function value = to_integer;
+    function clamp = int_range::clamp_int64;
+    law limits = int_range::limits_int64;
+    law read = int_range::read_int64;
+    law rebuild = int_range::rebuild_int64;
+}
+
+function lo_int128() -> Integer { -170141183460469231731687303715884105728 }
+function hi_int128() -> Integer { 170141183460469231731687303715884105727 }
+function clamp_int128(n: Integer) -> int128 {
+    to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))
+}
+
+theorem limits_int128() {
+    ensures int_range::lo_int128() <= int_range::hi_int128() by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        close();
+    }
+}
+
+theorem read_int128(n: Integer) {
+    ensures to_integer(int_range::clamp_int128(n)) == int_range::clip(n, int_range::lo_int128(), int_range::hi_int128()) by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        rewrite(int_range::lo_int128(), (-170141183460469231731687303715884105728 : Integer));
+        rewrite(int_range::hi_int128(), (170141183460469231731687303715884105727 : Integer));
+        apply(int_range::clip_range(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727));
+        have to_integer(to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))) == int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727);
+        reveal(int_range::clamp_int128(n));
+        close();
+    }
+}
+
+theorem rebuild_int128(x: int128) {
+    ensures int_range::clamp_int128(to_integer(x)) == x by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        have int_range::lo_int128() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int128();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int128(), int_range::hi_int128()));
+        apply(int_range::read_int128(to_integer(x)));
+        have to_integer(int_range::clamp_int128(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int128> {
+    function lo = int_range::lo_int128;
+    function hi = int_range::hi_int128;
+    function value = to_integer;
+    function clamp = int_range::clamp_int128;
+    law limits = int_range::limits_int128;
+    law read = int_range::read_int128;
+    law rebuild = int_range::rebuild_int128;
+}
+
+function lo_uint8() -> Integer { 0 }
+function hi_uint8() -> Integer { 255 }
+function clamp_uint8(n: Integer) -> uint8 {
+    to_uint8(int_range::clip(n, 0, 255))
+}
+
+theorem limits_uint8() {
+    ensures int_range::lo_uint8() <= int_range::hi_uint8() by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        close();
+    }
+}
+
+theorem read_uint8(n: Integer) {
+    ensures to_integer(int_range::clamp_uint8(n)) == int_range::clip(n, int_range::lo_uint8(), int_range::hi_uint8()) by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        rewrite(int_range::lo_uint8(), (0 : Integer));
+        rewrite(int_range::hi_uint8(), (255 : Integer));
+        apply(int_range::clip_range(n, 0, 255));
+        have to_integer(to_uint8(int_range::clip(n, 0, 255))) == int_range::clip(n, 0, 255);
+        reveal(int_range::clamp_uint8(n));
+        close();
+    }
+}
+
+theorem rebuild_uint8(x: uint8) {
+    ensures int_range::clamp_uint8(to_integer(x)) == x by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        have int_range::lo_uint8() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint8();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint8(), int_range::hi_uint8()));
+        apply(int_range::read_uint8(to_integer(x)));
+        have to_integer(int_range::clamp_uint8(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint8> {
+    function lo = int_range::lo_uint8;
+    function hi = int_range::hi_uint8;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint8;
+    law limits = int_range::limits_uint8;
+    law read = int_range::read_uint8;
+    law rebuild = int_range::rebuild_uint8;
+}
+
+function lo_uint16() -> Integer { 0 }
+function hi_uint16() -> Integer { 65535 }
+function clamp_uint16(n: Integer) -> uint16 {
+    to_uint16(int_range::clip(n, 0, 65535))
+}
+
+theorem limits_uint16() {
+    ensures int_range::lo_uint16() <= int_range::hi_uint16() by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        close();
+    }
+}
+
+theorem read_uint16(n: Integer) {
+    ensures to_integer(int_range::clamp_uint16(n)) == int_range::clip(n, int_range::lo_uint16(), int_range::hi_uint16()) by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        rewrite(int_range::lo_uint16(), (0 : Integer));
+        rewrite(int_range::hi_uint16(), (65535 : Integer));
+        apply(int_range::clip_range(n, 0, 65535));
+        have to_integer(to_uint16(int_range::clip(n, 0, 65535))) == int_range::clip(n, 0, 65535);
+        reveal(int_range::clamp_uint16(n));
+        close();
+    }
+}
+
+theorem rebuild_uint16(x: uint16) {
+    ensures int_range::clamp_uint16(to_integer(x)) == x by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        have int_range::lo_uint16() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint16();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint16(), int_range::hi_uint16()));
+        apply(int_range::read_uint16(to_integer(x)));
+        have to_integer(int_range::clamp_uint16(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint16> {
+    function lo = int_range::lo_uint16;
+    function hi = int_range::hi_uint16;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint16;
+    law limits = int_range::limits_uint16;
+    law read = int_range::read_uint16;
+    law rebuild = int_range::rebuild_uint16;
+}
+
+function lo_uint32() -> Integer { 0 }
+function hi_uint32() -> Integer { 4294967295 }
+function clamp_uint32(n: Integer) -> uint32 {
+    to_uint32(int_range::clip(n, 0, 4294967295))
+}
+
+theorem limits_uint32() {
+    ensures int_range::lo_uint32() <= int_range::hi_uint32() by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        close();
+    }
+}
+
+theorem read_uint32(n: Integer) {
+    ensures to_integer(int_range::clamp_uint32(n)) == int_range::clip(n, int_range::lo_uint32(), int_range::hi_uint32()) by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        rewrite(int_range::lo_uint32(), (0 : Integer));
+        rewrite(int_range::hi_uint32(), (4294967295 : Integer));
+        apply(int_range::clip_range(n, 0, 4294967295));
+        have to_integer(to_uint32(int_range::clip(n, 0, 4294967295))) == int_range::clip(n, 0, 4294967295);
+        reveal(int_range::clamp_uint32(n));
+        close();
+    }
+}
+
+theorem rebuild_uint32(x: uint32) {
+    ensures int_range::clamp_uint32(to_integer(x)) == x by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        have int_range::lo_uint32() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint32();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint32(), int_range::hi_uint32()));
+        apply(int_range::read_uint32(to_integer(x)));
+        have to_integer(int_range::clamp_uint32(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint32> {
+    function lo = int_range::lo_uint32;
+    function hi = int_range::hi_uint32;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint32;
+    law limits = int_range::limits_uint32;
+    law read = int_range::read_uint32;
+    law rebuild = int_range::rebuild_uint32;
+}
+
+function lo_uint64() -> Integer { 0 }
+function hi_uint64() -> Integer { 18446744073709551615 }
+function clamp_uint64(n: Integer) -> uint64 {
+    to_uint64(int_range::clip(n, 0, 18446744073709551615))
+}
+
+theorem limits_uint64() {
+    ensures int_range::lo_uint64() <= int_range::hi_uint64() by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        close();
+    }
+}
+
+theorem read_uint64(n: Integer) {
+    ensures to_integer(int_range::clamp_uint64(n)) == int_range::clip(n, int_range::lo_uint64(), int_range::hi_uint64()) by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        rewrite(int_range::lo_uint64(), (0 : Integer));
+        rewrite(int_range::hi_uint64(), (18446744073709551615 : Integer));
+        apply(int_range::clip_range(n, 0, 18446744073709551615));
+        have to_integer(to_uint64(int_range::clip(n, 0, 18446744073709551615))) == int_range::clip(n, 0, 18446744073709551615);
+        reveal(int_range::clamp_uint64(n));
+        close();
+    }
+}
+
+theorem rebuild_uint64(x: uint64) {
+    ensures int_range::clamp_uint64(to_integer(x)) == x by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        have int_range::lo_uint64() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint64();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint64(), int_range::hi_uint64()));
+        apply(int_range::read_uint64(to_integer(x)));
+        have to_integer(int_range::clamp_uint64(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint64> {
+    function lo = int_range::lo_uint64;
+    function hi = int_range::hi_uint64;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint64;
+    law limits = int_range::limits_uint64;
+    law read = int_range::read_uint64;
+    law rebuild = int_range::rebuild_uint64;
+}
+
+function lo_uint128() -> Integer { 0 }
+function hi_uint128() -> Integer { 340282366920938463463374607431768211455 }
+function clamp_uint128(n: Integer) -> uint128 {
+    to_uint128(int_range::clip(n, 0, 340282366920938463463374607431768211455))
+}
+
+theorem limits_uint128() {
+    ensures int_range::lo_uint128() <= int_range::hi_uint128() by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        close();
+    }
+}
+
+theorem read_uint128(n: Integer) {
+    ensures to_integer(int_range::clamp_uint128(n)) == int_range::clip(n, int_range::lo_uint128(), int_range::hi_uint128()) by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        rewrite(int_range::lo_uint128(), (0 : Integer));
+        rewrite(int_range::hi_uint128(), (340282366920938463463374607431768211455 : Integer));
+        apply(int_range::clip_range(n, 0, 340282366920938463463374607431768211455));
+        have to_integer(to_uint128(int_range::clip(n, 0, 340282366920938463463374607431768211455))) == int_range::clip(n, 0, 340282366920938463463374607431768211455);
+        reveal(int_range::clamp_uint128(n));
+        close();
+    }
+}
+
+theorem rebuild_uint128(x: uint128) {
+    ensures int_range::clamp_uint128(to_integer(x)) == x by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        have int_range::lo_uint128() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint128();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint128(), int_range::hi_uint128()));
+        apply(int_range::read_uint128(to_integer(x)));
+        have to_integer(int_range::clamp_uint128(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint128> {
+    function lo = int_range::lo_uint128;
+    function hi = int_range::hi_uint128;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint128;
+    law limits = int_range::limits_uint128;
+    law read = int_range::read_uint128;
+    law rebuild = int_range::rebuild_uint128;
+}
+```
+
+### Native families
+
+Click supplies the two sealed children of `IntRange` and their widths.
+At width `w`, `int_range::half_range(w)` is 2 to the power `w - 1`.
+Each native instance establishes the width and endpoint laws with ordinary
+theorems. On unsigned parameters `uintn::bits<T>()` is the existing
+`integer::bits<T>()` operation.
+
+```click
+// Half the number of values at a native width. Other arguments return zero.
+function half_range(w: Integer) -> Integer {
+    if w == 8 { 128 } else {
+        if w == 16 { 32768 } else {
+            if w == 32 { 2147483648 } else {
+                if w == 64 { 9223372036854775808 } else {
+                    if w == 128 { 170141183460469231731687303715884105728 } else {
+                        0
+                    }
+                }
+            }
+        }
+    }
+}
+
+bound intn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == -int_range::half_range(bits());
+        ensures IntRange::hi<T>() + 1 == int_range::half_range(bits());
+    }
+}
+
+theorem width_int8() {
+    ensures intn::bits<int8>() == 8 or
+            intn::bits<int8>() == 16 or
+            intn::bits<int8>() == 32 or
+            intn::bits<int8>() == 64 or
+            intn::bits<int8>() == 128 by {
+        have intn::bits<int8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_int8() {
+    ensures int_range::lo_int8() == -int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::lo_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+    ensures int_range::hi_int8() + 1 == int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::hi_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance intn<int8> {
+    law width = int_range::width_int8;
+    law endpoints = int_range::endpoints_int8;
+}
+
+theorem width_int16() {
+    ensures intn::bits<int16>() == 8 or
+            intn::bits<int16>() == 16 or
+            intn::bits<int16>() == 32 or
+            intn::bits<int16>() == 64 or
+            intn::bits<int16>() == 128 by {
+        have intn::bits<int16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_int16() {
+    ensures int_range::lo_int16() == -int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::lo_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+    ensures int_range::hi_int16() + 1 == int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::hi_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance intn<int16> {
+    law width = int_range::width_int16;
+    law endpoints = int_range::endpoints_int16;
+}
+
+theorem width_int32() {
+    ensures intn::bits<int32>() == 8 or
+            intn::bits<int32>() == 16 or
+            intn::bits<int32>() == 32 or
+            intn::bits<int32>() == 64 or
+            intn::bits<int32>() == 128 by {
+        have intn::bits<int32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_int32() {
+    ensures int_range::lo_int32() == -int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::lo_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+    ensures int_range::hi_int32() + 1 == int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::hi_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance intn<int32> {
+    law width = int_range::width_int32;
+    law endpoints = int_range::endpoints_int32;
+}
+
+theorem width_int64() {
+    ensures intn::bits<int64>() == 8 or
+            intn::bits<int64>() == 16 or
+            intn::bits<int64>() == 32 or
+            intn::bits<int64>() == 64 or
+            intn::bits<int64>() == 128 by {
+        have intn::bits<int64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_int64() {
+    ensures int_range::lo_int64() == -int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::lo_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+    ensures int_range::hi_int64() + 1 == int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::hi_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance intn<int64> {
+    law width = int_range::width_int64;
+    law endpoints = int_range::endpoints_int64;
+}
+
+theorem width_int128() {
+    ensures intn::bits<int128>() == 8 or
+            intn::bits<int128>() == 16 or
+            intn::bits<int128>() == 32 or
+            intn::bits<int128>() == 64 or
+            intn::bits<int128>() == 128 by {
+        have intn::bits<int128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_int128() {
+    ensures int_range::lo_int128() == -int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::lo_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+    ensures int_range::hi_int128() + 1 == int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::hi_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance intn<int128> {
+    law width = int_range::width_int128;
+    law endpoints = int_range::endpoints_int128;
+}
+
+bound uintn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == 0;
+        ensures IntRange::hi<T>() + 1 == 2 * int_range::half_range(bits());
+    }
+}
+
+theorem width_uint8() {
+    ensures uintn::bits<uint8>() == 8 or
+            uintn::bits<uint8>() == 16 or
+            uintn::bits<uint8>() == 32 or
+            uintn::bits<uint8>() == 64 or
+            uintn::bits<uint8>() == 128 by {
+        have uintn::bits<uint8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_uint8() {
+    ensures int_range::lo_uint8() == 0 by {
+        reveal(int_range::lo_uint8());
+        close();
+    }
+    ensures int_range::hi_uint8() + 1 == 2 * int_range::half_range(uintn::bits<uint8>()) by {
+        reveal(int_range::hi_uint8());
+        have uintn::bits<uint8>() == 8;
+        rewrite(uintn::bits<uint8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance uintn<uint8> {
+    law width = int_range::width_uint8;
+    law endpoints = int_range::endpoints_uint8;
+}
+
+theorem width_uint16() {
+    ensures uintn::bits<uint16>() == 8 or
+            uintn::bits<uint16>() == 16 or
+            uintn::bits<uint16>() == 32 or
+            uintn::bits<uint16>() == 64 or
+            uintn::bits<uint16>() == 128 by {
+        have uintn::bits<uint16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_uint16() {
+    ensures int_range::lo_uint16() == 0 by {
+        reveal(int_range::lo_uint16());
+        close();
+    }
+    ensures int_range::hi_uint16() + 1 == 2 * int_range::half_range(uintn::bits<uint16>()) by {
+        reveal(int_range::hi_uint16());
+        have uintn::bits<uint16>() == 16;
+        rewrite(uintn::bits<uint16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance uintn<uint16> {
+    law width = int_range::width_uint16;
+    law endpoints = int_range::endpoints_uint16;
+}
+
+theorem width_uint32() {
+    ensures uintn::bits<uint32>() == 8 or
+            uintn::bits<uint32>() == 16 or
+            uintn::bits<uint32>() == 32 or
+            uintn::bits<uint32>() == 64 or
+            uintn::bits<uint32>() == 128 by {
+        have uintn::bits<uint32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_uint32() {
+    ensures int_range::lo_uint32() == 0 by {
+        reveal(int_range::lo_uint32());
+        close();
+    }
+    ensures int_range::hi_uint32() + 1 == 2 * int_range::half_range(uintn::bits<uint32>()) by {
+        reveal(int_range::hi_uint32());
+        have uintn::bits<uint32>() == 32;
+        rewrite(uintn::bits<uint32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance uintn<uint32> {
+    law width = int_range::width_uint32;
+    law endpoints = int_range::endpoints_uint32;
+}
+
+theorem width_uint64() {
+    ensures uintn::bits<uint64>() == 8 or
+            uintn::bits<uint64>() == 16 or
+            uintn::bits<uint64>() == 32 or
+            uintn::bits<uint64>() == 64 or
+            uintn::bits<uint64>() == 128 by {
+        have uintn::bits<uint64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_uint64() {
+    ensures int_range::lo_uint64() == 0 by {
+        reveal(int_range::lo_uint64());
+        close();
+    }
+    ensures int_range::hi_uint64() + 1 == 2 * int_range::half_range(uintn::bits<uint64>()) by {
+        reveal(int_range::hi_uint64());
+        have uintn::bits<uint64>() == 64;
+        rewrite(uintn::bits<uint64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance uintn<uint64> {
+    law width = int_range::width_uint64;
+    law endpoints = int_range::endpoints_uint64;
+}
+
+theorem width_uint128() {
+    ensures uintn::bits<uint128>() == 8 or
+            uintn::bits<uint128>() == 16 or
+            uintn::bits<uint128>() == 32 or
+            uintn::bits<uint128>() == 64 or
+            uintn::bits<uint128>() == 128 by {
+        have uintn::bits<uint128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_uint128() {
+    ensures int_range::lo_uint128() == 0 by {
+        reveal(int_range::lo_uint128());
+        close();
+    }
+    ensures int_range::hi_uint128() + 1 == 2 * int_range::half_range(uintn::bits<uint128>()) by {
+        reveal(int_range::hi_uint128());
+        have uintn::bits<uint128>() == 128;
+        rewrite(uintn::bits<uint128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance uintn<uint128> {
+    law width = int_range::width_uint128;
+    law endpoints = int_range::endpoints_uint128;
+}
+```
+
+The native width minimum used by derived signed range proofs is checked here.
+
+```click
+// Every native signed format includes all the signed bytes.
+theorem half_range_minimum(w: Integer) {
+    requires w == 8 or w == 16 or w == 32 or w == 64 or w == 128;
+    ensures 128 <= int_range::half_range(w) by {
+        reveal(int_range::half_range(w));
+        if w == 8 { close(); } else {
+            if w == 16 { close(); } else {
+                if w == 32 { close(); } else {
+                    if w == 64 { close(); } else {
+                        have w == 128;
+                        close();
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+## `click::range`
+
+Source: `library/range.click`, `import click::range;`. It derives results from
+the native interval laws and the ordinary Integer order theorems.
+
+To prove `to_integer((-1 : T)) == -1` for `T: intn`, write
+`apply(range::signed_byte<T>(-1))`.
+
+```click
+import click::int_range;
+import click::integer;
+
+// A signed literal in every native format has its mathematical reading.
+theorem signed_byte<T: intn>(n: Integer) {
+    requires -128 <= n;
+    requires n <= 127;
+    ensures IntRange::value(IntRange::clamp<T>(n)) == n by {
+        apply(intn::width<T>());
+        apply(int_range::half_range_minimum(intn::bits<T>()));
+        apply(intn::endpoints<T>());
+        apply(integer::negate_order(128, int_range::half_range(intn::bits<T>())));
+        have -int_range::half_range(intn::bits<T>()) <= -128;
+        have IntRange::lo<T>() <= n;
+        have 127 <= IntRange::hi<T>();
+        have n <= IntRange::hi<T>();
+        apply(IntRange::read<T>(n));
+        apply(int_range::clip_inside(n, IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+}
+```
+
+Import `click::range` to calculate on any `T: IntRange`, including signed
+and unsigned words. Let `s` be the sum of the two observations and let
+`l` and `h` be the inclusive limits.
+
+| Call | Result |
+| --- | --- |
+| `range::checked_add(x, y)` | `Some` of the exact value inside the interval and `None` outside it |
+| `range::saturating_add(x, y)` | Clamp `s` to the interval |
+| `range::wrapping_add(x, y)` | Read back `l + mod_euclid(s - l, h - l + 1)` |
+| `range::wrapping_sub(x, y)` | Use the same rule for the difference |
+
+For an exact result use `apply(range::exact_add(x, y))`. Both endpoint
+requirements must hold. It proves the checked result is `Some` of the
+saturating result and that the latter reads back as `s`. To handle overflow
+use `range::outside` or the total `range::saturating_read` equation.
+`range::add_sub_cancel` proves wrapping cancellation for every instance,
+including intervals whose low endpoint is negative.
+
+See the [endpoint cases](https://github.com/clicklang/click/blob/master/mdtests/range_add.md)
+and the [generic cancellation clients](https://github.com/clicklang/click/blob/master/mdtests/range_wrap.md).
+
+```click
+// Shared arithmetic on a nonempty inclusive integer interval.
+theorem observed<T: IntRange>(x: T) {
+    ensures IntRange::lo<T>() <= IntRange::value(x) by {
+        apply(IntRange::limits<T>());
+        apply(IntRange::rebuild(x));
+        apply(IntRange::read<T>(IntRange::value(x)));
+        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+    ensures IntRange::value(x) <= IntRange::hi<T>() by {
+        apply(IntRange::limits<T>());
+        apply(IntRange::rebuild<T>(x));
+        apply(IntRange::read<T>(IntRange::value(x)));
+        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+}
+
+// Use the least nonnegative remainder even for a negative dividend.
+// Both total functions return zero at a nonpositive divisor. Every
+// reconstruction or cancellation theorem requires a positive divisor.
+function mod_euclid(n: Integer, d: Integer) -> Integer {
+    if d <= 0 { 0 } else {
+        let r: Integer = truncating_remainder(n, d);
+        if r < 0 { r + d } else { r }
+    }
+}
+
+function div_euclid(n: Integer, d: Integer) -> Integer {
+    if d <= 0 { 0 } else {
+        let r: Integer = truncating_remainder(n, d);
+        let q: Integer = truncating_quotient(n, d);
+        if r < 0 { q - 1 } else { q }
+    }
+}
+
+theorem mod_range(n: Integer, d: Integer) {
+    requires d > 0;
+    ensures 0 <= range::mod_euclid(n, d) and range::mod_euclid(n, d) < d by {
+        have d != 0;
+        have not (d <= 0);
+        apply(integer::positive_divisor_remainder_lower(n, d));
+        apply(integer::positive_divisor_remainder_upper(n, d));
+        reveal(range::mod_euclid(n, d));
+        if truncating_remainder(n, d) < 0 {
+            have range::mod_euclid(n, d) == truncating_remainder(n, d) + d;
+            have 0 <= truncating_remainder(n, d) + d;
+            have truncating_remainder(n, d) + d < d;
+            rewrite(range::mod_euclid(n, d), truncating_remainder(n, d) + d);
+            close();
+        } else {
+            have range::mod_euclid(n, d) == truncating_remainder(n, d);
+            have 0 <= truncating_remainder(n, d);
+            have truncating_remainder(n, d) < d;
+            rewrite(range::mod_euclid(n, d), truncating_remainder(n, d));
+            close();
+        }
+    }
+}
+
+theorem div_reconstruct(n: Integer, d: Integer) {
+    requires d > 0;
+    ensures n == range::div_euclid(n, d) * d + range::mod_euclid(n, d) by {
+        have d != 0;
+        have not (d <= 0);
+        apply(integer::truncation_identity(n, d));
+        reveal(range::div_euclid(n, d));
+        reveal(range::mod_euclid(n, d));
+        if truncating_remainder(n, d) < 0 {
+            have range::div_euclid(n, d) == truncating_quotient(n, d) - 1;
+            have range::mod_euclid(n, d) == truncating_remainder(n, d) + d;
+            have range::div_euclid(n, d) + 1 == truncating_quotient(n, d);
+            apply(integer::multiply_add(range::div_euclid(n, d), 1, d));
+            have 1 * d == d;
+            have truncating_quotient(n, d) * d == range::div_euclid(n, d) * d + d;
+            close();
+        } else {
+            have range::div_euclid(n, d) == truncating_quotient(n, d);
+            have range::mod_euclid(n, d) == truncating_remainder(n, d);
+            close();
+        }
+    }
+}
+
+// The first reduction may cross either endpoint many times. Its quotient
+// cancels the second quotient because the original x already lies in [0,d).
+theorem residue_cancel(x: Integer, y: Integer, d: Integer) {
+    let a: Integer = x + y;
+    let b: Integer = range::mod_euclid(a, d) - y;
+    let q: Integer = range::div_euclid(a, d);
+    let t: Integer = range::div_euclid(b, d);
+    let r: Integer = range::mod_euclid(b, d);
+    requires 0 <= x;
+    requires x < d;
+    ensures r == x by {
+        have 0 < d;
+        have 1 <= d;
+        have d != 0;
+        apply(range::mod_range(b, d));
+        have 0 <= r;
+        have r <= d - 1;
+        apply(range::div_reconstruct(a, d));
+        apply(range::div_reconstruct(b, d));
+        have a == q * d + range::mod_euclid(a, d);
+        have b == t * d + r;
+        have x == q * d + b;
+        have x == q * d + (t * d + r);
+        apply(integer::multiply_add(q, t, d));
+        have x == (q + t) * d + r;
+        apply(integer::nonnegative_remainder_from_reconstruction(x, d, q + t, r));
+        have x <= d - 1;
+        have 0 * d == 0;
+        have x == 0 * d + x;
+        apply(integer::nonnegative_remainder_from_reconstruction(x, d, 0, x));
+        close();
+    }
+}
+
+theorem shift_range(l: Integer, h: Integer, n: Integer) {
+    let d: Integer = h - l + 1;
+    requires l <= h;
+    ensures l <= l + range::mod_euclid(n, d) and l + range::mod_euclid(n, d) <= h by {
+        have 0 < d;
+        apply(range::mod_range(n, d));
+        have 0 <= range::mod_euclid(n, d);
+        have range::mod_euclid(n, d) < d;
+        have l <= l + range::mod_euclid(n, d);
+        have l + range::mod_euclid(n, d) <= h;
+        close();
+    }
+}
+
+theorem shift_cancel(x: Integer, y: Integer, l: Integer, h: Integer) {
+    let d: Integer = h - l + 1;
+    let a: Integer = x - l + y;
+    let v: Integer = l + range::mod_euclid(a, d);
+    requires l <= x;
+    requires x <= h;
+    ensures l + range::mod_euclid(v - l + (-y), d) == x by {
+        have 0 <= x - l;
+        have x - l < d;
+        apply(range::residue_cancel(x - l, y, d));
+        have v - l + (-y) == range::mod_euclid(a, d) - y;
+        rewrite(v - l + (-y), range::mod_euclid(a, d) - y);
+        have range::mod_euclid(range::mod_euclid(a, d) - y, d) == x - l;
+        close();
+    }
+}
+
+theorem exact_clamp<T: IntRange>(n: Integer) {
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    requires l <= n;
+    requires n <= h;
+    ensures IntRange::value(IntRange::clamp<T>(n)) == n by {
+        apply(IntRange::read<T>(n));
+        apply(int_range::clip_inside(n, l, h));
+        close();
+    }
+}
+
+theorem injective<T: IntRange>(x: T, y: T) {
+    requires IntRange::value(x) == IntRange::value(y);
+    ensures x == y by {
+        apply(IntRange::rebuild(x));
+        apply(IntRange::rebuild(y));
+        close();
+    }
+}
+
+function checked_add<T: IntRange>(x: T, y: T) -> Option<T> {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    if s < IntRange::lo<T>() { Option<T>::None } else {
+        if s > IntRange::hi<T>() { Option<T>::None } else {
+            Option<T>::Some(IntRange::clamp<T>(s))
+        }
+    }
+}
+
+function saturating_add<T: IntRange>(x: T, y: T) -> T {
+    IntRange::clamp<T>(IntRange::value(x) + IntRange::value(y))
+}
+
+theorem exact_add<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    requires IntRange::lo<T>() <= s;
+    requires s <= IntRange::hi<T>();
+    ensures range::checked_add(x, y) == Option<T>::Some(range::saturating_add(x, y)) by {
+        reveal(range::checked_add(x, y));
+        reveal(range::saturating_add(x, y));
+        have not (s < IntRange::lo<T>());
+        have not (s > IntRange::hi<T>());
+        have (if s > IntRange::hi<T>() { Option<T>::None } else {
+            Option<T>::Some(IntRange::clamp<T>(s))
+        }) == Option<T>::Some(IntRange::clamp<T>(s));
+        have range::checked_add(x, y) == Option<T>::Some(IntRange::clamp<T>(s));
+        have range::saturating_add(x, y) == IntRange::clamp<T>(s);
+        close();
+    }
+    ensures IntRange::value(range::saturating_add(x, y)) == s by {
+        reveal(range::saturating_add(x, y));
+        apply(range::exact_clamp<T>(s));
+        close();
+    }
+}
+
+theorem saturating_read<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    ensures IntRange::value(range::saturating_add(x, y)) == int_range::clip(s, IntRange::lo<T>(), IntRange::hi<T>()) by {
+        reveal(range::saturating_add(x, y));
+        apply(IntRange::read<T>(s));
+        close();
+    }
+}
+
+theorem outside<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    requires s < IntRange::lo<T>() or IntRange::hi<T>() < s;
+    ensures range::checked_add(x, y) == Option<T>::None by {
+        reveal(range::checked_add(x, y));
+        if s < IntRange::lo<T>() {
+            close();
+        } else {
+            have s > IntRange::hi<T>();
+            have (if s > IntRange::hi<T>() { Option<T>::None } else {
+                Option<T>::Some(IntRange::clamp<T>(s))
+            }) == Option<T>::None;
+            close();
+        }
+    }
+}
+
+function rotate<T: IntRange>(x: T, delta: Integer) -> T {
+    let l: Integer = IntRange::lo<T>();
+    let d: Integer = IntRange::hi<T>() - l + 1;
+    IntRange::clamp<T>(l + range::mod_euclid(IntRange::value(x) - l + delta, d))
+}
+
+function wrapping_add<T: IntRange>(x: T, y: T) -> T {
+    range::rotate(x, IntRange::value(y))
+}
+
+function wrapping_sub<T: IntRange>(x: T, y: T) -> T {
+    range::rotate(x, -IntRange::value(y))
+}
+
+theorem rotate_read<T: IntRange>(x: T, delta: Integer) {
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    let d: Integer = h - l + 1;
+    let n: Integer = IntRange::value(x) - l + delta;
+    let v: Integer = l + range::mod_euclid(n, d);
+    ensures IntRange::value(range::rotate(x, delta)) == v by {
+        apply(IntRange::limits<T>());
+        apply(range::shift_range(l, h, n));
+        have l <= v;
+        have v <= h;
+        apply(range::exact_clamp<T>(v));
+        reveal(range::rotate(x, delta));
+        close();
+    }
+}
+
+theorem add_sub_cancel<T: IntRange>(x: T, y: T) {
+    let a: Integer = IntRange::value(x);
+    let b: Integer = IntRange::value(y);
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    let d: Integer = h - l + 1;
+    let v: Integer = l + range::mod_euclid(a - l + b, d);
+    let z: T = range::wrapping_add(x, y);
+    ensures range::wrapping_sub(z, y) == x by {
+        apply(range::observed(x));
+        apply(range::shift_cancel(a, b, l, h));
+        reveal(range::wrapping_add(x, y));
+        apply(range::rotate_read(x, b));
+        have IntRange::value(z) == v;
+        reveal(range::wrapping_sub(z, y));
+        apply(range::rotate_read(z, -b));
+        have IntRange::value(range::wrapping_sub(z, y)) == l + range::mod_euclid(v - l + (-b), d);
+        have IntRange::value(range::wrapping_sub(z, y)) == a;
+        apply(range::injective(range::wrapping_sub(z, y), x));
+        close();
+    }
+}
+```
+
 
 ## `click::integer`
 
@@ -5297,6 +6599,89 @@ Two adjacent intervals with equal representations give equality on their union. 
 
 **Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
+### `bytes::representation_shift`
+
+```click
+axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
+    requires to_integer(k) <= to_integer(k + n);
+    ensures representation(a + k, 0u64, n) == representation(a, k, k + n);
+}
+```
+
+A range that starts at `k` is the range from 0 of the array shifted by `k`. The requirement says that `k + n` does not wrap. Writing `k <= k + n` would not: that comparison is over exact integers, so it always holds ([refused without the bound](https://github.com/clicklang/click/blob/master/mdtests/representation_shift_with_a_wrapping_end_is_refused.md)). Use it to relate a struct's bytes to those of a member after the first. This is a trusted law of snapshots.
+
+**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md) and [a copy in two parts](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_a_copy_made_in_two_parts.md), of [any size](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_two_parts_of_symbolic_size.md).
+
+### `bytes::decode`
+
+```click
+function decode<T>(r: Representation) -> T;
+```
+
+The value of type `T` that a snapshot stores. The three laws below describe it for integers and for pointers to pointers. At any other type nothing constrains it.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_signed`
+
+```click
+axiom decode_signed<T: intn>(p: T*) {
+    ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+}
+```
+
+A read through a pointer to a signed integer decodes the bytes there. To carry a value across a copy, apply the law to the source before the copy and to the destination after it: equal snapshots decode to equal values. It gives no permission to access storage, and `close()` does not apply it. This is a trusted law of snapshots.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_unsigned`
+
+```click
+axiom decode_unsigned<T: uintn>(p: T*) {
+    ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+}
+```
+
+The same law for an unsigned integer.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::decode_pointer`
+
+```click
+axiom decode_pointer<T>(p: T**) {
+    ensures p[0] == bytes::decode<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
+}
+```
+
+The same law for a stored pointer. The decoded pointer can be [dereferenced](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) wherever the original could. `T` is a type with a size, so the law does not apply to `void **`.
+
+**Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::representation_byte`
+
+```click
+theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires lo <= i;
+    requires i < hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures a[i] == b[i] by {
+        have i <= i + 1u64;
+        have i + 1u64 <= hi;
+        apply(bytes::representation_slice(a, b, lo, hi, i, i + 1u64));
+        apply(bytes::representation_shift(a, i, 1u64));
+        apply(bytes::representation_shift(b, i, 1u64));
+        apply(bytes::decode_unsigned(a + i));
+        apply(bytes::decode_unsigned(b + i));
+        close();
+    }
+}
+```
+
+Equal snapshots hold equal bytes. A function that promises only an equal snapshot can give its callers each byte this way, and so [`bytes::equal`](#bytesequal). The converse does not hold: equal numbers do not show equal pointer origins. This is a theorem proved from the laws above.
+
+**Verified use:** [A wrapper's callers](https://github.com/clicklang/click/blob/master/mdtests/representation_byte_gives_a_callers_bytes.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7861,6 +9246,55 @@ owns or views at least one byte at the pointer proves it with
 
 **Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
 
+### `memmove`
+
+```click
+uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
+    let before: uint64;
+    let after: uint64;
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    requires before <= bytes and after <= bytes;
+    requires (before == bytes and after == 0u64) or
+        (after == 0u64 and destination == source + before) or
+        (before == 0u64 and source == destination + after);
+    views uninitialized(source[0..before]);
+    views uninitialized(destination[bytes..bytes + after]);
+    owns uninitialized(destination[0..bytes]);
+    ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+}
+```
+
+**Meaning:** Copies `bytes` bytes as [`memcpy`](#memcpy) does, and the ranges may
+overlap. The call owns the destination and views only the source bytes outside
+it, which the caller counts: `before` at the start of the source and `after`
+past the end of the destination.
+
+| Call | Values |
+| --- | --- |
+| `memmove(p, p + k, n)`, `k <= n` | `step(memmove, { before: 0u64, after: k });` |
+| `memmove(p + k, p, n)`, `k <= n` | `step(memmove, { before: k, after: 0u64 });` |
+| `memmove(p, q, n)`, ranges apart | `step(memmove, { before: n, after: 0u64 });` |
+
+The counts are in bytes: removing the first `int` of an array has `after: 4u64`.
+The call always needs both values; a plain `step()` is refused. Values that do
+not describe the two pointers
+[are refused](https://github.com/clicklang/click/blob/master/mdtests/memmove_with_a_false_overlap_is_refused.md),
+and so is a source byte the caller
+[does not hold](https://github.com/clicklang/click/blob/master/mdtests/memmove_needs_the_source_byte_past_the_destination.md).
+
+Typed cells, initialization and padding move as `memcpy` moves them, each as it
+was before the call
+([values](https://github.com/clicklang/click/blob/master/mdtests/memmove_carries_values_across_an_overlap.md),
+[unwritten bytes](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_an_unwritten_int_over_a_written_one.md)).
+Both pointers must be non-null even when `bytes` is zero.
+
+**Kind:** external C contract. The declaration is an explicit verification assumption.
+
+**Verified use:** [`mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md) moves `n` bytes down, up, apart and onto themselves, and [`mdtests/memmove_deletes_and_inserts_array_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_deletes_and_inserts_array_elements.md) removes and inserts elements, with the arithmetic a symbolic index needs.
+
 ### `memcmp`
 
 ```click
@@ -8224,6 +9658,72 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+## Pthread contracts
+
+Selecting [the modeled runtime](../language/c.md#conditional-modeled-pthread-binding)
+loads `library/c/pthread.interface.click` with the built-in header. The contract
+names the resources passed to `step`. The trusted transition checks availability,
+lifetime, synchronization and interference. A project cannot replace that
+transition by declaring a function with the same name.
+
+An optional deposit selects the empty assertion when omitted. A protected
+resource's type comes from the supplied permission or lifetime. A guard
+belongs to one acquisition, even across a release and reacquisition at the
+same address. A [completion](../../concepts/resources.md#thread-completions)
+belongs to one successful invocation. The status guard selects the path
+on which it becomes available. The join contract consumes it.
+
+```text
+int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr) {
+    requires attr == 0;
+    consumes storage: *mutex;
+    consumes state: optional(Resource);
+    produces lifetime: mutex_live(mutex);
+    ensures result == 0;
+}
+
+int pthread_mutex_lock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    produces guard: mutex_guard(mutex);
+    produces state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_unlock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    consumes guard: mutex_guard(mutex);
+    consumes state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_destroy(pthread_mutex_t *mutex) {
+    consumes lifetime: mutex_live(mutex);
+    produces storage: *mutex;
+    produces state: optional(type_of(lifetime.payload));
+    ensures result == 0;
+}
+
+// Only the zero-status branch owns the deferred invocation. Joining
+// consumes the right and installs that invocation's checked outputs.
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
+    requires attr == 0;
+    if result == 0 {
+        produces child: completion(*thread, start_routine(arg));
+    }
+}
+
+int pthread_join(pthread_t thread, void **retval) {
+    requires retval == 0;
+    consumes child: completion(thread);
+    ensures result == 0;
+}
+```
+
+**Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
+[mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md),
+[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md)
+and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
+
 ## C++ standard library interfaces
 
 The C++ importer selects contracts from `library/cpp/memcpy.interface.click`,
@@ -8279,7 +9779,8 @@ destination authority.
 ### `std::vector<unsigned char>`
 
 The `click::cpp::vector_state::vector_state` resource records an existing
-byte vector's length and backing address. `size()`, `empty()`, and
+byte vector's length and backing address. It owns the vector object's 24
+bytes, so a caller holding it cannot overwrite the object. `size()`, `empty()`, and
 `data()` preserve it. Const `operator[]` preserves it too and returns a
 reference at the given byte offset when the index is less than the length.
 A caller that reads through the reference needs authority
@@ -8298,6 +9799,7 @@ through a bounded vector subscript.
 abstract resource vector_state(vector: const void*) {
     field length: uint64;
     field data: uint8*;
+    owns (vector as (uint8*))[0..24];
 }
 
 unsigned long std::vector<unsigned char>::size() const {
@@ -8334,33 +9836,24 @@ const unsigned char& std::vector<unsigned char>::operator[](unsigned long index)
 ### `std::span<T>`
 
 The catalog also supplies copy construction and `empty()` for dynamic
-`std::span<int>`. These use the logical descriptor resource
-`click::cpp::span_state::span_state`, defined in `library/cpp/span_state.click`.
-Copy construction produces a new descriptor resource with the same address
-and count while preserving the source. `empty()` observes the count and
-preserves the descriptor. The resource grants no access to backing memory.
+`std::span<int>`. They read the span's own fields through `std_span_data` and
+`std_span_size`. Copy construction initializes a new span with the source's
+address and count. Neither grants access to the backing memory.
 
 ```click
-abstract resource span_state(span: uint8*) {
-    field data: int32*;
-    field count: uint64;
-}
-
 template<class T> std::span<T>::span(const std::span<T>& source) {
-    owns input: span_state(&source as (uint8*));
-    produces copy: span_state(this as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures copy.data == input.data;
-    ensures copy.count == input.count;
+    views std_span_data(source);
+    views std_span_size(source);
+    consumes uninitialized(this[0..1]);
+    produces this[0..1];
+    ensures std_span_data(this) == std_span_data(source);
+    ensures std_span_size(this) == std_span_size(source);
 }
 
 template<class T> bool std::span<T>::empty() const {
-    owns state: span_state(this as (uint8*));
-    ensures state.data == old(state.data);
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(this);
+    ensures std_span_size(this) == 0u64 implies result;
+    ensures std_span_size(this) != 0u64 implies not result;
 }
 ```
 
@@ -9811,15 +11304,7 @@ contracts are stated with these operations
 type Vec<T>;
 ```
 
-A Rust vector holds a finite sequence of fewer than 2^64 values of `T`.
-Each instance, such as `Vec<uint32>`, is a rigid primitive type without
-constructors. The four operations below and their axioms describe the
-sequence. Two vectors that hold the same values are equal by
-`vec::extensionality`. A [`spec enum` field](https://github.com/clicklang/click/blob/master/mdtests/a_spec_enum_holds_a_primitive_value.md)
-can hold a vector directly or through a type parameter. A `match` can
-recover it from the outer constructor. A `match`, proof `match` or
-`induct` on the vector itself still fails. A value storing a vector
-cannot be packed into `any`.
+A Rust vector's values: a finite sequence of fewer than 2^64 values of `T`. It is a primitive type, like `uint32`: it has no constructors, so a `match`, a proof `match` and `induct` refuse it, and the kernel reads each instance, `Vec<uint32>`, as a rigid type of its own. Its meaning is the four operations below and the axioms that relate them; two vectors that hold the same values are equal by `vec::extensionality`. A `spec enum` field cannot hold a `Vec` yet.
 
 ### `vec::len`
 
@@ -10163,11 +11648,556 @@ any whitespace between two non-whitespace bytes.
 
 ## Rust core interfaces
 
-Source: `library/rust/core.interface.click`. This file is not a module: the Rust
-importer appends it to a sidecar when an import calls one of its methods,
+The Rust importer appends `library/rust/core.interface.click` or
+`library/rust/index.interface.click` when an import calls one of its methods,
 and writes each generic `extern fn` block out at each element type a call
 names, `Vec::push<u32>`. A block no call names is dropped. The integer
 core-method contracts are in [Rust integer methods](#rust-integer-methods).
+
+### Borrowed vector iteration
+
+A cursor tracks the original sequence, its next index and how many
+elements remain. A successful `next` lends the cell at the old index.
+The mutable loan passes the original vector reference and a snapshot
+of the cursor to its expiry contract. Returning the cell updates that
+index in the current sequence, preserving changes at other indices.
+The range returns the vector owner after all item loans have ended.
+
+```click
+type SliceRef<T>;
+type SliceMut<T>;
+type Iter<T>;
+type IterMut<T>;
+
+function read_elements<T>(s: SliceRef<T>) -> Vec<T>;
+function write_elements<T>(s: SliceMut<T>) -> Vec<T>;
+function remaining<T>(it: Iter<T>) -> uint64;
+function remaining_mut<T>(it: IterMut<T>) -> uint64;
+
+// The original sequence and the zero-based index of the next element.
+function source<T>(it: Iter<T>) -> Vec<T>;
+function source_mut<T>(it: IterMut<T>) -> Vec<T>;
+function position<T>(it: Iter<T>) -> uint64;
+function position_mut<T>(it: IterMut<T>) -> uint64;
+
+// A slice reborrow keeps the original owner suspended across iterator moves.
+abstract resource range_read<T>();
+abstract resource range_write<T>();
+
+resource range_hold<T>(v: *const Vec<T>) { views range_read<T>(); }
+
+fn Vec::deref<T>(v: &Vec<T>) -> SliceRef<T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects range_hold<T>(v) from backing;
+    ensures click::rust::vec::read_elements(result) == old(*v);
+}
+
+fn Vec::deref::on_expiry<T>(v: &Vec<T>) {
+    views *v;
+    consumes range_hold<T>(v);
+}
+
+fn Vec::deref_mut<T>(v: &mut Vec<T>) -> SliceMut<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces range_write<T>();
+    ensures *v == old(*v);
+    ensures click::rust::vec::write_elements(result) == old(*v);
+}
+
+fn Vec::deref_mut::on_expiry<T>(v: &mut Vec<T>, before: Vec<T>) {
+    owns *v;
+    consumes range_write<T>();
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+fn Iter::into_iter<T>(it: Iter<T>) -> Iter<T> {
+    ensures result == it;
+}
+
+fn IterMut::into_iter<T>(it: IterMut<T>) -> IterMut<T> {
+    ensures result == it;
+}
+
+fn slice::iter<T>(s: SliceRef<T>) -> Iter<T> {
+    views range_read<T>();
+    ensures click::rust::vec::source(result) == click::rust::vec::read_elements(s);
+    ensures click::rust::vec::position(result) == 0u64;
+    ensures click::rust::vec::remaining(result) == click::rust::vec::len(click::rust::vec::read_elements(s));
+}
+
+fn slice::iter_mut<T>(s: SliceMut<T>) -> IterMut<T> {
+    owns range_write<T>();
+    ensures click::rust::vec::source_mut(result) == click::rust::vec::write_elements(s);
+    ensures click::rust::vec::position_mut(result) == 0u64;
+    ensures click::rust::vec::remaining_mut(result) == click::rust::vec::len(click::rust::vec::write_elements(s));
+}
+
+resource read_slot<T>(p: *const T) { owns *p; owns T(*p); }
+
+resource read_contents<T>(value: Option<&T>) {
+    match value {
+        Option::None => {},
+        Option::Some(p) => { owns read_slot<T>(p); },
+    }
+}
+
+// Each result holds a projection of the range until its own expiry.
+// Only Some exposes an element through that projection.
+resource read_item<T>(value: Option<&T>) { views read_contents<T>(value); }
+
+fn Iter::next<T>(it: &mut Iter<T>) -> Option<&T> {
+    views range_read<T>() as backing;
+    owns *it;
+    projects read_item<T>(result) from backing;
+    ensures click::rust::vec::source(*it) == click::rust::vec::source(old(*it));
+    ensures 0u64 < click::rust::vec::remaining(old(*it)) implies
+        click::rust::vec::position(*it) == click::rust::vec::position(old(*it)) + 1;
+    ensures click::rust::vec::remaining(old(*it)) == 0u64 implies
+        click::rust::vec::position(*it) == click::rust::vec::position(old(*it));
+    ensures (match result {
+        Option::None => click::rust::vec::get(click::rust::vec::source(old(*it)), click::rust::vec::position(old(*it))),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(click::rust::vec::source(old(*it)), click::rust::vec::position(old(*it)));
+    ensures click::rust::vec::remaining(old(*it)) == 0u64 implies click::rust::vec::remaining(*it) == 0u64;
+    ensures 0u64 < click::rust::vec::remaining(old(*it)) implies
+        click::rust::vec::remaining(*it) == click::rust::vec::remaining(old(*it)) - 1;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::remaining(old(*it)) == 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::remaining(old(*it));
+}
+
+fn Iter::next::on_expiry<T>(slot: Option<&T>) {
+    consumes read_item<T>(slot);
+}
+
+resource write_slot<T>(p: *mut T) { owns *p; owns T(*p); }
+
+resource write_item<T>(value: Option<&mut T>) {
+    match value {
+        Option::None => {},
+        Option::Some(p) => { owns write_slot<T>(p); },
+    }
+}
+
+// The range stays suspended. Only the cursor changes on next. The
+// yielded owner moves intact, leaving earlier items outside the write set.
+fn IterMut::next<T>(it: &mut IterMut<T>) -> Option<&mut T> {
+    owns *it;
+    moves_out write_item<T>(result);
+    ensures click::rust::vec::source_mut(*it) == click::rust::vec::source_mut(old(*it));
+    ensures 0u64 < click::rust::vec::remaining_mut(old(*it)) implies
+        click::rust::vec::position_mut(*it) == click::rust::vec::position_mut(old(*it)) + 1;
+    ensures click::rust::vec::remaining_mut(old(*it)) == 0u64 implies
+        click::rust::vec::position_mut(*it) == click::rust::vec::position_mut(old(*it));
+    ensures (match result {
+        Option::None => click::rust::vec::get(click::rust::vec::source_mut(old(*it)), click::rust::vec::position_mut(old(*it))),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(click::rust::vec::source_mut(old(*it)), click::rust::vec::position_mut(old(*it)));
+    ensures click::rust::vec::remaining_mut(old(*it)) == 0u64 implies
+        click::rust::vec::remaining_mut(*it) == 0u64;
+    ensures 0u64 < click::rust::vec::remaining_mut(old(*it)) implies
+        click::rust::vec::remaining_mut(*it) == click::rust::vec::remaining_mut(old(*it)) - 1;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::remaining_mut(old(*it)) == 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::remaining_mut(old(*it));
+}
+
+// The original receiver stays live even when the cursor is gone.
+// Apply the saved index to the current sequence to retain other edits.
+fn IterMut::next::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: IterMut<T>) {
+    owns *v;
+    ensures click::rust::vec::len(*v) == old(click::rust::vec::len(*v));
+    moves_in write_item<T>(slot);
+    ensures *v == match slot {
+        Option::None => old(*v),
+        Option::Some(p) => click::rust::vec::set(old(*v), click::rust::vec::position_mut(before), old(*p)),
+    };
+}
+```
+
+**Verified use:** [Iterator loans](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
+### Optional vector elements
+
+Rust resolves these vector methods through a slice. The interface uses
+the original vector receiver. The shared and mutable item resources are
+defined under [borrowed vector iteration](#borrowed-vector-iteration).
+
+```click
+// An optional element loan suspends the vector even when its tag has
+// not yet been inspected. None returns the original sequence intact.
+abstract resource optional_loan<T>(v: *mut Vec<T>, i: usize, before: Vec<T>);
+
+fn Vec::get<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= i;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        i < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), i),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), i);
+}
+
+fn Vec::get::on_expiry<T>(v: &Vec<T>, i: usize, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::get_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces optional_loan<T>(v, i, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= i;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        i < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), i),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), i);
+}
+
+fn Vec::get_mut::on_expiry<T>(v: &mut Vec<T>, i: usize, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes optional_loan<T>(v, i, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, i, old(*p)),
+    };
+}
+
+fn Vec::first<T>(v: &Vec<T>) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), 0u64),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), 0u64);
+}
+
+fn Vec::first::on_expiry<T>(v: &Vec<T>, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::last<T>(v: &Vec<T>) -> Option<&T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    projects read_item<T>(result) from backing;
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies (match result {
+        Option::None => click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1);
+}
+
+fn Vec::last::on_expiry<T>(v: &Vec<T>, slot: Option<&T>) {
+    views *v;
+    consumes read_item<T>(slot);
+}
+
+fn Vec::first_mut<T>(v: &mut Vec<T>) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces optional_loan<T>(v, 0u64, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures (match result {
+        Option::None => click::rust::vec::get(old(*v), 0u64),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), 0u64);
+}
+
+fn Vec::first_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes optional_loan<T>(v, 0u64, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, 0u64, old(*p)),
+    };
+}
+
+abstract resource last_loan<T>(v: *mut Vec<T>, before: Vec<T>);
+
+fn Vec::last_mut<T>(v: &mut Vec<T>) -> Option<&mut T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces last_loan<T>(v, old(*v));
+    moves_out write_item<T>(result);
+    ensures *v == old(*v);
+    ensures (match result { Option::None => true, Option::Some(p) => false }) implies
+        click::rust::vec::len(old(*v)) <= 0u64;
+    ensures (match result { Option::None => false, Option::Some(p) => true }) implies
+        0u64 < click::rust::vec::len(old(*v));
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies (match result {
+        Option::None => click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1),
+        Option::Some(p) => *p,
+    }) == click::rust::vec::get(old(*v), click::rust::vec::len(old(*v)) - 1);
+}
+
+fn Vec::last_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec<T>) {
+    owns *v;
+    consumes last_loan<T>(v, before);
+    moves_in write_item<T>(slot);
+    produces Vec<T>(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures click::rust::vec::len(before) <= 0u64 implies *v == before;
+    ensures 0u64 < click::rust::vec::len(before) implies *v == match slot {
+        Option::None => before,
+        Option::Some(p) => click::rust::vec::set(before, click::rust::vec::len(before) - 1, old(*p)),
+    };
+}
+```
+
+**Verified use:** [Optional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs),
+[Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+, [Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
+### Split vector loans
+
+The midpoint may equal either endpoint. Each split takes a midpoint
+relative to the borrowed range. Both children use offsets in the original
+vector. An index must be below the width of its own half.
+
+A mutable half lends one element at a time. Expiry writes the element back
+at its absolute index and restores the half. A nested split returns its
+parent permission once both children return. Only the root restores the
+vector. A function returning one half ends the other loan locally. For
+mutable splits the caller receives a `retired_half` resource. The
+returned half and this resource restore the vector together.
+
+When a function returns a descendant, each split along that path ends
+its unused child. Shared splits also release the intermediate parent view.
+Mutable splits consume the parent as they open. Returning the final pair
+keeps both child permissions until the caller ends the borrow.
+
+```click
+// Split handles use coordinates in the original sequence.
+function offset<T>(s: SliceRef<T>) -> uint64;
+function width<T>(s: SliceRef<T>) -> uint64;
+function offset_mut<T>(s: SliceMut<T>) -> uint64;
+function width_mut<T>(s: SliceMut<T>) -> uint64;
+
+// Each half authorizes only its own relative indices. Shared halves
+// keep a projection of the source until both are finished.
+abstract resource half_read<T>(s: SliceRef<T>);
+resource half_hold<T>(s: SliceRef<T>) { views half_read<T>(s); }
+resource half_slot<T>(p: *const T) { views *p; views T(*p); }
+
+fn Vec::split_at<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires mid <= click::rust::vec::len(*v);
+    projects half_hold<T>(result.0) from backing;
+    projects half_hold<T>(result.1) from backing;
+    ensures click::rust::vec::read_elements<T>(result.0) == old(*v);
+    ensures click::rust::vec::read_elements<T>(result.1) == old(*v);
+    ensures click::rust::vec::offset<T>(result.0) == 0u64;
+    ensures click::rust::vec::width<T>(result.0) == mid;
+    ensures click::rust::vec::offset<T>(result.1) == mid;
+    ensures click::rust::vec::width<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+    views *v;
+    consumes half_hold<T>(slot.0);
+    consumes half_hold<T>(slot.1);
+}
+
+fn SliceRef::index<T>(s: SliceRef<T>, i: usize) -> &T {
+    views half_read<T>(s) as backing;
+    requires i < click::rust::vec::width<T>(s);
+    projects half_slot<T>(result) from backing;
+    ensures *result == click::rust::vec::get(click::rust::vec::read_elements<T>(s), click::rust::vec::offset<T>(s) + i);
+}
+
+fn SliceRef::index::on_expiry<T>(s: SliceRef<T>, i: usize, slot: &T) {
+    consumes half_slot<T>(slot);
+}
+
+// A half can lend one slot at a time. The parent needs both permissions
+// back to restore the buffer. Each write uses the current sequence, so
+// ending either loan preserves all earlier writes through its sibling.
+abstract resource part<T>(v: *mut Vec<T>, s: SliceMut<T>);
+abstract resource part_loan<T>(v: *mut Vec<T>, s: SliceMut<T>, i: usize, slot: *mut T);
+
+fn Vec::split_at_mut<T>(v: &mut Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>) {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires mid <= click::rust::vec::len(*v);
+    produces part<T>(v, result.0);
+    produces part<T>(v, result.1);
+    ensures *v == old(*v);
+    ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
+    ensures click::rust::vec::width_mut<T>(result.0) == mid;
+    ensures click::rust::vec::offset_mut<T>(result.1) == mid;
+    ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {
+    owns *v;
+    consumes part<T>(v, slot.0);
+    consumes part<T>(v, slot.1);
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+fn SliceMut::index_mut<T>(s: SliceMut<T>, i: usize, v: &mut Vec<T>) -> &mut T {
+    owns *v;
+    consumes part<T>(v, s);
+    requires i < click::rust::vec::width_mut<T>(s);
+    produces part_loan<T>(v, s, i, result);
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::vec::get(old(*v), click::rust::vec::offset_mut<T>(s) + i);
+}
+
+fn SliceMut::index_mut::on_expiry<T>(s: SliceMut<T>, i: usize, v: &mut Vec<T>, slot: &mut T) {
+    owns *v;
+    consumes part_loan<T>(v, s, i, slot);
+    consumes *slot;
+    moves_in T(*slot);
+    produces part<T>(v, s);
+    ensures *v == click::rust::vec::set(old(*v), click::rust::vec::offset_mut<T>(s) + i, old(*slot));
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v));
+}
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceRef::split_at<T>(s: SliceRef<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views half_read<T>(s) as backing;
+    requires mid <= click::rust::vec::width<T>(s);
+    projects half_hold<T>(result.0) from backing;
+    projects half_hold<T>(result.1) from backing;
+    ensures click::rust::vec::read_elements<T>(result.0) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::read_elements<T>(result.1) == click::rust::vec::read_elements<T>(s);
+    ensures click::rust::vec::offset<T>(result.0) == click::rust::vec::offset<T>(s);
+    ensures click::rust::vec::width<T>(result.0) == mid;
+    ensures click::rust::vec::offset<T>(result.1) == click::rust::vec::offset<T>(s) + mid;
+    ensures click::rust::vec::width<T>(result.1) == click::rust::vec::width<T>(s) - mid;
+}
+
+fn SliceRef::split_at::on_expiry<T>(s: SliceRef<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+    consumes half_hold<T>(slot.0);
+    consumes half_hold<T>(slot.1);
+}
+
+// Only the selected projection crosses the boundary.
+fn Vec::split_at::end_half<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+fn Vec::split_at::half<T>(v: &Vec<T>, mid: usize) -> SliceRef<T> {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires mid <= click::rust::vec::len(*v);
+    projects half_hold<T>(result) from backing;
+}
+
+fn Vec::split_at::half::on_expiry<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+    views *v;
+    consumes half_hold<T>(slot);
+}
+
+// A relative split keeps the original coordinates and borrows its parent.
+fn SliceMut::split_at_mut<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>) -> (SliceMut<T>, SliceMut<T>) {
+    consumes part<T>(v, s);
+    requires mid <= click::rust::vec::width_mut<T>(s);
+    produces part<T>(v, result.0);
+    produces part<T>(v, result.1);
+    ensures click::rust::vec::offset_mut<T>(result.0) == click::rust::vec::offset_mut<T>(s);
+    ensures click::rust::vec::width_mut<T>(result.0) == mid;
+    ensures click::rust::vec::offset_mut<T>(result.1) == click::rust::vec::offset_mut<T>(s) + mid;
+    ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::width_mut<T>(s) - mid;
+}
+
+fn SliceMut::split_at_mut::on_expiry<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>)) {
+    consumes part<T>(v, slot.0);
+    consumes part<T>(v, slot.1);
+    produces part<T>(v, s);
+}
+
+// Account for the discarded permission until the returned half expires.
+abstract resource retired_half<T>(v: *mut Vec<T>, mid: usize);
+
+fn Vec::split_at_mut::end_half<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half<T>(v: &mut Vec<T>, mid: usize) -> SliceMut<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires mid <= click::rust::vec::len(*v);
+    produces part<T>(v, result);
+    produces retired_half<T>(v, mid);
+    ensures *v == old(*v);
+}
+
+fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>, before: Vec<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    consumes retired_half<T>(v, mid);
+    produces Vec<T>(*v);
+    ensures *v == old(*v);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+}
+
+// A returning split path leaves one root loan outstanding. End each
+// intermediate shared view and each unused child without restoring a parent.
+fn SliceRef::split_at::end_half<T>(slot: SliceRef<T>) {
+    consumes half_hold<T>(slot);
+}
+
+// The root already accounts for recovery of the vector. Dropping an
+// unused descendant grants no additional right to recover it.
+fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
+    owns *v;
+    consumes part<T>(v, slot);
+    ensures *v == old(*v);
+}
+```
+
+**Verified use:** [Split loans](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.rs),
+[nested and returned halves](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.rs),
+[returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### `Vec<T>` methods
 
@@ -10205,16 +12235,60 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
-fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
+resource element_view<Vector, Element>(slot: *const Element, before: Vector) {
+    views *slot;
+    views Element(*slot);
+    views Vector(before);
+}
+fn Vec::index<T>(v: &Vec<T>, i: usize) -> &T {
     views *v;
-    views Vec<T>(*v);
+    views Vec<T>(*v) as backing;
     requires i < click::rust::vec::len(*v);
-    ensures result == click::rust::vec::get(old(*v), i);
+    projects element_view<Vec<T>, T>(result, old(*v)) from backing;
+    ensures *result == click::rust::vec::get(old(*v), i);
+}
+fn Vec::index::on_expiry<T>(v: &Vec<T>, i: usize, slot: &T) {
+    views *v;
+    consumes element_view<Vec<T>, T>(slot, *v);
+}
+abstract resource element_loan<Vector, Element>(owner: *mut Vector, i: usize, slot: *mut Element, before: Vector);
+fn Vec::index_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires i < click::rust::vec::len(*v);
+    produces element_loan<Vec<T>, T>(v, i, result, old(*v));
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::vec::get(old(*v), i);
+}
+fn Vec::index_mut::on_expiry<T>(v: &mut Vec<T>, i: usize, slot: &mut T, before: Vec<T>) {
+    consumes element_loan<Vec<T>, T>(v, i, slot, before);
+    consumes *slot;
+    moves_in T(*slot);
+    owns *v;
+    produces Vec<T>(*v);
+    ensures *v == click::rust::vec::set(before, i, old(*slot));
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(before);
+    ensures click::rust::vec::get(*v, i) == old(*slot);
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) and k != i implies click::rust::vec::get(*v, k) == click::rust::vec::get(before, k) };
 }
 ```
 
@@ -10223,11 +12297,23 @@ initialized elements. The [logical sequence](#rust-vectors) determines
 length and element values. Sequence equality alone gives no ownership.
 A push moves in the new element's resource. A pop moves the last
 element's resource through `Some` and leaves the shorter vector with the
-caller. Popping an empty vector returns `None`. Drop consumes the remaining
+caller. Popping an empty vector returns `None`. Removing an element at
+`index` requires `index < v.len()`. It returns the selected element and
+its resource, leaves the earlier elements in place and shifts every later
+element left by one. Drop consumes the remaining
 vector, including any elements still in it. Shared borrows grant a view.
-An index read requires an in-bounds index and a supported scalar element.
+Both index operations require an in-bounds index. A shared loan projects
+read access to the element cell and its value's type resource. It also
+keeps a view of the vector so other readers can borrow a slot while the
+buffer owner is suspended. The last reader releases the backing. An
+exclusive loan gives the caller the cell and moves out its type resource.
+The caller keeps the header. The loan token identifies the vector,
+index, slot and original sequence. Expiry consumes this token, the cell
+and its current payload, then restores the buffer owner with exactly
+that element replaced.
+The caller can reuse the vector after the loan.
 The [intact transfers](../language/index.md#read-and-write-resources) on
-push and pop preserve an element's owned cells and their allocations.
+push, pop and remove preserve an element's owned cells and their allocations.
 The vector can reallocate its own storage independently.
 
 **Kind:** Each contract is a trusted Rust core assumption. Capacity and the
@@ -10238,8 +12324,18 @@ normal return and requires room below `u64::MAX` before a push.
 check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
 in `charon_vec_values_read_as_the_library_vec` and
 [generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
-in `charon_vectors_transfer_each_element_once`. They reject an unchecked
-index, a mutation with only slot ownership and duplicate element transfers.
+in `charon_vectors_transfer_each_element_once`. The
+[removal proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+check the shifted suffix and recover a removed box after dropping the
+remaining vector. The
+[element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.rs)
+uses both shared and mutable indexing, including reads, writes and moves
+through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
+mutation with only header ownership and duplicate element transfers.
+The [returned element fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+checks [getters](../rust.md#returning-a-borrowed-element) that pass either
+loan to their caller. The same expiry contracts apply at the last use
+in the caller.
 
 ### `Box<T>`
 
@@ -10251,7 +12347,7 @@ type Box<T> {
 }
 fn Box::new<T>(x: T) -> Box<T> {
     allocates(result, sizeof(T));
-    consumes T(x);
+    moves_in T(x);
     produces *result;
     produces T(*result);
     ensures result != 0;
@@ -10311,6 +12407,29 @@ same resource.
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
 **Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `discard_nested` frees both boxes of a `Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, `wrap_nested` frees the box in a `Wrap<Box<u32>>`, and a `discard_box` or `discard_wrap` that also hands back what it dropped is refused.
+
+### `mem::swap<T>`
+
+```click
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
+}
+```
+
+**Meaning:** `std::mem::swap` resolves to `core::mem::swap`. The caller
+supplies two initialized writable places of the same supported type.
+The call exchanges their values without a copy bound or a destructor call.
+The contract needs only the slots. Resources for the values stay with
+the caller, who can use the equalities to recover them at the new places.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs)
+checks the [generic swap callers](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.rs)
+and rejects a read-only slot and a duplicate claim to the transferred option.
 
 ### `slice::swap<T>`
 
@@ -12363,6 +14482,7 @@ theorem nonnegative_remainder_from_reconstruction(n: Integer, d: Integer, q: Int
 
 The pointer translation axioms and addition associativity theorems below
 share two checks. See the scalar-width strict replay matrix in [`pointer_offsets.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/pointer_offsets.rs) and representative named applications in [`pointer_offset_explicit_bridge.md`](https://github.com/clicklang/click/blob/master/mdtests/pointer_offset_explicit_bridge.md).
+The `_pointer_add_int32_as_uint64` theorems relate a C `int` step to a `uint64` bound; [`a_wide_cursor_advanced_by_a_narrow_count_reads_its_sum.md`](https://github.com/clicklang/click/blob/master/mdtests/a_wide_cursor_advanced_by_a_narrow_count_reads_its_sum.md) applies them, and [`a_negative_index_is_not_its_uint64_cast.md`](https://github.com/clicklang/click/blob/master/mdtests/a_negative_index_is_not_its_uint64_cast.md) checks the refusal.
 
 ### `integer::uint8_pointer_translate_int32`
 
@@ -12431,6 +14551,48 @@ theorem uint8_pointer_add_associate_uint64(p: uint8*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint8_pointer_add_int32_as_uint64`
+
+```click
+theorem uint8_pointer_add_int32_as_uint64(p: uint8*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint8_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint8_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -12504,6 +14666,48 @@ theorem int8_pointer_add_associate_uint64(p: int8*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int8_pointer_add_int32_as_uint64`
+
+```click
+theorem int8_pointer_add_int32_as_uint64(p: int8*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int8_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int8_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint16_pointer_translate_int32`
 
 ```click
@@ -12571,6 +14775,48 @@ theorem uint16_pointer_add_associate_uint64(p: uint16*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint16_pointer_add_int32_as_uint64`
+
+```click
+theorem uint16_pointer_add_int32_as_uint64(p: uint16*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint16_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint16_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -12644,6 +14890,48 @@ theorem int16_pointer_add_associate_uint64(p: int16*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int16_pointer_add_int32_as_uint64`
+
+```click
+theorem int16_pointer_add_int32_as_uint64(p: int16*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int16_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int16_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint32_pointer_translate_int32`
 
 ```click
@@ -12711,6 +14999,48 @@ theorem uint32_pointer_add_associate_uint64(p: uint32*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint32_pointer_add_int32_as_uint64`
+
+```click
+theorem uint32_pointer_add_int32_as_uint64(p: uint32*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -12784,6 +15114,48 @@ theorem int32_pointer_add_associate_uint64(p: int32*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int32_pointer_add_int32_as_uint64`
+
+```click
+theorem int32_pointer_add_int32_as_uint64(p: int32*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint64_pointer_translate_int32`
 
 ```click
@@ -12851,6 +15223,48 @@ theorem uint64_pointer_add_associate_uint64(p: uint64*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint64_pointer_add_int32_as_uint64`
+
+```click
+theorem uint64_pointer_add_int32_as_uint64(p: uint64*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -12924,6 +15338,48 @@ theorem int64_pointer_add_associate_uint64(p: int64*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int64_pointer_add_int32_as_uint64`
+
+```click
+theorem int64_pointer_add_int32_as_uint64(p: int64*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::float32_pointer_translate_int32`
 
 ```click
@@ -12994,6 +15450,48 @@ theorem float32_pointer_add_associate_uint64(p: float*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::float32_pointer_add_int32_as_uint64`
+
+```click
+theorem float32_pointer_add_int32_as_uint64(p: float*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::float32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::float32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::float64_pointer_translate_int32`
 
 ```click
@@ -13061,6 +15559,48 @@ theorem float64_pointer_add_associate_uint64(p: double*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::float64_pointer_add_int32_as_uint64`
+
+```click
+theorem float64_pointer_add_int32_as_uint64(p: double*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::float64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::float64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 

@@ -396,7 +396,8 @@ impl<'a> Names<'a> {
                     self.expression(e);
                 }
             }
-            SpecResource::MutexGuard { mutex: anchor, .. }
+            SpecResource::Completion { handle: anchor }
+            | SpecResource::MutexGuard { mutex: anchor, .. }
             | SpecResource::MutexLive { mutex: anchor, .. }
             | SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
         }
@@ -502,6 +503,7 @@ impl<'a> Names<'a> {
             self.c(hi);
         }
         let intact = resource.intact_transfer;
+        let view_source = resource.view_source;
         *resource = ResourceSpec::new(
             term,
             resource.access(),
@@ -511,6 +513,7 @@ impl<'a> Names<'a> {
         )
         .expect("interface identity normalization preserves resource validity");
         resource.intact_transfer = intact;
+        resource.view_source = view_source;
         resource.view_iteration = iteration;
     }
 
@@ -529,9 +532,9 @@ impl<'a> Names<'a> {
             ResourceTerm::PopulationAuthority { protected, .. } => {
                 self.resource_spec(&mut protected.resource)
             }
-            ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
-                self.c(mutex)
-            }
+            ResourceTerm::Completion { handle: mutex, .. }
+            | ResourceTerm::MutexGuard { mutex, .. }
+            | ResourceTerm::MutexLive { mutex, .. } => self.c(mutex),
             ResourceTerm::MutexUse {
                 mutex, protected, ..
             } => {

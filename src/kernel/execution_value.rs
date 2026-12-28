@@ -872,6 +872,11 @@ impl StoredMemoryValue {
         }
         Self::labeled(self.into_value(), observed)
     }
+    /// Whether the two cells hold one value, written in one and observed in
+    /// the other.
+    pub(in crate::kernel) fn differs_only_in_label(&self, other: &Self) -> bool {
+        self.0.observed != other.0.observed && self.identity() == other.identity()
+    }
     /// The cell owns the defining load and the selected read spelling.
     pub(in crate::kernel) fn written_machine_read(
         &self,
@@ -1107,6 +1112,15 @@ impl StoredMemoryValue {
 
     pub(crate) fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
+    }
+
+    /// The bytes the cell keeps: [`Self::physical_cell_width`], or, for a
+    /// value of abstract type, its whole object, whose size no width states.
+    pub(in crate::kernel) fn cell_extent(&self) -> crate::kernel::AccessExtent {
+        crate::kernel::assumptions::access_extent_of_type(
+            self.program_type(),
+            self.physical_cell_width(),
+        )
     }
 
     /// Width of the cell's complete written representation, read from storage.

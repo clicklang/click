@@ -30,7 +30,18 @@ impl<'a> Proof<'a> {
             .core
             .entry_facts_at_entry()
             .cloned()
-            .unwrap_or_else(|| pure_facts.fact_store());
+            .unwrap_or_else(|| {
+                // A preservation proof checks the loop head in a new
+                // premise scope. Admit its explicit input before forking
+                // branches that will check the body.
+                let facts = pure_facts.fact_store();
+                execution
+                    .core
+                    .state
+                    .resources()
+                    .admit_memory_input(facts.assumptions());
+                facts
+            });
         // A fresh premise lineage cannot reuse contexts checked under the
         // previous root. Compatible derived roots retain the original base
         // so newly added ambient facts remain visible as a suffix.
@@ -336,7 +347,7 @@ impl<'a> Proof<'a> {
                         tactic_index,
                         source_index,
                         tactic,
-                        Some(self.state.locals().values.clone()),
+                        Some(self.state.locals().lexical_scope()),
                     );
                 })
                 .map_err(|_| self.step_error("batch capture lost its terminal frontier"))?;
@@ -406,7 +417,7 @@ impl<'a> Proof<'a> {
                     tactic_index,
                     source_index,
                     tactic,
-                    Some(self.state.locals().values.clone()),
+                    Some(self.state.locals().lexical_scope()),
                 );
             })
             .map_err(|error| match error {

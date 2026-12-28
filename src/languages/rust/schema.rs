@@ -19,6 +19,14 @@ pub struct RustExport {
     pub records: Vec<Record>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<Enum>,
+    /// The generic declarations behind the crate's enum instances. Keep
+    /// parameter identity even when two actual arguments coincide.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enum_templates: BTreeMap<String, EnumTemplate>,
+    /// The layout of each datatype value the functions and structs hold. A
+    /// capture made before layouts were recorded has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_layouts: Vec<ValueLayout>,
     pub functions: Vec<Function>,
 }
 
@@ -29,9 +37,15 @@ pub struct Span {
     pub column: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Type {
+    /// Opaque by-value handle borrowing an element range. The library
+    /// defines its logical observations and permissions.
+    Borrowed {
+        constructor: String,
+        element: Box<Type>,
+    },
     // Named Charon-only shared-byte chunk protocol; not general external ADTs.
     ChunkIterator,
     ChunkOption,
@@ -170,6 +184,32 @@ impl Type {
         }
     }
 
+    /// The element and mutability of an opaque generic slice loan.
+    pub(super) fn slice_handle(&self) -> Option<(&Type, bool)> {
+        match self {
+            Self::Borrowed {
+                constructor,
+                element,
+            } => match constructor.as_str() {
+                "SliceRef" => Some((element, false)),
+                "SliceMut" => Some((element, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A split returns two handles with identical element type and mutability.
+    pub(super) fn split_half(&self) -> Option<&Type> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let [left, right] = components.as_slice() else {
+            return None;
+        };
+        (left == right && left.slice_handle().is_some()).then_some(left)
+    }
+
     /// The element type and mutability of `&[T]` or `&mut [T]`. A string
     /// reference first needs a conversion such as `str::as_bytes`.
     pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {
@@ -184,6 +224,31 @@ impl Type {
 
     pub fn is_str_ref(&self) -> bool {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
+    }
+
+    /// Whether this is `Option<&T>`, which can hold no mutable loan.
+    pub(crate) fn is_optional_shared_reference(&self) -> bool {
+        self.optional_loan_element().is_some()
+            && matches!(self, Self::Enum { name }
+                if !super::names::split_type_arguments(name).1[0].starts_with("&mut "))
+    }
+
+    /// Borrowed Option instances keep the reference spelling in their
+    /// importer identity, even when the lowered pointer looks like a box.
+    pub(crate) fn optional_loan_element(&self) -> Option<String> {
+        let Self::Enum { name } = self else {
+            return None;
+        };
+        let (path, args) = super::names::split_type_arguments(name);
+        let [arg] = args.as_slice() else {
+            return None;
+        };
+        if path != super::names::path_name(&["core", "option", "Option"]) || arg == "&str" {
+            return None;
+        }
+        arg.strip_prefix("&mut ")
+            .or_else(|| arg.strip_prefix('&'))
+            .map(str::to_owned)
     }
 
     pub fn is_wide_reference(&self) -> bool {
@@ -257,6 +322,14 @@ impl Type {
             Self::Parameter { name } | Self::Record { name } | Self::Enum { name } => {
                 Some(name.clone())
             }
+            Self::Borrowed {
+                constructor,
+                element,
+            } => {
+                let mut name = constructor.clone();
+                super::names::push_type_argument(&mut name, &element.resource_type_name()?);
+                Some(name)
+            }
             Self::Box { pointee } => {
                 let mut name = String::from("Box");
                 super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
@@ -278,6 +351,16 @@ impl Type {
     pub fn is_scalar(&self) -> bool {
         self.is_integer() || *self == Type::Bool
     }
+}
+
+/// The size and alignment the compiler gave a datatype value: an enum, a
+/// tuple or a library value.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueLayout {
+    pub value_type: Type,
+    pub size: u32,
+    pub alignment: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -331,8 +414,41 @@ pub enum Destructor {
     Implicit,
     Explicit(String),
 }
-/// An enum whose fields are scalars: its values are values of the
-/// `spec enum` of the same name, which the import declares for the sidecar.
+/// A crate enum before its parameters are instantiated. Each field
+/// carries a parameter or scalar, directly or through owning pointers.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumTemplate {
+    pub parameters: Vec<String>,
+    pub variants: Vec<Variant>,
+}
+
+impl EnumTemplate {
+    pub(super) fn instantiate(&self, arguments: &[Type]) -> Result<Vec<Variant>, String> {
+        if arguments.len() != self.parameters.len() {
+            return Err("wrong number of generic enum arguments".into());
+        }
+        let bindings = self
+            .parameters
+            .iter()
+            .zip(arguments)
+            .collect::<BTreeMap<_, _>>();
+        let mut variants = self.variants.clone();
+        for field in variants.iter_mut().flat_map(|variant| &mut variant.fields) {
+            crate::instrumentation::record_deterministic_work(1);
+            let mut leaf = field;
+            while let Type::Box { pointee } = leaf {
+                leaf = pointee;
+            }
+            if let Type::Parameter { name } = leaf {
+                *leaf = (*bindings.get(name).ok_or("unknown enum field parameter")?).clone();
+            }
+        }
+        Ok(variants)
+    }
+}
+
+/// A Rust enum is a value of the corresponding `spec enum`.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

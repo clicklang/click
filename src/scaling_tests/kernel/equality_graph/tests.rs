@@ -727,22 +727,24 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
                     ))
                     .expect("coverage names the opaque domain"),
             ));
-            graph.adjust_pointer_fact(&fact, true);
             if id == 0 {
                 target = Some((domain.bounds_owner().unwrap().clone(), fact));
+            } else {
+                graph.admit_pointer_fact(&fact);
             }
         }
         let (origin, fact) = target.unwrap();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let fork = graph.clone();
+            assert!(fork.subobject_coverage_facts(&origin).is_empty());
+            fork.admit_pointer_fact(&fact);
             assert_eq!(
                 fork.subobject_coverage_facts(&origin),
                 vec![fact.proposition().clone()]
             );
-            fork.adjust_pointer_fact(&fact, false);
-            assert!(fork.subobject_coverage_facts(&origin).is_empty());
+            assert!(graph.subobject_coverage_facts(&origin).is_empty());
             assert_eq!(
-                graph.subobject_coverage_facts(&origin),
+                fork.clone().subobject_coverage_facts(&origin),
                 vec![fact.proposition().clone()]
             );
         });

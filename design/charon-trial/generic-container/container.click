@@ -8,7 +8,7 @@ spec enum Chain<P, T> {
     Cons(P, T, List<T>, Chain<P, T>),
 }
 
-resource nodes<T: Copy>(link: Option<Box<generic_container::Node<T>>>) {
+resource nodes<T>(link: Option<Box<generic_container::Node<T>>>) {
     field values: List<T>;
     field chain: Chain<Box<generic_container::Node<T>>, T>;
     match chain {

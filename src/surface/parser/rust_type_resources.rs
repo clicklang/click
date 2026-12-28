@@ -10,9 +10,9 @@
 //!   `Box<Box<u32>>` or `Box<Wrap<T>>`;
 //! - a type parameter not bound by `Copy` holds its abstract resource,
 //!   `T(v)`. A scalar or a `Copy` parameter owns nothing;
-//! - a generic struct without a separate drop invariant holds what its
-//!   fields' values hold, `Wrap<T>(w)` being `T(w.value)` and
-//!   `Wrap<Box<u32>>(w)` being `Box<u32>(w.value)`;
+//! - a struct without a separate drop invariant holds what its fields'
+//!   values hold, `Wrap<T>(w)` being `T(w.value)`, `Wrap<Box<u32>>(w)`
+//!   being `Box<u32>(w.value)` and `m::Log(l)` being `Vec<u8>(l.bytes)`;
 //! - an enum holds what the fields of its active variant own. The
 //!   imported declaration retains each field's source type even when
 //!   several distinct types have the same representation.
@@ -34,115 +34,198 @@ use crate::languages::rust::EnumInstances;
 
 /// The sidecar's type parameters.
 struct TypeParameters {
-    /// Every name a function or `impl` head declares as a type parameter.
+    /// Every name a function, resource or `impl` head declares as a type parameter.
     declared: BTreeSet<String>,
     /// Those its functions bound by `Copy`, whose values own nothing.
     copy: BTreeSet<String>,
 }
 
-/// The type parameters the sidecar's function and `impl` heads declare, and
-/// those bound by `Copy`. Click names a type parameter by its name alone, so
-/// a name is `Copy` in every function or in none. A written library
-/// instance's head, `extern fn Box::new<T>`, declares its parameters but
-/// bounds nothing and is not read for `Copy`.
-fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
+/// Visit the head's own binders, skipping nested trait arguments.
+fn parameters_at(
+    source: &[Spanned],
+    index: usize,
+    mut visit: impl FnMut(&str, bool),
+) -> Option<(usize, usize)> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
-    let mut copy = BTreeMap::<String, SourcePosition>::new();
-    let mut owning = BTreeMap::<String, SourcePosition>::new();
-    let mut declared = BTreeSet::<String>::new();
-    for index in 0..source.len() {
-        let external = index > 0 && is_ident(source.get(index - 1), "extern");
-        let open = if is_ident(source.get(index), "fn") {
-            // `fn path::name<...>(`: the list after the path.
-            let mut at = index + 1;
-            while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
-                at += 1;
-            }
-            at
-        } else if is_ident(source.get(index), "impl") {
-            index + 1
-        } else {
-            continue;
-        };
-        if token(open) != Some(&Token::LessThan) {
-            continue;
-        }
-        let Some(close) = matching(source, open) else {
-            continue;
-        };
-        let mut at = open + 1;
-        while at < close {
-            let Some((Token::Ident(name), position)) = source.get(at) else {
-                at += 1;
-                continue;
-            };
-            // A written instance's head names its concrete arguments, `u32`
-            // or a box's instance name `Box_A3_u32`: types, not parameters.
-            if concrete_type_name(name) {
-                at += 1;
-                while at < close && token(at) != Some(&Token::Comma) {
-                    at += 1;
-                }
-                if token(at) == Some(&Token::Comma) {
-                    at += 1;
-                }
-                continue;
-            }
-            let mut bounded_copy = false;
-            let mut bounded_callable = false;
+    let resource = is_ident(source.get(index), "resource");
+    let open = if resource || is_ident(source.get(index), "fn") {
+        // `fn path::name<...>(`: the list after the path.
+        let mut at = index + 1;
+        while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
             at += 1;
-            if token(at) == Some(&Token::Colon) {
+        }
+        at
+    } else if is_ident(source.get(index), "impl") {
+        index + 1
+    } else {
+        return None;
+    };
+    if token(open) != Some(&Token::LessThan) {
+        return None;
+    }
+    let close = matching(source, open)?;
+    let mut at = open + 1;
+    while at < close {
+        let Some((Token::Ident(name), _)) = source.get(at) else {
+            at += 1;
+            continue;
+        };
+        // A written instance's head names its concrete arguments, `u32`
+        // a box's instance name `Box_A3_u32`, or a single-file unit's
+        // struct `Log`: types, not parameters.
+        if concrete_type_name(name) {
+            at += 1;
+            while at < close && token(at) != Some(&Token::Comma) {
                 at += 1;
-                let mut depth = 0usize;
-                while at < close && (depth > 0 || token(at) != Some(&Token::Comma)) {
-                    match token(at) {
-                        Some(Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace) => {
-                            depth += 1;
-                        }
-                        Some(
-                            Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace,
-                        ) => {
-                            depth = depth.saturating_sub(1);
-                        }
-                        _ if depth == 0 => {
-                            bounded_copy |= is_ident(source.get(at), "Copy");
-                            bounded_callable |= is_ident(source.get(at), "Fn")
-                                || is_ident(source.get(at), "FnMut")
-                                || is_ident(source.get(at), "FnOnce");
-                        }
-                        _ => {}
-                    }
-                    at += 1;
-                }
-            }
-            if !bounded_callable {
-                declared.insert(name.clone());
-                if external {
-                    // Read for its declared names only.
-                } else if bounded_copy {
-                    copy.insert(name.clone(), position.clone());
-                } else {
-                    owning.insert(name.clone(), position.clone());
-                }
             }
             if token(at) == Some(&Token::Comma) {
                 at += 1;
             }
+            continue;
+        }
+        let mut bounded_copy = false;
+        let mut bounded_callable = false;
+        at += 1;
+        if token(at) == Some(&Token::Colon) {
+            at += 1;
+            let mut depth = 0usize;
+            while at < close && (depth > 0 || token(at) != Some(&Token::Comma)) {
+                match token(at) {
+                    Some(Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace) => {
+                        depth += 1;
+                    }
+                    Some(Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace) => {
+                        depth = depth.saturating_sub(1);
+                    }
+                    _ if depth == 0 => {
+                        bounded_copy |= is_ident(source.get(at), "Copy");
+                        bounded_callable |= is_ident(source.get(at), "Fn")
+                            || is_ident(source.get(at), "FnMut")
+                            || is_ident(source.get(at), "FnOnce");
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+        }
+
+        if !bounded_callable {
+            visit(name, bounded_copy);
+        }
+        if token(at) == Some(&Token::Comma) {
+            at += 1;
         }
     }
-    if let Some((name, position)) = owning.iter().find(|(name, _)| copy.contains_key(*name)) {
-        return Err(super::rust_trait_objects::error_at(
-            position,
-            format!(
-                "type parameter `{name}` is `Copy` in one function and not in another; Click \
-                 names a type parameter by its name, so give the two different names"
-            ),
-        ));
+    Some((open, close))
+}
+
+/// A Rust value can have the same name as a type parameter. Keep value
+/// binders, expressions, fields and path components in their own namespace.
+fn type_occurrence(source: &[Spanned], at: usize) -> bool {
+    let previous = &source[at - 1].0;
+    let next = source.get(at + 1).map(|s| &s.0);
+    match previous {
+        Token::Dot | Token::ColonColon => false,
+        _ if next == Some(&Token::LParen) => !is_ident(source.get(at - 1), "fn"),
+        Token::Colon | Token::Arrow | Token::Lifetime(_) | Token::Amp | Token::LBracket => true,
+        Token::Comma | Token::LessThan => matches!(
+            next,
+            Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
+        ),
+        Token::Ident(word) if matches!(word.as_str(), "mut" | "const" | "as") => {
+            next != Some(&Token::Colon)
+        }
+        Token::LParen if at >= 2 => {
+            is_ident(source.get(at - 2), "sizeof") || is_ident(source.get(at - 2), "alignof")
+        }
+        _ => false,
     }
-    Ok(TypeParameters {
-        declared,
-        copy: copy.into_keys().collect(),
-    })
+}
+
+/// Use the importer's keys before specializing any contract. The impl's
+/// binder includes all its methods and each function's attached proof.
+/// An occurrence at a call site belongs to the caller's scope.
+pub(super) fn scope_copy_parameters(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+    bounds: &BTreeSet<String>,
+) -> (Vec<Token>, Vec<SourcePosition>) {
+    use crate::languages::rust::names::{scoped_parameter, scoped_parameter_source};
+    let keys = bounds
+        .iter()
+        .filter_map(|key| scoped_parameter_source(key).map(|name| (name, key)))
+        .collect::<BTreeMap<_, _>>();
+    if keys.is_empty()
+        && !tokens
+            .iter()
+            .any(|t| matches!(t, Token::Ident(name) if scoped_parameter_source(name).is_some()))
+    {
+        return (tokens, positions);
+    }
+    let mut source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
+    for index in 0..source.len() {
+        crate::instrumentation::record_deterministic_work(1);
+        // Generated extern instances already have the importer's keys.
+        let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        let mut scope = BTreeMap::new();
+        let Some((open, close)) = parameters_at(&source, index, |name, copy| {
+            if copy && let Some(key) = keys.get(name) {
+                scope.insert(name.to_owned(), (*key).clone());
+            } else if !external && scoped_parameter_source(name).is_some() {
+                scope.insert(name.to_owned(), scoped_parameter(name, copy));
+            }
+        }) else {
+            continue;
+        };
+        if scope.is_empty() {
+            continue;
+        }
+        let Some(body) = (close + 1..source.len())
+            .find(|&i| matches!(source[i].0, Token::LBrace | Token::Semicolon))
+        else {
+            continue;
+        };
+        let Some(mut end) = matching(&source, body) else {
+            continue;
+        };
+        if is_ident(source.get(end + 1), "by")
+            && let Some(proof) = matching(&source, end + 2)
+        {
+            end = proof;
+        }
+        for at in open + 1..=end {
+            crate::instrumentation::record_deterministic_work(1);
+            if at > close && !type_occurrence(&source, at) {
+                continue;
+            }
+            if let Token::Ident(word) = &mut source[at].0
+                && let Some(key) = scope.get(word.as_str())
+            {
+                word.clone_from(key);
+            }
+        }
+    }
+    source.into_iter().unzip()
+}
+
+/// Collect already scoped keys. An instance rebinds its free parameters
+/// without changing the bounds selected at their original declaration.
+fn type_parameters(
+    source: &[Spanned],
+    structs: &BTreeMap<String, RecordLayout>,
+    copy: BTreeSet<String>,
+) -> TypeParameters {
+    let mut declared = BTreeSet::new();
+    for index in 0..source.len() {
+        let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        parameters_at(source, index, |name, _| {
+            if external && structs.contains_key(name) {
+                return;
+            }
+            declared.insert(name.to_owned());
+        });
+    }
+    TypeParameters { declared, copy }
 }
 
 /// Whether `name` names a type, not a type parameter: a Rust scalar, a
@@ -182,7 +265,7 @@ pub(super) fn split_type(name: &str) -> (String, Vec<String>) {
 /// path with each argument's name appended (`push_type_argument`). A `>>`
 /// closes two argument lists: `pending` counts those it closed beyond the
 /// innermost one.
-fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<String> {
+pub(super) fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<String> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
     let start = *at;
     if !matches!(token(*at), Some(Token::Ident(_))) {
@@ -201,17 +284,15 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
             _ => unreachable!("a type path segment is an identifier"),
         })
         .collect::<Vec<_>>();
-    let mut name = crate::languages::rust::names::library_type(&segments)
+    let name = crate::languages::rust::names::library_type(&segments)
         .map(str::to_owned)
         .unwrap_or_else(|| crate::languages::rust::names::path_name(&segments));
     if token(*at) == Some(&Token::LessThan) {
         *at += 1;
+        let mut arguments = Vec::new();
         loop {
             crate::instrumentation::record_deterministic_work(1);
-            let argument = type_at(source, at, pending)?;
-            let (base, arguments) = split_type(&argument);
-            let argument = instance_name(&argument, base, &arguments);
-            crate::languages::rust::names::push_type_argument(&mut name, &argument);
+            arguments.push(type_at(source, at, pending)?);
             // An inner `>>` closed this list too.
             if *pending > 0 {
                 *pending -= 1;
@@ -231,6 +312,13 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
                 _ => return None,
             }
         }
+        // Use the signature's instance name at every depth, including the
+        // outermost owner. Vec<u64> and Vec<usize> are one instance on
+        // this target whether written directly or nested inside a loan.
+        return Some(super::rust_syntax::rust_type_instance_name(
+            &[name],
+            &arguments,
+        ));
     }
     Some(name)
 }
@@ -253,8 +341,7 @@ pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
     if at != source.len() || pending != 0 {
         return None;
     }
-    let (base, arguments) = split_type(&name);
-    Some(instance_name(&name, base, &arguments))
+    Some(name)
 }
 
 /// What a value of a type owns (`design/abstract-types.md`, section 3).
@@ -269,8 +356,8 @@ enum Owned {
     Declared(String),
     /// An enum's resource name and the importer name of its declaration.
     Enum { name: String, instance: String },
-    /// An instance of a generic crate struct: what each field's value owns,
-    /// `Wrap<T>(w)` being `T(w.value)`.
+    /// A crate struct: what each field's value owns, `Wrap<T>(w)` being
+    /// `T(w.value)`.
     Fields(Vec<(String, Owned)>),
 }
 
@@ -278,6 +365,8 @@ enum Owned {
 struct Types<'a> {
     struct_layouts: &'a BTreeMap<String, RecordLayout>,
     enums: &'a EnumInstances,
+    /// Inspect each instance's fields once even when many clauses use it.
+    enum_ownership: std::cell::RefCell<BTreeMap<String, bool>>,
     parameters: TypeParameters,
     /// The resources the sidecar declares, which a type's name never
     /// shadows.
@@ -314,41 +403,50 @@ impl Types<'_> {
                 }
                 return Some(Owned::Declared(resource));
             }
-            // Resolve this instance's fields directly. A crate may only
-            // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
-            // in the sidecar. The compiler substitutes the fields in both.
-            if let Some(layout) = self.struct_layouts.get(name) {
-                if layout.has_rust_drop_glue() {
-                    // The explicit destructor contract carries the recursive
-                    // invariant instead of expanding it one link at a time.
-                    return Some(Owned::Nothing);
-                }
-                let mut fields = Vec::new();
-                for (field, layout) in layout.fields_in_order() {
-                    let Some(ty) = layout.rust_type() else {
-                        continue;
-                    };
-                    let owned = self.owned(ty)?;
-                    if owned != Owned::Nothing {
-                        fields.push((field.to_string(), owned));
-                    }
-                }
-                return Some(if fields.is_empty() {
-                    Owned::Nothing
-                } else {
-                    Owned::Fields(fields)
-                });
+        }
+        // Resolve this instance's fields directly. A crate may only
+        // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
+        // in the sidecar. The compiler substitutes the fields in both.
+        if let Some(layout) = self.struct_layouts.get(name) {
+            if layout.has_rust_drop_glue() {
+                // The explicit destructor contract carries the recursive
+                // invariant instead of expanding it one link at a time.
+                return Some(Owned::Nothing);
             }
+            let mut fields = Vec::new();
+            for (field, layout) in layout.fields_in_order() {
+                let Some(ty) = layout.rust_type() else {
+                    continue;
+                };
+                let owned = self.owned(ty)?;
+                if owned != Owned::Nothing {
+                    fields.push((field.to_string(), owned));
+                }
+            }
+            return Some(if fields.is_empty() {
+                Owned::Nothing
+            } else {
+                Owned::Fields(fields)
+            });
         }
         let instance = instance_name(name, base, &arguments);
         if let Some(imported) = self.enums.get(&instance) {
             let declaration = &imported.declaration;
-            let mut holds = false;
-            for field in declaration.variants.iter().flat_map(|v| &v.fields) {
-                if let Some(ty) = field.resource_type_name() {
-                    holds |= self.owned(&ty)? != Owned::Nothing;
+            let cached = self.enum_ownership.borrow().get(&instance).copied();
+            let holds = if let Some(holds) = cached {
+                holds
+            } else {
+                let mut holds = false;
+                for field in declaration.variants.iter().flat_map(|v| &v.fields) {
+                    if let Some(ty) = field.resource_type_name() {
+                        holds |= self.owned(&ty)? != Owned::Nothing;
+                    }
                 }
-            }
+                self.enum_ownership
+                    .borrow_mut()
+                    .insert(instance.clone(), holds);
+                holds
+            };
             if !holds {
                 return Some(Owned::Nothing);
             }
@@ -366,9 +464,7 @@ impl Types<'_> {
                 instance,
             });
         }
-        self.struct_layouts
-            .contains_key(name)
-            .then_some(Owned::Nothing)
+        None
     }
 
     /// An explicitly modeled recursive record keeps its own invariant.
@@ -401,6 +497,8 @@ impl Types<'_> {
 /// type's value holds.
 struct Writer<'a> {
     types: Types<'a>,
+    /// A qualified Rust path names one datatype in a constructor or pattern.
+    enum_paths: BTreeSet<&'a str>,
     /// Emit generated declarations in name order. An expanded proof can
     /// mention a nested owner before its enclosing type's definition does.
     definitions: BTreeMap<String, Vec<Spanned>>,
@@ -454,6 +552,30 @@ impl Writer<'_> {
             return None;
         }
         Some((self.types.owned(&name)?, at))
+    }
+
+    fn enum_path(&self, source: &[Spanned], index: usize) -> Option<(String, usize)> {
+        use crate::languages::rust::names;
+        if self.enum_paths.is_empty()
+            || index > 0 && matches!(source[index - 1].0, Token::ColonColon)
+            || !matches!(source.get(index + 1)?.0, Token::ColonColon)
+        {
+            return None;
+        }
+        let Token::Ident(root) = &source[index].0 else {
+            return None;
+        };
+        let mut name = names::qualified_name([root.as_str()]);
+        let mut at = index + 1;
+        while let [(Token::ColonColon, _), (Token::Ident(segment), _), ..] = &source[at..] {
+            crate::instrumentation::record_deterministic_work(1);
+            names::push_path_segment(&mut name, segment);
+            at += 2;
+            if self.enum_paths.contains(name.as_str()) {
+                return Some((name, at));
+            }
+        }
+        None
     }
 
     /// Writes `source` to `output`: each clause naming what a type's value
@@ -531,21 +653,14 @@ impl Writer<'_> {
                 index = semicolon + 1;
                 continue;
             }
-            let access = match &source[index].0 {
-                Token::Ident(word)
-                    if matches!(
-                        word.as_str(),
-                        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
-                    ) =>
-                {
-                    Some(word.clone())
-                }
-                _ => None,
-            };
+            let access = &source[index].0;
+            let resource_clause = matches!(access, Token::RustLoanMove)
+                || matches!(access, Token::Ident(word) if matches!(word.as_str(),
+                    "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"));
             // A clause, `consumes Wrap<T>(w);`: the resources of what the
             // value owns, each with the clause's access; nothing for a value
             // that owns nothing.
-            if let Some(access) = &access
+            if resource_clause
                 && let Some((owned, open)) = self.application(source, index + 1)
                 && matches!(owned, Owned::Nothing | Owned::Fields(_))
                 && let Some(close) = matching(source, open)
@@ -569,7 +684,7 @@ impl Writer<'_> {
                     let Some(resource) = self.resource(&leaf) else {
                         continue;
                     };
-                    output.push((Token::Ident(access.clone()), position.clone()));
+                    output.push((access.clone(), position.clone()));
                     output.push((Token::Ident(resource), position.clone()));
                     output.push((Token::LParen, position.clone()));
                     for _ in 0..fields.len() {
@@ -609,8 +724,13 @@ impl Writer<'_> {
             if written.contains(&index) {
                 moved.insert(output.len());
             }
-            output.push(source[index].clone());
-            index += 1;
+            if let Some((name, end)) = self.enum_path(source, index) {
+                output.push((Token::Ident(name), source[index].1.clone()));
+                index = end;
+            } else {
+                output.push(source[index].clone());
+                index += 1;
+            }
         }
         Ok(())
     }
@@ -736,9 +856,8 @@ impl Writer<'_> {
 }
 
 /// Match a Rust program value directly. Unlike a hidden model field,
-/// this value is already a parameter, so a guard and the projections of
-/// the selected variant suffice. A payload can only be read under its
-/// own guard. The ordinary composite-resource checker handles the result.
+/// the argument needs no model witnesses. Keep each arm's projections
+/// contiguous so opening the owner can select just that arm's clauses.
 pub(super) fn guard_payload(
     parameters: &[FunctionParameter],
     body: &mut CompositeResourceBody,
@@ -746,10 +865,11 @@ pub(super) fn guard_payload(
     let Some(matched) = &body.matched else {
         return Ok(());
     };
-    let Some(ClickType::Program(InterfaceType::Parameter(ty))) = parameters
+    let Some((parameter, ClickType::Program(InterfaceType::Parameter(ty)))) = parameters
         .iter()
-        .find(|parameter| parameter.name() == matched.field)
-        .map(FunctionParameter::click_type)
+        .enumerate()
+        .find(|(_, parameter)| parameter.name() == matched.field)
+        .map(|(index, parameter)| (index, parameter.click_type()))
     else {
         return Ok(());
     };
@@ -759,13 +879,14 @@ pub(super) fn guard_payload(
     let ty = ty.algebraic_type();
     let matched = body.matched.take().unwrap();
     let value = Box::new(ProgramExpression::Variable(matched.field.into()));
-    let mut seen = BTreeSet::new();
+    let mut ranges = BTreeMap::new();
     for arm in matched.arms {
+        crate::instrumentation::record_deterministic_work(1);
         let Some(variant) = ty.variant(&arm.variant) else {
             return Err(ClickError::new("unknown resource match variant"));
         };
         if arm.type_name != ty.name()
-            || !seen.insert(arm.variant.clone())
+            || ranges.contains_key(&arm.variant)
             || variant.fields.len() != arm.bindings.len()
         {
             return Err(ClickError::new("invalid resource match pattern"));
@@ -784,41 +905,21 @@ pub(super) fn guard_payload(
                 "a program enum resource match holds only its payload resources",
             ));
         }
-        if arm.body.contains.is_empty() {
-            continue;
-        }
-        if body.condition.is_some() {
-            return Err(ClickError::new(
-                "a program enum resource currently supports one owning variant",
-            ));
-        }
-        body.condition = Some(SyntaxProposition::Comparison {
-            left: SyntaxTerm::AlgebraicMatch {
-                scrutinee: Box::new(SyntaxTerm::ProgramExpression(*value.clone())),
-                arms: ty
-                    .variants()
-                    .iter()
-                    .map(|variant| AlgebraicMatchArm {
-                        type_name: arm.type_name.clone(),
-                        variant: variant.name.clone(),
-                        bindings: variant
-                            .fields
-                            .iter()
-                            .map(|_| SurfaceBinder::fresh())
-                            .collect(),
-                        body: crate::surface::bool_literal(variant.name == arm.variant),
-                    })
-                    .collect(),
-            },
-            operator: ComparisonOperator::Equal,
-            right: crate::surface::bool_literal(true),
-        });
+        let start = body.contains.len();
         for mut clause in arm.body.contains {
-            let ResourceClause::Declared { arguments, .. } = &mut clause else {
+            let ResourceClause::Declared {
+                name, arguments, ..
+            } = &mut clause
+            else {
                 return Err(ClickError::new(
                     "a program enum resource match holds only its payload resources",
                 ));
             };
+            if name == "authority" {
+                return Err(ClickError::new(
+                    "a program enum resource match holds only its payload resources",
+                ));
+            }
             for argument in arguments {
                 let index = match argument {
                     SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
@@ -835,9 +936,41 @@ pub(super) fn guard_payload(
             }
             body.contains.push(clause);
         }
+        ranges.insert(arm.variant, (start, body.contains.len()));
     }
-    if seen.len() != ty.variants().len() {
+    if ranges.len() != ty.variants().len() {
         return Err(ClickError::new("non-exhaustive resource match"));
+    }
+    let mut owners = ranges.iter().filter(|(_, (start, end))| start != end);
+    let Some((only, _)) = owners.next() else {
+        return Ok(());
+    };
+    if owners.next().is_some() {
+        body.payloads = Some(crate::kernel::ProgramResourceArms::new(parameter, ranges));
+    } else {
+        // A single owning arm needs only its Boolean guard, which can
+        // also be refuted without knowing which empty variant was chosen.
+        body.condition = Some(SyntaxProposition::Comparison {
+            left: SyntaxTerm::AlgebraicMatch {
+                scrutinee: Box::new(SyntaxTerm::ProgramExpression(*value.clone())),
+                arms: ty
+                    .variants()
+                    .iter()
+                    .map(|variant| AlgebraicMatchArm {
+                        type_name: ty.name().to_string(),
+                        variant: variant.name.clone(),
+                        bindings: variant
+                            .fields
+                            .iter()
+                            .map(|_| SurfaceBinder::fresh())
+                            .collect(),
+                        body: crate::surface::bool_literal(&variant.name == only),
+                    })
+                    .collect(),
+            },
+            operator: ComparisonOperator::Equal,
+            right: crate::surface::bool_literal(true),
+        });
     }
     Ok(())
 }
@@ -869,7 +1002,7 @@ fn owned_field<'a>(
     };
     if !matches!(
         access.as_str(),
-        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
+        "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"
     ) {
         return None;
     }
@@ -904,6 +1037,7 @@ pub(super) fn write_type_resources(
     written: BTreeSet<usize>,
     struct_layouts: &BTreeMap<String, RecordLayout>,
     enums: &EnumInstances,
+    copy: BTreeSet<String>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output: Vec<Spanned> = Vec::with_capacity(source.len());
@@ -918,10 +1052,22 @@ pub(super) fn write_type_resources(
         })
         .collect::<BTreeSet<_>>();
     let mut writer = Writer {
+        enum_paths: enums
+            .values()
+            .map(|instance| {
+                instance
+                    .declaration
+                    .generic
+                    .as_deref()
+                    .unwrap_or(&instance.declaration.name)
+            })
+            .filter(|name| name.starts_with("__rust_q"))
+            .collect(),
         types: Types {
             struct_layouts,
             enums,
-            parameters: type_parameters(&source)?,
+            enum_ownership: Default::default(),
+            parameters: type_parameters(&source, struct_layouts, copy),
             declared,
         },
         definitions: BTreeMap::new(),
@@ -957,6 +1103,18 @@ pub(super) fn write_type_resources(
     Ok((tokens, positions, moved))
 }
 
+/// Isolate a resource declaration from the Rust library and file imports.
+#[cfg(test)]
+fn enum_resource_parser(source: &str, ty: &crate::kernel::AlgebraicType) -> Parser {
+    let mut parser = Parser::new(source).unwrap();
+    parser.language = SourceLanguage::Rust;
+    parser.rust_enum_types.insert(
+        ty.name().to_string(),
+        crate::kernel::TypeParameterName::of(ty),
+    );
+    parser
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/surface/parser/rust_type_resources/tests.rs");
@@ -974,8 +1132,69 @@ mod tests {
             BTreeSet::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            BTreeSet::new(),
         )
         .map(|(tokens, _, _)| tokens)
+    }
+
+    #[test]
+    fn a_program_resource_uses_the_matched_parameter_and_written_arm_order() {
+        use crate::kernel::{
+            AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+            AlgebraicVariantType, ProgramType, ProgramValue, PureFactContext, ResourceFieldValues,
+            test_terms as t,
+        };
+        let ty = AlgebraicType::with_imports(
+            "Choice".into(),
+            vec![],
+            [("Empty", 0), ("One", 1), ("Both", 2)]
+                .map(|(name, count)| AlgebraicVariantType {
+                    name: name.to_owned(),
+                    fields: vec![AlgebraicValueType::Program(ProgramType::Int32); count],
+                })
+                .into(),
+            [],
+        )
+        .unwrap();
+        let parse = |body: &str| {
+            let source = format!("resource slot(tag: i32, x: Choice) {{ {body} }}");
+            enum_resource_parser(&source, &ty).parse_resource_definition(false)
+        };
+        let body = "match x {
+            Choice::Both(a, b) => { owns item(a); owns item(b); },
+            Choice::Empty => {},
+            Choice::One(v) => { owns item(v); },
+        }";
+        let parsed = parse(body).unwrap();
+        let arms = parsed
+            .composite_body
+            .as_ref()
+            .unwrap()
+            .payloads
+            .as_ref()
+            .unwrap();
+        let select = |variant: &str, count| {
+            let value = AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: variant.to_owned(),
+                    fields: (0..count)
+                        .map(|i| AlgebraicValue::Program(t::int32_literal_value(i)))
+                        .collect(),
+                },
+            };
+            let arguments = ResourceFieldValues::from(vec![
+                AlgebraicValue::Program(t::int32_literal_value(7)),
+                AlgebraicValue::Program(ProgramValue::Parameter(Box::new(value))),
+            ]);
+            arms.select(&arguments, &PureFactContext::new())
+        };
+        assert_eq!(select("One", 1), Some(2..3));
+        assert_eq!(select("Both", 2), Some(0..2));
+        assert_eq!(select("Empty", 0), Some(2..2));
+        assert!(parse(&body.replace("owns item(b)", "owns item(v)")).is_err());
+        assert!(parse(&body.replace("Both(a, b)", "Both(a, a)")).is_err());
+        assert!(parse(&format!("owns item(tag); {body}")).is_err());
     }
 
     // A box holds a struct of the crate, a scalar, another box, or a type
@@ -1002,6 +1221,18 @@ mod tests {
     #[test]
     fn a_nested_library_owner_uses_its_declared_name() {
         assert!(written("fn f<T>(v: Vec<Vec<T>>) { consumes Vec<Vec<T>>(v); }").is_ok());
+        for (written_type, instance) in [("u64", "usize"), ("isize", "i64")] {
+            let source = |ty| format!("fn f(v: Vec<{ty}>) {{ consumes Vec<{ty}>(v); }}");
+            let owner = |ty| {
+                let tokens = written(&source(ty)).unwrap();
+                let at = tokens
+                    .iter()
+                    .position(|t| *t == Token::Ident("consumes".into()))
+                    .unwrap();
+                tokens[at + 1].clone()
+            };
+            assert_eq!(owner(written_type), owner(instance));
+        }
         for argument in ["Integer", "other::Vec<u32>"] {
             let source = format!("fn f(v: Vec<u32>) {{ consumes Vec<{argument}>(v); }}");
             let error = written(&source).unwrap_err();

@@ -23,11 +23,11 @@
         "sources": {
           "stack.rs": {
             "artifact": {
-              "bytes": 331986,
+              "bytes": 332741,
               "path": ".click/captures/generic_container/stack.rs.ullbc",
-              "sha256": "dfd47e5df26ec623f9348c6c142522942d505e95659ab11b6af81fdf65363826"
+              "sha256": "4fcef5bffbdf58e0dd96c81ed7f3627b734658fef1ecd755c122608bd25b2158"
             },
-            "identity": "da84b7b607598aa8cef3b3b1c8b9b40b2663c750778032e00e75356e00595774",
+            "identity": "a668d8475f4b6f94099272a78003f7ac815568690e3c9cd00a78461ccc5cf995",
             "inputs": {
               "stack.rs": "86aaf546c81ed8438c2d201b149d3e0e6a5b24ab6ab78afaf507ab9dc50d101c"
             }

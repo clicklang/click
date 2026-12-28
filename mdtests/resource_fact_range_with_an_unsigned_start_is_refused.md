@@ -1,8 +1,10 @@
-# An `int32` range item above an unsigned start may still be negative
+# A resource fact over a `uint32` range is refused
 
-The item of `(0u32..n).all` is an `int32` compared with each bound as C does, so
-`0u32 <= k` holds for every `k`, as in
-[`resource_fact_signed_index_above_an_unsigned_start_is_refused.md`](resource_fact_signed_index_above_an_unsigned_start_is_refused.md).
+The item of `(0u32..n).all` is a `uint32`, so every `p[k]` here lies in
+`p[0u32..n]`. The check that a resource fact reads only what the resource owns
+still takes the lower bound as if `k` could be negative, as in
+[`resource_fact_signed_index_above_an_unsigned_start_is_refused.md`](resource_fact_signed_index_above_an_unsigned_start_is_refused.md),
+so it refuses the fact.
 
 ```c filename=resource_fact_range_with_an_unsigned_start_is_refused.c
 int f(unsigned char *p) { return 1; }

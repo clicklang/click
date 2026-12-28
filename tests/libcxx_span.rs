@@ -202,13 +202,12 @@ fn libcxx_span_empty_checks_abstract_state() {
         "#include <span>\nbool probe(const std::span<int>& s) noexcept { return s.empty(); }\n",
         &["libcxx/include/c++/v1/span"],
     );
-    let library = "import click::cpp::span_state::{span_state};";
+    let library = "";
     let client = "
 bool probe(const std::span<int>& s) {
-    owns state: span_state(&s as (uint8*));
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(s);
+    ensures std_span_size(s) == 0u64 implies result;
+    ensures std_span_size(s) != 0u64 implies not result;
 }";
     check(
         &root,
@@ -217,7 +216,7 @@ bool probe(const std::span<int>& s) {
         &[
             (
                 format!("{library}\nbool probe(const std::span<int>& s) {{ ensures true; }}"),
-                "unbound instance binder `state`",
+                "views",
             ),
             (
                 format!(
@@ -351,25 +350,19 @@ fn libcxx_span_copy_initialization_uses_an_opaque_contract() {
         &["libcxx/include/c++/v1/span"],
     );
     let proof = "
-import click::cpp::span_state::{span_state};
 bool probe(const std::span<int>& s) {
-    owns input: span_state(&s as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures input.count == 0u64 implies result;
-    ensures input.count != 0u64 implies not result;
-} by {
-    step();
-    let { copy: copied } = step(std::span<int>::span, { input: input });
-    step(std::span<int>::empty, { state: copied });
+    views std_span_data(s);
+    views std_span_size(s);
+    ensures std_span_size(s) == 0u64 implies result;
+    ensures std_span_size(s) != 0u64 implies not result;
 }";
     check(
         &root,
         &import,
         proof,
         &[(
-            proof.replace("{ state: copied }", "{ state: input }"),
-            "named resource instance does not match its contract",
+            proof.replace("0u64 implies result", "0u64 implies not result"),
+            "unclosed goal",
         )],
     );
     fs::remove_dir_all(root).unwrap();

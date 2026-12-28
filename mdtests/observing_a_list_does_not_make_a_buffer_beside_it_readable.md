@@ -43,5 +43,5 @@ int32 f(struct node* h, uint8* p) {
 ```
 
 ```expect
-fail: `step()` could not verify C operation
+fail: read of uninitialized storage
 ```
