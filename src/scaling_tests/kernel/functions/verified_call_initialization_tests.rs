@@ -16,6 +16,7 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 function.contract_interface(),
                 &[],
+                &ResourceContext::new(),
                 &mut post_state,
                 &assumptions,
                 &mut budget,
@@ -1645,5 +1646,56 @@ fn a_loop_exit_drops_claims_beside_any_number_of_others() {
             samples.iter().all(|&work| work <= samples[0] * 2 + 64),
             "same base {same_base}: {samples:?}"
         );
+    }
+}
+
+/// The names equalities give bytes by an index are found from the pointer the
+/// index counts from: equalities by an index from other pointers, and written
+/// records under those, are not visited.
+#[test]
+fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_pointer() {
+    let pointer = parameter_address(990_000);
+    let work = |related: u32, unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        let mut state_name = |from: &Address, at: u64| {
+            let name = parameter_address(at);
+            assumptions = assumptions.clone().assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &name,
+                    &from.offset_by_int32_elements(
+                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_var(Variable(at + 500_000))),
+                    ),
+                ),
+                true,
+            );
+            memory = memory.clone().with_initialized_object(&name, 4);
+        };
+        for name in 0..related {
+            state_name(&pointer, 1_000_000 + u64::from(name));
+        }
+        for name in 0..unrelated {
+            let from = parameter_address(1_100_000 + u64::from(name));
+            state_name(&from, 1_200_000 + u64::from(name));
+        }
+        let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.forget_written_records_by_index(
+                &pointer.offset_by_bytes(16),
+                8,
+                |_, _| false,
+                &assumptions,
+            )
+        });
+        assert_eq!(changed, related != 0, "{related} {unrelated}");
+        work
+    };
+    let small = work(1, 1);
+    for unrelated in [8, 64, 512] {
+        assert_eq!(work(1, unrelated), small, "{unrelated}");
+    }
+    let samples = [16, 32, 64, 128].map(|related| work(related, 1));
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 2 * pair[0], "{samples:?}");
     }
 }

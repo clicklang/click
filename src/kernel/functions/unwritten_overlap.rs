@@ -9,7 +9,8 @@
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
 use crate::kernel::primitives::{
-    ReadAuthority, exact_shifted_range, indexed_byte_bounds, offset_stem_and_constant,
+    ReadAuthority, byte_offset_bounds, exact_shifted_range, indexed_byte_bounds,
+    offset_stem_and_constant,
 };
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
@@ -724,6 +725,49 @@ pub(super) fn spellings_on_its_line(
     });
     spelled.bases.extend(through_inner.collect::<Vec<_>>());
     spelled.bases
+}
+
+/// The names equalities give the bytes at `pointer` by an index, as
+/// `x == p + j` does for those at `p + 4`: a pointer each, and the least and
+/// greatest distance in bytes from it to them, as the facts bound the index.
+/// Each root pointer is visited once, and what is stated by an index from it.
+pub(in crate::kernel) fn spellings_by_index(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, i64, i64)> {
+    if !assumptions.states_equality_by_index() {
+        return Vec::new();
+    }
+    let mut roots = BTreeSet::new();
+    let mut names: Vec<_> = spellings_on_its_line(pointer, assumptions)
+        .into_iter()
+        .filter(|name| roots.insert(name.object_base()))
+        .map(|name| (name, 0i64, 0i64))
+        .collect();
+    let own = names.len();
+    let mut next = 0;
+    while let Some((name, low, high)) = names.get(next).cloned() {
+        crate::instrumentation::record_deterministic_work(1);
+        next += 1;
+        let root = name.object_base();
+        for stated in assumptions.pointers_stated_by_index_from(&root) {
+            // How far the bytes may lie from the address the equality names.
+            let known = name.offset_from_base(&stated).and_then(|at| at.as_const());
+            let distance = known.map(|at| (at, at)).or_else(|| {
+                let bounds =
+                    |of: &Address| byte_offset_bounds(&of.offset_from_base(&root)?, assumptions);
+                let ((first, last), (from, to)) = (bounds(&name)?, bounds(&stated)?);
+                Some((first.checked_sub(to)?, last.checked_sub(from)?))
+            });
+            let (first, last) = distance.unwrap_or((i64::MIN, i64::MAX));
+            for alias in spellings_on_its_line(&stated, assumptions) {
+                if roots.insert(alias.object_base()) {
+                    names.push((alias, low.saturating_add(first), high.saturating_add(last)));
+                }
+            }
+        }
+    }
+    names.split_off(own)
 }
 
 /// Whether the facts place all of `range` before the address `at`.

@@ -116,3 +116,30 @@ fn forgetting_one_parameters_bytes_does_not_visit_another_parameters() {
         "{samples:?}"
     );
 }
+
+/// Two records of one parameter's array, written in elements and in one run,
+/// are cut to each other in one pass over the entries of both.
+#[test]
+fn intersecting_runs_under_a_parameter_is_linear_in_the_entries() {
+    let start = Address::symbolic(crate::kernel::Variable(933_000));
+    let work = |elements: u32| {
+        let mut left = InitializedBytes::default();
+        let mut right = InitializedBytes::default();
+        for element in 0..elements {
+            left.record(&start.offset_by_bytes(4 * element), 4);
+            let elsewhere = u64::from(934_000 + element);
+            let elsewhere = Address::symbolic(crate::kernel::Variable(elsewhere));
+            left.record(&elsewhere, 4);
+            right.record(&elsewhere, 4);
+        }
+        right.record(&start, 4 * elements);
+        let (both, work) =
+            crate::instrumentation::measure_deterministic_work(|| left.intersection(&right));
+        assert!(both.covers(&start.offset_by_bytes(4 * elements - 4), 4));
+        work
+    };
+    let small = work(16);
+    for elements in [64, 256, 1024] {
+        assert!(work(elements) <= small * (elements as usize / 16), "{small}");
+    }
+}
