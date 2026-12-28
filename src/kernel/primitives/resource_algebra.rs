@@ -17144,9 +17144,11 @@ fn merge_abutting_memory_ranges(
     if left.base() != right.base() {
         // Pieces over two spellings of one block, such as the residue of
         // `owns x[0..4]` and the `owns (x + i)[0..1]` a call returns, meet
-        // over whichever base the other can be restated on exactly. A join that
-        // starts below the left base is made over the right one if it starts at
-        // or above that: no 64-bit range covers a negative index.
+        // over whichever base the other can be restated on exactly. Of two such
+        // bases the join is made over the lower one it does not start below: a
+        // 64-bit range covers no negative index, and `a[1..5]` split at `a + 1`
+        // comes back as `a[1..5]`, which an equal name for `a` still reaches,
+        // not as `(a + 1)[0..4]`.
         let over_right = || {
             let left = memory_range_rebased(left, right.base(), assumptions)?;
             merge_abutting_memory_ranges(&left, right, assumptions)
@@ -17155,11 +17157,11 @@ fn merge_abutting_memory_ranges(
             return over_right();
         };
         let over_left = merge_abutting_memory_ranges(left, &rebased, assumptions)?;
-        let starts_below =
-            |range: &MemoryRange| range.signed_constant_start().is_some_and(|s| s < 0);
-        if starts_below(&over_left)
+        if let Some(from_left) = over_left.signed_constant_start()
             && let Some(over_right) = over_right()
-            && !starts_below(&over_right)
+            && over_right
+                .signed_constant_start()
+                .is_some_and(|from_right| from_right >= 0 && from_right > from_left)
         {
             return Some(over_right);
         }
