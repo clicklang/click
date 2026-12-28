@@ -14,6 +14,7 @@ use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
 mod new_block_flow;
+mod new_blocks_moved;
 mod overwritten_locals;
 
 #[cfg(test)]
@@ -5898,7 +5899,11 @@ pub(super) fn prepare_loop_top_state(
         },
     );
     let has_a_new_block = entry_state.memory().has_a_new_block();
-    let flow = new_block_flow::new_block_flow(body, entry_state, &escaped, environment);
+    let flow = match std::env::var("TRIAL").as_deref() {
+        Ok("A") => new_blocks_moved::new_blocks_moved(body, entry_state, &escaped, true),
+        Ok("B") => new_blocks_moved::new_blocks_moved(body, entry_state, &escaped, false),
+        _ => new_block_flow::new_block_flow(body, entry_state, &escaped, environment),
+    };
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
