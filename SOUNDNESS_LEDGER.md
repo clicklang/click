@@ -4255,3 +4255,4 @@ generated in resource bodies. Speed not measured.
 - 13:39 (real, 12-28): 380+381 recount: list set 692 of 822 false refused, 0 of 1,477 correct lost; both 3,000 sets clean. Correction: '381 alone loses 3' not shown to need 380 (older base). Left for item 3: cv, lc, lane 7's fr/ej/ej2/ej4.
 - 13:45 (real, 12-28): #7710 397e3d0b32 clean (rbtree 13, json-c 6; attack: 25 refused = 19 false + 6 correct lost, 24 newly accepted all true). dfdb564544 (+a430638ab4) in full run ~15:30; then lock rule merged. Never merge #7710 without asking.
 - 13:49 (real, 12-28): 419 50e8208f48 (pr-returned-block.md, loses 17 of 737, closes 57) + 423 SEVERE b232aae854 (pr-loop-new-block.md, 11->0, loses 9 gains 910 of 2,554) READY = items 17, 18. Pending: fact-stability audit, rust_import, merged gate (lane 19), lane 7's 1,260.
+- 13:49 (real, 12-28): lane 19 runs merged gate/Clippy/rust_import (non-charon)/audit for 419+423; charon Rust tests left to GitHub's PR shards.
