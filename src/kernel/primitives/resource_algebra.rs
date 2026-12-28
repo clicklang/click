@@ -687,6 +687,19 @@ impl ResourceContextIndex {
                 );
             }
         }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = insert_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
+            }
+        }
         if let Some(key) = mutex_authority_key(fact.resource()) {
             result.mutex_authorities =
                 insert_resource_index_entry(&result.mutex_authorities, key, entry);
@@ -1072,6 +1085,19 @@ impl ResourceContextIndex {
                 result.viewed_composites_by_argument_block = remove_resource_index_entry(
                     &result.viewed_composites_by_argument_block,
                     &pointer.base,
+                    entry,
+                );
+            }
+        }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = remove_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer,
                     entry,
                 );
             }
@@ -3929,6 +3955,29 @@ impl ResourceContext {
             return None;
         }
         Some(self.fact(*entries.iter().next().expect("one indexed owner")))
+    }
+
+    /// The first `limit` folded resources of each kind held or viewed here,
+    /// that name exactly this pointer as an argument.
+    pub(in crate::kernel) fn first_folded_with_pointer_argument<'a>(
+        &'a self,
+        pointer: &Address,
+        limit: usize,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let index = &self.storage.index;
+        [
+            &index.owned_instances_by_pointer_argument,
+            &index.owned_composites_by_pointer_argument,
+            &index.viewed_folded_by_pointer_argument,
+        ]
+        .map(|entries| entries.get(pointer))
+        .into_iter()
+        .flatten()
+        .flat_map(move |entries| entries.iter().take(limit))
+        .map(|entry| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.fact(*entry)
+        })
     }
 
     /// Select a sole folded owner with a pointer argument in the block.
