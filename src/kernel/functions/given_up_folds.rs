@@ -66,7 +66,9 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
     // had been given up itself.
     let mut through_cells = Vec::new();
     if std::env::var_os("TRIAL437").is_some() {
-        for fact in &given_up {
+        // A block given up by its bare token is retired as a definite one.
+        let read = |fact: &&&ResourceFact| in_every_case || fact.allocation_size().is_none();
+        for fact in given_up.iter().filter(read) {
             blocks_through_cells(
                 fact,
                 definitions,
