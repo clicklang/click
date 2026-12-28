@@ -5405,12 +5405,14 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
 }
 
 /// What a loop's iterations may do with pointers to new blocks.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct LoopNewBlocks {
     /// Leave one where nothing at the head names its block.
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// Leave one in these locals' values at the head.
+    pub(in crate::kernel) assigned: Vec<Address>,
 }
 
 impl SymbolicMemory {
@@ -6765,6 +6767,21 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Whether `pointer` is formed from a pointer to a new block, or from one
+    /// that may be: a call given a new block returned it, itself or in a record,
+    /// or a loop or an arm of a branch may have left it in a local. Two more
+    /// keyed lookups than [`Self::is_new_heap_object`].
+    pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
+        let returned = &self.heap.possibly_returned_arguments;
+        self.is_new_heap_object(pointer)
+            || returned.contains(&pointer.object_base())
+            || matches!(&pointer.base, AddressBase::Load(load) | AddressBase::SliceData(load)
+            if returned.contains(&Address::new(
+                load.cell().base.clone(),
+                AddressOffset::constant(0),
+            )))
+    }
+
     /// Whether this function has made or received a block.
     pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
         !self.heap.returned_allocations.is_empty()
@@ -6792,7 +6809,7 @@ impl SymbolicMemory {
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_starts(vec![Self::some_unnamed_block()])
+        self.with_returned_pointers(vec![Self::some_unnamed_block()], Vec::new())
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
@@ -6839,23 +6856,72 @@ impl SymbolicMemory {
     }
 
     /// Records that each of `starts` may be the start of a block a call
-    /// returned. No byte changes.
-    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+    /// returned, and that each of `possibly_new`, a pointer or record it returned
+    /// or a join left, may be to or hold a pointer to an earlier new block. No
+    /// byte changes.
+    pub(in crate::kernel) fn with_returned_pointers(
+        mut self,
+        starts: Vec<Address>,
+        possibly_new: Vec<Address>,
+    ) -> Self {
         if starts
             .iter()
             .all(|start| self.heap.returned_allocations.contains(start))
+            && possibly_new
+                .iter()
+                .all(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
         {
             return self;
         }
         let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .returned_allocations
-            .extend(starts);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations.extend(starts);
+        heap.possibly_returned_arguments.extend(possibly_new);
         record_memory_derivation(
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
         );
         self
+    }
+
+    /// What `other` records of the pointers calls returned and this state does
+    /// not, as [`Self::with_returned_pointers`] takes them. Visits only what the
+    /// two do not share.
+    pub(in crate::kernel) fn returned_pointers_only_in(
+        &self,
+        other: &Self,
+    ) -> (Vec<Address>, Vec<Address>) {
+        let only_in_other = |own: &HashedOrdSet<Address>, other: &HashedOrdSet<Address>| {
+            own.symmetric_difference(other)
+                .into_iter()
+                .filter(|pointer| !own.contains(pointer))
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .cloned()
+                .collect()
+        };
+        (
+            only_in_other(
+                &self.heap.returned_allocations,
+                &other.heap.returned_allocations,
+            ),
+            only_in_other(
+                &self.heap.possibly_returned_arguments,
+                &other.heap.possibly_returned_arguments,
+            ),
+        )
+    }
+
+    /// Takes `other`'s record of the pointers calls returned, to compare the
+    /// rest of the two states.
+    pub(in crate::kernel) fn take_returned_pointers_of(&mut self, other: &Self) {
+        if self.heap.returned_allocations == other.heap.returned_allocations
+            && self.heap.possibly_returned_arguments == other.heap.possibly_returned_arguments
+        {
+            return;
+        }
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations = other.heap.returned_allocations.clone();
+        heap.possibly_returned_arguments = other.heap.possibly_returned_arguments.clone();
     }
 
     /// Whether no allocation has been freed in this state, or may have been
@@ -7704,6 +7770,11 @@ impl SymbolicMemory {
                 .returned_allocations
                 .insert(marker);
         }
+        if !new_blocks.assigned.is_empty() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .possibly_returned_arguments
+                .extend(new_blocks.assigned);
+        }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
         // already maintained; naming it does not enumerate its resources.
@@ -7942,6 +8013,12 @@ impl SymbolicMemory {
             others
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
+        );
+        let possibly_returned_arguments = union_of_arm_sets(
+            &first.heap.possibly_returned_arguments,
+            others
+                .iter()
+                .map(|memory| &memory.heap.possibly_returned_arguments),
         );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
@@ -8201,6 +8278,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            possibly_returned_arguments,
             effective_types,
             sealed_allocations,
         });
@@ -10051,7 +10129,7 @@ impl SymbolicMemory {
         }
         // A read at a place not known to be this one may still give the block.
         if let Some(stored) = value.value().pointer()
-            && self.is_new_heap_object(stored.address())
+            && self.may_be_a_named_new_block(stored.address())
             && !self.may_have_an_unnamed_new_block()
             && !block_is_never_address_taken_local(&pointer.base)
         {
@@ -14364,6 +14442,27 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Whether the pointer in local `name` may be to a new block, so that the
+    /// value a join puts in its place may be too.
+    pub(in crate::kernel) fn local_may_hold_a_new_block(&self, name: &BindingName) -> bool {
+        self.locals
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+            .is_some_and(|held| self.memory().may_be_a_named_new_block(held.address()))
+    }
+
+    /// Whether the pointer in `cell` may be, likewise.
+    pub(in crate::kernel) fn cell_may_hold_a_new_block(&self, cell: &Address) -> bool {
+        self.memory()
+            .known_value(cell)
+            .is_some_and(|value| match value {
+                ProgramValue::Pointer(held) => {
+                    self.memory().may_be_a_named_new_block(held.address())
+                }
+                _ => false,
+            })
     }
 
     /// Take the blocks that `other`, joined with this state, may hold freed.
