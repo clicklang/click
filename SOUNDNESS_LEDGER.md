@@ -4103,3 +4103,4 @@ generated in resource bodies. Speed not measured.
 - 07:05 (real, 12-28): SPEED ready for the NEXT LIST: 6ee9c65243 (both commits needed), pr-array-speed.md. Lane 21 builds an independent counted-resource set for 425. Join bound: two more lookups, not one, turn it red.
 - 07:11 (real, 12-28): #8137 merged (thread join).
 - 07:12 (real, 12-28): equal pointer e98ab7d3ea confirmed (0 of 706 wrong, none lost); merge c1c22b0237, Clippy running, then open.
+- 07:15 (real, 12-28): OPENED #8139 (equal-pointer), auto-merge.
