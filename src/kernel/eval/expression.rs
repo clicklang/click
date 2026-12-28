@@ -1260,10 +1260,15 @@ pub(in crate::kernel) fn may_point_into_freed_block(
         super::points_into_live_object(state, place, freed, assumptions)
             || known_null(place.clone(), assumptions)
     };
+    let usable = |place: &Address| {
+        known_apart(place, Default::default()) || state.folded_shows_live(place, assumptions)
+    };
     // A pointer read from a cell the last few steps kept is the one the cell
     // held before them.
     let mut place = Some(address.clone());
     let mut member = None;
+    // Whether a loop between may have changed the cell.
+    let mut across_loop = false;
     for _ in 0..=KEPT_STEPS {
         let Some(earlier) = place else {
             return false;
@@ -1284,18 +1289,14 @@ pub(in crate::kernel) fn may_point_into_freed_block(
                 })
             });
         if freed.is_some() {
-            return true;
+            return !(across_loop && usable(address));
         }
         place = match state.read_across_loop(&earlier, assumptions) {
-            Some((true, _))
-                if ![address, &earlier].into_iter().any(|place| {
-                    known_apart(place, Default::default())
-                        || state.folded_shows_live(place, assumptions)
-                }) =>
-            {
-                return true;
+            Some((true, _)) if !usable(address) && !usable(&earlier) => return true,
+            Some((_, before)) => {
+                across_loop = true;
+                before
             }
-            Some((_, before)) => before,
             None => state.read_before_kept(&earlier, &mut member, assumptions),
         };
     }
