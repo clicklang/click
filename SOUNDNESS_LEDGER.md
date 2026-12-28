@@ -4258,3 +4258,4 @@ generated in resource bodies. Speed not measured.
 - 13:49 (real, 12-28): lane 19 runs merged gate/Clippy/rust_import (non-charon)/audit for 419+423; charon Rust tests left to GitHub's PR shards.
 - 13:50 (real, 12-28): correction: live Charon tests are NIGHTLY only, PR shards don't run them; asked lane 27 to run --charon-live on 423 merged, if it has Charon.
 - 13:50 (real, 12-28): 46/95 bb43eea77f: lane 23 0 of 795 false; loses 8 of 405 (fold of partly filled buffer owns p->d[0..p->cap]; way round with uninitialized() clause): user must see that first; lane 13 merges master + measures refuse-at-call variant. 430: lane 23 owns it, ~80-line draft closes all known, trial branch claude/soundness-23-loop-replaced-block.
+- 14:01 (real, 12-28): 380/381 follow-ups (lane 29, local, gate running): fp 1,740/1,740 false refused (608 accepted before), 1,072 ok; le 0 lost, 44 push programs gained (429).
