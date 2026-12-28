@@ -3928,7 +3928,7 @@ fn reject_composite_resource_cycles<'a>(
                     dependency != definition.name()
                         || definition
                             .composite_body()
-                            .is_none_or(|body| body.condition().is_none())
+                            .is_none_or(|body| !body.has_conditional_body())
                 })
                 // A matched arm's children are containment too, and a child
                 // may name another definition. The arm itself is the guard

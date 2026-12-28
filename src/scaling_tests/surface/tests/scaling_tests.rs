@@ -14562,3 +14562,55 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
         "the record reads what the loop does not carry: {kept:?}"
     );
 }
+
+/// A fold after a loop reads each cell of a quotient as a plain argument reads
+/// it, whatever else is held.
+#[test]
+fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
+    let works = [4, 16, 32].map(|count| {
+        let c = format!(
+            "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+abstract resource tok(k: int32);
+resource box(p: int32*) {{ owns *p; owns p[1..2]; owns tok(p[1] / 2); }}
+int32 probe(int32* p{}) {{
+    owns box(p);
+    {}
+}} by {{
+    step();
+    step();
+    unfold(box(p));
+    loop {{
+        decreases 3 - i;
+        invariant 0 <= i and i <= 3;
+        invariant p[1] == old(p[1]);
+    }}
+    fold(box(p));
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns box(u{i});")),
+        );
+        use crate::instrumentation::{VerificationEvent, collect};
+        let (verified, events) = collect(|| verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+        let reads = events.iter().filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "resource argument: read of a cell" =>
+           {
+                Some(*work)
+            }
+            _ => None,
+        });
+        reads.max().expect("the fold reads the quotient's cell")
+    });
+    eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
+    assert!(
+        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        "{works:?}"
+    );
+}

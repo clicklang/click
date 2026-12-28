@@ -20,27 +20,37 @@ pub(super) struct FreedPlaces {
     links: PersistentMap<u64, (u64, i128)>,
     members: PersistentMap<u64, PersistentMap<u64, i128>>,
     freed: PersistentMap<u64, imbl::OrdMap<i128, Address>>,
+    /// How many ranges `coverage_ranges` files under each root.
+    ranges: PersistentMap<u64, usize>,
     /// `None` for a class that was given more than it keeps. An equality is one
     /// place, whatever order its sum was written in.
     variable: PersistentMap<u64, Option<Vec<Distance>>>,
 }
 
 impl FreedPlaces {
-    fn place(&self, class: u64) -> (u64, i128) {
+    pub(super) fn place(&self, class: u64) -> (u64, i128) {
         self.links.get(&class).copied().unwrap_or((class, 0))
     }
 
+    /// Count a range filed under `root`, so that a join moves the smaller side.
+    pub(super) fn count_range(&mut self, root: u64) {
+        let count = self.ranges.get(&root).copied().unwrap_or(0) + 1;
+        self.ranges.insert(root, count);
+    }
+
     /// Join two classes, `left` at `distance` past `right`. The smaller side
-    /// moves, with the blocks freed in it.
-    fn join(&mut self, left: u64, right: u64, distance: i128) -> Option<()> {
+    /// moves, with the blocks freed in it. Returns the root that moved, the
+    /// root it moved to, and its distance past that one.
+    fn join(&mut self, left: u64, right: u64, distance: i128) -> Option<(u64, u64, i128)> {
         let ((left, left_at), (right, right_at)) = (self.place(left), self.place(right));
         if left == right {
-            return Some(());
+            return None;
         }
         let shift = right_at.checked_add(distance)?.checked_sub(left_at)?;
         let size = |root| {
             let members = self.members.get(&root).map_or(0, PersistentMap::len);
-            members + self.freed.get(&root).map_or(0, imbl::OrdMap::len)
+            let ranges = self.ranges.get(&root).copied().unwrap_or(0);
+            members + ranges + self.freed.get(&root).map_or(0, imbl::OrdMap::len)
         };
         let (moved, kept, shift) = if size(left) <= size(right) {
             (left, right, shift)
@@ -67,7 +77,12 @@ impl FreedPlaces {
             self.freed.remove(&moved);
             self.freed.insert(kept, freed);
         }
-        Some(())
+        if let Some(from) = self.ranges.get(&moved).copied() {
+            let count = self.ranges.get(&kept).copied().unwrap_or(0) + from;
+            self.ranges.remove(&moved);
+            self.ranges.insert(kept, count);
+        }
+        Some((moved, kept, shift))
     }
 
     fn keep_distance(&mut self, class: u64, distance: Distance) {
@@ -85,14 +100,17 @@ impl FreedPlaces {
         self.variable.insert(class, kept);
     }
 
-    /// The class `moved` is now the class `kept`.
-    pub(super) fn merge(&mut self, moved: u64, kept: u64) {
-        if self.links.contains_key(&moved)
+    /// The class `moved` is now the class `kept`. Returns what `join` does.
+    pub(super) fn merge(&mut self, moved: u64, kept: u64) -> Option<(u64, u64, i128)> {
+        let joined = if self.links.contains_key(&moved)
             || self.members.contains_key(&moved)
             || self.freed.contains_key(&moved)
+            || self.ranges.contains_key(&moved)
         {
-            self.join(moved, kept, 0);
-        }
+            self.join(moved, kept, 0)
+        } else {
+            None
+        };
         match self.variable.get(&moved).cloned() {
             Some(Some(distances)) => {
                 for distance in distances {
@@ -100,9 +118,10 @@ impl FreedPlaces {
                 }
             }
             Some(None) => self.variable.insert(kept, None),
-            None => return,
+            None => return joined,
         }
         self.variable.remove(&moved);
+        joined
     }
 }
 
@@ -111,7 +130,7 @@ pub(super) fn is_sum(offset: &AddressOffset) -> bool {
 }
 
 /// `offset` without its constant part, and that part.
-fn split_constant(offset: &AffineOffset) -> Option<(AddressOffset, i128)> {
+pub(super) fn split_constant(offset: &AffineOffset) -> Option<(AddressOffset, i128)> {
     let mut variable = offset.clone();
     let constant = std::mem::take(&mut variable.constant);
     (!variable.is_constant()).then(|| Some((variable.to_offset_term()?, constant)))?
@@ -119,7 +138,7 @@ fn split_constant(offset: &AffineOffset) -> Option<(AddressOffset, i128)> {
 
 /// The pointer a sum adds to, which is written before the indices added to it,
 /// and the rest of the sum.
-fn split_pointer(sum: &AddressOffset) -> Option<(AddressOffset, AffineOffset)> {
+pub(super) fn split_pointer(sum: &AddressOffset) -> Option<(AddressOffset, AffineOffset)> {
     let mut pending = vec![sum];
     let pointer = loop {
         crate::instrumentation::record_deterministic_work(1);
@@ -135,9 +154,15 @@ fn split_pointer(sum: &AddressOffset) -> Option<(AddressOffset, AffineOffset)> {
 }
 
 impl TermClasses {
-    fn class_of(&mut self, offset: &AddressOffset) -> u64 {
+    pub(super) fn class_of(&mut self, offset: &AddressOffset) -> u64 {
         let id = self.intern(offset);
         self.root(id)
+    }
+
+    fn join_classes_places(&mut self, left: u64, right: u64, distance: i128) {
+        if let Some(joined) = self.freed_places.join(left, right, distance) {
+            self.coverage_ranges.merge_places(joined);
+        }
     }
 
     /// Keep the distance that `left == right` gives between two pointers.
@@ -162,7 +187,7 @@ impl TermClasses {
             {
                 // The indices of the two sides cancel.
                 let part = self.class_of(&part);
-                self.freed_places.join(class, part, distance);
+                self.join_classes_places(class, part, distance);
             }
         }
     }
@@ -180,7 +205,7 @@ impl TermClasses {
             && let Some(distance) = right_at.checked_sub(left_at)
         {
             let classes = (self.class_of(&left_part), self.class_of(&right_part));
-            self.freed_places.join(classes.0, classes.1, distance);
+            self.join_classes_places(classes.0, classes.1, distance);
         }
         true
     }

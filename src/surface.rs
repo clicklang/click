@@ -1503,6 +1503,7 @@ pub struct CompositeResourceBody {
     children: Vec<ResourceChildBody>,
     fields: Vec<ResourceFieldDefinition>,
     matched: Option<ResourceMatchBody>,
+    payloads: Option<crate::kernel::ProgramResourceArms>,
     condition: Option<SyntaxProposition>,
     contains: Vec<ResourceClause>,
     facts: Vec<SyntaxProposition>,
@@ -12670,10 +12671,20 @@ impl ResourceDefinition {
 }
 
 impl CompositeResourceBody {
+    fn has_conditional_body(&self) -> bool {
+        self.condition.is_some() || self.payloads.is_some()
+    }
+
+    fn contains_direct_authority(&self) -> bool {
+        self.payloads.is_none() && self.contains().iter().any(|clause| {
+            matches!(clause, ResourceClause::Declared { name, .. } if name == "authority")
+        })
+    }
+
     fn names_plain_scalar_body_at_entry(&self) -> bool {
         self.fields.is_empty()
             && self.facts().is_empty()
-            && self.condition().is_none()
+            && !self.has_conditional_body()
             && self.matched.is_none()
             && matches!(self.contains(), [ResourceClause::OwnMemory(_)])
     }

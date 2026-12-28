@@ -1093,8 +1093,8 @@ struct Adapter<'a> {
     /// Each instance of a generic struct a type names, `Cell<T>` or
     /// `Cell<i32>`, by its name.
     record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
-    /// Each library enum instance, after its dependencies.
-    enum_instances: std::cell::RefCell<LibraryEnums>,
+    /// Each generic enum instance, after its dependencies.
+    enum_instances: std::cell::RefCell<EnumInstances>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
@@ -1111,12 +1111,12 @@ struct Adapter<'a> {
 /// Type arguments are imported before the application using them. Keep
 /// that order when lowering nested declarations such as Option<Option<T>>.
 #[derive(Default)]
-struct LibraryEnums {
+struct EnumInstances {
     names: BTreeSet<String>,
     ordered: Vec<(String, String, Vec<Type>)>,
 }
 
-impl LibraryEnums {
+impl EnumInstances {
     fn record(&mut self, name: &str, generic: &str, arguments: Vec<Type>) {
         if self.names.insert(name.into()) {
             self.ordered.push((name.into(), generic.into(), arguments));
@@ -1455,9 +1455,25 @@ impl Adapter<'_> {
                 }
                 Type::Record { name }
             }
-            a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => Type::Enum {
-                name: self.enums[&r.id].clone(),
-            },
+            a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => {
+                let base = &self.enums[&r.id];
+                let mut name = base.clone();
+                if !r.generics.types.is_empty() {
+                    let mut arguments = Vec::new();
+                    for ty in &r.generics.types {
+                        let argument = self.type_argument(ty)?;
+                        let spelling = argument.resource_type_name().ok_or_else(|| {
+                            unsupported("generic enum argument without a resource spelling")
+                        })?;
+                        super::names::push_type_argument(&mut name, &spelling);
+                        arguments.push(argument);
+                    }
+                    self.enum_instances
+                        .borrow_mut()
+                        .record(&name, base, arguments);
+                }
+                Type::Enum { name }
+            }
             a::TyKind::Adt(r)
                 if r.generics.types.is_empty() && r.generics.const_generics.is_empty() =>
             {
@@ -1715,15 +1731,14 @@ impl Adapter<'_> {
             };
             return Ok((name, vec![variant(0, "Ok", ok), variant(1, "Err", err)]));
         }
-        let name = self
-            .enums
-            .get(&r.id)
-            .ok_or_else(|| unsupported("nonlocal enum"))?;
+        let Type::Enum { name } = self.ty(ty)? else {
+            return Err(unsupported("nonlocal enum"));
+        };
         let a::TypeDeclKind::Enum(variants) = &self.krate.type_decls[r.id].kind else {
             return Err(unsupported("enum declaration"));
         };
         Ok((
-            name.clone(),
+            name,
             variants
                 .iter()
                 .map(|variant| EnumVariant {
@@ -1733,7 +1748,7 @@ impl Adapter<'_> {
                     fields: variant
                         .fields
                         .iter()
-                        .map(|field| field.ty.clone())
+                        .map(|field| field.ty.clone().substitute(&r.generics))
                         .collect(),
                 })
                 .collect(),
@@ -3977,18 +3992,30 @@ pub(super) fn decode_with_interfaces(
             }
             // An enum is a value the sidecar names as a `spec enum`.
             if let a::TypeDeclKind::Enum(_) = &record.kind {
-                if !record.generics.types.is_empty()
-                    || !record.generics.const_generics.is_empty()
+                if !record.generics.const_generics.is_empty()
+                    || !record.generics.regions.is_empty()
                     || !matches!(record.src, a::TypeSource::Normal)
+                    || adapter.dropping_structs.contains(&id)
                 {
-                    return Err(refuse("generic enum"));
+                    return Err(refuse(
+                        "enum with const or lifetime parameters, generated source, or a custom Drop",
+                    ));
                 }
-                if crate_config.is_some() {
-                    return Err(refuse("enum in a crate unit"));
+                if !record.generics.types.is_empty()
+                    && adapter
+                        .parameters_bound_by(&record.generics, LangItem::Sized)
+                        .len()
+                        != record.generics.types.len()
+                {
+                    return Err(context(closures::unsized_parameter()));
                 }
-                adapter
-                    .enums
-                    .insert(id, simple_name(&record.item_meta.name, &krate.crate_name)?);
+                let name = if crate_config.is_some() {
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)
+                        .map_err(|_| refuse("nested or generated enum in a crate unit"))?
+                } else {
+                    simple_name(&record.item_meta.name, &krate.crate_name)?
+                };
+                adapter.enums.insert(id, name);
                 continue;
             }
             if !record.generics.types.is_empty()
@@ -4342,6 +4369,7 @@ pub(super) fn decode_with_interfaces(
             symbolic: false,
         });
     }
+    let mut enum_templates = BTreeMap::new();
     for (id, name) in &adapter.enums {
         if !krate.type_decls[*id].item_meta.is_local {
             if adapter
@@ -4357,32 +4385,62 @@ pub(super) fn decode_with_interfaces(
         let a::TypeDeclKind::Enum(variants) = &krate.type_decls[*id].kind else {
             return Err(unsupported("enum declaration"));
         };
-        let mut exported = Vec::new();
-        for variant in variants.iter() {
-            let mut fields = Vec::new();
-            for field in variant.fields.iter() {
-                let ty = adapter.ty(&field.ty)?;
-                if !ty.is_scalar() {
-                    return Err(unsupported("enum field other than an integer or bool"));
-                }
-                fields.push(ty);
-            }
-            exported.push(out::Variant {
-                name: variant.name.clone(),
-                field_names: if variant.fields.iter().any(|field| !field.is_positional) {
-                    variant
-                        .fields
-                        .iter()
-                        .map(|field| field.name.clone())
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                fields,
-            });
-        }
+        let parameters = krate.type_decls[*id]
+            .generics
+            .types
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect::<Vec<_>>();
+        let formal = parameters
+            .iter()
+            .map(|name| Some(Type::Parameter { name: name.clone() }))
+            .collect();
+        let exported = adapter.with_callable_parameters(formal, || {
+            variants
+                .iter()
+                .map(|variant| {
+                    let mut fields = Vec::new();
+                    for field in variant.fields.iter() {
+                        let ty = adapter.ty(&field.ty)?;
+                        let mut leaf = &ty;
+                        while let Type::Box { pointee } = leaf {
+                            leaf = pointee;
+                        }
+                        if !leaf.is_scalar() && !matches!(leaf, Type::Parameter { .. }) {
+                            return Err(unsupported(
+                                "enum field other than a type parameter, scalar or box of one",
+                            ));
+                        }
+                        fields.push(ty);
+                    }
+                    Ok(out::Variant {
+                        name: variant.name.clone(),
+                        field_names: if variant.fields.iter().any(|field| !field.is_positional) {
+                            variant
+                                .fields
+                                .iter()
+                                .map(|field| field.name.clone())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                        fields,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })?;
         if exported.is_empty() {
             return Err(unsupported("enum without variants"));
+        }
+        if !parameters.is_empty() {
+            enum_templates.insert(
+                name.clone(),
+                out::EnumTemplate {
+                    parameters,
+                    variants: exported,
+                },
+            );
+            continue;
         }
         enums.push(out::Enum {
             name: name.clone(),
@@ -5103,8 +5161,7 @@ pub(super) fn decode_with_interfaces(
             });
         }
     }
-    // Each instance of a library enum, with its variants' fields at the
-    // instance's arguments.
+    // Import dependencies before the enum instance that holds them.
     for (name, generic, arguments) in adapter.enum_instances.into_inner().ordered {
         let variant = |name: &str, fields: Vec<Type>| out::Variant {
             name: name.into(),
@@ -5120,7 +5177,12 @@ pub(super) fn decode_with_interfaces(
                 variant("Ok", vec![ok.clone()]),
                 variant("Err", vec![err.clone()]),
             ],
-            _ => return Err(unsupported("library enum instance")),
+            _ => {
+                let template = enum_templates
+                    .get(&generic)
+                    .ok_or_else(|| unsupported("unknown generic enum"))?;
+                template.instantiate(&arguments)?
+            }
         };
         enums.push(out::Enum {
             name,
@@ -5140,6 +5202,7 @@ pub(super) fn decode_with_interfaces(
         logical_source: source.into(),
         records,
         enums,
+        enum_templates,
         value_layouts: adapter
             .value_layouts
             .into_inner()
