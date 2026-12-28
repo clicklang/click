@@ -4129,3 +4129,4 @@ generated in resource bodies. Speed not measured.
 - 08:11 (real, 12-28): 425 fix: gate ok, 3,942 programs 0 false; text pr-held-at-least-once.md (fact-stability line pending). Lane 17 prototypes a follow-up that would restore the k > 0 losses.
 - 08:20 (real, 12-28): LOCK RULE 6741c27c97 (lane 14): lane 21's losses mostly fixed via arithmetic planners at entry (45-70 ms per read): design worry raised (fast part may not search). Lane 21 reruns after 425.
 - 08:20 (real, 12-28): 388 vs TRIAL (lane 23): trial closes 101 of 135 random wrong, keeps more correct (795 vs 777 of 817); leaves only next-pass reads. So: 388's 2,660 lines ON HOLD, small next-pass check (~200-300 lines) on the trial instead.
+- 08:23 (real, 12-28): 425: audit 0 of 813,098; 732 more false programs all refused (master accepts 324). Text final. Follow-ups building.
