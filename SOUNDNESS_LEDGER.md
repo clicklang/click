@@ -4158,3 +4158,4 @@ generated in resource bodies. Speed not measured.
 - 09:39 (real, 12-28): 426: 0 false contracts of 1,680 before or after; 120 false proof steps accepted -> 0; 32 correct proofs recovered, 0 lost; no checked-in proof breaks; hash after gate rerun.
 - 09:44 (real, 12-28): ALL-IN tree f061842508 (lane 3): only real conflict 423/425 in operators.rs (keep lane 19's is_shown_by_held_resource; lane 19 confirms); scaling_tests.rs keep both for 380/speed.
 - 09:45 (real, 12-28): 425 eb96e7da88 gate ok, audit ok; Clippy running here on merge w-425; lanes 20, 21 pending; USER pending.
+- 09:45 (real, 12-28): #8143 merged (nested-case expansion). ALL ELEVEN approved items are in (8 = 381 pending).
