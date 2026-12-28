@@ -4136,3 +4136,4 @@ generated in resource bodies. Speed not measured.
 - 08:32 (real, 12-28): 425 attack by lane 20: ONE hole left (wrapper viewing 0/unknown units still allows pointer arithmetic; held_range_membership), also on master, nothing new false; lane 17 adds it -> new hash; F waits.
 - 08:37 (real, 12-28): #8142 merged (quotient).
 - 08:41 (real, 12-28): tree f4f99fa3ce gate 11,433/11,433. Next tree: master e4eaa9afcd + 380 + stored/381 together (lane 7).
+- 08:43 (real, 12-28): 425 attack by lane 20 final on 4e2581064b: 5,724 false: master 230, fix 0; 0 of 401 lost; only the views-wrapper arithmetic hole left (also C++). Extra lost shape: k + j == 1 over two counts. Not tested: mutex/thread hand-over.
