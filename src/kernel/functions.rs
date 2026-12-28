@@ -3880,6 +3880,34 @@ fn call_may_store_a_new_argument(
         })
 }
 
+/// The common, obligation-free prefix of the two return checks. Only facts
+/// appended by the returned bodies and additional interfaces can follow it.
+struct ReturnFactPrefix {
+    context: PureFactContext,
+    admitted: usize,
+}
+
+impl ReturnFactPrefix {
+    fn new(base: &PureFactContext, facts: &ExecutionFacts) -> Self {
+        Self {
+            context: assumptions_with_path_context(base, facts, &[]),
+            admitted: facts.len(),
+        }
+    }
+
+    fn for_instance_bodies(&self, obligations: &[ProofObligation]) -> PureFactContext {
+        // Only this fork may use the candidate's assumable obligations.
+        assumptions_with_path_context(&self.context, &[], obligations)
+    }
+
+    fn finish(mut self, facts: &ExecutionFacts) -> PureFactContext {
+        for fact in facts.facts_from(self.admitted) {
+            self.context = self.context.assume_execution_pure_fact(fact);
+        }
+        self.context
+    }
+}
+
 fn execute_verified_function_applications_with_suspension(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -5753,9 +5781,10 @@ fn execute_verified_function_applications_with_suspension(
             budget,
         )?;
         drop(ensure_timing);
-        if !output_resources.storage.index.instances.is_empty() {
-            let ensured_assumptions =
-                assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+        let return_prefix = (!output_resources.storage.index.instances.is_empty())
+            .then(|| ReturnFactPrefix::new(&effective_assumptions, &facts));
+        if let Some(prefix) = &return_prefix {
+            let ensured_assumptions = prefix.for_instance_bodies(&obligations);
             facts.extend(
                 checked_returned_instance_body_facts(
                     &output_resources,
@@ -5985,8 +6014,10 @@ fn execute_verified_function_applications_with_suspension(
         let needs_postconditions = !transfer.produced_borrowing_pieces.is_empty()
             || (entry_state.population_effects.creation.is_some()
                 && !output_resources.owned_non_memory_input_facts().is_empty());
-        let postconditions = needs_postconditions
-            .then(|| assumptions_with_path_context(&effective_assumptions, &facts, &[]));
+        let postconditions = needs_postconditions.then(|| match return_prefix {
+            Some(prefix) => prefix.finish(&facts),
+            None => assumptions_with_path_context(&effective_assumptions, &facts, &[]),
+        });
         let return_assumptions = postconditions.as_ref().unwrap_or(&effective_assumptions);
         let (
             return_resources,
