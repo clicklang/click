@@ -4023,3 +4023,4 @@ generated in resource bodies. Speed not measured.
 - 02:45 (real, 12-28): row 420 added (fold launders an unwritten cell at a variable index) -> lane 3. 417 holes, 364 fixed.
 - 02:49 (real, 12-28): 46/95 new head 5d95217301 closes lane 26's hole (suite 11,426, Clippy); lanes 26, 20, 17 attack. Page held until cleared.
 - 02:55 (real, 12-28): lane 17: verified waits + held locks 0 of 171 false on #8125/base/master; #8125 verifies 19 of 23 correct waits (master 0). while(!ready) wait(); with a borrowed guard can't be spelt (missing feature).
+- 03:01 (real, 12-28): 388 dd7933dc47: gate, Clippy, corpus (12 of 7,989 change, own tests), scaling, timing fine. a[1-k]: 80 of 80 verify by splitting on k == 0 (needs lane 3's 8932ddf32b). About 15 of 38 lost have NO way round (whole-struct copy with a freed unused field; cell copied after a call; *b = *c before a read). Waiting lanes 26, 12 counts.
