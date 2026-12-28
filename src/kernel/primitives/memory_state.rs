@@ -1831,13 +1831,19 @@ pub(crate) fn resource_context_has_symbolic_range_read(
             .unwrap_or(false)
             || resources.permits_object_access(&footprint, false, assumptions)
     };
-    // Test the wide range first, then the signed range. Both footprints
-    // observe the same byte-count producer at their own bound format.
+    // The footprint counts bytes at the producer's own width. Read at the
+    // other one, a 32-bit product is no 64-bit value, and a 64-bit count
+    // keeps only its low word.
+    let counted_wide = matches!(bytes.ty(), KernelType::Program(ty)
+        if MachineIntegerType::from_program_type(*ty).is_some_and(|ty| ty.bits() == 64));
+    if counted_wide {
+        return check(
+            RangeIndexKind::UInt64,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
+        );
+    }
     check(
-        RangeIndexKind::UInt64,
-        StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
-        StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
-    ) || check(
         RangeIndexKind::Int32,
         0u32.into(),
         StoredMachineTerm::new(MachineIntegerType::Int32, bytes.clone()),

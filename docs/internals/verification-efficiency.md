@@ -375,6 +375,11 @@ Current instances of the rule:
   key (`AffineOffset::edge_key`) reads index sums as exact, so it only
   nominates one owner, in at most two ordered lookups; coverage still decides
   whether a sum can wrap (`owner_beside_a_symbolic_window_ignores_other_pieces`).
+- Constant bytes of `a[i]` leave an array of structs through the one element
+  their address names (`element_window`): the element comes out of the array,
+  then the bytes out of the element. Joining the array again puts that element
+  together first. Both follow only the array's own pieces
+  (`a_struct_split_at_a_symbolic_index_ignores_other_pieces`).
 - A refused separation of fixed fields on independent pointer parameters
   selects candidates through `ResourceContext::owned_memory_candidates_at`,
   which files fixed footprints by their scalar base variable. A query whose

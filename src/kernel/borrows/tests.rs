@@ -3778,12 +3778,10 @@ fn joint_planner_returns_disjoint_residual_ranges_and_exact_backing() {
 fn joint_planner_reserves_owned_fragments_once_and_retains_each_support() {
     let facts = PureFactContext::new();
     let pieces = [memory(0, 2, true), memory(2, 3, true), memory(3, 4, true)];
-    let resources = pieces
-        .iter()
-        .fold(ResourceContext::new(), |resources, piece| {
-            resources.unchecked_with_fact(piece.clone())
-        });
-    resources.admit_memory_input(&facts);
+    let resources = pieces.iter().fold(
+        ResourceContext::new_with_equalities(&facts),
+        |resources, piece| resources.unchecked_with_fact(piece.clone()),
+    );
     let (ledger, caller, callee) = participants();
     let required = checked(memory(0, 4, true));
     let plan = plan_stable_view_transfer(
@@ -4049,8 +4047,8 @@ fn joint_planner_lends_the_pieces_an_owned_part_leaves() {
         facts.assume_condition_field(fact, true)
     });
     let owner = range(zero(), end.clone(), true);
-    let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
-    caller_resources.admit_memory_input(&assumptions);
+    let caller_resources =
+        ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(owner.clone());
     let (ledger, caller, callee) = participants();
     let taken = range(first.clone(), second.clone(), true);
     let plan = |views: &[ResourceFact]| {

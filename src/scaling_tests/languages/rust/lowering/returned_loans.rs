@@ -301,3 +301,55 @@ fn split_fields_share_definitions_but_keep_separate_inputs() {
         assert!(work >= n && work <= 32 * n, "n={n}, work={work}");
     }
 }
+
+/// A repeated local in the selected argument has one definition chain.
+/// Unrelated assignments are indexed once and never visited by a lookup.
+#[test]
+fn computed_inputs_resolve_shared_copies_once() {
+    let local = |name: &str| E::Local { name: name.into() };
+    let add = |left, right| E::Binary {
+        operator: "add".into(),
+        left_type: Type::Usize,
+        right_type: Type::Usize,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    for n in [16, 32, 64, 128, 256] {
+        let f = wrapper("computed", "slot");
+        let mut chain = vec![("sum".into(), add(local("i"), E::UsizeInteger { value: 1 }))];
+        let mut previous = local("sum");
+        for i in 0..n {
+            let name = format!("copy{i}");
+            chain.push((name.clone().into(), previous));
+            chain.push((format!("other{i}").into(), local("i")));
+            previous = local(&name);
+        }
+        let definitions = chain
+            .iter()
+            .map(|(key, value)| (key, Some(Definition::Copy(value))))
+            .collect();
+        let mut inputs = Inputs::new(&f, definitions);
+        let arguments = [add(previous.clone(), previous)];
+        let (values, work) = crate::instrumentation::measure_deterministic_work(|| {
+            inputs.arguments(&arguments).unwrap()
+        });
+        let LoanInput::Computed(expr) = &values[0] else {
+            panic!("lost calculation")
+        };
+        let (LoanInput::Computed(left), LoanInput::Computed(right)) = (&expr.left, &expr.right)
+        else {
+            panic!("lost shared sum")
+        };
+        assert!(std::sync::Arc::ptr_eq(left, right));
+        assert_eq!(left.left, LoanInput::Parameter(1));
+        assert_eq!(left.right, LoanInput::Usize(1));
+        assert!(
+            work >= n && work <= 2 * n + 20,
+            "resolve n={n}, work={work}"
+        );
+        let (_, lookup) = crate::instrumentation::measure_deterministic_work(|| {
+            inputs.arguments(&arguments).unwrap()
+        });
+        assert_eq!(lookup, 5, "lookup n={n}");
+    }
+}

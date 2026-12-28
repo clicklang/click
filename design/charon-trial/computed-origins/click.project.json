@@ -1,0 +1,23 @@
+{
+  "units": {
+    "ranges": {
+      "language": "rust",
+      "sources": { "ranges.rs": {} },
+      "crate": {
+        "name": "ranges",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "ranges::next", "ranges::next_mut", "ranges::after_mut",
+          "ranges::take_after", "ranges::snapshot",
+          "ranges::shifted", "ranges::occupied",
+          "ranges::middle_mut", "ranges::take_middle",
+          "ranges::mixed", "ranges::take_second",
+          "ranges::lookup_next", "ranges::take_if_present",
+          "ranges::stride_mut", "ranges::take_stride"
+        ],
+        "files": ["ranges.rs"]
+      }
+    }
+  }
+}
