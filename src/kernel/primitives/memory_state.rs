@@ -7057,6 +7057,27 @@ impl SymbolicMemory {
             .file_freed(&self.heap.deallocated_allocations);
     }
 
+    /// Records that `block` may have been freed, so that a pointer into it is
+    /// not used. No byte changes, and nothing follows from the record but
+    /// refusals.
+    pub(in crate::kernel) fn with_possibly_freed_allocation(
+        mut self,
+        (block, bytes): (Address, AllocationSize),
+    ) -> Self {
+        if self.heap.deallocated_allocations.contains_key(&block) {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .deallocated_allocations
+            .insert(block, bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
     /// Registers the exact base named by an allocation contract. Unlike a
     /// fresh `malloc`, this does not create a concrete block or imply that its
     /// existing bytes are uninitialized; access remains governed by the
@@ -10004,6 +10025,57 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         self.store_with_effective_type(pointer, value.into(), context, None, true, None)
+    }
+
+    /// A write some paths to this memory made and others may not have:
+    /// `value` where the bytes are initialized anyway. Bytes not known to be
+    /// initialized may still be unwritten, so nothing is cached or recorded
+    /// initialized for them, and a later read has a value of its own.
+    ///
+    /// Costs one store and the initialization lookups of `pointer`.
+    pub(in crate::kernel) fn with_possible_write(
+        mut self,
+        pointer: Address,
+        value: ProgramValue,
+        context: &PureFactContext,
+    ) -> Self {
+        let bytes = value.byte_width();
+        // Which kind of write this is depends on the memory alone. A later
+        // read still uses its facts to find the bytes initialized.
+        let no_facts = PureFactContext::new();
+        let may_be_unwritten = pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || self.is_uninitialized_heap_address(&pointer, bytes, &no_facts);
+        let written = self
+            .cells
+            .get(&pointer)
+            .is_some_and(|held| held.byte_width() >= bytes)
+            || self.has_initialized_bytes_under(&pointer, bytes, &no_facts);
+        if written || !may_be_unwritten {
+            return self.store_invalidating_with_context(pointer, value, context);
+        }
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(&pointer, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        if !self.union_cells.is_empty() {
+            self.remove_union_views_at(&pointer);
+        }
+        self.forget_zero_readings_under(std::iter::once(&pointer.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer,
+                bytes,
+            },
+        );
+        self
     }
 
     pub(in crate::kernel) fn store_retained(self, pointer: Address, value: ExecutionValue) -> Self {
@@ -14512,6 +14584,18 @@ impl ExecutionState {
         // It holds nothing itself, so a record is of what `state` holds.
         fresh.held_since = state.held_since_or_started();
         fresh
+    }
+
+    /// A fresh evaluation of a resource body. The memory and protocol
+    /// identities determine what a clause names. No resource occurrence,
+    /// caller local or borrow authority is in the new context.
+    pub fn at_resource_state(source: &Self) -> Self {
+        let mut state = Self::at_point(&source.program_point());
+        state.preserves_mutex_protocols = source.preserves_mutex_protocols;
+        state.mutex_ledger = source.mutex_ledger.clone();
+        state.mutex_input_reservations = source.mutex_input_reservations.clone();
+        state.opaque_mutex_acquisitions = source.opaque_mutex_acquisitions.clone();
+        state
     }
 
     /// Where on its path this state stands.

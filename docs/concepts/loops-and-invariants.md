@@ -507,6 +507,9 @@ read such a cell through, and the difference is refused naming the cell
 
 Other cells one exit wrote and another did not hold an unknown value after the
 loop. A read of one there is a new read, related to none at the loop head.
+Storage that was unwritten before the loop, and that only some exits wrote, is
+still unwritten after it
+(`mdtests/an_array_element_only_one_exit_wrote_is_unwritten_after_the_loop.md`).
 
 The exits are compared by what they hold, not by how they came to hold it. An
 exit that unfolded and refolded a binder and an exit that left it untouched
