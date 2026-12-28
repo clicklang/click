@@ -4420,3 +4420,4 @@ generated in resource bodies. Speed not measured.
 - 21:21 (real, 12-28): user's #8147 merged: master 5eeaf7cfe8 (guards inside resources); no textual conflict with our open heads; lane 17 attacks it next. 8154 queued.
 - 21:26 (real, 12-28): 14 of ours queued (all but 8152, 8163). 8158 x 8159 resolved locally = c6e5fd1eae (w-1759, Clippy ok): push to claude/soundness-returned-block once 8158 merges and 8159 is out of the queue. All queued heads + 26, 3b, 15A, 6c, 18, 21 merge without conflicts (w-comb); Clippy on it running.
 - 21:29 (real, 12-28): ALL 16 of ours are queued (8152 passed on its re-run, 8163 too). 445 trial cdb27bf9da: 0 of 8,049 change; lane 23 makes it PR-ready + counts losses; to the user.
+- 21:32 (real, 12-28): #8151 MERGED (cJSON log, item 11 half).
