@@ -1258,15 +1258,16 @@ impl LoopPreservationContext {
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
         assumptions: &PureFactContext,
-    ) -> (ExecutionState, crate::kernel::proof::PureFactStore) {
-        (self.restored_exit_state(state, assumptions), facts.clone())
+    ) -> Result<(ExecutionState, crate::kernel::proof::PureFactStore), ResourceContextValidityError>
+    {
+        Ok((self.restored_exit_state(state, assumptions)?, facts.clone()))
     }
 
     pub fn restored_exit_state(
         &self,
         state: &ExecutionState,
         assumptions: &PureFactContext,
-    ) -> ExecutionState {
+    ) -> Result<ExecutionState, ResourceContextValidityError> {
         let rebound = crate::kernel::loop_state_with_loop_binders_rebound(
             &self.state,
             state,
@@ -1301,7 +1302,8 @@ impl LoopPreservationContext {
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
         assumptions: &PureFactContext,
-    ) -> (ExecutionState, crate::kernel::proof::PureFactStore) {
+    ) -> Result<(ExecutionState, crate::kernel::proof::PureFactStore), ResourceContextValidityError>
+    {
         let restored = self.exit_frame.as_ref().map_or_else(
             || {
                 crate::kernel::loops::restore_loop_exit_lineage(
@@ -1319,9 +1321,8 @@ impl LoopPreservationContext {
                     assumptions,
                 )
             },
-        );
-        let facts = facts.clone();
-        (restored, facts)
+        )?;
+        Ok((restored, facts.clone()))
     }
 
     pub fn state(&self) -> &ExecutionState {

@@ -4333,12 +4333,14 @@ fn execute_program_loop_exit_paths(
     // cannot drop it. Exporting it here is what lets a summarized body's
     // `return` reach contract certification at all.
     for exit in return_exits {
+        let mut obligations = loop_check_obligations.clone();
+        let state = head.restored_exit_state(exit.state(), assumptions, &mut obligations);
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: None,
-            outcome: exit.outcome(head.restored_exit_state(exit.state(), assumptions)),
+            outcome: exit.outcome(state),
             facts: exit.pure_facts().certified_facts(),
-            obligations: loop_check_obligations.clone(),
+            obligations,
             borrow_evidence: exit.borrow_evidence().clone(),
         });
     }
@@ -4361,8 +4363,10 @@ fn execute_program_loop_exit_paths(
                 }
                 // This path executed a forward goto. Its successor is the
                 // label even when the loop guard is still true.
+                let state =
+                    head.restored_exit_state(candidate.state(), assumptions, &mut obligations);
                 jump_exit_entries.entry(target).or_default().push((
-                    head.restored_exit_state(candidate.state(), assumptions),
+                    state,
                     candidate.pure_facts().certified_facts(),
                     obligations,
                     candidate.borrow_evidence().clone(),
@@ -4409,7 +4413,7 @@ fn execute_program_loop_exit_paths(
                     candidate.borrow_evidence().clone(),
                 ));
             }
-            if let Some((facts, obligations, borrow_evidence)) =
+            if let Some((facts, mut obligations, borrow_evidence)) =
                 join_loop_exit_paths(exits, guard_exit_mode)
             {
                 // A candidate is one more way out, not a second successor:
@@ -4420,14 +4424,10 @@ fn execute_program_loop_exit_paths(
                 // is read after the body — it is the exit, so dropping it
                 // exported no exit state at all and made every post-loop
                 // claim vacuous.
+                let state =
+                    head.restored_exit_state(candidate.state(), assumptions, &mut obligations);
                 candidate_exit_entries.push((
-                    (
-                        head.restored_exit_state(candidate.state(), assumptions),
-                        facts,
-                        obligations,
-                        borrow_evidence,
-                        None,
-                    ),
+                    (state, facts, obligations, borrow_evidence, None),
                     candidate.guard_points_index(),
                 ));
             }
@@ -4469,10 +4469,12 @@ fn execute_program_loop_exit_paths(
     let mut early_exit_entries = Vec::new();
     let mut otherwise_exits = Vec::new();
     for exit in early_exits.iter().chain(body_early_exits.iter()) {
+        let mut obligations = loop_check_obligations.clone();
+        let state = head.restored_exit_state(exit.state(), assumptions, &mut obligations);
         let entry = (
-            head.restored_exit_state(exit.state(), assumptions),
+            state,
             exit.pure_facts().certified_facts(),
-            loop_check_obligations.clone(),
+            obligations,
             exit.borrow_evidence().clone(),
             exit.fact_context().cloned(),
         );
@@ -5695,12 +5697,15 @@ pub(super) fn collect_loop_preservation_summary(
                                 &final_path_facts,
                                 &final_path_obligations,
                             );
+                            let state = head.restored_exit_state(
+                                &next_state,
+                                assumptions,
+                                &mut final_obligations,
+                            );
                             final_exit_paths.push(StatementExecutionPath {
                                 loop_invariant_correspondence: Default::default(),
                                 call_result: None,
-                                outcome: StatementOutcome::Normal(Box::new(
-                                    head.restored_exit_state(&next_state, assumptions),
-                                )),
+                                outcome: StatementOutcome::Normal(Box::new(state)),
                                 facts: final_path_facts,
                                 obligations: final_obligations,
                                 borrow_evidence: body_path.borrow_evidence.clone(),
@@ -5734,7 +5739,7 @@ pub(super) fn collect_loop_preservation_summary(
                         &exit_facts,
                         &exit_obligations,
                     );
-                    *state = head.restored_exit_state(state, assumptions);
+                    *state = head.restored_exit_state(state, assumptions, &mut final_obligations);
                     final_exit_paths.push(StatementExecutionPath {
                         loop_invariant_correspondence: Default::default(),
                         call_result: None,
@@ -5986,25 +5991,37 @@ impl LoopHead {
     }
 
     /// Return the withheld frame while retaining the body's final exchange.
+    /// An exchange the frame cannot take leaves an obligation that says so.
     pub(super) fn restored_exit_state(
         &self,
         state: &ExecutionState,
         assumptions: &PureFactContext,
+        obligations: &mut Vec<ProofObligation>,
     ) -> ExecutionState {
-        if !self.narrows_resources() {
-            return restore_loop_exit_lineage(
+        let restored = if !self.narrows_resources() {
+            restore_loop_exit_lineage(
                 state,
                 self.body.resources(),
                 self.top.resources(),
                 assumptions,
+            )
+        } else {
+            restore_loop_exit_state(
+                state,
+                self.body.resources(),
+                self.top.resources(),
+                assumptions,
+            )
+        };
+        restored.unwrap_or_else(|error| {
+            obligations.push(
+                ProofObligation::verification_condition(false_equals_true_proposition())
+                    .with_context(format!(
+                        "what the loop leaves cannot be returned to the resources held outside it: {error}"
+                    )),
             );
-        }
-        restore_loop_exit_state(
-            state,
-            self.body.resources(),
-            self.top.resources(),
-            assumptions,
-        )
+            state.clone()
+        })
     }
 }
 
@@ -6017,25 +6034,26 @@ pub(crate) fn restore_loop_exit_lineage(
     body: &ResourceContext,
     frame: &ResourceContext,
     assumptions: &PureFactContext,
-) -> ExecutionState {
+) -> Result<ExecutionState, ResourceContextValidityError> {
     if state.resources().shares_lineage(frame) {
-        return state.clone();
+        return Ok(state.clone());
     }
-    match state
-        .resources()
-        .restore_whole_frame_after_exchange(body, frame, assumptions)
-    {
-        Some(resources) => state.clone().with_resource_context(resources),
-        None => state.clone(),
-    }
+    let resources =
+        state
+            .resources()
+            .restore_whole_frame_after_exchange(body, frame, assumptions)?;
+    Ok(state.clone().with_resource_context(resources))
 }
 
+/// The frame with the body's changes applied to it. An exchange that cannot
+/// be applied refuses the exit: the body's own resources hold only views of
+/// what the loop did not declare, and the enclosing branch never knew them.
 pub(crate) fn restore_loop_exit_state(
     state: &ExecutionState,
     body: &ResourceContext,
     frame: &ResourceContext,
     assumptions: &PureFactContext,
-) -> ExecutionState {
+) -> Result<ExecutionState, ResourceContextValidityError> {
     let mut state = state.clone();
     // Only its owner can leave a byte unwritten. The frame speaks for what it
     // kept, and the exit alone for what the body was lent.
@@ -6065,17 +6083,12 @@ pub(crate) fn restore_loop_exit_state(
     }
     state.leave_loop_held_since();
     if state.resources() == body {
-        return state.with_resource_context(frame.into_owned());
+        return Ok(state.with_resource_context(frame.into_owned()));
     }
-    let Some(resources) = state
+    let resources = state
         .resources()
-        .restore_frame_after_exchange(body, &frame, assumptions)
-    else {
-        // No additional authority is granted for an unrepresentable or
-        // conflicting exchange. Exit obligations still see the actual state.
-        return state;
-    };
-    state.with_resource_context(resources)
+        .restore_frame_after_exchange(body, &frame, assumptions)?;
+    Ok(state.with_resource_context(resources))
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -7278,6 +7291,7 @@ fn loop_body_resource_context(
         assumptions,
         Some(entry_state),
     );
+    body_resources = body_resources.with_returned_beside(withheld.clone());
     if top_state.memory().has_unwritten_objects() {
         body_resources = body_resources.with_withheld(withheld);
     }
