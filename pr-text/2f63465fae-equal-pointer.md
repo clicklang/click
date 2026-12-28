@@ -22,9 +22,11 @@ Limits:
 - Among several ranges of symbolic length under equal pointers, the index picks the nearest start, which may not be the one that covers. Stating the coverage under the used name still works.
 - After a store through `p`, a proof still has to say `have *h == p by close();` before the inner scope ends.
 
+Cost: between 1.6% fewer and 2.7% more instructions on nine examples, in a debug build.
+
 Tests: three mdtests (one accepted, two refused); unit tests for both orders of the facts, for symbolic indices, and against an independent model over random equalities, ranges and forks; three scaling tests in the gate and a larger one in the nightly suite, which was run by name.
 
-`scripts/check.sh` and Clippy pass on 0bfc77a3b1. The rest of the nightly suite was not run.
+`scripts/check.sh` and Clippy pass on 2f63465fae. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
