@@ -550,6 +550,7 @@ local libc++ copy, which is not included.
 | 444 | 26, 23 | after a loop that writes only an unrelated cell, a memory cell holding a freed pointer reads as an ordinary value (`free(a[0])`, loop writes `*q`, read `a[0]`); on master 998cf1ed44 (lane 26) | loop head replaces cell values and, it seems, carries the may-be-freed mark for locals only (from reading, not tested) | yes; UB, value not checked | open; lane 23 after 436 and 430 |
 | 445 | 23 | a local that a loop assigns only on some paths is an unknown value at the loop's head, so a pass that leaves it alone and frees the block it may point to can still read it (UB; wrong value not tried yet) | end-of-pass check doesn't ask about locals at their head value | on 25 December's master and a430638ab4 | open; lane 23 |
 | 446 | 13, 19 | REGRESSION (false refusal): `take(q + 4, 1); bor(q, 6);` with q == p, owning p[0..n], take gives its byte back unwritten: verified on b4dd3bea1f, refused for want of ownership on a430638ab4 | not bisected; suspects #8137, #8139 | correct programs lost | open; lane 19 bisects |
+| 447 | 1 | a named new block passed to a function that returns it without saying so may be compared with a possibly stale pointer (UB; GCC differs, but Click refuses the program that would give a wrong value) | #8098 treats a returned pointer as possibly new only if a hidden block may exist | on master 11bbb1953e; not in undefined-behavior.md | open; lane 1 measures a fix on 419+423 |
 
 ## Large findings
 
@@ -4347,3 +4348,4 @@ generated in resource bodies. Speed not measured.
 - 17:59 (real, 12-28): 15 A CLEAN with 13 on 11bbb1953e (dfd214d720): scaling 2,541/2,541 alone. Not run: integrations, nightly, lane 17's false-contract sets on this commit.
 - 18:00 (real, 12-28): 421 6b00a2fade: lane 21: no hole in ~140 new C + earlier C/C++ sets; 3 odd correct shapes lost (block split at symbolic k in a field resource). Lane 21 now attacks bec6511777.
 - 18:00 (real, 12-28): 421 sample on 6b00a2fade (800) = no change. 443 cause narrower: only resources WITH a field and without match withhold their facts (publish_instance_arms); lane 26 local trial.
+- 18:13 (real, 12-28): AUDIT of merged #7969 #8009 #8024 #8096 #8060 #7956 #8036 #8098 done (lane 1, ~360 programs): no new false acceptance; one disclosed kind of loss (#8009). LATER LIST: owns a[0..n]; views a[0..n] = internal error instead of overlap message; Rust sizeof(T)>=9 [0..9] refused; C++ owns v; views this->value equality not proved.
