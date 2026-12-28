@@ -339,7 +339,9 @@ still live, is refused by itself
 For these integers and for the pointers, a folded resource held or viewed shows its
 argument live when its body owns some byte of the object it points to or its
 allocation, always or unless the pointer is null, or passes it to a resource that
-does. Every arm of a `match` must do so or state that it is null. Owning
+does. Every arm of a `match` must do so or state that it is null. A resource held
+`k` times shows it only when `k` is known to be positive
+(`mdtests/a_resource_held_zero_times_does_not_show_its_pointer_live.md`). Owning
 `allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
 that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
 the first 8 viewed
@@ -359,6 +361,8 @@ new allocation or does not check the comparison:
   one, converted in a loop and used after it, kept in memory across a call, a
   loop or a join of branches, or stored in memory in fewer than 64 bits, or the
   pointer is past the first 256 terms of the integer's value;
+- of a pointer converted back from such an integer, as in
+  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
 - of integers whose bytes were copied from the pointers, as by
   `memcpy(&b, &n, sizeof(b))`;
 - of the two integers after each is converted to floating point, as in
