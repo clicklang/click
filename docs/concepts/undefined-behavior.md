@@ -387,7 +387,8 @@ new allocation or does not check the comparison:
   fewer than 64 bits, or the
   pointer is past the first 256 terms of the integer's value;
 - of a pointer converted back from such an integer, as in
-  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
+  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`, or by a called function that
+  was given the integer and returns the pointer;
 - of a pointer read after a loop, a call or a join of branches from a cell that
   such an integer was written to, as through a union with a pointer and an
   integer member, or was copied to in an arm of an `if`;
