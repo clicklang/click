@@ -4228,3 +4228,4 @@ generated in resource bodies. Speed not measured.
 - 12:31 (real, 12-28): lane 7: 380+381 four older sets same as master (1,246); 419+423 first two sets: false 29 -> 3 (documented integer route), correct 171 -> 262, none lost.
 - 12:32 (real, 12-28): 430: box half can extend 380's loop rule (own change, prototype later, lane 29), list half open like 406. 407: needs a check at the call (loses 0 of 126 everyday, 65 of 1,137 where helper says owns *y): on the design page.
 - 12:37 (real, 12-28): 46/95+427 = bb43eea77f (lane 13), suite 11,446 + Clippy ok; lanes 7, 17, 20, 26 rerun; lane 7 mixed widths: 482 of 744 correct vs 99 on master, 5 lost.
+- 12:39 (real, 12-28): 380+381+421 together: false 220 -> 6, correct lost 18 of 224, +30; gate running; lists + 3,000-sets to come. 430 also covers: freed BEFORE a loop, forgotten when the pointer sits in a cell the loop owns.
