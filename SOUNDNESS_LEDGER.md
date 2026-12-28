@@ -4356,3 +4356,4 @@ generated in resource bodies. Speed not measured.
 - 18:30 (real, 12-28): 46/95 13e667f89e: lane 21 ~150 C + ~120 C++: no new false, 0 correct lost; one unusable false claim in constructor contracts (as master). Lane 21 rebases 319 on it.
 - 18:32 (real, 12-28): 430 READY TO COUNT aa5d5a8e33 (on 6b00a2fade; gate, Clippy ok; 0 corpus changes): lane 26 counts 2,000. 445 trial: refuses 6/6 false, loses best-so-far pointers: being narrowed.
 - 18:34 (real, 12-28): #7710 RECOUNT: false 364->0 of 750; correct 607->579 (70 lost, 42 gained); +2,069 source lines. Raise-lower audit 123 of 195,672 fail, master's number being measured. Open: 35 sets, merge with 11bbb1953e.
+- 18:34 (real, 12-28): MEMCPY RULE FINAL 6fc3d1b2c8 (one commit on b232aae854; docs-only change over bec6511777; audit 0 of 1,013,903). pr-byte-copies.md. READY for the next list, after 18. 446: not #8139; already refused at #8138.
