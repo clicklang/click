@@ -13110,6 +13110,9 @@ pub struct ResourceOccurrenceId {
 #[derive(Clone, Default)]
 pub(crate) struct MemorySplitOrigins {
     origins: PersistentMap<ResourceOccurrenceId, ResourceOccurrenceId>,
+    /// The same relation keyed by the original occurrence, so the pieces of
+    /// one owner are read without visiting another's.
+    pieces: PersistentMap<(ResourceOccurrenceId, ResourceOccurrenceId), ()>,
 }
 
 impl ResourceOccurrenceId {
