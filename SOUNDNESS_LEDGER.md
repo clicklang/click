@@ -533,6 +533,7 @@ local libc++ copy, which is not included.
 | 427 | 20 | bytes a call returns unwritten can still be read through another name: held as `x == p + j` with `j == 4`, the call names `p + 4`, then `p[i]` or `x[0]` reads; needs an extern contract that returns bytes unwritten; no wrong value | the loss is recorded under the constant name only | yes, also on 4c4b570bc9 and b602a7c6d3 | open, lane 13 (with 46/95) |
 | 428 | 21 | REGRESSION from 9febb6bd8e: after a loop with a `break`, storage only one exit wrote counts as written at every exit; a function can hand back unwritten memory as written | `with_differing_exit_cells_written` (kernel/loops.rs) forgets cells by a real store, which marks them initialised after the join | yes, a430638ab4; UB compiled, no wrong value | open, lane 21 fixes (branch claude/soundness-21-exit-initialization) |
 | 429 | 7 | FALSE REFUSAL (not a hole): `push(p, n)` returning `list_at(result)` with `ensures result == n`: using the returned list is refused as a use of freed memory | the taken block at n is marked freed though the returned list may hold it (not confirmed) | yes, e4eaa9afcd; same with 380/381 | open, lane 29 with its follow-up; needs user yes |
+| 430 | 20 | a loop that frees its block and gets a new one each pass, held in a resource with a `field` (`owns w: blk(c)`): afterwards the first pointer isn't known to be freed (`p == 0` on it verifies; reads refused) | not traced | yes, also with a plain `free`; none of the fixes or trials closes it | open, lane 23 has the program (next to 388) |
 
 ## Large findings
 
@@ -4213,3 +4214,4 @@ generated in resource bodies. Speed not measured.
 - 11:56 (real, 12-28): lane 29 CORRECTS: 429's refusal of the returned list came in between 12-12 and 12-26 (likely #7994, confirming); underlying mistake older.
 - 11:57 (real, 12-28): 423 92562c346d HOLDS (lane 21, all break/return/continue/switch exits; goto/catch joins unreachable). Lane 21: reduces two C++ try tool defects (user's yes later).
 - 11:57 (real, 12-28): 421 attacked by lane 20: nothing new introduced (confirm), leftovers match + loop-replaced block. Panic 'missing resource registration at memory input admission' -> lane 20 fixes (user's yes).
+- 12:00 (real, 12-28): 380+381+421 on master = ca28f209df (lane 26 branch), gate + recount waiting on a build; lane 3 has it. 421 also needs separate() when the caller holds a view of other memory (as fieldless already).
