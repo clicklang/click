@@ -687,6 +687,30 @@ fn push_surface_step(steps: &mut Vec<ProofStep>, step: &ProofStep) {
     steps.push(step.clone());
 }
 
+/// Append one arm's suffix in its written order. Its first steps can belong
+/// to the leaves of a split the arm already ends in. Once a step stands in
+/// the arm itself, the rest follow it, also when that step is a split.
+#[inline(never)]
+fn append_surface_suffix_to_certificate(proof: &mut ProofCertificate, suffix: &[ProofStep]) {
+    if proof.is_pruned_execution_arm() {
+        return;
+    }
+    let steps = proof.steps_mut();
+    let mut frontier_len = steps.len();
+    for step in suffix {
+        if steps.last().is_some_and(ProofStep::ends_refuted_path) {
+            return;
+        }
+        if attach_deferred_open_tail(steps, step, Some(frontier_len)) {
+            frontier_len = steps.len();
+        } else if steps.len() == frontier_len {
+            append_surface_step_to_leaves_ref(steps, step);
+        } else {
+            push_surface_step(steps, step);
+        }
+    }
+}
+
 #[inline(never)]
 fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofStep) {
     #[cfg(test)]
@@ -774,9 +798,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
             // The execution arm already reached its own exit and retains
             // any explicitly written finish at its original position.
             for (arm, selected) in [(then_proof, selected_then), (else_proof, selected_else)] {
-                for next in selector_body(selected) {
-                    append_surface_step_to_certificate(arm, next);
-                }
+                append_surface_suffix_to_certificate(arm, selector_body(selected));
             }
             return;
         }
@@ -797,12 +819,8 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         } = step
             && selected == disjunction
         {
-            for next in selector_body(selected_left) {
-                append_surface_step_to_certificate(left_proof, next);
-            }
-            for next in selector_body(selected_right) {
-                append_surface_step_to_certificate(right_proof, next);
-            }
+            append_surface_suffix_to_certificate(left_proof, selector_body(selected_left));
+            append_surface_suffix_to_certificate(right_proof, selector_body(selected_right));
             return;
         }
         append_surface_step_to_certificate(left_proof, step);
