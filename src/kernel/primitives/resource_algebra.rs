@@ -6287,6 +6287,17 @@ impl ResourceContext {
             else {
                 continue;
             };
+            // `memset` claims bytes, and the entry may hold elements.
+            let respelled;
+            let written =
+                if range.element_width == written.element_width && range.kind == written.kind {
+                    written
+                } else if let Some((window, _)) = written.constant_window_as(range) {
+                    respelled = window;
+                    &respelled
+                } else {
+                    continue;
+                };
             let claims_as_much = match &range.written {
                 WrittenPart::Unknown => false,
                 // One more may not push out a window held already.
@@ -6299,10 +6310,7 @@ impl ResourceContext {
                 }
                 WrittenPart::All => true,
             };
-            if claims_as_much
-                || range.element_width != written.element_width
-                || range.kind != written.kind
-            {
+            if claims_as_much {
                 continue;
             }
             // A window may lie outside the range: its users keep to the
@@ -6364,7 +6372,7 @@ impl ResourceContext {
                 continue;
             };
             // Where one side claims the whole range, both claim the other's
-            // part of it. Otherwise they share the windows both name.
+            // part of it. Otherwise they share what the windows of both cover.
             let shared = right.storage.index.exact.get(fact).and_then(|held| {
                 let mut held = held.iter().map(|entry| right.fact(*entry).memory_range());
                 let (only, None) = (held.next()??, held.next()) else {
@@ -6373,9 +6381,7 @@ impl ResourceContext {
                 match (&fact.memory_range()?.written, &only.written) {
                     (WrittenPart::All, theirs) => Some(theirs.clone()),
                     (WrittenPart::Windows(ours), WrittenPart::Windows(theirs)) => {
-                        let both = ours.iter().filter(|window| theirs.contains(window));
-                        let both: std::sync::Arc<[_]> = both.cloned().collect();
-                        (!both.is_empty()).then_some(WrittenPart::Windows(both))
+                        Some(WrittenPart::shared_windows(ours, theirs))
                     }
                     _ => None,
                 }
@@ -11548,7 +11554,8 @@ impl ResourceContext {
 
     /// This context holding, under the same names as `other`, the owned ranges
     /// of `facts` that `other` holds and this one owns under other names, such
-    /// as `p[2..3]` for `(p + 2)[0..1]`. The names given claim nothing.
+    /// as `p[2..3]` for `(p + 2)[0..1]`. A name given claims what the names it
+    /// replaces claim over its base.
     pub(in crate::kernel) fn restated_as<'a>(
         mut self,
         other: &Self,
@@ -11556,11 +11563,16 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Self {
         for fact in facts {
-            if fact.memory_own_range().is_none()
-                || other.exact_count(fact) <= self.exact_count(fact)
-            {
+            let Some(range) = fact.memory_own_range() else {
+                continue;
+            };
+            if other.exact_count(fact) <= self.exact_count(fact) {
                 continue;
             }
+            let claims: Vec<_> = self
+                .memory_ranges_beside(range)
+                .flat_map(|held| held.written_parts(assumptions))
+                .collect();
             let named = fact.clone().without_written_claim();
             let restated = self
                 .clone()
@@ -11570,7 +11582,7 @@ impl ResourceContext {
                         .ok()
                 });
             if let Some((restated, _)) = restated {
-                self = restated;
+                self = claims.iter().fold(restated, Self::with_claimed_written);
             }
         }
         self
@@ -14424,15 +14436,16 @@ impl MemoryRange {
 }
 
 /// `respelled`, the bytes of `source` over one base in another element width or
-/// index width, with each written window of `source` that has constant bounds.
+/// index width, with what `source` claims of all its bytes, or each written
+/// window of it that has constant bounds.
 /// A window that cuts an element keeps the whole elements inside it. Visits at
 /// most [`WrittenPart::WINDOW_LIMIT`] windows.
 fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
-    if !matches!(respelled.written, WrittenPart::Unknown)
-        || !matches!(source.written, WrittenPart::Windows(..))
-        || respelled.base() != source.base()
-    {
+    if !matches!(respelled.written, WrittenPart::Unknown) || respelled.base() != source.base() {
         return respelled;
+    }
+    if source.claims_all_written() {
+        return respelled.claimed_written(true);
     }
     for window in source.claimed_windows() {
         if let Some((window, _)) = window.constant_window_as(&respelled) {

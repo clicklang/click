@@ -6050,14 +6050,59 @@ pub(super) enum WrittenPart {
     /// are: at least one pair and at most [`WrittenPart::WINDOW_LIMIT`]. They
     /// may lie outside the range, and then the claim covers only those inside
     /// it.
-    Windows(Arc<[(StoredMachineTerm, StoredMachineTerm)]>),
+    Windows(Arc<[Window]>),
 }
+
+/// The two endpoints of a written stretch.
+type Window = (StoredMachineTerm, StoredMachineTerm);
 
 impl WrittenPart {
     /// How many written stretches one range keeps apart. Joining clauses over
     /// one array copies them, so the number is bounded; a further one is lost,
     /// which only refuses its bytes.
     pub(super) const WINDOW_LIMIT: usize = 4;
+
+    /// A bound that is a small constant: read as signed or unsigned, it is the
+    /// same number.
+    fn constant_place(bound: &StoredMachineTerm) -> Option<i32> {
+        let bound = match bound.as_const() {
+            Some(bound) => u64::from(bound),
+            None => bound.operand_view().written_unsigned64_constant()?,
+        };
+        i32::try_from(bound).ok()
+    }
+
+    /// The windows both of two claims about one range make: each pair named
+    /// alike, and what two with constant bounds have in common.
+    fn shared_windows(ours: &[Window], theirs: &[Window]) -> Self {
+        let place = Self::constant_place;
+        // The bound of the two that `is_ours` picks by their places.
+        let either = |ours: &StoredMachineTerm,
+                      theirs: &StoredMachineTerm,
+                      is_ours: fn(&i32, &i32) -> bool| {
+            let (our_place, their_place) = (place(ours)?, place(theirs)?);
+            Some(if is_ours(&our_place, &their_place) {
+                (ours.clone(), our_place)
+            } else {
+                (theirs.clone(), their_place)
+            })
+        };
+        let mut shared = Self::Unknown;
+        for ours in ours {
+            for theirs in theirs {
+                crate::instrumentation::record_deterministic_work(1);
+                if ours == theirs {
+                    shared = shared.with_window(&ours.0, &ours.1);
+                } else if let Some((start, low)) = either(&ours.0, &theirs.0, i32::ge)
+                    && let Some((end, high)) = either(&ours.1, &theirs.1, i32::le)
+                    && low < high
+                {
+                    shared = shared.with_window(&start, &end);
+                }
+            }
+        }
+        shared
+    }
 
     /// These windows and the one from `start` to `end`, which stands for any
     /// other from the same start and extends the last one where that ends at
@@ -6068,14 +6113,7 @@ impl WrittenPart {
             Self::Windows(windows) => &windows[..],
             Self::Unknown | Self::All => &[],
         };
-        // Read as signed or unsigned, a small constant is the same number.
-        let place = |bound: &StoredMachineTerm| {
-            let bound = match bound.as_const() {
-                Some(bound) => u64::from(bound),
-                None => bound.operand_view().written_unsigned64_constant()?,
-            };
-            i32::try_from(bound).ok()
-        };
+        let place = Self::constant_place;
         if let (Some(low), Some(high)) = (place(start), place(end))
             && held.iter().any(|(from, to)| {
                 place(from).is_some_and(|from| from <= low)
