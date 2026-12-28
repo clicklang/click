@@ -110,3 +110,11 @@ HASH 29ee273e93: gate ok, repository programs broken 0, lane 21 clean (incl. ~11
 SPEED (optimised, 128 guarded reads): 0.5 ms per read p[k]; 2 ms for p[k+1] with k<n-1; 0.7 ms with bounds stated. Contracts without a lock pay nothing.
 
 FINAL ADDITIONS (13:15): random contracts built to stress sums in range ends (`u + h`): only about 330 of 3,590 correct ones accepted; the others need the bound stated. Attacks with 425: 0 of 6,355 random (sums), 0 of 9,841 earlier random/handwritten (9 mislabelled), 0 of 11,055 older. Gate, Clippy, scaling, audit ok on the rule alone. Not run: nightly, gate of rule+425 together, newest master (merges without conflicts).
+
+DECISION LINE (13:17, replaces the first): land the rule, or go back to an earlier fix that makes Click forget the value at the lock. Neither is on master.
+| | Refuse the contract | Forget at the lock (7bc4d4a750) |
+| Source lines without tests | about 1,700 added, 140 removed | about 575 added, 150 removed |
+| Borrowed-mutex programs verified (47 of 49 before) | 35 of 49 | 46 of 49 (earlier build) |
+| Everyday 110 programs | none lost | none lost |
+| Works on master | merges cleanly | conflicts in four files; needs port incl. #8125's guard transfer and new attacks |
+| Where a mistake could hide | one check on contracts | every lock, atomic load, call, loop (one gap found there, repaired) |
