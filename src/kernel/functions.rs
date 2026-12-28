@@ -12397,7 +12397,7 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
+    AllocationsByAddress, allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -12713,6 +12713,24 @@ fn apply_verified_heap_allocation_delta(
         })
     };
 
+    // What a returned list could own at its parameters. It may be empty, so it
+    // has no token above, but a block it could own is not known to be freed.
+    let folded_outputs = std::cell::OnceCell::new();
+    let may_be_folded = |base: &Address, bytes: &AllocationSize| {
+        let blocks: &AllocationsByAddress = folded_outputs.get_or_init(|| {
+            AllocationsByAddress::new(
+                blocks_of_given_up_folds(
+                    output_resources.facts(),
+                    interface.composite_resource_definitions(),
+                    output_state,
+                    &allocation_assumptions,
+                ),
+                &allocation_assumptions,
+            )
+        });
+        blocks.contain(base, bytes, &allocation_assumptions)
+    };
+
     for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
@@ -12817,6 +12835,7 @@ fn apply_verified_heap_allocation_delta(
                 continue;
             }
         }
+        continuity_is_undecided = continuity_is_undecided || may_be_folded(&base, bytes);
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
         if let Some(resource) = caller_resource_left_stale_by_retirement(
