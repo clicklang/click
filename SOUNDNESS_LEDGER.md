@@ -4206,3 +4206,4 @@ generated in resource bodies. Speed not measured.
 - 11:49 (real, 12-28): lane 29 follow-up aab1052233 (119 lines) + row 429 e451a23d1f (28 lines; not our regression, predates #8041), local, gate + lane 7's 3,771 running; both after 380+381.
 - 11:50 (real, 12-28): row 330 measured (page330.md): recommend (a)+(c); lane 1 prepares n*4 and the index. USER DECISION -> next list.
 - 11:50 (real, 12-28): 427 fixed inside 46/95 (lane 13, ~120 lines, index with scaling test), suite running, new hash to lane 20; lane 7 0 of 3,141 on b602a7c6d3. Later list: initialized-byte lookup by class.
+- 11:52 (real, 12-28): 428 = 0d241440ce READY (pr-exit-initialization.md), gate ok; now SEVERE (proved 0/1, returns 90 at gcc -O0). Loses memset-then-one-exit-write reads (refused without a loop) -> ASK USER. Exit sweep: 230 programs, no other hole.
