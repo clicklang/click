@@ -526,6 +526,7 @@ local libc++ copy, which is not included.
 | 420 | 20 | SEVERE (complete C program returns a byte nobody wrote): folding and unfolding a resource over a range that holds an unwritten cell whose place is known only through a variable index (x == p + i, i == 1) makes the cell read as written | the unwritten-bytes check at a fold misses inexact places | yes, e3089d3975, abccd0fe0d and d072f3b1b0; refused by lane 13's a61932e2cd | FIXED, PR #8130 merged |
 | 421 | 26 | a call that frees a block through a resource with a `field` isn't noticed: `drop(p); return p == 0;` is accepted; without the field it's refused. SEVERE: compared with a new block Click proves 0, gcc -O0/-O2 return 1 | the call's freed-block step opens only consumed resources without fields | yes, d5098900f2 to e3089d3975 and all candidates | open, lane 26 fixing (standing approval if small) |
 | 422 | 27 | a new block stored to a global or cell BEFORE its null check keeps an old address, so freeing it through the local isn't noticed there: `h = t; if (!t) return 9; free(t); return h == 0;` is accepted; stored after the check it's refused; no wrong value known (4 routes tried) | `rebase_allocation_locals` updates only locals | yes, since ~12-26 or earlier | open, lane 27 |
+| 423 | 3, 23 | a loop that assigns a new block to a local (or passes `m + 0`, a cast or a local copy of it to a call) lets it be compared afterwards with a pointer that may be freed: `while (i < 1) { x = m; i = i + 1; } x == q`; no wrong value known yet | the loop forgets that x may be the new block | yes | open, lane 3 |
 
 ## Large findings
 
@@ -4071,3 +4072,4 @@ generated in resource bodies. Speed not measured.
 - 05:49 (real, 12-28): FAMILY TRIAL final e4a3f4c977: 0 lost everyday/672/68/23/20, 8 of 338 deletions, 1 of 1,083; stress run 4,924 verifying, 2 lost; + 4 memcpy. NEW hashes on 4a685f8066: stored+381 5ce99ba663 (115 lines; two parked losses fixed), 380 a2163b900e (&& loops fixed); gates running. Old hashes withdrawn.
 - 05:49 (real, 12-28): ASKED USER: build the real freed-pointer design (design-freed-pointers.md) instead of 412? Building only; merge asked separately.
 - 05:50 (real, 12-28): OPENED #8135 (pointer-index-proofs), auto-merge.
+- 05:52 (real, 12-28): **817358a7ab MUST NOT LAND** (lane 3 found a false accept: pointer copied byte by byte in a loop); new hash coming. Row 423 opened (420 found). #8133 queued, #8134 #8135 in CI.
