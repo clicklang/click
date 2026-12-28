@@ -999,8 +999,10 @@ An expandable direct call can plan an omitted length from the evaluated
 arguments when no held instance supplies it. The planner matches the same
 byte and pointer in the terminator and quantified prefix clauses, then
 reads the literal from the argument's byte offset through the first match.
-The chosen value goes in the ordinary call map. Transfer checks the
-resource at that value, including its other facts and ownership conditions.
+The chosen value goes in the ordinary call map. A map containing only
+values preserves a bare call's implicit input and output instances.
+Transfer checks the resource at that value, including its other facts and
+ownership conditions.
 Checked-only replay has no planner. If the shape is unsupported or the
 literal is ambiguous, the caller can supply the parameter explicitly.
 

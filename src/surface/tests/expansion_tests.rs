@@ -31687,6 +31687,38 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay a call with implicit resource transport"]
+fn literal_call_length_keeps_resource_transport_implicit() {
+    let inputs = [(
+        "literal.c",
+        r#"uint64 measured(void) { return locate("abX"); }"#,
+    )];
+    let source = LITERAL_CALL_PROOF
+        .replace(
+            "resource marker",
+            "resource Counter() { field value: int32; }\nresource marker",
+        )
+        .replace(
+            "views marker(p, n);",
+            "views marker(p, n);\n    consumes before: Counter();\n    produces after: Counter();",
+        )
+        .replace("measured() {", "measured() { owns other: Counter();")
+        .replace("by { step();", "by { let { result: answer } = step();");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("let { result: answer } = step(locate, { n: 2u64 })"),
+        "{expanded}"
+    );
+    let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
+    crate::surface::without_proof_search_for_claim(&selected, || {
+        verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and replays an additional partial map and checks refusals"]
 fn literal_call_length_preserves_other_arguments_and_checks_all_the_facts() {
     let c = r#"uint64 measured(void) { return locate("ab\0c"); }"#;
