@@ -26,3 +26,7 @@ void f(struct buffer* p, int32* a, int32* b) {
     close();
 }
 ```
+
+```expect
+pass
+```
