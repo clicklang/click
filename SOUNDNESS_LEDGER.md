@@ -3984,3 +3984,4 @@ generated in resource bodies. Speed not measured.
 - 00:06 (real, 12-28): two nightly test corrections ready: ba4ef6a93f on claude/soundness-21-nightly-expectations (on 4825307c2d; needs USER yes: count 1->2 after #8110; measured operation changed); gate not run.
 - 00:14 (real, 12-28): lend be6568ee06 gate 11,387; pr-lend.md fresh; open after #8111. #8119 site-preview job re-run once (network).
 - 00:25 (real, 12-28): #8113 MERGED (item 5). Eight in queue/testing; #8111 will conflict with #8115 (merge prepared in scratchpad/m8111, res.sh). #8116 one shard re-run once (network).
+- 00:25 (real, 12-28): 46/95 a61932e2cd: lane 20 0 of ~16,500 false; correct lost 98 -> 17, gained 647 vs master. Lane 20 -> attacks user's #8120 (Rust loans; in queue).
