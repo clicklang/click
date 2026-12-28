@@ -481,12 +481,21 @@ pub(in crate::surface) fn initial_call_state(
     let parameter_binding = ParameterBinding::new(parameters, &arguments)
         .with_index(&parameter_index)
         .with_globals(globals);
+    // A constructor starts with its object unwritten, whatever its clauses
+    // own: the fields have no entry value to name.
+    let constructed = function
+        .contract_interface()
+        .construction_parameter()
+        .and_then(|(index, _)| parameters.get(index))
+        .map(|parameter| parameter.name());
     let mut loadable_ranges = BTreeMap::new();
     for requirement in requires {
         if let Some((name, bytes)) = concrete_loadable_block(requirement, parameter_binding)? {
             loadable_ranges.insert(name, bytes);
         }
-        if let Requirement::Resource(resource) = requirement {
+        if let Requirement::Resource(resource) = requirement
+            && !names_constructed_storage(resource, constructed)
+        {
             for (name, bytes) in concrete_access_resource_blocks(resource, parameter_binding)? {
                 loadable_ranges.insert(name, bytes);
             }
@@ -501,8 +510,13 @@ pub(in crate::surface) fn initial_call_state(
     // In particular, a resource such as `pointer[0..1]` must follow the
     // pointer value already present in the entry state, rather than deriving
     // a second pointer from the raw memory-load term for the pointer slot.
-    let memory =
-        materialize_symbolic_access_resource_cells(memory, &state, requires, parameter_binding)?;
+    let memory = materialize_symbolic_access_resource_cells(
+        memory,
+        &state,
+        requires,
+        constructed,
+        parameter_binding,
+    )?;
     let (memory, unplaced_padding) =
         mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
     let state = state.with_function_entry_memory(memory);
@@ -652,30 +666,51 @@ pub(in crate::surface) fn initial_call_state(
     Ok((state, arguments, entry_assumptions))
 }
 
+/// The variable whose own storage `expression` addresses, without a load.
+fn root_parameter_name(expression: &ProgramExpression) -> Option<&str> {
+    match expression {
+        ProgramExpression::Variable(name) => name.named(),
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. }
+        | ProgramExpression::AddressOf(pointer)
+        | ProgramExpression::CheckedObjectAddress(_, pointer) => root_parameter_name(pointer),
+        ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
+            root_parameter_name(pointer)
+        }
+        ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            ..
+        } if value_type.array_element_type().is_some() => root_parameter_name(pointer),
+        _ => None,
+    }
+}
+
+/// Whether a memory clause names storage inside the object that a constructor
+/// builds, `constructed` being that object's parameter.
+fn names_constructed_storage(resource: &ResourceClause, constructed: Option<&str>) -> bool {
+    let segments = match resource {
+        ResourceClause::Named { resource, .. } => {
+            return names_constructed_storage(resource, constructed);
+        }
+        ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+            std::slice::from_ref(segment)
+        }
+        ResourceClause::MemoryAggregate { segments, .. } => segments,
+        _ => return false,
+    };
+    constructed.is_some()
+        && segments
+            .iter()
+            .any(|segment| root_parameter_name(&segment.base) == constructed)
+}
+
 /// A contract may transfer memory reached through a copied pointer value,
 /// but cannot borrow or transfer the callee's private parameter object.
 fn reject_aggregate_parameter_storage_resource(
     resource: &ResourceClause,
     parameters: &BTreeSet<&str>,
 ) -> Result<(), ClickError> {
-    fn root(expression: &ProgramExpression) -> Option<&str> {
-        match expression {
-            ProgramExpression::Variable(name) => name.named(),
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. }
-            | ProgramExpression::AddressOf(pointer)
-            | ProgramExpression::CheckedObjectAddress(_, pointer) => root(pointer),
-            ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
-                root(pointer)
-            }
-            ProgramExpression::TypedLoad {
-                pointer,
-                value_type,
-                ..
-            } if value_type.array_element_type().is_some() => root(pointer),
-            _ => None,
-        }
-    }
     let segments = match resource {
         ResourceClause::Named { resource, .. } => {
             return reject_aggregate_parameter_storage_resource(resource, parameters);
@@ -687,7 +722,9 @@ fn reject_aggregate_parameter_storage_resource(
         _ => return Ok(()),
     };
     for segment in segments {
-        if let Some(parameter) = root(&segment.base).filter(|name| parameters.contains(name)) {
+        if let Some(parameter) =
+            root_parameter_name(&segment.base).filter(|name| parameters.contains(name))
+        {
             return Err(ClickError::new(format!(
                 "by-value parameter `{parameter}` supplies its field values directly; its private storage cannot be an input resource"
             )));
@@ -843,6 +880,7 @@ fn materialize_symbolic_access_resource_cells(
     mut memory: SymbolicMemory,
     state: &ExecutionState,
     requires: &[Requirement],
+    constructed: Option<&str>,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<SymbolicMemory, ClickError> {
     let mut entry_frame = ExecutionState::new();
@@ -863,6 +901,9 @@ fn materialize_symbolic_access_resource_cells(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
+        if names_constructed_storage(resource, constructed) {
+            continue;
+        }
         match resource.without_name() {
             // A resource held only under a condition seeds nothing: its
             // memory is not known to be held at entry.
