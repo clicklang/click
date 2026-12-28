@@ -107,3 +107,4 @@ Checks on f809e943d9: gate, Clippy, 2,530 scaling tests ok; repository programs 
 | `1u32 <= h`, then `q[u]`, holding `q[0u32..u + h]` | Add `requires 0u32 <= u + h and u + h <= 4294967295u32` |
 
 HASH 29ee273e93: gate ok, repository programs broken 0, lane 21 clean (incl. ~110 wraps). Pending: strict Clippy, scaling, audit, lane 17's large sets, build together with row 425.
+SPEED (optimised, 128 guarded reads): 0.5 ms per read p[k]; 2 ms for p[k+1] with k<n-1; 0.7 ms with bounds stated. Contracts without a lock pay nothing.
