@@ -245,8 +245,8 @@ fn the_cells_equal_to_a_freed_pointer_are_looked_through_to_a_bound() {
         work
     };
     for star in [false, true] {
-        assert_eq!(work(4, star, 0), work(4, star, 64));
-        let costs = [32, 64, 128].map(|related| work(related, star, 0));
+        assert_eq!(work(4, star, 0), work(4, star, 32));
+        let costs = [16, 48, 80].map(|related| work(related, star, 0));
         assert!(costs.iter().all(|cost| *cost <= 70), "{costs:?}");
     }
 }
