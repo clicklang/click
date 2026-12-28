@@ -4410,6 +4410,30 @@ fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
     );
 }
 
+// A loop runs beside a generic pair in two parts, one field and the rest. The
+// pair is written after it only when both parts are.
+#[test]
+fn charon_a_loop_does_not_write_a_generic_field_beside_it() {
+    let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
+    let p = Project::from_fixture("design/charon-trial/generic-option-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let paired = "fn generic_option_loans::paired<";
+    verify_rust_proof_after(source, &prepared, paired)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let written = "v: T) {\n    owns p.first;";
+    let unwritten = "v: T) {\n    consumes p.first;\n    produces uninitialized(p.first);";
+    assert!(source.contains(written));
+    let error = verify_rust_proof_after(&source.replace(written, unwritten), &prepared, paired)
+        .expect_err("`settle` reads a field that may be unwritten");
+    let report = error.report();
+    assert!(
+        report.contains("the caller has not initialized every byte of it"),
+        "{report}"
+    );
+}
+
 const OPTION_REF_SIDECAR: &str = include_str!("../design/charon-trial/option-refs/refs.click");
 
 // A reference to an `Option` reads, writes and matches one `Option` value. A

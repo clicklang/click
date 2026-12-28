@@ -6336,6 +6336,15 @@ impl ResourceContext {
             else {
                 continue;
             };
+            // The claim says nothing of a field taken out of its object, and a
+            // window could not say that it leaves one out.
+            if written
+                .holes()
+                .iter()
+                .any(|hole| !range.holes().contains(hole))
+            {
+                continue;
+            }
             // `memset` claims bytes, and the entry may hold elements.
             let respelled;
             let written =
@@ -14573,7 +14582,10 @@ impl MemoryRange {
 /// A window that cuts an element keeps the whole elements inside it. Visits at
 /// most [`WrittenPart::WINDOW_LIMIT`] windows.
 fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
-    if !matches!(respelled.written, WrittenPart::Unknown) || respelled.base() != source.base() {
+    if !matches!(respelled.written, WrittenPart::Unknown)
+        || respelled.base() != source.base()
+        || respelled.holes() != source.holes()
+    {
         return respelled;
     }
     if source.claims_all_written() {
@@ -14998,7 +15010,8 @@ fn symbolic_object_without_field(object: &MemoryRange, field: &MemoryRange) -> O
 }
 
 /// `object` with the field `field` names given back: the inverse of
-/// [`symbolic_object_without_field`].
+/// [`symbolic_object_without_field`]. It claims written bytes only where both
+/// pieces do.
 fn symbolic_object_with_field(
     object: &MemoryRange,
     field: &MemoryRange,
@@ -15020,7 +15033,8 @@ fn symbolic_object_with_field(
         .copied()
         .filter(|hole| *hole != field_index)
         .collect();
-    Some(object.clone().with_holes(holes))
+    let written = object.claims_all_written() && field.claims_all_written();
+    Some(object.clone().with_holes(holes).claimed_written(written))
 }
 
 /// Whether `available` is the whole object of a symbolic layout,
