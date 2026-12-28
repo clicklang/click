@@ -4270,3 +4270,4 @@ generated in resource bodies. Speed not measured.
 - 14:29 (real, 12-28): 425 w-425 8819f59b80 Clippy result checked.
 - 14:35 (real, 12-28): 407 callee-exit check: closes all, but refuses 13 of ~300 passing mdtests (ordinary destroy(b){free(b->data);}); caller-side check better (0 of 126, 65 of 1,137): decide with rule B. 431 attacked (21): 12/12 false refused, 0 lost; 428 C++ ok. C++ try fix now 7a427249fe (if-first too), gate+Clippy ok, audit running. Old defect: identical statement in and after a try -> refused.
 - 14:36 (real, 12-28): Charon live run (lane 27) on master then 423. 330: possible gap (block position proves past the end of a struct member?) lane 1 tests five programs; may need ec644722d, whose push is blocked: ASK user (item 9 extended). No code sharing until then.
+- 14:37 (real, 12-28): lane 27 had ALREADY sent lane 1 parts of ec644722d as text before my stop; asked to set aside; nothing on GitHub. Tell user.
