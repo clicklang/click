@@ -9793,15 +9793,17 @@ fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i128, 
 /// Whether a condition held at `value` says only that two values differ, as a
 /// null check does. Each side must be a plain variable, displaced by a
 /// constant if it is an address, or a constant: a computed operand may carry
-/// an equality of its own, as in `(if p == q { 1 } else { 0 }) != 0`.
+/// an equality of its own, as in `(if p == q { 1 } else { 0 }) != 0`, and so
+/// may a call, whose definition can compare its arguments.
 fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
     if value {
         return false;
     }
     let plain_address = |address: &SharedAddress| {
         address.written().is_ok_and(|address| {
-            matches!(address.offset.view(), OffsetView::Constant(_))
-                || crate::kernel::primitives::memory_base_variable(address).is_some()
+            !matches!(address.base, AddressBase::PureFunctionApplication(_))
+                && (matches!(address.offset.view(), OffsetView::Constant(_))
+                    || crate::kernel::primitives::memory_base_variable(address).is_some())
         })
     };
     match condition.pointer_equality() {
@@ -9827,7 +9829,9 @@ fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
 /// Whether `proposition` may let a proof equate two scalar addresses.
 ///
 /// Ownership, read and store permission, definedness and subobject coverage
-/// say what may be done at an address, not which address it is. A quantified
+/// say what may be done at an address, not which address it is. A separation
+/// says that two ranges share no byte, never that two addresses are equal or
+/// which of them comes first. A quantified
 /// or guarded fact concludes no more than its conclusion. Everything else
 /// counts, including model equalities, whose projections may expose a
 /// pointer equality.
@@ -9846,6 +9850,7 @@ fn may_relate_addresses(proposition: &Proposition) -> bool {
             | Proposition::MemoryLoadable { .. }
             | Proposition::MemoryCanStore { .. }
             | Proposition::MemoryReadDefined { .. } => {}
+            separation if separation.memory_separation().is_some() => {}
             _ => return true,
         }
     }

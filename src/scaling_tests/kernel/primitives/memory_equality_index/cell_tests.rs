@@ -42,15 +42,15 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
                 crate::instrumentation::measure_deterministic_work(|| {
                     let (input, additions) = if raw_input {
                         (
-                            ResourceContext::new().unchecked_with_fact(owner),
+                            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner),
                             Vec::new(),
                         )
                     } else {
-                        (ResourceContext::new(), vec![owner])
+                        (ResourceContext::new_with_equalities(&facts), vec![owner])
                     };
                     if raw_input {
                         // A cold query in an earlier input state must not make
-                        // full-input construction walk the later history.
+                        // normalization walk the later history.
                         let _ = input.concrete_read_entries(&alias, 4, &initial);
                     }
                     let resources = if raw_input {
@@ -337,10 +337,16 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
             StoredConditionTerm::address_offset_equal(&at(0).offset.clone(), &at(1).offset.clone()),
             true,
         );
-        let resources = ResourceContext::new_with_equalities(&parent);
-        let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
-        ));
+        // Each branch publishes the occurrence in its own graph.
+        let owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1));
+        let input = ResourceContext::new();
+        let in_parent = input
+            .fork_with_equalities(&parent)
+            .unchecked_with_fact(owner.clone());
+        let resources = input
+            .fork_with_equalities(&sibling)
+            .unchecked_with_fact(owner);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -352,7 +358,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
                 assert!(resources.permits_memory_read(&at(1), 4, &sibling));
             })
         });
-        assert!(!resources.permits_memory_read(&at(1), 4, &parent));
+        assert!(!in_parent.permits_memory_read(&at(1), 4, &parent));
         samples.push((size, work, map_work));
     }
     assert!(
@@ -902,13 +908,12 @@ fn indexed_memory_support_and_fragment_consumption_ignore_unrelated_spans() {
     for size in [16u32, 64, 256, 1024] {
         let left = own(&p, 4u32, 10u32);
         let right = own(&p, 10u32, 16u32);
-        let mut resources = ResourceContext::new_with_equalities(&empty)
+        let mut resources = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(left.clone())
             .unchecked_with_fact(right);
         for i in 0..size {
             resources = resources.unchecked_with_fact(own(&p, 32 + i * 4, 34 + i * 4));
         }
-        resources.admit_memory_input(&facts);
         let whole = own(&q, 6u32, 14u32);
         let piece = view(&q, 6, 8);
         let occurrence = resources.occurrences_for_fact(&left)[0];
@@ -1420,6 +1425,11 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let captured = Address::symbolic(Variable(972_102));
     let i = t::int32_variable(972_103);
     let n = t::int32_variable(972_104);
+    // The owner is admitted before the facts fork, so every fork holds it.
+    let range = t::int32_width_range(base.clone(), 0, &n, 4);
+    let owner = ResourceFact::own_memory(range.clone());
+    let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
+    resources.admit_memory_input(&empty);
     let bounds = empty
         .clone()
         .assume_condition_field(
@@ -1437,10 +1447,6 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let facts = bounds
         .clone()
         .assume_condition_field(relation.clone(), true);
-    let range = t::int32_width_range(base.clone(), 0, &n, 4);
-    let owner = ResourceFact::own_memory(range.clone());
-    let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
-    resources.admit_memory_input(&empty);
     assert_eq!(
         resources.memory_write_range(&captured, 4, &facts),
         Some(&range)
@@ -1484,16 +1490,20 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let mut samples = Vec::new();
     for size in [0u64, 32, 128, 512] {
         let mut context = facts.clone();
-        let mut frame = resources.clone();
+        let named = |k: u64| Address::symbolic(Variable(980_000 + k));
         for k in 0..size {
-            let p = Address::symbolic(Variable(980_000 + k * 2));
-            let q = Address::symbolic(Variable(980_001 + k * 2));
-            context = context
-                .assume_condition_field(StoredConditionTerm::address_equal(&p.clone(), &q), true);
-            frame = frame
-                .unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(p, 0, 1)));
+            let (p, q) = (named(k * 2), named(k * 2 + 1));
+            context =
+                context.assume_condition_field(StoredConditionTerm::address_equal(&p, &q), true);
         }
-        frame.admit_memory_input(&context);
+        let mut frame = resources.fork_with_equalities(&context);
+        for k in 0..size {
+            frame = frame.unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(
+                named(k * 2),
+                0,
+                1,
+            )));
+        }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
                 assert!(frame.memory_write_range(&captured, 4, &context).is_some());
@@ -1541,7 +1551,7 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
     let range = t::int32_width_range(base, 0, &n, 4);
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
-        let mut frame = ResourceContext::new_with_equalities(&empty)
+        let mut frame = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_fact(ResourceFact::own_memory(range.clone()));
         for k in 0..size {
             let field = Address::new(
@@ -1552,7 +1562,6 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
                 field, 0, 1, 8,
             )));
         }
-        frame.admit_memory_input(&facts);
         let sibling = frame.clone();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
