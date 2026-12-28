@@ -5169,13 +5169,16 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::from_bound_operands(
+    let mut union = MemoryRange::from_bound_operands(
         left.base().clone(),
         left_start.min(right_start).into(),
         left_end.max(right_end).into(),
         left.element_width(),
         crate::kernel::RangeIndexKind::Int32,
-    ))
+    );
+    // A part of it that need not be written is still one.
+    union.promises_no_value = left.promises_no_value || right.promises_no_value;
+    Some(union)
 }
 
 fn is_mutex_lifetime_owner(fact: &ResourceFact) -> bool {
