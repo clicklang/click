@@ -3989,3 +3989,4 @@ generated in resource bodies. Speed not measured.
 - 00:31 (real, 12-28): #8112 MERGED (item 2). #8111 pushed 0cf43046b1 (merge). Item 4 opened from 4f31a8fe50 (merge of 46e527bda7).
 - 00:31 (real, 12-28): #8118 MERGED (Clippy+setup). #8121 = item 4 opened. #8111 push refused while queued (locked); push 0cf43046b1 when dropped. Lane 1: a61932e2cd passes cJSON/json-c, no edit needed; conflicts sent to lane 13.
 - 00:33 (real, 12-28): #8119 MERGED (F, row 415). Lane 19 resumes the follow-up gate.
+- 00:42 (real, 12-28): #8111 dropped (conflict), pushed 0cf43046b1, auto-merge on. User's #8120 merged.
