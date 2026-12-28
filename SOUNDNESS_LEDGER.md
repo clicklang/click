@@ -4209,3 +4209,4 @@ generated in resource bodies. Speed not measured.
 - 11:52 (real, 12-28): 428 = 0d241440ce READY (pr-exit-initialization.md), gate ok; now SEVERE (proved 0/1, returns 90 at gcc -O0). Loses memset-then-one-exit-write reads (refused without a loop) -> ASK USER. Exit sweep: 230 programs, no other hole.
 - 11:53 (real, 12-28): COMBINED LIST SENT to user (items 1-13: 428; rbtree repair; 380+381; 421; 426; speed x3; 330 build a+c; cJSON access; 27 push; crash fix + 424; cJSON log + store-step test; label; 425). Awaiting answer.
 - 11:55 (real, 12-28): rbtree repair 863f9079ae READY (gate, Clippy, 199 examples same); worktrees w-rb, w-x428, w-step prepared; await yes.
+- 11:55 (real, 12-28): trial 9459801ea2 (lane 23): 1 correct test still lost (user's decision); 407 NOT covered; index needed only for cost. Lane 23 -> audits our merged PRs since 12-24 for side effects.
