@@ -404,7 +404,7 @@ void pack(int32* p) {{
     );
 }
 
-/// Completing a written fold files its exchanged resources in the graph of
+/// Finishing a written fold files its exchanged resources in the graph of
 /// the obligation proofs. The work follows that exchange, not the other
 /// owners held or the other spellings of the folded address, and the read
 /// through an equal pointer still finds the owner the later unfold returns.
@@ -452,7 +452,7 @@ int32 check(int32 *p, int32 *q{parameters}) {{
                         name,
                         work,
                         ..
-                    } if name == "resource fold: file exchanged resources" => Some(*work),
+                    } if name == "resource fold: finish prepared instance" => Some(*work),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
