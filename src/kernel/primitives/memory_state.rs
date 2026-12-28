@@ -14559,6 +14559,18 @@ impl ExecutionState {
         fresh
     }
 
+    /// A fresh evaluation of a resource body. The memory and protocol
+    /// identities determine what a clause names. No resource occurrence,
+    /// caller local or borrow authority is in the new context.
+    pub fn at_resource_state(source: &Self) -> Self {
+        let mut state = Self::at_point(&source.program_point());
+        state.preserves_mutex_protocols = source.preserves_mutex_protocols;
+        state.mutex_ledger = source.mutex_ledger.clone();
+        state.mutex_input_reservations = source.mutex_input_reservations.clone();
+        state.opaque_mutex_acquisitions = source.opaque_mutex_acquisitions.clone();
+        state
+    }
+
     /// Where on its path this state stands.
     pub fn path_link(&self) -> &super::program_point::PathLink {
         &self.state_at().point

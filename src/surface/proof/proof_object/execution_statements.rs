@@ -1,6 +1,7 @@
 //! Checked execution statement steps and loop-invariant bundles.
 
 use super::*;
+use crate::kernel::search::call_values::CallValuePlan;
 
 pub(in crate::surface::proof) struct MaintenanceLoopGuard<'a> {
     pub(in crate::surface::proof) proof: Proof<'a>,
@@ -244,19 +245,21 @@ impl<'a> Proof<'a> {
     /// at this original frontier and calls `finish_prepared_step`.
     pub(in crate::surface::proof) fn prepare_step(
         &self,
-        step: &ProofStep,
+        step: &mut ProofStep,
+        plan: Option<&CallValuePlan>,
     ) -> (
         Result<Self, ClickError>,
         crate::surface::proof::execution_planning::OpenObligationProbe,
     ) {
         crate::surface::proof::execution_planning::probe_step_obligations(|| {
-            self.apply_primitive_step(step)
+            self.apply_primitive_step(step, plan)
         })
     }
 
     pub(in crate::surface::proof) fn prepare_bare_switch_step(
         &self,
-        step: &ProofStep,
+        step: &mut ProofStep,
+        plan: Option<&CallValuePlan>,
     ) -> (
         Result<Self, ClickError>,
         crate::surface::proof::execution_planning::OpenObligationProbe,
@@ -266,7 +269,7 @@ impl<'a> Proof<'a> {
         // include the case condition or facts from earlier operations. Only
         // unresolved prerequisites can be debts of the enclosing step.
         crate::surface::proof::execution_planning::probe_open_obligations(|| {
-            self.apply_primitive_step(step)
+            self.apply_primitive_step(step, plan)
         })
     }
 
@@ -274,13 +277,14 @@ impl<'a> Proof<'a> {
     /// may already have discharged during execution.
     pub(in crate::surface::proof) fn prepare_written_step(
         &self,
-        step: &ProofStep,
+        step: &mut ProofStep,
+        plan: Option<&CallValuePlan>,
     ) -> (
         Result<Self, ClickError>,
         crate::surface::proof::execution_planning::OpenObligationProbe,
     ) {
         crate::surface::proof::execution_planning::probe_written_step_obligations(|| {
-            self.apply_primitive_step(step)
+            self.apply_primitive_step(step, plan)
         })
     }
 
@@ -690,7 +694,8 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn apply_execution_statement_step_with_policy(
         &self,
-        step: ProofStep,
+        step: &mut ProofStep,
+        plan: Option<&CallValuePlan>,
         prerequisite_policy: StatementPrerequisitePolicy,
     ) -> Result<Self, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -706,7 +711,7 @@ impl<'a> Proof<'a> {
         let context = addressed_context.as_ref().unwrap_or(context);
         // `step(callee, { ... })` runs the call at the frontier, which must
         // call `callee`; its arguments are that call's.
-        let frontier_call = match &step {
+        let frontier_call = match &*step {
             ProofStep::StepCall(transport) if transport.is_frontier() => {
                 Some(self.frontier_call_for_named_function(context, transport)?)
             }
@@ -715,7 +720,7 @@ impl<'a> Proof<'a> {
         // Resolve this statement's result slot before checking the step.
         // Only its checked successor value is bound below. The assignment
         // or call is exactly the current frontier; nothing is searched.
-        let result_target = match &step {
+        let result_target = match &*step {
             ProofStep::StepBind(name) => Some((name.clone(), self.frontier_result(name, true)?)),
             ProofStep::StepCall(transport) => match transport.result() {
                 Some(name) => {
@@ -729,7 +734,7 @@ impl<'a> Proof<'a> {
         };
         let selected_environment;
         let selected_context;
-        let context = if let ProofStep::StepContract(application) = &step {
+        let context = if let ProofStep::StepContract(application) = &*step {
             let name = &application.name;
             if context
                 .function_environment
@@ -868,7 +873,7 @@ impl<'a> Proof<'a> {
                 &selected_environment,
             );
             &selected_context
-        } else if let ProofStep::StepCall(transport) = &step {
+        } else if let ProofStep::StepCall(transport) = &*step {
             let callee = transport.callee();
             // One lookup per written entry builds the whole binding; the
             // kernel consults nothing else at this call.
@@ -1002,7 +1007,7 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        let shadow_start = if let ProofStep::StepCall(transport) = &step {
+        let shadow_start = if let ProofStep::StepCall(transport) = &*step {
             let start = (
                 execution.presentation.recorded_states.scope_names().clone(),
                 execution.core.state.clone(),
@@ -1015,6 +1020,19 @@ impl<'a> Proof<'a> {
         } else {
             None
         };
+        let planning_environment;
+        let planning_context;
+        let context = if let Some(plan) = plan {
+            planning_environment = plan.install(context.function_environment.clone());
+            planning_context = context.with_loop_binding(
+                context.function_block,
+                context.function,
+                &planning_environment,
+            );
+            &planning_context
+        } else {
+            context
+        };
         // Every statement step executes in the whole proof context.
         let mut checked = check_statement_step_with_policy(
             &mut execution,
@@ -1022,7 +1040,7 @@ impl<'a> Proof<'a> {
             self.facts(),
             prerequisite_policy,
         )?;
-        if let ProofStep::StepCall(transport) = &step {
+        if let ProofStep::StepCall(transport) = &*step {
             checked.execution.core.state = with_call_map_source_names(
                 (*checked.execution.core.state).clone(),
                 transport.binders().iter().chain(transport.produced()),
@@ -1113,12 +1131,72 @@ impl<'a> Proof<'a> {
                 state.with_locals(locals)
             }
         };
+        if let Some(plan) = plan {
+            self.retain_call_values(step, context, plan);
+        }
         Ok(Self {
             site: self.site.clone(),
             context: self.context.clone(),
             state,
-            node: ProofNode::step_child(&self.node, self.focused_branch_id(), Arc::new(step)),
+            node: ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(step.clone()),
+            ),
         })
+    }
+
+    /// Keep the choice both in the successor and in any enclosing
+    /// obligation proof. A subsequent written preparation reuses that map.
+    fn retain_call_values(
+        &self,
+        step: &mut ProofStep,
+        context: &ExecutionProofContext<'_>,
+        plan: &CallValuePlan,
+    ) {
+        let values = plan.arguments();
+        if values.is_empty() {
+            return;
+        }
+        let values = values.into_iter().map(|(name, value)| {
+            (
+                name,
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+            )
+        });
+        let result = match step {
+            ProofStep::StepCall(call) => {
+                call.value_arguments.extend(values);
+                return;
+            }
+            ProofStep::Step => None,
+            ProofStep::StepBind(name) => Some(name.clone()),
+            _ => unreachable!("only direct calls take a value plan"),
+        };
+        let callee = self
+            .execution()
+            .and_then(|execution| {
+                context
+                    .constants
+                    .source_layout
+                    .call_target(execution.core.frontier.next_statement_index)
+            })
+            .unwrap_or_else(|| {
+                crate::languages::c::function_names::source_spelling(plan.function())
+            });
+        *step = ProofStep::StepCall(CallBinderTransport {
+            callee: callee.to_owned(),
+            source_callee: None,
+            source_binding: None,
+            named_contract: false,
+            frontier: true,
+            arguments: vec![],
+            binders: vec![],
+            produced: vec![],
+            type_arguments: vec![],
+            value_arguments: values.collect(),
+            result,
+        });
     }
 
     /// `name(args, { binder: instance })`: one application of a user-defined
@@ -1682,14 +1760,19 @@ impl<'a> Proof<'a> {
     /// Construct one primitive transition. Preparation collects its required
     /// propositions; only the driver supplies their proofs and publishes the
     /// retained successor. A refusal is returned without re-execution.
-    fn apply_primitive_step(&self, step: &ProofStep) -> Result<Self, ClickError> {
-        match step {
+    fn apply_primitive_step(
+        &self,
+        step: &mut ProofStep,
+        plan: Option<&CallValuePlan>,
+    ) -> Result<Self, ClickError> {
+        match &*step {
             ProofStep::FoldResource(resource) | ProofStep::CreateResource(resource) => {
                 self.apply_primitive_fold(step, resource)
             }
             ProofStep::UserTactic(_) => self.apply_execution_user_tactic(step.clone()),
             _ => self.apply_execution_statement_step_with_policy(
-                step.clone(),
+                step,
+                plan,
                 StatementPrerequisitePolicy::Fast,
             ),
         }
