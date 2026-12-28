@@ -551,6 +551,7 @@ local libc++ copy, which is not included.
 | 445 | 23 | a local that a loop assigns only on some paths is an unknown value at the loop's head, so a pass that leaves it alone and frees the block it may point to can still read it (UB; wrong value not tried yet) | end-of-pass check doesn't ask about locals at their head value | on 25 December's master and a430638ab4 | open; lane 23 |
 | 446 | 13, 19 | REGRESSION (false refusal): `take(q + 4, 1); bor(q, 6);` with q == p, owning p[0..n], take gives its byte back unwritten: verified on b4dd3bea1f, refused for want of ownership on a430638ab4 | not bisected; suspects #8137, #8139 | correct programs lost | open; lane 19 bisects |
 | 447 | 1 | a named new block passed to a function that returns it without saying so may be compared with a possibly stale pointer (UB; GCC differs, but Click refuses the program that would give a wrong value) | #8098 treats a returned pointer as possibly new only if a hidden block may exist | on master 11bbb1953e; not in undefined-behavior.md | open; lane 1 measures a fix on 419+423 |
+| 448 | 21 | a C++ constructor whose contract names one field (`owns this->y;`) can state that the field was written before it ran | the single-field clause gives a field of the object being built a starting value (resource_lowering.rs ~851) | on master; no way found to use it | open; lane 21 writes 10-20 lines, standing approval if nothing is lost |
 
 ## Large findings
 
@@ -4362,3 +4363,4 @@ generated in resource bodies. Speed not measured.
 - 18:40 (real, 12-28): USER ASKED AGAIN 18:38: items 1-6, 8-14, 16-24 + item 7 rule + 15 A ('yes to all, A'). NEW: 4 = 421; 19 = nightly test; 20 = 380/381 follow-ups; 21 = memcpy rule; 22 = try; 23 = outcomes; 24 = 438.
 - 18:42 (real, 12-28): 440 gate 11,461 of 11,463, 2 timeouts (pass alone: 22 s, 29 s of 30). SCALING TEST a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources (ours, #8139) near the 30 s limit; also timed out for lane 14: shrink it (lane 7 times it).
 - 18:43 (real, 12-28): #8144 (user's) ATTACKED on 11bbb1953e: 8,325 false programs, 0 accepted, ~220 correct verify (lane 17). One correct refused (helper starts AND joins a worker declaring consumes reference; also before). Not tried: members with fields/args, enum controls, extern helpers. 425 on new master built, sets running. Item 14: 10 lost confirmed vs a430638ab4; #8017's parent verdict for 9 asked of lane 23.
+- 18:51 (real, 12-28): 319 rebased on 13e667f89e: 301 programs same (3 lost, approved 12-26, lands after 46/95); gate running.
