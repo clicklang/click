@@ -603,11 +603,10 @@ pub(super) fn lower(
                 program_seq(prefix, call)
             }
             T::Call {
-                function: MirCallee::Direct(function),
                 arguments,
                 destination: Some(destination),
                 ..
-            } if loans.opens(block) => loans.begin(cx, block, function, arguments, destination)?,
+            } if loans.opens(block) => loans.begin(cx, block, arguments, destination)?,
             T::Call {
                 function: MirCallee::Direct(function),
                 arguments,

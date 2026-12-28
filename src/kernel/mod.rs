@@ -62,10 +62,11 @@ pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
-    composite_resource_contained_value_domains, instance_body_memory_children,
-    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
-    instantiate_private_member_body_facts, lower_composite_resource_condition,
-    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    composite_extents_kept_since_opened, composite_resource_contained_value_domains,
+    instance_body_memory_children, instantiate_composite_resource_facts_at,
+    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
+    lower_composite_resource_condition, lower_composite_resource_contained,
+    lower_composite_resource_required_facts, remember_opened_composite,
 };
 pub use functions::{
     borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
@@ -250,10 +251,10 @@ pub use functions::{
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
 };
-pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub use loops::memory_range_bounds_refusal;
+pub use loops::{LocalsLeftFreed, LoopBinder};
 pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
     loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,

@@ -2224,15 +2224,17 @@ impl LocalEnvironment {
         );
     }
 
-    /// Bind a resource definition's parameters to its argument fields as
-    /// they are stored: a retained field by its retained value, a native
-    /// input as written. Each argument must be a program value of its
-    /// parameter's type.
+    /// Open a resource body's scope: bind the definition's parameters to its
+    /// argument fields as they are stored, a retained field by its retained
+    /// value, a native input as written, and nothing else. A body never reads
+    /// the locals of the function that opens it. Each argument must be a
+    /// program value of its parameter's type.
     pub(in crate::kernel) fn bind_resource_parameters(
         &mut self,
         parameters: &[ProgramParameter],
         arguments: &ResourceArguments,
     ) -> Result<(), ResourceParameterRefusal> {
+        *self = Self::default();
         for (index, parameter) in parameters.iter().enumerate() {
             let argument = arguments
                 .program_value(index)
@@ -5410,11 +5412,25 @@ impl SymbolicMemory {
     /// This memory's storage holding only the cells `recorded` holds.
     pub(super) fn with_cells_of(&self, recorded: &Self) -> Self {
         let mut storage = self.clone();
-        storage.construction = None;
         storage.pending_steps = None;
         storage.retains_written_cells = recorded.retains_written_cells;
         storage.cells = recorded.cells.clone();
         storage.union_cells = recorded.union_cells.clone();
+        // An entry view can combine, for example, a clause's padding
+        // with the cells present before its symbolic inputs were seeded.
+        // Retain the origin of an unchanged view. A mixed view needs
+        // both sources, without adding a program transition.
+        if !storage.same_storage_roots(self) {
+            if storage.same_storage_roots(recorded) {
+                storage.construction = recorded.construction.clone();
+            } else {
+                storage.record_diagnostic_transform(
+                    "combine entry storage with recorded cells",
+                    vec![self.clone(), recorded.clone()],
+                    Vec::new(),
+                );
+            }
+        }
         storage
     }
 
@@ -6390,6 +6406,17 @@ impl SymbolicMemory {
         self.heap.live_allocations.get(pointer)
     }
 
+    /// The size of the block at `pointer` if a release may end it. A join of
+    /// one arm that freed the block with one that kept it holds the block both
+    /// live and freed, and such a block can't be released.
+    pub(in crate::kernel) fn releasable_heap_block_size(
+        &self,
+        pointer: &Address,
+    ) -> Option<&AllocationSize> {
+        self.live_heap_block_size(pointer)
+            .filter(|_| !self.heap.deallocated_allocations.contains_key(pointer))
+    }
+
     pub(crate) fn is_live_heap_address(
         &self,
         pointer: &Address,
@@ -6711,6 +6738,14 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from the start of a freed block, as the block
+    /// was named when it was freed. One keyed lookup.
+    pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
+        self.heap
+            .deallocated_allocations
+            .contains_key(&pointer.object_base())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
@@ -6719,6 +6754,13 @@ impl SymbolicMemory {
             .returned_allocations
             .contains(&pointer.object_base())
             || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether this function has made or received a block.
+    pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
+        !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || !self.heap.live_allocations.is_empty()
     }
 
     /// Stands in the returned allocations for new blocks that no address names:
@@ -6757,6 +6799,23 @@ impl SymbolicMemory {
         self.heap.pending_allocations.contains_key(&start)
             || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
     }
 
     /// Records that each of `starts` may be the start of a block a call
@@ -9965,6 +10024,16 @@ impl SymbolicMemory {
         // reallocates the shared overlay map.
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
+        }
+        // A read at a place not known to be this one may still give the block.
+        if let Some(stored) = value.value().pointer()
+            && self.is_new_heap_object(stored.address())
+            && !self.may_have_an_unnamed_new_block()
+            && !block_is_never_address_taken_local(&pointer.base)
+        {
+            Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         record_memory_derivation(
             &mut self,
@@ -13877,6 +13946,16 @@ impl ExecutionState {
         self
     }
 
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
+        self
+    }
+
     pub(in crate::kernel) fn enclosing_frame_holds_locals(&self) -> bool {
         self.enclosing_frame_holds_locals
     }
@@ -14012,9 +14091,9 @@ impl ExecutionState {
             self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"
         );
+        self.keep_held_since_over(&source, &view);
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
-        self.keep_held_since_over(&source, &view);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -14152,6 +14231,7 @@ impl ExecutionState {
         // made.
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14197,6 +14277,7 @@ impl ExecutionState {
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14261,6 +14342,24 @@ impl ExecutionState {
         }
     }
 
+    /// Take the blocks that `other`, joined with this state, may hold freed.
+    /// Visits only what the two do not share.
+    pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
+        use crate::kernel::loops::FreedMark;
+        let own = self.maybe_freed.clone();
+        for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
+            if let Some(theirs) = theirs {
+                let mark = FreedMark::either(ours.cloned(), theirs.clone());
+                self.maybe_freed.insert(block.clone(), mark);
+            }
+        }
+    }
+
+    /// Whether no pointer value held here can be stale.
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
+    }
+
     /// `pointer`, read from a cell that the step its read is named after
     /// kept, as the read before that step. One keyed lookup, and one access
     /// query unless `member`, the entry that kept the cell at a later step, is
@@ -14317,7 +14416,8 @@ impl ExecutionState {
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();
-        fresh.held_since = state.held_since.clone();
+        // It holds nothing itself, so a record is of what `state` holds.
+        fresh.held_since = state.held_since_or_started();
         fresh
     }
 
@@ -14367,15 +14467,6 @@ impl ExecutionState {
     /// and never reads it.
     pub(crate) fn stage_memory(&mut self, memory: SymbolicMemory) {
         self.replace_memory(memory, false);
-    }
-
-    /// This state, continuing `source`'s atomic region in progress: it
-    /// stands where `source` stands and takes its memory, staged steps
-    /// included, with [`Self::stage_memory`]'s resource invalidation.
-    pub(crate) fn with_staged_memory_of(mut self, source: &Self) -> Self {
-        self.state_at_mut().point = source.state_at().point.clone();
-        self.stage_memory(source.state_at().memory.clone());
-        self
     }
 
     /// [`Self::stage_memory`] without its resource invalidation, for a step

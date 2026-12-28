@@ -1224,6 +1224,14 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
+    if !state.maybe_freed.is_empty()
+        && state.maybe_freed.contains_key(address.atom())
+        && !address
+            .export()
+            .is_ok_and(|address| known_null(address, assumptions))
+    {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
@@ -1233,13 +1241,21 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
+    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// The freed allocation that `address` is known to point into, if any.
+pub(in crate::kernel) fn freed_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
     let known_apart = |place: &Address, freed| {
-        let null = super::operators::pointer_is_null_condition(place.clone());
         super::points_into_live_object(state, place, freed, assumptions)
-            || decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
+            || known_null(place.clone(), assumptions)
     };
     // A pointer read from a cell the last few steps kept is the one the cell
     // held before them.
@@ -1248,24 +1264,46 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
         let memory = state.memory();
-        if memory
+        let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .is_some()
-            || memory
-                .deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(&address, freed) || known_apart(&earlier, freed)
+            .or_else(|| {
+                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
+                    known_apart(address, freed) || known_apart(&earlier, freed)
                 })
-                .is_some()
-        {
-            return Some(UndefinedBehavior::FreedPointerUse);
+            });
+        if freed.is_some() {
+            return freed;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
 }
 
+/// Whether the facts of this path say that `place` is null.
+fn known_null(place: Address, assumptions: &PureFactContext) -> bool {
+    let null = super::operators::pointer_is_null_condition(place);
+    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &null) == Some(true)
+}
+
 /// How many frees, calls and stores a pointer read is followed back across.
 const KEPT_STEPS: usize = 4;
+
+/// Whether the program converts to an integer a pointer to a block a call
+/// returned, and nothing shows that the block is still live. Its value may then
+/// be indeterminate (C11 6.2.4p2). Facts only allow the conversion; they do not
+/// choose its term.
+fn converts_possibly_ended_block(
+    state: &ExecutionState,
+    value: &ProgramValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    let ProgramValue::Pointer(pointer) = value else {
+        return false;
+    };
+    !SpecificationAccessScope::is_active()
+        && state.memory().is_new_heap_object(pointer.address())
+        && !super::operators::is_shown_live_or_null(state, pointer.address(), assumptions)
+}
 
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.
@@ -1274,7 +1312,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.memory().has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return paths;
     }
     paths
@@ -1324,7 +1362,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.memory().has_no_stale_pointers()
+        if !state.has_no_stale_pointers()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {
@@ -2256,7 +2294,11 @@ pub(super) fn evaluate_cast_value_paths(
         // a store. See `freed_pointer_use`.
         let outcome = match outcome {
             ExpressionOutcome::Value(value) if !target_type.is_thin_pointer() => {
-                match freed_pointer_use(state, &value, assumptions) {
+                match freed_pointer_use(state, &value, assumptions).or_else(|| {
+                    (target_type != ProgramType::Bool
+                        && converts_possibly_ended_block(state, &value, assumptions))
+                    .then_some(UndefinedBehavior::PossiblyStaleConversion)
+                }) {
                     Some(undefined_behavior) => {
                         ExpressionOutcome::UndefinedBehavior(undefined_behavior)
                     }

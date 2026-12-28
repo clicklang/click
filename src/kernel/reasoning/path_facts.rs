@@ -1955,6 +1955,21 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
             crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, source);
             true
         }
+        // A resource folded again is separate from what it was separate from
+        // while it covers the same memory. The fold stated what it covers, so
+        // each container costs one lookup of the exact fact.
+        Proposition::ResourceSeparate { left, right } => {
+            let Some(premises) = assumptions.stated_separation_premises(left, right) else {
+                return false;
+            };
+            for premise in &premises {
+                crate::kernel::assumptions::record_implicit_consulted_premises(
+                    assumptions,
+                    premise,
+                );
+            }
+            true
+        }
         Proposition::And(left, right) => {
             selected_obligation_is_stated(assumptions, left)
                 && selected_obligation_is_stated(assumptions, right)

@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
-    use crate::languages::rust::{LoanInput, LoanInterface, names};
+    use crate::languages::rust::{
+        LoanBacking, LoanExpiry, LoanInput, LoanResult, ReturnedLoan, names,
+    };
     use std::fmt::Write;
     let mut operation = names::path_name(&["Vec", "index"]);
     names::push_type_argument(&mut operation, "T");
@@ -13,12 +15,21 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             let function = format!("f{i}");
             loans.insert(
                 function.clone(),
-                LoanInterface {
-                    second: None,
+                LoanResult::Whole(ReturnedLoan {
                     operation: operation.clone(),
-                    inputs: vec![LoanInput::Parameter(0), LoanInput::Usize(i as u64)],
+                    receiver: 0,
+                    arguments: vec![if i % 2 == 0 {
+                        LoanInput::Usize(i as u64)
+                    } else {
+                        LoanInput::Observed {
+                            receiver: 0,
+                            observer: LoanObserver::VEC_LEN,
+                        }
+                    }],
+                    backing: LoanBacking::Shared,
+                    expiry: LoanExpiry::WithResult("release".into()),
                     transparent: true,
-                },
+                }),
             );
             // The parameter shares the library's private view label.
             writeln!(input, "fn {function}<T>(backing: &Vec<T>) -> &T {{}}").unwrap();
@@ -29,6 +40,7 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             .unwrap();
         }
         input.push_str("fn Vec::index<T>(v: &Vec<T>, i: usize) -> &T { views *v; views Vec<T>(*v) as backing; projects loan<T>(result, i) from backing; }");
+        input.push_str("fn Vec::len<T>(data: &Vec<T>) -> usize { views *data; ensures result == model::size(old(*data)); }");
         let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
         let len = tokens.len();
         let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -45,7 +57,16 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             Token::UInt64Number(i) => Some(*i),
             _ => None,
         });
-        assert!(indices.eq(0..n as u64));
+        assert!(indices.eq((0..n as u64).step_by(2)));
+        let (mut projection, _) = tokenizer::tokenize("model::size(old(*backing))", None).unwrap();
+        *projection.iter_mut().find(|t| **t == Token::Star).unwrap() = Token::RustLoanRead;
+        assert_eq!(
+            written
+                .windows(projection.len())
+                .filter(|w| *w == projection)
+                .count(),
+            n / 2
+        );
         assert!(
             work >= len && work <= 4 * (len + written.len()),
             "n={n}, work={work}"

@@ -921,6 +921,8 @@ pub struct LoopBackEdges {
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
+    /// The head's overwritten locals some pass leaves freed.
+    pub(super) freed_locals: super::loops::LocalsLeftFreed,
 }
 
 /// The loop rule joins these paths with its direct guard-false exit into the
@@ -1197,13 +1199,30 @@ impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to the
     /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
-    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
+    pub fn back_edges(
+        &self,
+        states: Vec<ExecutionState>,
+        freed_locals: super::loops::LocalsLeftFreed,
+        exits_at_head: bool,
+    ) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
             exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
+            freed_locals,
         }
+    }
+
+    /// Add to `left` the locals the loop always assigns before reading that a
+    /// pass ending in `state` leaves pointing into a freed allocation.
+    pub fn note_locals_left_freed(
+        &self,
+        left: &mut super::loops::LocalsLeftFreed,
+        state: &ExecutionState,
+        assumptions: &PureFactContext,
+    ) {
+        left.note_pass(&self.head, state, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the
@@ -2293,6 +2312,10 @@ fn abstract_execution_state_for_join_across_with_policy(
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
+    let no_facts = PureFactContext::new();
+    for sibling in sibling_states {
+        abstract_state.keep_maybe_freed_of(sibling);
+    }
 
     // A local that some arm of an interface join left uninitialized is
     // uninitialized after the join: the path through that arm never gave it
@@ -2407,10 +2430,20 @@ fn abstract_execution_state_for_join_across_with_policy(
                 raw_byte = Some(ExecutionValue::from(byte));
                 ProgramValue::of_stored_bool(truth).into()
             } else {
-                program_type
+                let joined = program_type
                     .symbolic_binding(variable)
-                    .expect("array objects use LocalBinding::ArrayObject")
-                    .into()
+                    .expect("array objects use LocalBinding::ArrayObject");
+                // The joined value may be the one an arm holds freed.
+                if let ProgramValue::Pointer(pointer) = &joined
+                    && let Some(mark) = sibling_states
+                        .iter()
+                        .filter_map(|arm| super::loops::local_freed_mark(arm, name, &no_facts))
+                        .reduce(|left, right| super::loops::FreedMark::either(Some(left), right))
+                {
+                    let block = pointer.address().base.clone();
+                    abstract_state.maybe_freed.insert(block, mark);
+                }
+                joined.into()
             }
         };
         preserved_blocks.insert(slot.base.clone());
@@ -4750,11 +4783,17 @@ pub fn execution_state_with_borrowed_contract_inputs(
     }
     // Bind names only after primitive inputs have generative initialization
     // and acquisition identities. A name cannot manufacture its authority.
+    let transfers = &function.contract_interface().resource_transfer_rule.guards;
+    if let Some(reason) = transfers.refusal {
+        return Err(RuntimeError::InvalidContractResource(reason.into()));
+    }
     let mut protocols = function
         .resource_requires()
         .iter()
-        .filter(|spec| {
+        .enumerate()
+        .filter(|(index, spec)| {
             spec.family() == super::ResourceFamily::Completion
+                || transfers.by_use.contains_key(index)
                 || (spec.family() != super::ResourceFamily::Memory
                     && spec.authority_binding().is_some())
         })
@@ -4765,7 +4804,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
         let mut budget = ExecutionBudget::beside_live_state();
-        for spec in protocols {
+        for (index, spec) in protocols {
             let fact = super::functions::evaluate_function_resource_spec_with_entry(
                 &entry,
                 &entry,
@@ -4785,62 +4824,24 @@ pub fn execution_state_with_borrowed_contract_inputs(
                     .get_or_insert_with(super::threads::ThreadLedger::new)
                     .require_collection(handle)?;
             }
+            if let Some(transfer) = transfers.by_use.get(&index) {
+                super::mutexes::guard_transfers::root_use(
+                    &mut rooted,
+                    &fact,
+                    transfer.consumed.is_some(),
+                    transfer.produced.is_some(),
+                )
+                .map_err(|error| match fact.resource() {
+                    Resource::MutexUse(usage) => error.into_runtime_error(&usage.mutex),
+                    _ => RuntimeError::InvalidContractResource("expected mutex_use".into()),
+                })?;
+            }
             if let Some((identity, _)) = spec.authority_binding() {
                 rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
                     BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
                 })?;
             }
         }
-    }
-    if let Some(contract) =
-        crate::kernel::mutexes::helper_contracts::classify(function.contract_interface())
-            .map_err(|reason| RuntimeError::InvalidContractResource(reason.into()))?
-    {
-        let entry =
-            program_function_entry_state(&rooted, function, arguments).ok_or_else(|| {
-                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
-            })?;
-        let mut budget = ExecutionBudget::beside_live_state();
-        let mut evaluate = |spec: &ResourceSpec| {
-            super::functions::evaluate_function_resource_spec_with_entry(
-                &entry,
-                &entry,
-                spec,
-                assumptions,
-                &mut budget,
-            )
-            .map_err(|limit| {
-                ContractEntryRefusal::from_limit("could not evaluate an authority input", limit)
-                    .into_runtime_error()
-            })?
-        };
-        let access = evaluate(&contract.access)?;
-        let (guard, payload) =
-            if contract.effect == crate::kernel::mutexes::helper_contracts::HelperEffect::Release {
-                let guard = evaluate(&contract.guard)?;
-                let payload = contract
-                    .payload
-                    .as_ref()
-                    .map(&mut evaluate)
-                    .transpose()?
-                    .map(|fact| {
-                        let Resource::Instance(instance) = fact.resource() else {
-                            unreachable!("named protected state")
-                        };
-                        instance.clone()
-                    });
-                (Some(guard), payload)
-            } else {
-                (None, None)
-            };
-        rooted = crate::kernel::mutexes::helper_contracts::install_entry(
-            rooted,
-            &contract,
-            &access,
-            guard.as_ref(),
-            payload,
-        )
-        .map_err(|_| BorrowRefusal::InvalidEvidence.diagnostic(BorrowRefusalOperation::Entry))?;
     }
     rooted
         .resources()

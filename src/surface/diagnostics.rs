@@ -8892,7 +8892,7 @@ fn describe_expression_in_context(
                     algebraic_type
                         .arguments
                         .iter()
-                        .map(describe_click_type)
+                        .map(rust_spelling::constructor_argument)
                         .collect::<Vec<_>>()
                         .join(", ")
                 )

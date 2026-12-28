@@ -1,14 +1,11 @@
 # A helper-released pointer footprint is forgotten at the call
 
-The protected state owns a pointer cell and the memory it points to, a
-footprint that depends on memory (a helper's protected state is a leaf
-resource, so it reaches the memory directly rather than through a child). The worker locks and unlocks through acquiring and
-releasing helpers, and reads that memory in two critical sections. Another
-thread may store between them, so the second read is not the first.
+The protected state owns a pointer cell and the memory it points to.
+The worker reads that memory in two critical sections. Another thread may
+store between them, so the reads need not agree.
 
-The releasing helper's protocol step is part of its call: the call forgets
-the footprint the worker released, found through the pointer value it held
-at the call's entry, which the callee's effects leave in place.
+The releasing call forgets the footprint of the state it consumes. It must
+follow the pointer at call entry, before applying any effects of the call.
 
 ```c filename=helper_pointer_footprint.c
 #include <pthread.h>

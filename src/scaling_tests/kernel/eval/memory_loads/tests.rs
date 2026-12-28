@@ -1126,9 +1126,10 @@ fn logical_pointer_read_queries_do_not_scan_unrelated_definitions() {
         let application = Address::loaded_value(&intern_memory_ref(&memory), &address);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let class = branch.equality_graph.address_class(&value).unwrap();
-                let other = branch.equality_graph.address_class(&application).unwrap();
-                assert_eq!(branch.equality_graph.address_class_root(class), other);
+                let graph = &branch.equality_graph;
+                let a = graph.register_address(&value);
+                let b = graph.register_address(&application);
+                assert_eq!(graph.address_class(a), graph.address_class(b));
             })
         });
         assert!(work < 100, "size={size}, work={work}");
@@ -2569,5 +2570,55 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
             work
         });
         assert!(calls[2] <= calls[1] + 32, "{calls:?}");
+    }
+}
+
+/// A read after a new block's pointer was stored looks back through a fixed
+/// number of stores, however many the path made, whether they show the block
+/// is elsewhere or not.
+#[test]
+fn looking_back_for_a_stored_new_block_is_bounded() {
+    use crate::kernel::primitives::{AddressBase, Pointer};
+    for (new_block_index, kept_out) in [(1u64, true), (0, false)] {
+        let samples = [2u64, 32, 128].map(|stores| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let cell = |index: u64| {
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    crate::kernel::AddressOffset::constant((index * 8) as i64),
+                )
+            };
+            let value = |pointer: Address| {
+                ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr()))
+            };
+            let block = Address::new(
+                AddressBase::Heap(996_000),
+                crate::kernel::AddressOffset::constant(0),
+            );
+            let memory = SymbolicMemory::new()
+                .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                .expect("a new allocation");
+            let mut state = ExecutionState::new().with_memory(memory);
+            let mut write = |index: u64, pointer: Address| {
+                let next = state.memory().clone().store(cell(index), value(pointer));
+                state = state.clone().with_memory(next);
+            };
+            write(new_block_index, block);
+            for index in 0..stores {
+                write(index + 2, Address::null());
+            }
+            assert!(state.memory().may_have_an_unnamed_new_block());
+            let facts = PureFactContext::new();
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
+            });
+            let in_reach = (stores as usize) < STORES_CHECKED_FOR_A_NEW_BLOCK;
+            assert_eq!(found, kept_out && in_reach, "stores={stores}");
+            work
+        });
+        assert!(
+            samples[2] <= samples[1] + 8,
+            "kept out: {kept_out}: {samples:?}"
+        );
     }
 }

@@ -113,13 +113,13 @@ impl RelativeIntervals {
     }
 }
 
-/// The class and distance of each symbolic edge of one owned range. Like its
+/// The address term and distance of each symbolic edge of one owned range. Like its
 /// other endpoints they are registered before any entry is filed, so a class
 /// merge they cause is one the filed entries follow.
 #[derive(Clone, Copy, Default)]
 pub(super) struct EdgeClasses {
-    start: Option<(u64, i128)>,
-    end: Option<(u64, i128)>,
+    start: Option<(RegisteredAddress, i128)>,
+    end: Option<(RegisteredAddress, i128)>,
 }
 impl EdgeClasses {
     pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Self {
@@ -128,7 +128,7 @@ impl EdgeClasses {
         let class = |edge: Address, symbolic: bool| {
             let ((root, distance), respelled) = AffineOffset::edge_key_and_spelling(&edge)?;
             (symbolic || respelled).then_some(())?;
-            Some((graph.address_class(&root)?, distance))
+            Some((graph.register_address(&root), distance))
         };
         let [start, end] = range.symbolic_bounds();
         Self {
@@ -281,7 +281,7 @@ pub(super) struct RangeSupports {
     owned_starts: Suppliers,
     nonempty_objects: Suppliers,
     symbolic_objects: Suppliers,
-    object_classes: PersistentMap<Address, u64>,
+    object_classes: PersistentMap<Address, RegisteredAddress>,
     owned_start_edges: OwnedEdges,
     owned_end_edges: OwnedEdges,
 }
@@ -289,21 +289,14 @@ impl RangeSupports {
     pub(super) fn register(&mut self, range: &MemoryRange, graph: &EqualityGraph) -> RangeClasses {
         let object = range.base().object_identity();
         if self.object_classes.contains_key(&object) {
-            return graph.range_classes(range);
+            return graph.register_range(range);
         }
         // A distinct object is registered before the base, as on removal.
         // The base itself already has a class in the range registration.
-        let same = &object == range.base();
-        let separate = if same {
-            None
-        } else {
-            graph.address_class(&object)
-        };
-        let classes = graph.range_classes(range);
-        let object_class = if same { classes.base } else { separate };
-        if let Some(id) = object_class {
-            self.object_classes.insert(object, id);
-        }
+        let separate = (&object != range.base()).then(|| graph.register_address(&object));
+        let classes = graph.register_range(range);
+        self.object_classes
+            .insert(object, separate.unwrap_or(classes.base));
         classes
     }
     pub(super) fn update_edges(
@@ -319,8 +312,8 @@ impl RangeSupports {
         ] {
             if !insert {
                 edges.remove(entry, graph);
-            } else if let Some((class, distance)) = class {
-                edges.insert(entry, graph.address_class_root(class), distance);
+            } else if let Some((address, distance)) = class {
+                edges.insert(entry, graph.address_class(address), distance);
             }
         }
     }
@@ -338,41 +331,38 @@ impl RangeSupports {
         let Some(range) = fact.memory_range() else {
             return;
         };
-        if let Some(class) = self
+        if let Some(address) = self
             .object_classes
             .get(&range.base().object_identity())
             .copied()
         {
-            let class = graph.address_class_root(class);
+            let class = graph.address_class(address);
             if read_span(fact).is_some() {
                 self.nonempty_objects.update(entry, insert, class, graph);
             } else if Self::symbolic(range) && fact.owned_quantity() != Some(0) {
                 self.symbolic_objects.update(entry, insert, class, graph);
             }
         }
-        if let Some(class) = classes.base {
-            let class = graph.address_class_root(class);
-            self.bases.update(entry, insert, class, graph);
-            if let Some((start, end)) = Self::constant_span(range) {
-                let intervals = if fact.is_own() {
-                    &mut self.owned_relative
-                } else {
-                    &mut self.viewed_relative
-                };
-                intervals.update(entry, insert, class, start, end, graph);
-            }
-            if fact.is_own() {
-                self.owned_bases.update(entry, insert, class, graph);
-                if Self::constant_span(range).is_none() {
-                    self.boundary_unknown_bases
-                        .update(entry, insert, class, graph);
-                }
+        let base = graph.address_class(classes.base);
+        self.bases.update(entry, insert, base, graph);
+        let span = Self::constant_span(range);
+        if fact.is_own() {
+            self.owned_bases.update(entry, insert, base, graph);
+            if span.is_none() {
+                self.boundary_unknown_bases
+                    .update(entry, insert, base, graph);
             }
         }
-        if Self::symbolic(range)
-            && let Some(class) = classes.start
-        {
-            let class = graph.address_class_root(class);
+        if let Some((start, end)) = span {
+            let intervals = if fact.is_own() {
+                &mut self.owned_relative
+            } else {
+                &mut self.viewed_relative
+            };
+            intervals.update(entry, insert, base, start, end, graph);
+        }
+        if Self::symbolic(range) {
+            let class = graph.address_class(classes.start);
             self.read_starts.update(entry, insert, class, graph);
             if fact.is_own() {
                 self.owned_starts.update(entry, insert, class, graph);
@@ -507,17 +497,19 @@ impl RangeSupports {
         let (end_root, end) = AffineOffset::edge_key(&range.end_pointer())?;
         let by_start = || {
             let (root, start) = AffineOffset::edge_key(&range.start_pointer())?;
-            let entry = self
-                .owned_start_edges
-                .nearest(graph.address_class(&root)?, start, true)?;
+            let address = graph.register_address(&root);
+            let entry =
+                self.owned_start_edges
+                    .nearest(graph.address_class(address), start, true)?;
             let held = facts.get(&entry)?.memory_range()?;
             let falls_short = AffineOffset::edge_key(&held.end_pointer())
                 .is_some_and(|(root, held_end)| root == end_root && held_end < end);
             (!falls_short).then_some(entry)
         };
         by_start().or_else(|| {
+            let address = graph.register_address(&end_root);
             self.owned_end_edges
-                .nearest(graph.address_class(&end_root)?, end, false)
+                .nearest(graph.address_class(address), end, false)
         })
     }
     pub(super) fn object_supplier(&self, class: u64) -> Option<ResourceEntryId> {

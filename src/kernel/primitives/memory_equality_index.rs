@@ -18,7 +18,7 @@ use read_intervals::ReadIntervals;
 use super::*;
 use crate::kernel::equality_graph::{
     AffineOffset, CallerGraph, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge,
-    RangeClasses,
+    RangeClasses, RegisteredAddress,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -812,9 +812,7 @@ impl AddressPoints {
         classes: &RangeClasses,
     ) {
         let class = if insert {
-            let Some(class) = classes.start.map(|id| graph.address_class_root(id)) else {
-                return;
-            };
+            let class = graph.address_class(classes.start);
             self.entries.insert(entry, class);
             class
         } else {
@@ -1432,7 +1430,8 @@ impl MemoryFactEntries {
     /// index, `x[i + s]`: how the rest of `x` after `(x + i)[0..s]` is.
     fn sole_joined_start_supplier(&self) -> Option<ResourceEntryId> {
         let start = joined_start(&self.range)?;
-        let class = self.index.graph.address_class(&start)?;
+        let address = self.index.graph.register_address(&start);
+        let class = self.index.graph.address_class(address);
         let bucket = self.index.points.classes.get(&class)?;
         let entries = if self.owned {
             &bucket.owners
@@ -1469,12 +1468,13 @@ impl MemoryFactEntries {
         }
         // A direct i < j can name the residual at i + 1. This only
         // nominates an occurrence; the caller still checks its coverage.
-        let class = graph.indexed_address_class(
+        let address = graph.register_indexed_address(
             base,
             lower.operand_view(),
             bound.relation == Relation::Less,
             self.range.element_width(),
-        )?;
+        );
+        let class = graph.address_class(address);
         let bucket = self.index.points.classes.get(&class)?;
         let entries = if self.owned || !bucket.owners.is_empty() {
             &bucket.owners
@@ -1601,12 +1601,13 @@ impl MemoryFactEntries {
                         if forward || !graph.are_int32_equal(endpoint, bound_start.operand_view()) {
                             return None;
                         }
-                        let class = graph.indexed_address_class(
+                        let address = graph.register_indexed_address(
                             bound_base,
                             lower,
                             strict,
                             range.element_width(),
-                        )?;
+                        );
+                        let class = graph.address_class(address);
                         let bucket = index.points.classes.get(&class)?;
                         let suppliers = if !bucket.owners.is_empty() {
                             &bucket.owners
@@ -1647,7 +1648,8 @@ impl MemoryFactEntries {
                 if paired.graph.are_equal(&pointer, target.as_ref()?) {
                     return None;
                 }
-                let class = paired.graph.address_class(&pointer)?;
+                let address = paired.graph.register_address(&pointer);
+                let class = paired.graph.address_class(address);
                 let bucket = paired.points.classes.get(&class)?;
                 let suppliers = if !bucket.owners.is_empty() {
                     &bucket.owners
@@ -1765,7 +1767,8 @@ impl MemoryFactCandidates {
         if !self.index.points_initialized {
             return None;
         }
-        let class = self.index.graph.address_class(pointer)?;
+        let address = self.index.graph.register_address(pointer);
+        let class = self.index.graph.address_class(address);
         let owners = &self.index.points.classes.get(&class)?.owners;
         (owners.len() == 1).then(|| *owners.iter().next().expect("one owner"))
     }
@@ -1780,7 +1783,8 @@ impl MemoryFactCandidates {
                 return None;
             }
             let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
-            let class = self.index.graph.address_class(&root)?;
+            let address = self.index.graph.register_address(&root);
+            let class = self.index.graph.address_class(address);
             self.index
                 .symbolic
                 .sole_start_edge(class, distance)
@@ -1843,41 +1847,51 @@ pub(super) enum ConstantOwnedOverlap {
     Clear,
     Overlap(ResourceEntryId),
 }
-/// Coordinates local to one query. Never publish them with the resource snapshot.
+/// Before the resource delta is applied, keep terms. Afterward, only
+/// the resolved coordinates belong to this query's index snapshot.
 #[derive(Clone, Default)]
-struct PreparedQuery {
-    classes: std::collections::BTreeMap<Address, u64>,
+struct QueryCoordinates<T> {
+    classes: std::collections::BTreeMap<Address, T>,
     additive: Option<Address>,
     footprint: Option<u64>,
 }
 
-impl PreparedQuery {
-    fn register_address(&mut self, graph: &EqualityGraph, pointer: &Address) {
+type PreparedQuery = QueryCoordinates<u64>;
+
+impl QueryCoordinates<RegisteredAddress> {
+    fn register_address(&mut self, graph: &EqualityGraph, pointer: &Address) -> RegisteredAddress {
+        use std::collections::btree_map::Entry;
         let mut pending = vec![AddressOffset::constant(0), pointer.offset.clone()];
         while let Some(offset) = pending.pop() {
             let part = pointer.with_offset(offset.clone());
-            if self.classes.contains_key(&part) {
+            let Entry::Vacant(entry) = self.classes.entry(part) else {
                 continue;
-            }
+            };
             if let OffsetView::Add(left, right) = offset.view() {
                 pending.push(left.clone());
                 pending.push(right.clone());
             }
-            if let Some(id) = graph.address_class(&part) {
-                self.classes.insert(part, id);
-            }
+            let address = graph.register_address(entry.key());
+            entry.insert(address);
         }
+        self.classes[pointer]
     }
 
     // Registering resource endpoints can merge earlier query classes.
-    fn resolve(mut self, graph: &EqualityGraph) -> Self {
-        for id in self.classes.values_mut() {
-            *id = graph.address_class_root(*id);
+    fn resolve(self, graph: &EqualityGraph) -> PreparedQuery {
+        PreparedQuery {
+            classes: self
+                .classes
+                .into_iter()
+                .map(|(pointer, term)| (pointer, graph.address_class(term)))
+                .collect(),
+            additive: self.additive,
+            footprint: self.footprint.map(|id| graph.address_class_root(id)),
         }
-        self.footprint = self.footprint.map(|id| graph.address_class_root(id));
-        self
     }
+}
 
+impl PreparedQuery {
     fn sole_access_supplier(
         &self,
         symbolic: &symbolic::RangeSupports,
@@ -1911,14 +1925,17 @@ impl PreparedQuery {
 }
 
 impl MemoryQuery<'_> {
-    fn register(self, graph: &EqualityGraph) -> PreparedQuery {
-        let mut query = PreparedQuery::default();
+    fn register(self, graph: &EqualityGraph) -> QueryCoordinates<RegisteredAddress> {
+        let mut query = QueryCoordinates {
+            classes: Default::default(),
+            additive: None,
+            footprint: None,
+        };
         match self {
             Self::Address(pointer) => {
-                query.register_address(graph, pointer);
+                let term = query.register_address(graph, pointer);
                 if !matches!(pointer.offset.view(), OffsetView::Add(_, _))
-                    && let Some(id) = query.class(pointer)
-                    && let Some(alias) = graph.additive_address_for_class(pointer, id)
+                    && let Some(alias) = graph.additive_address_for_term(pointer, term)
                 {
                     query.register_address(graph, &alias);
                     query.additive = Some(alias);
@@ -1926,9 +1943,9 @@ impl MemoryQuery<'_> {
             }
             Self::Footprint(range) => {
                 query.register_address(graph, range.base());
-                query.register_address(graph, &range.start_pointer());
-                query.register_address(graph, &range.end_pointer());
-                query.footprint = graph.footprint_class(range);
+                let start = query.register_address(graph, &range.start_pointer());
+                let end = query.register_address(graph, &range.end_pointer());
+                query.footprint = Some(graph.register_footprint(start, end));
             }
         }
         query
@@ -2258,8 +2275,8 @@ impl ResourceContext {
             }
             // Register only the two explicit ranges, never the ambient frame.
             let graph = &assumptions.equality_graph;
-            let held_class = graph.footprint_class(held);
-            let query_class = graph.footprint_class(range);
+            let held_class = graph.register_range_footprint(held);
+            let query_class = graph.register_range_footprint(range);
             let nonempty = |range: &MemoryRange| {
                 if read_span(&ResourceFact::own_memory(range.clone()))
                     .is_some_and(|bytes| bytes > 0)
@@ -2282,8 +2299,7 @@ impl ResourceContext {
                 let interval = |term| int32_bound_interval(term, assumptions);
                 matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
             };
-            if held_class.is_some()
-                && held_class == query_class
+            if graph.address_class_root(held_class) == graph.address_class_root(query_class)
                 && nonempty(held)
                 && nonempty(range)
                 && let Some(entry) = selected_entry()
@@ -3755,9 +3771,9 @@ mod tests {
         for update in inputs {
             update.apply(&graph, &mut points, &mut shapes, &mut symbolic);
         }
-        let class = graph.address_class(&base).unwrap();
+        let class = graph.address_class(graph.register_address(&base));
         assert_eq!(points.classes.get(&class).unwrap().entries.len(), 2);
-        let footprint = graph.footprint_class(&range(&base)).unwrap();
+        let footprint = graph.register_range_footprint(&range(&base));
         assert_eq!(
             symbolic.footprint_entries(footprint, false).unwrap().len(),
             2

@@ -995,6 +995,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
+            shown_arguments: definition.shown_arguments.clone(),
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1445,6 +1446,18 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
+        maybe_freed: state.maybe_freed.iter().fold(
+            Default::default(),
+            |mut freed, (block, mark)| {
+                let mut renamed = |block: &AddressBase| {
+                    s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
+                        .base
+                        .clone()
+                };
+                freed.insert(renamed(block), mark.renamed(&mut renamed));
+                freed
+            },
+        ),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -1465,6 +1478,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         next_local_lifetime: state.next_local_lifetime,
         enclosing_frame_holds_locals: state.enclosing_frame_holds_locals,
         returns_record: state.returns_record,
+        resource_definitions: state.resource_definitions.clone(),
         observed_population_families: state.observed_population_families.clone(),
         population_effects: std::sync::Arc::new(crate::kernel::primitives::PopulationEffects {
             creation: state.population_effects.creation.clone(),

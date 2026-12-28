@@ -3,7 +3,7 @@ use super::borrows::{
     BorrowBinding, BorrowBindings, BorrowId, BorrowLedger, BorrowRefusal, BorrowRefusalOperation,
     BorrowRefusalSubject, CheckedBorrowCallEvidence, CompositeBorrowBacking,
     CompositeProjectionEvidence, StableViewTransferPlan, append_checked_borrow_evidence,
-    empty_checked_borrow_evidence_sequence, plan_stable_view_transfer_with_protocol_effect,
+    empty_checked_borrow_evidence_sequence, plan_stable_view_transfer_with_guard_inputs,
 };
 use super::model_fields::{ModelMint, algebraic_value_variable};
 use super::population_authority::storage_creation::CreationEvents;
@@ -328,7 +328,7 @@ impl ReturnedCallBorrows {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FunctionResourceTransfer {
-    helper_call: Option<Arc<super::mutexes::helper_contracts::HelperCall>>,
+    guard_call: Option<Arc<super::mutexes::guard_transfers::GuardCall>>,
     /// The complete checked entry transition.  The two partitions are kept
     /// explicitly so callers cannot accidentally treat a borrowed view as a
     /// consumed capability when reconstructing the caller successor.
@@ -952,6 +952,15 @@ fn recover_candidate_stable_view_resources(
     ),
     RuntimeError,
 > {
+    // Guard holds are caller dependencies, installed before lending any
+    // unrelated views or use shares to the callee. Recover to that ledger.
+    let caller_borrows = || {
+        transfer
+            .guard_call
+            .as_ref()
+            .and_then(|guards| guards.borrows.clone())
+            .or_else(|| caller_state.borrow_ledger().cloned())
+    };
     let Some(plan) = &transfer.stable_view_plan else {
         if let Some(produced) = transfer.produced_borrowing_pieces.first() {
             return Err(returned_borrow_error(
@@ -961,7 +970,7 @@ fn recover_candidate_stable_view_resources(
         }
         return Ok((
             rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
-            caller_state.borrow_ledger().cloned(),
+            caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
@@ -992,7 +1001,7 @@ fn recover_candidate_stable_view_resources(
     {
         return Ok((
             rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
-            caller_state.borrow_ledger().cloned(),
+            caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
@@ -1289,10 +1298,7 @@ fn recover_candidate_stable_view_resources(
     // evidence but restore the caller's original (possibly absent) authority.
     // Escapes and hold changes produce a different ledger identity.
     let (ledger, participant) = if &recovered_ledger == plan.caller_ledger() {
-        (
-            caller_state.borrow_ledger().cloned(),
-            caller_state.borrow_participant(),
-        )
+        (caller_borrows(), caller_state.borrow_participant())
     } else {
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
@@ -2880,98 +2886,113 @@ fn instantiate_dependent_transfers(
     state: &ExecutionState,
     environment: &ExecutionEnvironment,
 ) -> Result<Option<FunctionContractInterface>, &'static str> {
-    let transfer = match interface.dependent_transfers() {
-        [] => return Ok(None),
-        [transfer] => transfer,
-        _ => return Err("unsupported dependent transfer combination"),
-    };
-    let super::TransferSource::Payload(input) = transfer.source else {
-        return Err(if transfer.source.is_invocation() {
-            "a completion transfer requires a checked invocation"
-        } else {
-            "a deposit requires its declaring runtime"
-        });
-    };
-    let bindings = &environment
-        .selected_call_binders
-        .as_ref()
-        .ok_or("a projected transfer requires an explicit permission")?
-        .bindings;
-    let source = bindings
-        .get(input)
-        .and_then(ResourceBinder::authority)
-        .and_then(|name| state.resolve_named_authority(name))
-        .ok_or("a projected transfer requires the selected owned permission")?;
-    let description = match source.resource() {
-        Resource::MutexLive(live) => state
-            .mutex_ledger
-            .as_ref()
-            .and_then(|ledger| ledger.protected_type(&live.mutex)),
-        Resource::MutexUse(usage) => usage.protected.as_ref(),
-        _ => return Err("the selected authority carries no protected type"),
-    };
-    let Some(description) = description else {
-        if bindings.get(transfer.identity).is_some() {
-            return Err("an opaque or empty permission has no separately named state");
-        }
+    if interface.dependent_transfers().is_empty() {
         return Ok(None);
-    };
-    if bindings.get(transfer.identity).is_none() {
-        return Err("the selected permission requires a named state transfer");
     }
-    if !description.resource_arguments().is_empty() {
-        return Err("an associated payload cannot contain reference parameters");
+    let mut projections = BTreeMap::new();
+    let mut clauses = Vec::new();
+    for transfer in interface.dependent_transfers() {
+        let super::TransferSource::Payload(input) = transfer.source else {
+            return Err(if transfer.source.is_invocation() {
+                "a completion transfer requires a checked invocation"
+            } else {
+                "a deposit requires its declaring runtime"
+            });
+        };
+        let bindings = &environment
+            .selected_call_binders
+            .as_ref()
+            .ok_or("a projected transfer requires an explicit permission")?
+            .bindings;
+        let source = bindings
+            .get(input)
+            .and_then(ResourceBinder::authority)
+            .and_then(|name| state.resolve_named_authority(name))
+            .ok_or("a projected transfer requires the selected owned permission")?;
+        let description = match source.resource() {
+            Resource::MutexLive(live) => state
+                .mutex_ledger
+                .as_ref()
+                .and_then(|ledger| ledger.protected_type(&live.mutex)),
+            Resource::MutexUse(usage) => usage
+                .protected
+                .as_ref()
+                .or_else(|| state.mutex_ledger.as_ref()?.protected_type(&usage.mutex)),
+            _ => return Err("the selected authority carries no protected type"),
+        };
+        let Some(description) = description else {
+            if bindings.get(transfer.identity).is_some() {
+                return Err("an opaque or empty permission has no separately named state");
+            }
+            continue;
+        };
+        if bindings.get(transfer.identity).is_none() {
+            return Err("the selected permission requires a named state transfer");
+        }
+        if !description.resource_arguments().is_empty() {
+            return Err("an associated payload cannot contain reference parameters");
+        }
+        let mut arguments = Vec::with_capacity(description.arguments().len());
+        let mut types = Vec::with_capacity(description.arguments().len());
+        for value in description.arguments() {
+            let value = value
+                .as_program_value()
+                .ok_or("expected a captured C resource argument")?;
+            types.push(value.program_type());
+            arguments.push(ProgramExpression::value(value.clone()));
+        }
+        let resource = ResourceSpec::composite(
+            ResourceAccessMode::Own,
+            description.family().into(),
+            arguments,
+            types,
+        );
+        let ty = super::ResourceTypeSpec {
+            resource: Box::new(resource.clone()),
+            schema: description.schema().clone(),
+        };
+        projections.insert(input, ty);
+        let spec = ResourceSpec::instance(
+            transfer
+                .identity
+                .instance()
+                .ok_or("expected an instance transfer")?,
+            transfer.name.clone(),
+            description.schema().clone(),
+            resource,
+            transfer.role,
+            if transfer.role == ResourceTransferRole::Produce {
+                ResourceStateSource::Post
+            } else {
+                ResourceStateSource::Entry
+            },
+        )
+        .map_err(|_| "invalid associated resource type")?;
+        clauses.push(spec);
     }
-    let mut arguments = Vec::with_capacity(description.arguments().len());
-    let mut types = Vec::with_capacity(description.arguments().len());
-    for value in description.arguments() {
-        let value = value
-            .as_program_value()
-            .ok_or("expected a captured C resource argument")?;
-        types.push(value.program_type());
-        arguments.push(ProgramExpression::value(value.clone()));
+    if clauses.is_empty() {
+        return Ok(None);
     }
-    let resource = ResourceSpec::composite(
-        ResourceAccessMode::Own,
-        description.family().into(),
-        arguments,
-        types,
-    );
-    let ty = super::ResourceTypeSpec {
-        resource: Box::new(resource.clone()),
-        schema: description.schema().clone(),
-    };
     let mut projected = interface.clone();
     projected.dependent_transfers = Default::default();
     for clause in projected
         .resource_requires
         .iter_mut()
-        .chain(projected.resource_ensures.iter_mut())
+        .chain(&mut projected.resource_ensures)
     {
-        if clause.binding_identity() == Some(input) {
-            clause.associate_payload(&ty)?;
+        if let Some(ty) = clause
+            .binding_identity()
+            .and_then(|id| projections.get(&id))
+        {
+            clause.associate_payload(ty)?;
         }
     }
-    let spec = ResourceSpec::instance(
-        transfer
-            .identity
-            .instance()
-            .ok_or("expected an instance transfer")?,
-        transfer.name.clone(),
-        description.schema().clone(),
-        resource,
-        transfer.role,
-        if transfer.role == ResourceTransferRole::Produce {
-            ResourceStateSource::Post
-        } else {
-            ResourceStateSource::Entry
-        },
-    )
-    .map_err(|_| "invalid associated resource type")?;
-    match transfer.role {
-        ResourceTransferRole::Consume => projected.resource_requires.push(spec),
-        ResourceTransferRole::Produce => projected.resource_ensures.push(spec),
-        _ => return Err("a payload must follow the guard's transfer"),
+    for spec in clauses {
+        match spec.role() {
+            ResourceTransferRole::Consume => projected.resource_requires.push(spec),
+            ResourceTransferRole::Produce => projected.resource_ensures.push(spec),
+            _ => return Err("a payload must follow the guard's transfer"),
+        }
     }
     projected.resource_transfer_rule = Arc::new(SummaryResourceTransferRule::compile(&projected));
     Ok(Some(projected))
@@ -3177,9 +3198,9 @@ fn selected_call_binder_application(
         {
             continue;
         }
-        let [only] = caller_state
+        let Some(only) = caller_state
             .resources()
-            .owned_instances_of_shape(shape.0, shape.1)[..]
+            .unique_owned_instance_of_shape(shape.0, shape.1)
         else {
             continue;
         };
@@ -3795,6 +3816,40 @@ fn is_deferred_conditional_resource_effect_outcome(outcome: &FunctionOutcome) ->
     )
 }
 
+/// Whether a call that writes memory is given a pointer to a new block that is
+/// still there afterwards, because the caller keeps the allocation or lends it.
+/// The callee may leave the pointer in what it writes.
+fn call_may_store_a_new_argument(
+    interface: &FunctionContractInterface,
+    arguments: &VerifiedCallArguments,
+    entry_state: &ExecutionState,
+    caller_frame: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    let lends_an_allocation = || {
+        interface.resource_ensures.iter().any(|clause| {
+            clause.access() == ResourceAccessMode::Own
+                && clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                && interface
+                    .resource_requires()
+                    .iter()
+                    .any(|required| required.term() == clause.term())
+        })
+    };
+    arguments
+        .native_values()
+        .into_iter()
+        .flatten()
+        .any(|argument| {
+            matches!(argument, ProgramValue::Pointer(pointer)
+                if entry_state.memory().is_new_heap_object(pointer.address())
+                    && (caller_frame
+                        .owned_allocation_at(&pointer.address().object_base(), assumptions)
+                        .is_some()
+                        || lends_an_allocation()))
+        })
+}
+
 fn execute_verified_function_applications_with_suspension(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -4170,53 +4225,31 @@ fn execute_verified_function_applications_with_suspension(
         // transfer, not by the contract's ordinary mutable footprint. Keep
         // this effect separate from `transfer.memory_effects`, whose ranges
         // must pass the ordinary mutex-storage write reservation.
-        let mut mutex_storage_effects = transfer
-            .stable_view_plan
-            .as_ref()
-            .into_iter()
-            .flat_map(|plan| &plan.mutex_uses)
-            .map(|use_plan| {
-                let mutex = match use_plan.source_resource().resource() {
-                    Resource::MutexUse(identity) => &identity.mutex,
-                    Resource::MutexLive(identity) => &identity.mutex,
-                    _ => unreachable!("checked use call source"),
-                };
-                MemoryRange::object(
-                    mutex.clone(),
-                    crate::kernel::LayoutSize::Bytes(
-                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
-                    ),
-                )
-            })
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        if let Some(helper) = &transfer.helper_call {
-            let Resource::MutexUse(usage) = helper.required.resource() else {
-                unreachable!()
-            };
-            let range = MemoryRange::object(
-                usage.mutex.clone(),
-                crate::kernel::LayoutSize::Bytes(
-                    crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
-                ),
-            );
-            if !mutex_storage_effects.contains(&range) {
-                mutex_storage_effects.push(range);
-            }
-        }
+        let guard_ranges = transfer
+            .guard_call
+            .iter()
+            .flat_map(|guards| guards.storage.values().map(Arc::as_ref));
         let checked_mutex_ranges = transfer
             .stable_view_plan
             .iter()
             .flat_map(|plan| &plan.mutex_uses)
             .map(|usage| usage.mutex_storage.as_deref())
-            .chain(
-                transfer
-                    .helper_call
-                    .iter()
-                    .map(|helper| helper.mutex_storage.as_deref()),
-            )
+            .chain(guard_ranges.map(Some))
             .collect::<Option<Vec<_>>>();
+        let mutex_storage_effects = checked_mutex_ranges
+            .iter()
+            .flatten()
+            .map(|range| {
+                MemoryRange::object(
+                    range.base().clone(),
+                    crate::kernel::LayoutSize::Bytes(
+                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
+                    ),
+                )
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
         let mutex_ledger = transfer
             .stable_view_plan
             .as_ref()
@@ -4285,13 +4318,21 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             )
             .with_caller_before_transfer(caller_state.resources())
-            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
-                clause.may_hide_a_block(|name| {
-                    interface
-                        .composite_resource_definition(name)
-                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-                })
-            }));
+            .with_unnamed_block_if(
+                interface.resource_ensures.iter().any(|clause| {
+                    clause.may_hide_a_block(|name| {
+                        interface
+                            .composite_resource_definition(name)
+                            .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                    })
+                }) || call_may_store_a_new_argument(
+                    interface,
+                    &argument_values,
+                    &entry_state,
+                    &caller_frame,
+                    &effective_assumptions,
+                ),
+            );
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -4490,74 +4531,26 @@ fn execute_verified_function_applications_with_suspension(
         }
         // Construction initialization is part of this checked call effect,
         // so its endpoint must include the initialized value fields.
-        // Protocol effects remain in the caller scope. The ordinary summary
-        // partition below is recovered before this checked successor is
-        // published, so no call-local hold can escape or be discarded.
-        let helper_effect = if let Some(helper) = &transfer.helper_call {
-            let payload = helper
-                .contract
-                .payload
-                .as_ref()
-                .and_then(|spec| spec.instance_identity())
-                .and_then(|formal| {
-                    selected_bindings
-                        .as_ref()
-                        .and_then(|bindings| bindings.instance(formal))
-                });
-            let definition = match helper.required.resource() {
-                Resource::MutexUse(usage) => usage.protected.as_ref().and_then(|description| {
-                    environment
-                        .modeled_mutex_definitions
-                        .get(description.family())
-                }),
-                _ => unreachable!("checked helper use"),
-            };
-            // The helper's exchange is a step of the call in progress, with
-            // the caller's ledgers: it reads at the call's entry and stages
-            // its memory into the call's effect point.
-            let protocol_input = caller_state.clone().with_staged_memory_of(&post_state);
-            match super::mutexes::helper_contracts::apply_call_effect(
-                &protocol_input,
-                &helper.source,
-                &helper.required,
-                helper.contract.effect,
-                helper.guard.as_ref(),
-                payload,
-                definition,
+        if let Some(guards) = &transfer.guard_call {
+            match guards.install(
+                &mut post_state,
+                caller_state,
                 &environment.modeled_mutex_definition_list,
                 &effective_assumptions,
                 budget,
-                super::mutexes::ProtocolSite::InCall {
-                    entry: caller_state,
-                },
+                || caller_frame_during_call(caller_state, &transfer, &effective_assumptions),
             ) {
-                Ok((successor, evidence, ranges)) => {
-                    worker_effects.extend(ranges.iter().cloned());
-                    // The helper's successor made this memory: stand where it stands.
-                    post_state.keep_memory_of(&successor);
-                    post_state.mutex_ledger = successor.mutex_ledger.clone();
-                    post_state.opaque_mutex_acquisitions =
-                        successor.opaque_mutex_acquisitions.clone();
-                    // The call goes on from the helper's exchange, with the
-                    // mint of any payload it installed.
-                    post_state.mint_log = successor.mint_log.clone();
-                    Some((successor, evidence))
-                }
+                Ok(ranges) => worker_effects.extend(ranges),
                 Err(error) => {
-                    let Resource::MutexUse(usage) = helper.required.resource() else {
-                        unreachable!()
-                    };
                     paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(error.into_runtime_error(&usage.mutex)),
+                        FunctionOutcome::RuntimeError(error),
                         facts,
                         obligations,
                     ));
                     continue;
                 }
             }
-        } else {
-            None
-        };
+        }
         // A typed use permits the callee to modify the protected state. A
         // summary must forget the concrete escrow's previous observations.
         if let Some(plan) = &transfer.stable_view_plan {
@@ -4726,22 +4719,6 @@ fn execute_verified_function_applications_with_suspension(
             else {
                 continue;
             };
-            if transfer
-                .helper_call
-                .as_ref()
-                .and_then(|helper| helper.contract.payload.as_ref())
-                .and_then(ResourceSpec::instance_identity)
-                == Some(identity)
-                && let Some((successor, _)) = &helper_effect
-            {
-                let Some(instance) = successor.owned_resource_instance(produced) else {
-                    return Ok(vec![resource_call_failure(
-                        "mutex helper did not produce its protected state",
-                    )]);
-                };
-                produced_instances.insert(identity, instance.clone());
-                continue;
-            }
             let Some(instance_resource) = resource.instance_resource_spec() else {
                 continue;
             };
@@ -5052,13 +5029,6 @@ fn execute_verified_function_applications_with_suspension(
         transfer.returned_entry_partition = returned_entry_partition;
         transfer.candidate_output_views = returned_views;
         transfer.produced_borrowing_pieces = produced_borrowing_pieces;
-        if helper_effect.is_some()
-            && (!transfer.candidate_output_views.is_empty()
-                || !transfer.produced_borrowing_pieces.is_empty())
-        {
-            paths.push(resource_call_failure("unsupported mutex helper call: escaping views and borrowing resources are not supported"));
-            continue;
-        }
         drop(return_resource_timing);
         transfer.post_outputs = Some(return_resources);
         let return_resources = transfer
@@ -6040,34 +6010,40 @@ fn execute_verified_function_applications_with_suspension(
         return_state.mutex_ledger = post_state.mutex_ledger.clone();
         return_state.mutex_input_reservations = post_state.mutex_input_reservations.clone();
         return_state.opaque_mutex_acquisitions = post_state.opaque_mutex_acquisitions.clone();
-        let mut helper_evidence = empty_checked_borrow_evidence_sequence();
-        if let Some((successor, evidence)) = helper_effect {
-            if return_state.borrow_ledger != caller_state.borrow_ledger
-                || return_state.borrow_participant != caller_state.borrow_participant
-            {
-                paths.push(resource_call_failure(
-                    "mutex helper protocol effect requires completed ordinary borrow recovery",
-                ));
-                continue;
-            }
-            return_state.borrow_ledger = successor.borrow_ledger;
-            return_state.borrow_participant = successor.borrow_participant;
-            helper_evidence = evidence;
-        }
+        let lifetime_evidence = transfer
+            .guard_call
+            .as_ref()
+            .map(|guards| guards.evidence.clone())
+            .unwrap_or_else(empty_checked_borrow_evidence_sequence);
         // A callee's proof names are scoped to that call. Its checked return
         // restores the caller's names against the recovered occurrences below.
         return_state.named_authorities = caller_state.named_authorities.clone();
-        // A preserving call may omit the selection entirely. Follow the
-        // checked input occurrence in both the implicit and explicit forms.
-        for input in &transfer.borrowed_inputs {
-            if matches!(input.fact.resource(), Resource::Completion(_))
-                && let Some(name) = caller_state.name_of_authority(&input.fact)
-            {
-                return_state = match return_state.rebind_named_authority(name, &input.fact) {
+        // Preserve the name of the checked caller occurrence even if
+        // the clause is unnamed or the call omits its map. A reborrow's
+        // callee share is temporary, so follow its original source.
+        let preserved = transfer.borrowed_inputs.iter().filter_map(|input| {
+            matches!(
+                input.fact.resource(),
+                Resource::Completion(_)
+                    | Resource::MutexLive(_)
+                    | Resource::MutexUse(_)
+                    | Resource::MutexGuard(_)
+                    | Resource::ConditionalMutexGuard(_)
+            )
+            .then_some(&input.fact)
+        });
+        let sources = transfer
+            .stable_view_plan
+            .iter()
+            .flat_map(|plan| &plan.mutex_uses)
+            .map(|loan| loan.source_resource());
+        for fact in preserved.chain(sources) {
+            if let Some(name) = caller_state.name_of_authority(fact) {
+                return_state = match return_state.rebind_named_authority(name, fact) {
                     Ok(state) => state,
                     Err(_) => {
                         paths.push(resource_call_failure(
-                            "a preserved completion was not returned",
+                            "a preserved synchronization authority was not returned",
                         ));
                         continue 'arguments;
                     }
@@ -6122,6 +6098,10 @@ fn execute_verified_function_applications_with_suspension(
                     )));
                     continue 'arguments;
                 };
+                // Synchronization names already followed the input occurrence.
+                if resource.family() != ResourceFamily::Memory {
+                    continue;
+                }
                 let Some(fact) = caller_state.resolve_named_authority(actual) else {
                     paths.push(resource_call_failure(&format!(
                         "Requires owns authority `{binder}`"
@@ -6348,17 +6328,7 @@ fn execute_verified_function_applications_with_suspension(
             outcome,
             facts,
             obligations,
-            borrow_evidence: super::borrows::concat_checked_borrow_evidence(
-                &borrow_evidence
-                    .map(|evidence| {
-                        append_checked_borrow_evidence(
-                            &empty_checked_borrow_evidence_sequence(),
-                            Some(evidence),
-                        )
-                    })
-                    .unwrap_or_else(empty_checked_borrow_evidence_sequence),
-                &helper_evidence,
-            ),
+            borrow_evidence: append_checked_borrow_evidence(&lifetime_evidence, borrow_evidence),
         });
         if let Some(path) = exceptional_path {
             paths.push(path);
@@ -6982,6 +6952,20 @@ fn coerce_native_arguments(
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
+    // A callee can compare them, and does not see where they came from.
+    for (index, left) in native_arguments.iter().enumerate() {
+        for right in &native_arguments[index + 1..] {
+            if super::eval::operators::combines_possibly_stale_integers(
+                caller_state,
+                [left, right],
+                assumptions,
+            ) {
+                return Err(FunctionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleIntegers,
+                ));
+            }
+        }
+    }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,
@@ -7602,8 +7586,7 @@ fn prepare_verified_function_call<'a>(
             "verified function rule application",
             "call entry composition retention",
         );
-        let original_flat_partition = transfer.helper_call.is_none()
-            && transfer.consumed_inputs.is_empty()
+        let original_flat_partition = transfer.consumed_inputs.is_empty()
             && !transfer.borrowed_inputs.is_empty()
             && transfer.borrowed_inputs.iter().all(|input| {
                 input.fact.memory_own_range().is_some()
@@ -7613,7 +7596,7 @@ fn prepare_verified_function_call<'a>(
             });
         if original_flat_partition {
             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
-                caller_state.resources().clone(),
+                caller_state.held_partition(assumptions),
             )));
         }
     }
@@ -10178,29 +10161,25 @@ fn produced_places_by_contract(
     // roots are read after all of them are registered.
     if !at_passed_pointers.is_empty() {
         let graph = &stated.equality_graph;
-        let class = |address: &Address| {
+        let register = |address: &Address| {
             crate::instrumentation::record_deterministic_work(1);
-            graph.address_class(address)
+            graph.register_address(address)
         };
         let wanted = at_passed_pointers
             .iter()
-            .map(|range| class(range.base()))
+            .map(|range| register(range.base()))
             .collect::<Vec<_>>();
         let passed = passed_pointers
             .iter()
-            .map(|pointer| class(pointer))
+            .map(|pointer| register(pointer))
             .collect::<Vec<_>>();
         let mut by_class = BTreeMap::new();
         for (id, pointer) in passed.into_iter().zip(passed_pointers) {
-            if let Some(id) = id {
-                by_class
-                    .entry(graph.address_class_root(id))
-                    .or_insert(*pointer);
-            }
+            by_class.entry(graph.address_class(id)).or_insert(*pointer);
         }
         for (id, range) in wanted.into_iter().zip(at_passed_pointers) {
-            let Some(pointer) = id
-                .and_then(|id| by_class.get(&graph.address_class_root(id)))
+            let Some(pointer) = by_class
+                .get(&graph.address_class(id))
                 .filter(|pointer| stated.pointers_known_equal(pointer, range.base()))
             else {
                 return Ok(None);
@@ -12402,6 +12381,10 @@ fn apply_verified_heap_allocation_delta(
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
     let output_point = output_state.program_point();
+    // The caller keeps no allocation through a member whose body it opened:
+    // the call can have consumed it out of that body.
+    let preserved_caller_resources =
+        &mutex_state.without_open_members(preserved_caller_resources, assumptions);
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -13271,8 +13254,58 @@ fn candidate_planning_resources(
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
+    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
+        return caller_resources.clone();
+    }
+    // A closed scope can leave the caller's index a step behind its registered
+    // state. A body opened from that index would miss its symbolic ranges.
+    let mut resources = caller_resources.fork_with_equalities(assumptions);
+    let is_viewed_composite = |requirement: &CheckedResourceFact| {
+        requirement.fact.is_view()
+            && matches!(requirement.fact.resource(), Resource::Composite { .. })
+    };
+    // Heads this call takes or borrows whole. They stay folded: a lent head
+    // backs every view of its body, and a taken one leaves nothing to lend.
+    // Built only for a view that a folded resource publishes.
+    let whole_heads = std::cell::OnceCell::<BTreeSet<ResourceOccurrenceId>>::new();
+    let is_used_whole = |support: ResourceOccurrenceId| {
+        whole_heads
+            .get_or_init(|| {
+                requirements
+                    .iter()
+                    .filter(|requirement| {
+                        matches!(requirement.fact.resource(), Resource::Composite { .. })
+                    })
+                    .filter_map(|requirement| {
+                        caller_resources
+                            .directly_supporting_owned_entry(&requirement.fact, assumptions)
+                    })
+                    .map(|(support, _)| support)
+                    .collect()
+            })
+            .contains(&support)
+    };
+    // A view a folded resource publishes is readable, but its bytes are lent
+    // from the body. That one resource has to be opened, unless the call
+    // uses it whole, the view is already a borrow, or it describes no cells.
+    let publishing_head = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
+        let (support, owner) =
+            resources.directly_supporting_owned_entry(&requirement.fact, assumptions)?;
+        (requirement.fact.is_view()
+            && matches!(owner.resource(), Resource::Composite { .. })
+            && !bindings.holds(support)
+            && bindings
+                .select_bound_view(&requirement.fact, resources, assumptions)
+                .is_none()
+            && !requirement.fact.memory_range().is_some_and(|range| {
+                super::primitives::memory_range_is_proven_empty(range, assumptions)
+            })
+            && !is_used_whole(support))
+        .then(|| owner.clone())
+    };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
         resources
             .directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -13282,10 +13315,23 @@ fn candidate_planning_resources(
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
                     .is_empty())
     };
-    let mut resources = caller_resources.clone();
-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
-        return resources;
-    }
+    let opens = |resources: &ResourceContext,
+                 composite: &ResourceFact,
+                 requirement: &CheckedResourceFact| {
+        crate::instrumentation::record_deterministic_work(1);
+        expand_composite_resource_fact(resources, composite, definitions, at, assumptions)
+            .filter(|expanded| {
+                supported(expanded, requirement) && publishing_head(expanded, requirement).is_none()
+            })
+            .map(|expanded| (expanded, composite.clone()))
+    };
+    let is_openable = |fact: &ResourceFact| {
+        fact.is_own()
+            && matches!(fact.resource(), Resource::Composite { name, .. }
+            if definitions.iter().any(|definition| {
+                definition.name() == name && !definition.is_recursive()
+            }))
+    };
     for requirement in requirements {
         // A viewed composite requirement is lent folded, through the checked
         // composite backing, so opening it here would destroy the head that
@@ -13293,31 +13339,25 @@ fn candidate_planning_resources(
         // transferred, not lent: a held composite that contains it one level
         // down is opened to supply it, exactly as the definitional route
         // consumes it (the caller keeps the other pieces and refolds).
-        if (requirement.fact.is_view()
-            && matches!(requirement.fact.resource(), Resource::Composite { .. }))
-            || supported(&resources, requirement)
-        {
+        if is_viewed_composite(requirement) {
             continue;
         }
         // Exactly one level, and only the composite that actually answers
         // this requirement: an expansion that does not supply it is not a
         // reason to destroy its packaging.
-        let opened = resources
-            .facts()
-            .iter()
-            .filter(|fact| {
-                fact.is_own()
-                    && matches!(fact.resource(), Resource::Composite { name, .. }
-                    if definitions.iter().any(|definition| {
-                        definition.name() == name && !definition.is_recursive()
-                    }))
-            })
-            .find_map(|composite| {
-                crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
-                    .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite.clone()))
-            });
+        let opened = if let Some(head) = publishing_head(&resources, requirement) {
+            is_openable(&head)
+                .then(|| opens(&resources, &head, requirement))
+                .flatten()
+        } else if supported(&resources, requirement) {
+            continue;
+        } else {
+            resources
+                .facts()
+                .iter()
+                .filter(|fact| is_openable(fact))
+                .find_map(|composite| opens(&resources, composite, requirement))
+        };
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
             resources = opened;
@@ -14334,23 +14374,21 @@ pub(crate) fn preserves_mutex_protocols(interface: &FunctionContractInterface) -
 }
 
 pub fn guard_contract_refusal(interface: &FunctionContractInterface) -> Option<&'static str> {
-    match super::mutexes::helper_contracts::classify(interface) {
-        Ok(Some(_)) => return None,
-        Err(message) => return Some(message),
-        Ok(None) => {}
+    if let Some(message) = interface.resource_transfer_rule.guards.refusal {
+        return Some(message);
     }
     interface
         .resource_requires()
         .iter()
         .chain(interface.resource_ensures())
         .any(|spec| {
+            if spec.family() == ResourceFamily::MutexGuard {
+                return spec.is_view();
+            }
             spec_contains_mutex_authority(interface, spec)
                 && (!matches!(
                     spec.family(),
-                    ResourceFamily::Instance
-                        | ResourceFamily::MutexGuard
-                        | ResourceFamily::MutexLive
-                        | ResourceFamily::MutexUse
+                    ResourceFamily::Instance | ResourceFamily::MutexLive | ResourceFamily::MutexUse
                 ) || spec.role() != ResourceTransferRole::Borrow
                     || spec.is_view())
         })
@@ -14553,7 +14591,7 @@ fn prepare_contract_resource_transfer_unexplained(
         && !preserve_explicit_representation
     {
         return Ok(Ok(FunctionResourceTransfer {
-            helper_call: None,
+            guard_call: None,
             borrowed_inputs: Vec::new(),
             consumed_inputs: Vec::new(),
             empty_owned_input_indices: BTreeSet::new(),
@@ -14851,71 +14889,29 @@ fn prepare_contract_resource_transfer_unexplained(
             return Ok(Err(missing()));
         }
     }
-    let helper_contract = match super::mutexes::helper_contracts::classify(interface) {
-        Ok(contract) => contract,
-        Err(message) => return Ok(Err(RuntimeError::FunctionContract(message.into()))),
-    };
-    if helper_contract.is_some() && purpose == ResourceTransitionPurpose::SuspendedWorker {
-        return Ok(Err(RuntimeError::FunctionContract(
-            "mutex guards cannot transfer across a worker boundary".into(),
-        )));
-    }
-    let helper_call = if purpose == ResourceTransitionPurpose::CallSite {
-        if let Some(contract) = helper_contract {
-            let Some(checked) = checked_required_resources
-                .iter_mut()
-                .find(|checked| matches!(checked.fact.resource(), Resource::MutexUse(_)))
-            else {
-                return Ok(Err(RuntimeError::FunctionContract(
-                    "mutex helper requires checked use authority".into(),
-                )));
-            };
-            let Some(selected) = checked.selected_mutex_source.as_ref() else {
-                return Ok(Err(RuntimeError::FunctionContract(
-                    "mutex helper requires named access transport".into(),
-                )));
-            };
-            let source = selected.1.clone();
-            let required = checked.fact.clone();
-            let mutex_storage = checked.mutex_storage.clone();
-            if let Err(error) = super::mutexes::helper_contracts::check_call_access(
-                caller_state,
-                &source,
-                &required,
-                contract.effect,
-                assumptions,
-            ) {
-                let Resource::MutexUse(usage) = required.resource() else {
-                    unreachable!()
-                };
-                return Ok(Err(error.into_runtime_error(&usage.mutex)));
-            }
-            required_resources = required_resources
-                .without_fact_delaying_normalization(&required, assumptions)
-                .expect("checked helper use is in its requirement context");
-            required_resources = match required_resources
-                .try_compose_with_facts_delaying_normalization([source.clone()], assumptions)
-            {
-                Ok(resources) => resources,
-                Err(error) => return Ok(Err(resource_context_runtime_error(error))),
-            };
-            checked.fact = source.clone();
-            let guard = checked_required_resources.iter().find_map(|checked| {
-                matches!(checked.fact.resource(), Resource::MutexGuard(_))
-                    .then(|| checked.fact.clone())
-            });
-            Some(Arc::new(super::mutexes::helper_contracts::HelperCall {
-                contract,
-                source,
-                required,
-                mutex_storage,
-                guard,
-            }))
-        } else {
-            None
-        }
-    } else {
+    let guard_call = if interface.resource_transfer_rule.guards.by_use.is_empty()
+        || purpose == ResourceTransitionPurpose::FunctionBoundary
+    {
         None
+    } else {
+        if purpose == ResourceTransitionPurpose::SuspendedWorker {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "mutex guards cannot transfer across a worker boundary".into(),
+            )));
+        }
+        let (guards, requirements) = match super::mutexes::guard_transfers::GuardCall::prepare(
+            caller_state,
+            interface,
+            &mut checked_required_resources,
+            required_resources,
+            assumptions,
+            budget,
+        ) {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(Err(error)),
+        };
+        required_resources = requirements;
+        Some(guards)
     };
     // Role is section semantics, not a decoration on the access mode.  A
     // viewed fact can only be borrowed, while an owned fact may be either a
@@ -15206,6 +15202,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &stable_requirements,
             interface.composite_resource_definitions(),
             &caller_state.program_point(),
+            &caller_state.borrow_bindings(),
             assumptions,
         )
     } else {
@@ -15213,7 +15210,10 @@ fn prepare_contract_resource_transfer_unexplained(
     };
     let stable_view_plan = if purpose.lends() {
         let (ledger, caller) = match (
-            caller_state.borrow_ledger().cloned(),
+            guard_call
+                .as_ref()
+                .and_then(|guards| guards.borrows.clone())
+                .or_else(|| caller_state.borrow_ledger().cloned()),
             caller_state.borrow_participant(),
         ) {
             (Some(ledger), Some(caller)) => (ledger, caller),
@@ -15236,6 +15236,8 @@ fn prepare_contract_resource_transfer_unexplained(
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
         let bindings = caller_state.borrow_bindings();
+        // Built once, by the first head this call lends.
+        let held_partition = std::cell::LazyCell::new(|| caller_state.held_partition(assumptions));
         let composite_backings = {
             let mut backings = BTreeMap::new();
             for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
@@ -15376,12 +15378,19 @@ fn prepare_contract_resource_transfer_unexplained(
                         "composite borrow frontier is not a checked expansion".to_string(),
                     )));
                 };
+                // A body read from cells the head does not own can have moved
+                // onto another owner since the head was folded.
+                let backing = if definition.footprint_reads_only_owned_cells {
+                    backing.held_in(&held_partition)
+                } else {
+                    backing
+                };
                 checked_view_frontier.extend(frontier_pieces);
                 backings.insert(support, backing);
             }
             backings
         };
-        match plan_stable_view_transfer_with_protocol_effect(
+        match plan_stable_view_transfer_with_guard_inputs(
             &planning_resources,
             &stable_requirements,
             assumptions,
@@ -15391,15 +15400,9 @@ fn prepare_contract_resource_transfer_unexplained(
             &bindings,
             &composite_backings,
             purpose == ResourceTransitionPurpose::SuspendedWorker,
-            helper_call.is_some(),
+            guard_call.as_ref().map(|guards| &guards.storage),
         ) {
             Ok(mut plan) => {
-                if helper_call.is_some()
-                    && (plan.has_stable_views() || !plan.transferred_holds.is_empty())
-                {
-                    return Ok(Err(RuntimeError::FunctionContract(
-                        "unsupported mutex helper call: stable views and borrowing resources are not supported".into())));
-                }
                 for use_plan in &plan.mutex_uses {
                     let fact = use_plan.source_resource();
                     let mutex = match fact.resource() {
@@ -15839,7 +15842,7 @@ fn prepare_contract_resource_transfer_unexplained(
         ConsumedCellReturns::default()
     };
     Ok(Ok(FunctionResourceTransfer {
-        helper_call,
+        guard_call,
         borrowed_inputs,
         consumed_inputs,
         empty_owned_input_indices: definitionally_empty_owned
@@ -19269,10 +19272,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // composition alone cannot express separation from the outer frame.
         // Publish only after lowering the body: temporary body assumptions
         // must not prepare indexes over the unrelated caller frame.
-        facts.extend(next.resources.observable_facts_assuming_valid(assumptions));
+        facts.extend(next.observable_facts_assuming_valid(assumptions));
     }
     let mut seen = BTreeSet::new();
-    let semantic_facts = if unfold {
+    let mut semantic_facts: Vec<Proposition> = if unfold {
         // These are consequences of the held instance, already justified by
         // this exchange. Deduplicate only the produced batch; ordinary fact
         // admission handles facts already held by the caller. Asking whether
@@ -19442,6 +19445,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             entry_assumptions,
         );
         next.keep_memory_of(&named);
+    }
+    // A member's rewrite publishes only its own checked facts.
+    if !definition.is_authorized() {
+        let children = introduced_children
+            .into_iter()
+            .map(|child| ResourceFact::own(Resource::Instance(child)))
+            .collect::<Vec<_>>();
+        let extent = evaluated
+            .iter()
+            .map(|checked| &checked.fact)
+            .chain(&children);
+        if unfold {
+            next.remember_opened_extent(state, folded.resource(), extent, definitions);
+        } else {
+            semantic_facts.extend(next.extents_kept_since_opened(
+                state,
+                folded.resource(),
+                extent,
+                definitions,
+                assumptions,
+            ));
+        }
     }
     Ok(ResourceInstanceRewriteResult {
         state: next,
@@ -20616,12 +20641,10 @@ pub(super) fn function_return_resources_definitionally_established(
     ) {
         return Err(Some(Box::new(error)));
     }
-    if check_mutex_helper_body_return(
+    if super::mutexes::guard_transfers::check_return(
         caller_state,
         &claim_return_state,
         function.contract_interface(),
-        &assumptions,
-        &mut budget,
     )
     .is_err()
     {
@@ -20673,7 +20696,8 @@ pub(super) fn function_return_resources_definitionally_established(
             ) else {
                 return Err(None);
             };
-            if super::mutexes::helper_contracts::permits_return(return_state) {
+            if super::mutexes::guard_transfers::exports_use(return_state, binding, &identity.mutex)
+            {
                 continue;
             }
             if ledger
@@ -20840,63 +20864,6 @@ pub(super) fn jointly_consume_returned_resource_units(
         remaining = next;
     }
     true
-}
-
-fn check_mutex_helper_body_return(
-    entry: &ExecutionState,
-    returned: &ExecutionState,
-    interface: &FunctionContractInterface,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> Result<(), RuntimeError> {
-    use super::mutexes::helper_contracts::{self, HelperEffect};
-    let Some(contract) = helper_contracts::classify(interface)
-        .map_err(|message| RuntimeError::FunctionContract(message.into()))?
-    else {
-        return Ok(());
-    };
-    match contract.effect {
-        HelperEffect::Acquire => {
-            if !helper_contracts::same_export_permission(entry, returned)
-                || !helper_contracts::permits_return(returned)
-            {
-                return Err(RuntimeError::FunctionContract(
-                    "acquiring helper must return its owned acquired guard and lifetime dependency"
-                        .into(),
-                ));
-            }
-            let actual = helper_contracts::exported_guard(returned).expect("checked export");
-            let expected = evaluate_function_resource_spec_with_entry(
-                entry,
-                returned,
-                &contract.guard,
-                assumptions,
-                budget,
-            )
-            .map_err(|_| {
-                RuntimeError::FunctionContract(
-                    "mutex helper output evaluation exceeded its budget".into(),
-                )
-            })??;
-            if expected != actual {
-                return Err(RuntimeError::MissingResource {
-                    resource: Box::new(expected),
-                });
-            }
-        }
-        HelperEffect::Release => {
-            if returned
-                .opaque_mutex_acquisitions
-                .as_ref()
-                .is_some_and(|held| held.has_local_hold(returned.borrow_participant))
-            {
-                return Err(RuntimeError::FunctionContract(
-                    "releasing helper must discharge its consumed guard acquisition".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Whether `available` supplies `required` by its definition: directly, or,
@@ -24177,6 +24144,25 @@ mod resource_argument_point_tests;
 #[cfg(test)]
 mod tactic_point_tests;
 
+/// The value of a computed argument, its reads of written cells taken as the
+/// values stored there. An argument with no quotient is evaluated that way
+/// already, and the two must name one resource.
+fn argument_with_stored_values(path: &super::spec::SpecExpressionPath) -> ExecutionValue {
+    let mut value = path.value.clone();
+    for fact in &path.facts {
+        if fact.is_logical_read_equation()
+            && let Proposition::ConditionIs(equation, true) = fact.proposition()
+            && let Some((_, [read, _])) = equation.producer_view().root().machine_predicate_roots()
+            && let Some((_, word)) = value.machine()
+            && let Some(resolved) =
+                super::proof::equality_rewrite::read_replaced_by_stored_value(word, read)
+        {
+            value = ExecutionValue::Shared(resolved);
+        }
+    }
+    value
+}
+
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -24223,20 +24209,26 @@ fn evaluate_function_declared_resource_spec(
             };
             // Checked specification arithmetic retains its requirements
             // even when the contract states them. Use only the incoming
-            // context, never facts from the value's own evaluation path.
-            if !path.facts.is_empty()
+            // context, never facts from the value's own evaluation path. A
+            // read's own equation, such as the value last stored there, is no
+            // condition on the argument.
+            if path.facts.has_path_conditions()
                 || path.obligations.iter().any(|obligation| {
-                    !ProofObligation::evaluation_requirement_is_established(
-                        assumptions,
-                        obligation.proposition(),
-                    )
+                    !super::loops::held_body_defines_read(obligation, assumptions)
+                        && !ProofObligation::evaluation_requirement_is_established(
+                            assumptions,
+                            obligation.proposition(),
+                        )
                 })
             {
                 return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
             }
-            computed = ProgramExpression::value(path.value.clone());
+            for fact in &path.facts {
+                fact.retain_pointer_read_definition(assumptions);
+            }
+            computed = ProgramExpression::value(argument_with_stored_values(path));
             &computed
         };
         let written = argument;
@@ -26334,19 +26326,12 @@ fn contract_exit_outcome_with_boundary_transfer(
         ) {
             return Ok(Err(error));
         }
-        let entry = bind_program_function_arguments(caller_state, function, &argument_values)
-            .ok_or(RuntimeError::TypeMismatch);
-        match entry.and_then(|entry| {
-            check_mutex_helper_body_return(
-                &entry,
-                state,
-                function.contract_interface(),
-                assumptions,
-                budget,
-            )
-        }) {
-            Ok(()) => {}
-            Err(error) => return Ok(Err(error)),
+        if let Err(error) = super::mutexes::guard_transfers::check_return(
+            caller_state,
+            state,
+            function.contract_interface(),
+        ) {
+            return Ok(Err(error));
         }
     }
     let callee_state = if let Some(receipt) = checked_transfer {

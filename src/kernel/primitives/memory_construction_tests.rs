@@ -80,6 +80,29 @@ fn memory_constructions_cover_non_transition_producers() {
 }
 
 #[test]
+fn padded_entry_storage_retains_the_origin_of_its_recorded_cells() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let start = Address::symbolic(Variable(990_813));
+    let padding = ObjectPadding::outside_runs(8, [(0, 4)]).unwrap();
+    let recorded = SymbolicMemory::new();
+    let storage = recorded
+        .clone()
+        .with_object_padding(&start, Some(1), &padding);
+    let untouched = storage.with_cells_of(&recorded);
+    assert!(untouched.same_storage_roots(&storage));
+    assert_explained(&untouched);
+    let input = recorded.store(start, crate::kernel::test_terms::int32_literal_value(7));
+    let mixed = storage.with_cells_of(&input);
+    assert!(Arc::ptr_eq(&mixed.cells, &input.cells));
+    assert!(Arc::ptr_eq(&mixed.heap, &storage.heap));
+    assert!(mixed.pending_steps.is_none());
+    assert_explained(&mixed);
+    let restored = mixed.with_cells_of(&storage);
+    assert!(restored.same_storage_roots(&storage));
+    assert_explained(&restored);
+}
+
+#[test]
 fn construction_metadata_does_not_change_memory_identity_or_proof_edges() {
     let _session = crate::kernel::VerificationSession::enter();
     let original = SymbolicMemory::new().with_block("local:identity", 4);
