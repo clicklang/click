@@ -4203,3 +4203,4 @@ generated in resource bodies. Speed not measured.
 - 11:35 (real, 12-28): 421 everyday sets unchanged; hand merge over 380+381 on a430638ab4 trivial (scaling-test file only), gate + recount running (lane 26).
 - 11:39 (real, 12-28): lane 26 corrects: 381 and 421 DO conflict in functions.rs (two small places); correct tree now building. 46/95 b602a7c6d3: 18,223 programs, 0 false, none lost.
 - 11:43 (real, 12-28): NEW HASHES: 419 = 3722cbced3d05868d0e45587950e29ac1e6f7aed, 423 = 92562c346de900a59aab5e31803686bd79e8be33 (on 419); gate/Clippy/corpus running; lanes 21, 7, 17, 3 rerun.
+- 11:49 (real, 12-28): lane 29 follow-up aab1052233 (119 lines) + row 429 e451a23d1f (28 lines; not our regression, predates #8041), local, gate + lane 7's 3,771 running; both after 380+381.
