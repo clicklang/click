@@ -4215,3 +4215,4 @@ generated in resource bodies. Speed not measured.
 - 11:57 (real, 12-28): 423 92562c346d HOLDS (lane 21, all break/return/continue/switch exits; goto/catch joins unreachable). Lane 21: reduces two C++ try tool defects (user's yes later).
 - 11:57 (real, 12-28): 421 attacked by lane 20: nothing new introduced (confirm), leftovers match + loop-replaced block. Panic 'missing resource registration at memory input admission' -> lane 20 fixes (user's yes).
 - 12:00 (real, 12-28): 380+381+421 on master = ca28f209df (lane 26 branch), gate + recount waiting on a build; lane 3 has it. 421 also needs separate() when the caller holds a view of other memory (as fieldless already).
+- 12:10 (real, 12-28): 429's refusal CONFIRMED from #7994 (7ec27e61b2 vs parent); fix e451a23d1f stands; gate rerunning.
