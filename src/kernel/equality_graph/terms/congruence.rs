@@ -2188,14 +2188,14 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
-    /// The class of the opaque bounds `origin` names.
-    pub(in crate::kernel::equality_graph) fn bounds_owner_class(
+    /// Register the opaque bounds `origin` names.
+    pub(in crate::kernel::equality_graph) fn register_bounds_owner(
         &mut self,
         origin: &crate::kernel::Address,
     ) -> u64 {
         let node = self.bounds_owner_node(origin);
         self.register_pending_loads();
-        self.root(node)
+        node
     }
 
     fn provenance_node(&mut self, origin: &crate::kernel::Address) -> u64 {

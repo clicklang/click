@@ -166,19 +166,19 @@ impl EqualityGraph {
         {
             return;
         }
-        let mut keys = Self::object_type_keys(proposition);
-        let predicate = Self::pointer_predicate_key(proposition);
-        keys.extend(predicate.iter().cloned());
-        if keys.is_empty() {
+        let register = |(pointer, key)| (self.register_address(&pointer), key);
+        let keys = Self::object_type_keys(proposition)
+            .into_iter()
+            .map(register)
+            .collect::<Vec<_>>();
+        let predicate = Self::pointer_predicate_key(proposition).map(register);
+        if keys.is_empty() && predicate.is_none() {
             return;
-        }
-        for (pointer, _) in &keys {
-            self.address_class(pointer);
         }
         let coverage = Self::coverage_extent(proposition);
         if let Some((_, start, end)) = &coverage {
-            self.address_class(start);
-            self.address_class(end);
+            self.register_address(start);
+            self.register_address(end);
         }
         let mut state = self.state.lock().expect("equality graph");
         let condition = matches!(proposition, Proposition::ConditionIs(..));
@@ -188,12 +188,16 @@ impl EqualityGraph {
             &mut state.pointer_fact_inputs
         };
         let order = (condition, inputs.insert(source));
-        for (pointer, key) in keys {
-            let address = state.register_pointer_address(&pointer);
-            state.terms.admit_pointer_fact(address, key, order, source);
+        let predicate_address = predicate.as_ref().map(|(address, _)| *address);
+        for (address, key) in keys.into_iter().chain(predicate) {
+            state
+                .terms
+                .admit_pointer_fact(address.0, key, order, source);
         }
         if let Some((origin, start, end)) = coverage {
-            state.admit_coverage_range(&origin, [&start, &end], order.1, source);
+            // A coverage fact's predicate key names its bounds owner.
+            let owner = predicate_address.expect("coverage bounds owner");
+            state.admit_coverage_range((&origin, owner), [&start, &end], order.1, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -202,9 +206,8 @@ impl EqualityGraph {
             && matches!(&(
                 arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if term_source_0.pointer_value().is_some() && values.iter().all(|value| matches!(value, Term::ProgramValue(_))))
         {
-            let address = state.register_pointer_address(&predicate.expect("contract pointer").0);
             state.terms.admit_pointer_fact(
-                address,
+                predicate_address.expect("contract pointer").0,
                 terms::PointerFactKey::FunctionContracts,
                 order,
                 source,
@@ -217,14 +220,12 @@ impl EqualityGraph {
         pointer: &Address,
         key: &terms::PointerFactKey,
     ) -> terms::PointerFactBucket {
-        let address = self
-            .address_class(pointer)
-            .expect("registered pointer address");
+        let address = self.register_address(pointer);
         self.state
             .lock()
             .expect("equality graph")
             .terms
-            .pointer_facts(address, key)
+            .pointer_facts(address.0, key)
     }
 
     pub(in crate::kernel) fn knows_pointer_predicate(
@@ -350,31 +351,45 @@ impl EqualityGraph {
         position: &Address,
         bytes: u32,
     ) -> Vec<Proposition> {
-        for pointer in [address, position] {
-            self.address_class(pointer);
-        }
-        let own = self.address_class(origin);
-        let mut state = self.state.lock().expect("equality graph");
-        let (Some(operand), Some(place)) = (state.canonical(address), state.canonical(position))
-        else {
+        let Some(query) = self.prepare_coverage_query(origin, address, position) else {
             return Vec::new();
         };
-        let candidates =
-            state
-                .terms
-                .coverage_candidates(origin, [&operand, &place], &position.offset, bytes);
-        drop(state);
-        let mut facts = Vec::new();
-        for source in candidates {
-            crate::instrumentation::record_deterministic_work(1);
-            let fact = source.proposition();
-            if let Some((name, ..)) = Self::coverage_extent(fact)
-                && self.address_class(&name) != own
-            {
-                facts.push(fact.clone());
-            }
-        }
+        let state = self.state.lock().expect("equality graph");
+        let facts = state.terms.coverage_candidates(&query, bytes);
         facts
+            .iter()
+            .map(|source| source.proposition().clone())
+            .collect()
+    }
+
+    /// Register the terms a coverage lookup reads. `None` if no coverage is
+    /// filed under these bounds, or a pointer has no canonical spelling.
+    fn prepare_coverage_query(
+        &self,
+        origin: &Address,
+        address: &Address,
+        position: &Address,
+    ) -> Option<terms::CoverageQuery> {
+        let owner = self.register_address(origin);
+        let bounds = {
+            let mut state = self.state.lock().expect("equality graph");
+            let bounds = state.terms.register_bounds_owner(origin);
+            if !state.terms.has_coverage(bounds) {
+                return None;
+            }
+            bounds
+        };
+        for pointer in [address, position] {
+            self.register_address(pointer);
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        let operand = state.canonical(address)?;
+        let place = state.canonical(position)?;
+        Some(state.terms.prepare_coverage_query(
+            [owner.0, bounds],
+            [&operand, &place],
+            &position.offset,
+        ))
     }
 
     /// Call consumers use the same class-bucket mechanism as predicates.
@@ -411,7 +426,7 @@ impl EqualityGraph {
 impl EqualityGraphState {
     fn admit_coverage_range(
         &mut self,
-        origin: &Address,
+        (origin, owner): (&Address, RegisteredAddress),
         [start, end]: [&Address; 2],
         order: usize,
         source: &std::sync::Arc<dyn terms::PointerFactSource>,
@@ -422,7 +437,7 @@ impl EqualityGraphState {
         let order = u64::try_from(order).expect("pointer fact ordinal");
         if self
             .terms
-            .admit_coverage_range(origin, [start, end], order, source)
+            .admit_coverage_range((origin, owner.0), [start, end], order, source)
             && let Some(block) = block
         {
             // A block merge moves the lighter block, so its ranges count.

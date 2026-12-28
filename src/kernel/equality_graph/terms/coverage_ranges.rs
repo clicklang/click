@@ -15,9 +15,27 @@ use crate::kernel::primitives::{AddressCoordinate, ReadIntervals};
 /// symbolic part is related to. `None` for a start with no symbolic part.
 type Spot = (AddressBase, Option<u64>);
 
-/// One filed fact. Its start is in its block representative's coordinates.
+/// A registered place: a block, the term of a start's symbolic part, and the
+/// constant past it. Its spot follows later merges.
+struct Place {
+    block: AddressBase,
+    part: Option<u64>,
+    constant: i128,
+}
+
+/// The registered terms of one lookup. Reading them back changes nothing.
+pub(in crate::kernel::equality_graph) struct CoverageQuery {
+    owner: u64,
+    bounds: u64,
+    position: Place,
+    anchors: Vec<Place>,
+}
+
+/// One filed fact. Its start is in its block representative's coordinates,
+/// and `owner` is the registered address of the pointer it names.
 #[derive(Clone)]
 struct Filed {
+    owner: u64,
     source: Arc<dyn PointerFactSource>,
     start: AffineOffset,
     length: Option<i128>,
@@ -185,19 +203,32 @@ impl CoverageRanges {
 }
 
 impl TermClasses {
-    /// The spot of a canonical offset in `block`, and the place there.
-    fn coverage_spot(&mut self, block: &AddressBase, offset: &AffineOffset) -> (Spot, i128) {
-        let Some((part, constant)) = split_constant(offset) else {
-            return ((block.clone(), None), offset.constant);
+    /// Register the symbolic part of a canonical offset in `block`.
+    fn register_place(&mut self, block: &AddressBase, offset: &AffineOffset) -> Place {
+        let split = split_constant(offset);
+        let (part, constant) = split.map_or((None, offset.constant), |(part, constant)| {
+            (Some(self.intern(&part)), constant)
+        });
+        Place {
+            block: block.clone(),
+            part,
+            constant,
+        }
+    }
+
+    fn spot(&self, place: &Place) -> (Spot, i128) {
+        let Some(part) = place.part else {
+            return ((place.block.clone(), None), place.constant);
         };
-        let class = self.class_of(&part);
-        let (root, at) = self.freed_places.place(class);
-        ((block.clone(), Some(root)), at.saturating_add(constant))
+        let (root, at) = self.freed_places.place(self.root(part));
+        let at = at.saturating_add(place.constant);
+        ((place.block.clone(), Some(root)), at)
     }
 
     fn file_coverage(&mut self, class: u64, block: &AddressBase, order: u64, filed: Filed) {
-        let (spot, at) = self.coverage_spot(block, &filed.start);
-        // Finding the spot interns a term, which can join the bounds class.
+        let place = self.register_place(block, &filed.start);
+        let (spot, at) = self.spot(&place);
+        // Registering the place can join the bounds class.
         let class = self.root(class);
         if let Some(place) = spot.1 {
             self.freed_places.count_range(place);
@@ -212,7 +243,7 @@ impl TermClasses {
     /// False if it is already here or its start has no canonical spelling.
     pub(in crate::kernel::equality_graph) fn admit_coverage_range(
         &mut self,
-        origin: &crate::kernel::Address,
+        (origin, owner): (&crate::kernel::Address, u64),
         [start, end]: [Option<CanonicalPointer>; 2],
         order: u64,
         source: &Arc<dyn PointerFactSource>,
@@ -226,8 +257,9 @@ impl TermClasses {
         let length = end
             .filter(|end| end.representative == start.representative)
             .and_then(|end| end.offset.constant_difference(&start.offset));
-        let class = self.bounds_owner_class(origin);
+        let class = self.register_bounds_owner(origin);
         let filed = Filed {
+            owner,
             source: source.clone(),
             start: start.offset,
             length,
@@ -267,47 +299,64 @@ impl TermClasses {
         }
     }
 
-    /// At most eight facts that may cover the `bytes` at `position`: one of
-    /// constant length around it, and the nearest that starts at or before the
-    /// position, the pointer it is formed from, or the position without its
-    /// indices, as `p[0..n]` does for `p[i]`.
-    pub(in crate::kernel::equality_graph) fn coverage_candidates(
+    /// Whether any range is filed under the registered bounds.
+    pub(in crate::kernel::equality_graph) fn has_coverage(&self, bounds: u64) -> bool {
+        self.coverage_ranges
+            .classes
+            .contains_key(&self.root(bounds))
+    }
+
+    /// Register the places a lookup starts from: the position, and its
+    /// anchors. Those are the pointer it is formed from, and the position
+    /// without its symbolic part or without the indices added to its pointer,
+    /// as `p[0..n]` does for `p[i]`.
+    pub(in crate::kernel::equality_graph) fn prepare_coverage_query(
         &mut self,
-        origin: &crate::kernel::Address,
+        [owner, bounds]: [u64; 2],
         [operand, position]: [&CanonicalPointer; 2],
         written: &AddressOffset,
-        bytes: u32,
-    ) -> Vec<Arc<dyn PointerFactSource>> {
-        crate::instrumentation::record_deterministic_work(1);
-        let class = self.bounds_owner_class(origin);
-        if !self.coverage_ranges.classes.contains_key(&class) {
-            return Vec::new();
-        }
+    ) -> CoverageQuery {
         let block = &position.representative;
         let mut anchors = vec![AffineOffset::constant(position.offset.constant)];
         if operand.representative == *block {
             anchors.push(operand.offset.clone());
         }
-        // The position less the indices added to its pointer.
         anchors.extend(split_pointer(written).and_then(|(_, mut indices)| {
             indices.constant = 0;
             position.offset.checked_sub(&indices)
         }));
-        let (spot, at) = self.coverage_spot(block, &position.offset);
-        let anchors = anchors
-            .iter()
-            .map(|anchor| self.coverage_spot(block, anchor))
-            .collect::<Vec<_>>();
-        let class = self.root(class);
-        let Some(spots) = self.coverage_ranges.classes.get(&class) else {
+        CoverageQuery {
+            owner,
+            bounds,
+            position: self.register_place(block, &position.offset),
+            anchors: anchors
+                .iter()
+                .map(|anchor| self.register_place(block, anchor))
+                .collect(),
+        }
+    }
+
+    /// At most eight facts that may cover the `bytes` at the position: one of
+    /// constant length around it, and the nearest that starts at or before the
+    /// position or one of its anchors. A fact in the owner's own address class
+    /// is left out. Reads only what the query registered.
+    pub(in crate::kernel::equality_graph) fn coverage_candidates(
+        &self,
+        query: &CoverageQuery,
+        bytes: u32,
+    ) -> Vec<Arc<dyn PointerFactSource>> {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(spots) = self.coverage_ranges.classes.get(&self.root(query.bounds)) else {
             return Vec::new();
         };
+        let (spot, at) = self.spot(&query.position);
         let mut facts = Vec::new();
         if let Some(ranges) = spots.get(&spot) {
             facts.extend(ranges.around(at, bytes));
             facts.extend(ranges.nearest_open(at));
         }
-        for (other, at) in anchors {
+        for anchor in &query.anchors {
+            let (other, at) = self.spot(anchor);
             if other != spot
                 && let Some(ranges) = spots.get(&other)
             {
@@ -317,9 +366,14 @@ impl TermClasses {
         }
         facts.sort_unstable();
         facts.dedup();
+        let own = self.root(query.owner);
         facts
             .iter()
-            .filter_map(|fact| self.coverage_ranges.facts.get(fact))
+            .filter_map(|fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                self.coverage_ranges.facts.get(fact)
+            })
+            .filter(|filed| self.root(filed.owner) != own)
             .map(|filed| filed.source.clone())
             .collect()
     }

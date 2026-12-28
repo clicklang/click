@@ -6,18 +6,24 @@ use super::*;
 
 #[test]
 fn suspended_mutex_share_recovery_scales_with_worker_count() {
+    use crate::kernel::mutexes::{MutexContext, follow_joined_uses};
+    let mutex = Address::symbolic(Variable(100));
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let ledger = BorrowLedger::new();
         let caller = ledger.fresh_participant().unwrap();
         let worker = ledger.fresh_participant().unwrap();
-        let resources = ResourceContext::new().unchecked_with_fact(owner());
+        let state = MutexContext::new(ExecutionState::new())
+            .initialize_empty(mutex.clone(), 40)
+            .unwrap()
+            .into_state();
+        let owner = state.resources.mutex_live_at(&mutex).unwrap().clone();
         let assumptions = PureFactContext::new();
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let mut ledger = ledger;
-                let mut resources = resources;
-                let mut source = owner();
+                let mut resources = state.resources.clone();
+                let mut source = owner.clone();
                 let mut workers = Vec::new();
                 for _ in 0..size {
                     let plan = MutexUseCallTransfer::prepare_suspended(
@@ -31,30 +37,46 @@ fn suspended_mutex_share_recovery_scales_with_worker_count() {
                     .unwrap();
                     ledger = plan.ledger.clone();
                     resources = plan.caller_resources.clone();
-                    source = resources
-                        .mutex_use_at(&Address::symbolic(Variable(100)))
-                        .unwrap()
-                        .clone();
+                    source = resources.mutex_use_at(&mutex).unwrap().clone();
                     workers.push(plan);
                 }
-                // Oldest first exercises the final climb across all returned siblings.
+                let mut held = MutexContext::new(
+                    state
+                        .with_resource_context(resources)
+                        .with_borrow_participant(Some(caller))
+                        .with_borrow_ledger(Some(ledger)),
+                )
+                .acquire_selected(&mutex, Some(&source), None, &assumptions)
+                .unwrap()
+                .into_state();
+                // Oldest first leaves a chain to reunite at the end. Collect
+                // the other half newest first to move the pin at each merge.
+                workers[size / 2..].reverse();
                 for plan in workers {
                     let returned = plan
                         .finish_suspended_checked_ledger(
-                            ledger,
-                            resources,
+                            held.borrow_ledger.take().unwrap(),
+                            std::mem::take(&mut held.resources),
                             &plan.callee_resources,
+                            held.mutex_ledger.as_ref(),
                             &assumptions,
                         )
                         .unwrap();
-                    ledger = returned.ledger;
-                    resources = returned.caller_resources;
+                    held.borrow_ledger = Some(returned.ledger);
+                    held.resources = returned.caller_resources;
+                    follow_joined_uses(&mut held, &returned.authority_updates);
                 }
                 assert!(
-                    resources
-                        .unique_owned_occurrence_for_fact(&owner())
+                    held.resources
+                        .unique_owned_occurrence_for_fact(&owner)
                         .is_some()
                 );
+                let held = MutexContext::new(held);
+                assert!(held.destroy(&mutex, &assumptions).is_err());
+                held.release_selected(&mutex, Some(&owner), None, &assumptions)
+                    .unwrap()
+                    .destroy(&mutex, &assumptions)
+                    .unwrap();
             })
         });
         samples.push((size, work, persistent));
