@@ -4294,3 +4294,4 @@ generated in resource bodies. Speed not measured.
 - 15:44 (real, 12-28): 421 page+PR texts saved for d0775df614. cv, lc NOT finished: started now (item 3 waits). 3 false left: loop forgets a cell holds a freed pointer -> lane 23 (with 430). Pre-existing growth in retiring blocks 629/3,283/25,179 for 2/8/32: later list.
 - 15:44 (real, 12-28): lane 7: internal error for uninitialized((p + (j + 1))[0..1]) in a contract (false refusal; p[j+1..j+2] works); offered to lane 13; later list.
 - 15:46 (real, 12-28): lane 12: 2 accepted on d0775df614 AND master: extern that frees a block it receives only in part (mutex in the rest); needs an untrue extern contract as far as known; lane 12 tries a verified one. cv/lc ~300 of 3,000.
+- 15:47 (real, 12-28): 388/9459801ea2 on lane 7's 1,490: 0 of 639 false, 835 of 851 correct = no loss; loop-index loses 99 of 410 still (a[i] in loops). 437 narrow trial 1378f18d42 built.
