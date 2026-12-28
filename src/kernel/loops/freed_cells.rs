@@ -87,6 +87,63 @@ fn holds(cell: &Address, range: &MemoryRange, assumptions: &PureFactContext) -> 
     assumptions.pointer_access_in_held_range(cell, POINTER as u32, range)
 }
 
+/// The range of `constant` and `parts` added up, from the ranges the facts give the indexes.
+fn bytes_from(
+    constant: i64,
+    parts: &[&AddressOffset],
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    parts
+        .iter()
+        .try_fold((constant, constant), |(low, high), part| {
+            let (first, second) = match part.view() {
+                OffsetView::Int32Scaled { index, byte_width } => {
+                    let (first, second) = index_range(index.operand_view(), assumptions)?;
+                    (
+                        first.checked_mul(byte_width)?,
+                        second.checked_mul(byte_width)?,
+                    )
+                }
+                _ => assumptions.indexed_byte_displacement(part)?,
+            };
+            Some((
+                low.checked_add(first.min(second))?,
+                high.checked_add(first.max(second))?,
+            ))
+        })
+}
+
+/// The range of an index. That of a sum or a difference such as `1 - k` is
+/// found from its parts.
+fn index_range(
+    index: crate::kernel::MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    use crate::kernel::assumptions::SignedConstantResolution;
+    crate::instrumentation::record_deterministic_work(1);
+    if let Some((_, SignedConstantResolution::Known(value))) = assumptions
+        .equality_graph
+        .scalar_normalization_class_view(index)
+    {
+        return Some((value, value));
+    }
+    if let Some(range) = assumptions.indexed_constant_interval_view(index, false) {
+        return Some(range);
+    }
+    let (MachineIntegerType::Int32, op, [left, right]) = index.binary()? else {
+        return None;
+    };
+    let left = index_range(left, assumptions)?;
+    let right = index_range(right, assumptions)?;
+    let (low, high) = match op {
+        MachineBinaryOp::Add => (left.0 + right.0, left.1 + right.1),
+        MachineBinaryOp::Subtract => (left.0 - right.1, left.1 - right.0),
+        _ => return None,
+    };
+    // Outside an `int` the machine value is another one.
+    (low >= i64::from(i32::MIN) && high <= i64::from(i32::MAX)).then_some((low, high))
+}
+
 impl LeftCell {
     fn of(
         cell: &Address,
@@ -204,8 +261,14 @@ impl LeftCell {
                 };
                 // The facts place each: `a[k]` and `a[1 - k]` where `k` is 0.
                 let apart_by_place = || {
-                    let (from, to) = assumptions.indexed_byte_displacement(&cell.offset)?;
-                    let (start, end) = assumptions.indexed_byte_displacement(&root.offset)?;
+                    let mut indexes = summands(&cell.offset).1;
+                    let mut own = summands(&root.offset).1;
+                    own.retain(|part| {
+                        let shared = indexes.iter().position(|other| other == part);
+                        shared.map(|shared| indexes.remove(shared)).is_none()
+                    });
+                    let (from, to) = bytes_from(constant_part(cell), &indexes, assumptions)?;
+                    let (start, end) = bytes_from(constant_part(root), &own, assumptions)?;
                     let (low, high) = (*span)?;
                     Some(
                         from >= end.checked_add(high)?.checked_add(POINTER)?
