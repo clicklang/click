@@ -4187,3 +4187,4 @@ generated in resource bodies. Speed not measured.
 - 10:50 (real, 12-28): row 330 in C++ too (lane 21): reinterpret_cast<std::byte*>(e) + n unchecked; UB only there (no wrong value reachable: no pointer comparison in the C++ front end); Rust not reachable; one kernel fix should cover both. Program NOT to be pushed.
 - 10:54 (real, 12-28): lane 21 rediscovered row 423 independently (also C++); tests its set on c2f7e358bc.
 - 10:57 (real, 12-28): freed-pointer rule/388: next-pass check linear via TouchIndex; REAL LOSS to fix first: a[k] after 8+ stores (search gives up); design: per-block list of cells holding its pointer, marked at free (lane 23 builds once lane 29 agrees).
+- 10:58 (real, 12-28): check-in; no user answer yet. 421 corrected version (lane 26, gate running, no hash yet): 1,000 random: false 220 -> 84 accepted (136 refused), correct lost 40 of 224 (34 only accepted via the hole, 6 real).
