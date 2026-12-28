@@ -4278,3 +4278,4 @@ generated in resource bodies. Speed not measured.
 - 14:55 (real, 12-28): lane 14 pushes #7710 merges to claude/soundness-14-private-merge, NOT the PR branch; lane 20 recounts 1,500 programs on dfdb564544 for the page.
 - 15:04 (real, 12-28): 330 lane 1 bcb5b0b5c6 local: 567 lines without the block fact, 14 mdtests (5 wait), docs drafted; waits for USER (rule + ec644722d). Lane 1 idle -> helps count 437/430 losses? asked: review 436.
 - 15:08 (real, 12-28): 46/95 now SEVERE: lane 1 has a complete program, no extern, proved 1 but clang -O1..-O3 prints 0 (DO NOT PUSH). Lane 1 runs it + 3 variants on bb43eea77f. Put 46/95 at the top of the next list.
+- 15:18 (real, 12-28): bb43eea77f refuses lane 1's wrong-result program + 9 variants, twins pass. #7902 clean (older hole).
