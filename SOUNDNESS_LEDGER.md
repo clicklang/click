@@ -4022,3 +4022,4 @@ generated in resource bodies. Speed not measured.
 - 02:43 (real, 12-28): lane 19 on #8122-#8124+#8127: 0 of 1,165 false, 218 more correct verify, 0 lost at random; row 419 added (six undefined comparisons). #8122 also newly refuses 3 correct shapes (q viewed in folded resource, in two resources, only allocation(q,4)). 416 holes, 364 fixed.
 - 02:45 (real, 12-28): row 420 added (fold launders an unwritten cell at a variable index) -> lane 3. 417 holes, 364 fixed.
 - 02:49 (real, 12-28): 46/95 new head 5d95217301 closes lane 26's hole (suite 11,426, Clippy); lanes 26, 20, 17 attack. Page held until cleared.
+- 02:55 (real, 12-28): lane 17: verified waits + held locks 0 of 171 false on #8125/base/master; #8125 verifies 19 of 23 correct waits (master 0). while(!ready) wait(); with a borrowed guard can't be spelt (missing feature).
