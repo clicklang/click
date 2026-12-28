@@ -4241,3 +4241,4 @@ generated in resource bodies. Speed not measured.
 - 13:15 (real, 12-28): lock rule page complete; waiting for lane 14's PR text and line count. #7710: 13 linux-rbtree files verify.
 - 13:17 (real, 12-28): lock rule: USER CHOICE rule (1,700 lines, 35/49) vs forget (575, 46/49, port needed) = item 15; recommend the rule, close call.
 - 13:22 (real, 12-28): 380 = 64745dcb44 (tests+docs on 311d341cff); 381 merges cleanly. Follow-ups' hash will change (quadratic cost fixed); trial totals restarted. LIST: item 15 (lock rule A/B) sent 13:18.
+- 13:22 (real, 12-28): ITEM 4 (421) ON HOLD: loses a correct everyday program (kept blk(p) owned in parts while blk(q) dropped); lane 26+12 one implementation, closing 433/434 too. C++ tool fixes 16f50cd848 (try-first loop, ~150 lines, kernel) and 27c77e1592 (outcomes message, 20 lines) -> next list. 'Dead either way' forms open on ca28f209df -> lane 29. 423 joins c?m:r and catch ok.

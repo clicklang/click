@@ -13,3 +13,4 @@ Lane 20 attack: 568 false: 528 refused, 40 left are all `match` (listed as open)
 Also: a caller holding a view of other memory while a call takes a block must state separate(...), as already without a field.
 TOGETHER WITH 380+381 (ca28f209df, gate running), 1,000 random: false refused 214 of 220 (421 alone 136; 380+381 40); correct lost 18 of 224 (421 alone 40; 380+381 0), 30 newly accepted. 6 false left: row 430's loop (2: freed before the loop, the loop forgets it because the pointer sits in a cell it owns). The 18: 11 refused without a field too, 7 = a call viewing a cell while taking a block. Hand sets: 45 of 50 false refused, 97 of 97 correct; 10 of 10 false, 91 of 91 correct.
 Lists with all three: 114 of 139 false refused, 0 of 241 correct lost; gate ok on ca28f209df.
+HOLD 13:23: loses f(p,q){drop(q)} holding blk(p) whose body owns the block in parts; new hash coming.
