@@ -1102,6 +1102,24 @@ mod call_havoc_local_retention_tests {
     }
 
     #[test]
+    fn a_state_that_distrusts_written_claims_is_not_the_one_that_trusts_them() {
+        let block: AddressBase = "local:distrusted".into();
+        let base = SymbolicMemory::new().with_block(block.clone(), 4);
+        let trusting = base.clone().store(
+            Address::new(block, AddressOffset::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(7),
+        );
+        let distrusting = trusting.clone().distrusting_written_claims();
+        assert!(!distrusting.eq_relative_to(&trusting, &base));
+        assert!(!distrusting.same_contents_relative_to(&trusting, &base));
+        let first = crate::kernel::primitives::intern_memory_ref(&trusting);
+        let second = crate::kernel::primitives::intern_memory_ref(&distrusting);
+        assert_ne!(first.arena_id(), second.arena_id());
+        assert!(!first.memory().holds_copied_unwritten());
+        assert!(second.memory().holds_copied_unwritten());
+    }
+
+    #[test]
     fn call_havoc_drops_explicitly_written_local_fields_and_keeps_disjoint_cells() {
         let block: AddressBase = "local:borrowed-guard".into();
         let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));

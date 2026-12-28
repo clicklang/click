@@ -10443,6 +10443,9 @@ impl std::hash::Hash for HeapMemory {
             "sealed_allocations".hash(state);
             self.sealed_allocations.hash(state);
         }
+        if self.holds_copied_unwritten {
+            "holds_copied_unwritten".hash(state);
+        }
     }
 }
 
@@ -10485,57 +10488,65 @@ impl HeapMemory {
     /// Equality of two heap states derived from `base`; see
     /// [`HashedOrdMap::eq_relative_to`].
     fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {
-        self.live_allocations
-            .eq_relative_to(&other.live_allocations, &base.live_allocations)
-            && self.deallocated_allocations.eq_relative_to(
+        // Keep this exhaustive: two states the arena takes for one lose
+        // whatever sets them apart.
+        let Self {
+            live_allocations,
+            deallocated_allocations,
+            pending_allocations,
+            pending_object_classes,
+            uninitialized_allocations,
+            uninitialized_objects,
+            dropped_objects,
+            padded_objects,
+            initialized,
+            zeroed_allocations,
+            zeroed_prefix_allocations,
+            zeroed_pending_allocations,
+            pending_reallocations,
+            // An index of `pending_reallocations`.
+            reallocating_blocks: _,
+            returned_allocations,
+            effective_types,
+            sealed_allocations,
+            holds_copied_unwritten,
+        } = self;
+        live_allocations.eq_relative_to(&other.live_allocations, &base.live_allocations)
+            && deallocated_allocations.eq_relative_to(
                 &other.deallocated_allocations,
                 &base.deallocated_allocations,
             )
-            && self
-                .pending_allocations
+            && pending_allocations
                 .eq_relative_to(&other.pending_allocations, &base.pending_allocations)
-            && self
-                .pending_object_classes
+            && pending_object_classes
                 .eq_relative_to(&other.pending_object_classes, &base.pending_object_classes)
-            && self.uninitialized_allocations.eq_relative_to(
+            && uninitialized_allocations.eq_relative_to(
                 &other.uninitialized_allocations,
                 &base.uninitialized_allocations,
             )
-            && self
-                .uninitialized_objects
+            && uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
-            && self
-                .dropped_objects
-                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
-            && self
-                .padded_objects
-                .eq_relative_to(&other.padded_objects, &base.padded_objects)
-            && self
-                .initialized
-                .eq_relative_to(&other.initialized, &base.initialized)
-            && self
-                .zeroed_allocations
+            && dropped_objects.eq_relative_to(&other.dropped_objects, &base.dropped_objects)
+            && padded_objects.eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && initialized.eq_relative_to(&other.initialized, &base.initialized)
+            && zeroed_allocations
                 .eq_relative_to(&other.zeroed_allocations, &base.zeroed_allocations)
-            && self.zeroed_prefix_allocations.eq_relative_to(
+            && zeroed_prefix_allocations.eq_relative_to(
                 &other.zeroed_prefix_allocations,
                 &base.zeroed_prefix_allocations,
             )
-            && self.zeroed_pending_allocations.eq_relative_to(
+            && zeroed_pending_allocations.eq_relative_to(
                 &other.zeroed_pending_allocations,
                 &base.zeroed_pending_allocations,
             )
-            && self
-                .pending_reallocations
+            && pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
-            && self
-                .returned_allocations
+            && returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
-            && self
-                .effective_types
-                .eq_relative_to(&other.effective_types, &base.effective_types)
-            && self
-                .sealed_allocations
+            && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
+            && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
+            && *holds_copied_unwritten == other.holds_copied_unwritten
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
