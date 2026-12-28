@@ -202,20 +202,25 @@ Read-only storage retains intrinsic read authority and is neither
 lent nor recovered. No owner bounds such a view, so the call checks it against
 the block's storage (`block_storage_covers` in `src/kernel/borrows.rs`), as it does a
 local's. A pointer that only equals one into permanent constant storage takes
-the authority of the view the caller holds there, whose range bounds it. A function holds a view of each of its string literals, and
-of those of the functions it calls directly, never ownership. So does a view of a composite whose checked one-level
-expansion is only string-literal bytes and whose body facts those bytes
-decide or the caller has established (`string_literal_composite_view` in `src/kernel/functions.rs`), such
-as `cstr_at` of a literal; a contract value parameter such as its `len` takes
-the one value the bytes leave (`string_literal_instance_values`). An argument
-is a literal pointer when its written address is a literal's, or when a
-stated fact makes it equal to exactly one literal: `string_literal_argument`
-reads that from the literal-alias index
-(`EqualityGraph::unique_string_literal_alias`, maintained on admission beside
-the exact pointer aliases) by one keyed get, and the checks run on the
-instance with that literal in its place. A second literal stated equal to the
-same pointer leaves it naming neither. A view of a
-composite, restricted the same way, whose checked one-level expansion is only
+the authority of the view the caller holds there, whose range bounds it.
+
+A function has read-only views of its own string literals and those of
+functions it calls directly. A composite such as `cstr_at` can use this
+authority when its checked one-level expansion consists of literal bytes
+and its body facts follow from those bytes or the caller's established facts
+(`string_literal_composite_view` in `src/kernel/functions.rs`).
+An argument can name the literal directly or through a unique stated
+alias. `EqualityGraph::unique_string_literal_alias` looks up the written
+address in the literal-alias index. Two distinct literal aliases leave
+the choice ambiguous.
+
+When the terminator and prefix clauses determine a length, the planner
+can read it from the first matching byte at or after the pointer's offset
+(`CallValuePlan::infer` in `src/kernel/search/call_values.rs`). Expansion
+writes the length in the call map. The ordinary transfer checks the entire
+view at that value. Without a unique choice the caller can supply a value.
+
+A view of a composite whose checked one-level expansion is only
 unsupplied caller-local storage, such as `cstr_at` of a local `char` array, is
 backed by those pieces: each is lent as a checked local-storage borrow, as a
 plain view of it would be, and the composite needs no owner

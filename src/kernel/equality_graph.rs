@@ -3204,9 +3204,10 @@ impl EqualityGraph {
                 return false;
             }
             self.register_expression_operands(&mut state, operands, [], []);
-            let known = state
+            let key = state
                 .terms
-                .knows_machine_comparison(format, relation, operands, value);
+                .register_machine_comparison_operands(format, relation, operands);
+            let known = state.terms.lookup_comparison(key, value);
             state.close(Vec::new());
             known
         })
@@ -3293,9 +3294,10 @@ impl EqualityGraph {
                 return false;
             }
             self.register_expression_operands(&mut state, operands, [], []);
-            let known = state
+            let key = state
                 .terms
-                .knows_machine_comparison(format, relation, operands, value);
+                .register_machine_comparison_operands(format, relation, operands);
+            let known = state.terms.lookup_comparison(key, value);
             state.close(Vec::new());
             known
         })
@@ -3340,7 +3342,10 @@ impl EqualityGraph {
             return false;
         }
         self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
-        let known = state.terms.knows_integer_comparison(op, operands, value);
+        let key = state
+            .terms
+            .register_integer_comparison_operands(op, operands);
+        let known = state.terms.lookup_comparison(key, value);
         state.close(Vec::new());
         known
     }
