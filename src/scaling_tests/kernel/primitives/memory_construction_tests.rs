@@ -7,6 +7,7 @@ use super::*;
 #[test]
 fn construction_recording_cost_is_independent_of_state_size() {
     let _session = crate::kernel::VerificationSession::enter();
+    let entry = SymbolicMemory::new().with_block("local:entry", 4);
     let mut costs = Vec::new();
     for size in [16, 64, 256, 1024] {
         let mut memory = SymbolicMemory::new();
@@ -17,6 +18,8 @@ fn construction_recording_cost_is_independent_of_state_size() {
             );
         }
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            let view = memory.with_cells_of(&entry);
+            assert!(view.diagnostic_construction().is_some());
             memory.record_diagnostic_transform(
                 "diagnostic test",
                 vec![SymbolicMemory::new()],

@@ -914,7 +914,7 @@ fn apply_to_right_paths(
             });
             continue;
         };
-        if state.memory().heap_may_have_reused_a_block()
+        if state.heap_may_have_reused_a_block()
             && super::operators::combines_possibly_stale_integers(
                 state,
                 [

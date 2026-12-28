@@ -1543,7 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
-            false,
+            LoopNewBlocks::default(),
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -5404,6 +5404,15 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
+/// What a loop's iterations may do with pointers to new blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::kernel) struct LoopNewBlocks {
+    /// Leave one where nothing at the head names its block.
+    pub(in crate::kernel) unnamed: bool,
+    /// Leave one in memory, and not only in a local.
+    pub(in crate::kernel) stored: bool,
+}
+
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -5412,11 +5421,25 @@ impl SymbolicMemory {
     /// This memory's storage holding only the cells `recorded` holds.
     pub(super) fn with_cells_of(&self, recorded: &Self) -> Self {
         let mut storage = self.clone();
-        storage.construction = None;
         storage.pending_steps = None;
         storage.retains_written_cells = recorded.retains_written_cells;
         storage.cells = recorded.cells.clone();
         storage.union_cells = recorded.union_cells.clone();
+        // An entry view can combine, for example, a clause's padding
+        // with the cells present before its symbolic inputs were seeded.
+        // Retain the origin of an unchanged view. A mixed view needs
+        // both sources, without adding a program transition.
+        if !storage.same_storage_roots(self) {
+            if storage.same_storage_roots(recorded) {
+                storage.construction = recorded.construction.clone();
+            } else {
+                storage.record_diagnostic_transform(
+                    "combine entry storage with recorded cells",
+                    vec![self.clone(), recorded.clone()],
+                    Vec::new(),
+                );
+            }
+        }
         storage
     }
 
@@ -6769,6 +6792,17 @@ impl SymbolicMemory {
         Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
     }
 
+    /// Stands there for a loop that may have put a new block's pointer in memory.
+    fn some_block_a_loop_stored() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
+    }
+
+    pub(in crate::kernel) fn a_loop_may_have_stored_a_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_block_a_loop_stored())
+    }
+
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
@@ -7599,7 +7633,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7610,7 +7644,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7629,7 +7663,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
-            may_leave_a_block,
+            new_blocks,
         )
     }
 
@@ -7649,7 +7683,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7661,7 +7695,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7683,10 +7717,14 @@ impl SymbolicMemory {
             None => self.forget_every_zero_reading(),
         }
         // An iteration may leave a new block under a name the head forgets.
-        if may_leave_a_block {
+        let markers = [
+            (new_blocks.unnamed, Self::some_unnamed_block()),
+            (new_blocks.stored, Self::some_block_a_loop_stored()),
+        ];
+        for (_, marker) in markers.into_iter().filter(|(may_be, _)| *may_be) {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
-                .insert(Self::some_unnamed_block());
+                .insert(marker);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -14484,15 +14522,6 @@ impl ExecutionState {
         self.replace_memory(memory, false);
     }
 
-    /// This state, continuing `source`'s atomic region in progress: it
-    /// stands where `source` stands and takes its memory, staged steps
-    /// included, with [`Self::stage_memory`]'s resource invalidation.
-    pub(crate) fn with_staged_memory_of(mut self, source: &Self) -> Self {
-        self.state_at_mut().point = source.state_at().point.clone();
-        self.stage_memory(source.state_at().memory.clone());
-        self
-    }
-
     /// [`Self::stage_memory`] without its resource invalidation, for a step
     /// that has already accounted for it, as [`Self::set_memory_directly`].
     pub(crate) fn stage_memory_directly(&mut self, memory: SymbolicMemory) {
@@ -14859,6 +14888,14 @@ impl ExecutionState {
 
     pub fn memory(&self) -> &SymbolicMemory {
         &self.state_at().memory
+    }
+
+    /// [`SymbolicMemory::heap_may_have_reused_a_block`]. A state that stands
+    /// at none has no heap.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.memory.heap_may_have_reused_a_block())
     }
 
     /// The value one scalar local or parameter holds now, by name: a stored
