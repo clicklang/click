@@ -3979,3 +3979,4 @@ generated in resource bodies. Speed not measured.
 - 23:41 (real, 12-27): B (loop speed) now ef311e34be (includes d072f3b1b0; gate 11,358+5); pr-loop-speed.md Tests refreshed.
 - 23:47 (real, 12-27): F (c1eb54716e): cJSON 33, json-c 16 pass, no cost: ALL its checks done, waits only for the user. Lane 1 next: 9aef9f7507, a61932e2cd.
 - 00:00 (real, 12-28): 46/95 a61932e2cd HOLDS at lane 17: 0 of 3,240 false, 1 correct lost, +24 gained. 388 can stand on 377 alone: f4dfa80278 local (one commit; + a[k] with j != k kept, back 80 programs; one per-statement cost test over limit 17.5 vs 16, must be fixed); then rerun 26, 12.
+- 00:01 (real, 12-28): F follow-up 476d55b112 (lane 19, on c1eb54716e, ungated; gate when F merges): parameter types + predicate free names + C++ regression; unknown struct names left as is. Lane 19 PAUSED. When F merges: tell lane 19.
