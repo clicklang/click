@@ -3991,3 +3991,4 @@ generated in resource bodies. Speed not measured.
 - 00:33 (real, 12-28): #8119 MERGED (F, row 415). Lane 19 resumes the follow-up gate.
 - 00:42 (real, 12-28): #8111 dropped (conflict), pushed 0cf43046b1, auto-merge on. User's #8120 merged.
 - 00:42 (real, 12-28): #8117 MERGED (E). 46/95 a61932e2cd HAS A HOLE (lane 26: memset + call borrowing resource with uninitialized -> unwritten cells count written; branch only) -> lane 13 fixes; NOT cleared. 388: a[j] losses 70 of 155 in an aimed set at a38d7eb003; f4dfa80278's rule should win back some.
+- 00:43 (real, 12-28): lock fix 9aef9f7507: 0 of 2,259 false; blocks calls to a function with mutex via pointer + views clause -> lane 14 repairs first. Lane 17 meanwhile attacks today's merges together.
