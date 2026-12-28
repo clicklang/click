@@ -135,3 +135,45 @@ fn entry_reads_of_a_contract_that_can_lock_are_checked_once_each() {
         );
     }
 }
+
+#[test]
+fn entry_reads_bounded_by_arithmetic_are_checked_from_few_requirements() {
+    let mut costs = Vec::new();
+    // The first run also pays for what every later one reuses.
+    for size in [8, 8, 16, 32] {
+        // Every read needs arithmetic, beside ever more comparisons of the
+        // same name.
+        let stated = (0..size)
+            .map(|i| {
+                format!(
+                    "requires n < 1000 + {i};
+                     requires forall (k: int32) {{
+                         0 <= k and k < n - 1 implies p[k + 1] != {i}
+                     }};\n"
+                )
+            })
+            .collect::<String>();
+        let work = |right: &str| {
+            let click = format!(
+                "target \"x86_64-unknown-linux-gnu\"; runtime \"modeled-pthread\";
+                 verifying \"m.c\";
+                 void f(pthread_mutex_t *m, int *p, int n) {{
+                     {right} requires 0 <= n; owns p[0..n]; {stated}
+                 }}"
+            );
+            let c = "#include <pthread.h>\nvoid f(pthread_mutex_t *m, int *p, int n) {}";
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(&click, &[("m.c", c)])
+            });
+            result.unwrap();
+            work
+        };
+        costs.push(work("owns mutex_use(m);") - work(""));
+    }
+    for pair in costs[1..].windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && 2 * pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}

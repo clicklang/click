@@ -11344,6 +11344,14 @@ impl SymbolicMemory {
         Some((memory, forgot_live_knowledge))
     }
 
+    /// Whether `block` is storage of a function's own frame. At its entry that
+    /// is its copies of its arguments, which nothing outside the call can
+    /// reach before the call hands out an address.
+    pub(in crate::kernel) fn is_frame_storage(block: &AddressBase) -> bool {
+        matches!(block, AddressBase::AutomaticLocal { .. })
+            || Self::named_local_binding(block).is_some()
+    }
+
     /// Value-only parameters never own storage. Give their pseudo-slots a
     /// separate namespace so a caller's same-named local cannot supply a cell
     /// or be overwritten by a parameter assignment.

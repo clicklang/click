@@ -21,11 +21,12 @@ const CLICK: &str = "
     resource cell(p: int32*) { owns p[0..1]; }
     resource nested(p: int32*) { owns cell(p); }
     resource some(p: int32*) { if p != 0 { owns p[0..1]; } }
+    resource flagged(p: int32*, k: int32) { if k != 0 { owns p[0..1]; } }
     resource right(c: struct ct*) { owns mutex_use(&c->mu); }
     resource wrapped(c: struct ct*) { owns right(c); }
 ";
 
-const PARAMETERS: &str = "struct ct *c, struct pt *s, int *p, int *q, int n, int i";
+const PARAMETERS: &str = "struct ct *c, struct pt *s, int *p, int *q, int n, int i, struct pt v";
 const RIGHT: &str = "mutex_use(&c->mu)";
 
 fn verify(right: &str, clauses: &[&str]) -> Result<(), String> {
@@ -109,6 +110,30 @@ fn a_contract_that_can_lock_states_no_entry_value_it_does_not_hold() {
              ensures (if 0 <= i and i < held.n { old(p[i]) } else { 0 }) == 0 or 0 == 0;",
             "p[i]",
         ),
+        // The condition a resource holds memory under is its own.
+        (
+            "owns flagged(p, i); requires n != 0 implies p[0] == 5;",
+            "p[0]",
+        ),
+        (
+            "owns flagged(p, i); requires i == 0 implies p[0] == 5;",
+            "p[0]",
+        ),
+        // Bounds that fall one short.
+        (
+            "requires 0 <= n; owns p[0..n];
+             requires forall (k: int32) { 0 <= k and k < n implies p[k] <= p[k + 1] };",
+            "p[(k + 1)]",
+        ),
+        (
+            "requires 0 <= n; owns p[0..n];
+             requires forall (k: int32) { k < n - 1 implies p[k + 1] == 0 };",
+            "p[(k + 1)]",
+        ),
+        (
+            "owns p[0..2]; requires i == 1 or i == 2 implies p[i] == 5;",
+            "p[i]",
+        ),
         // Ranges may be empty, and may lead back to one another.
         (
             "requires 0 <= n; owns p[0..n]; owns p[n..n]; requires p[5] == 5;",
@@ -167,9 +192,44 @@ fn a_contract_that_can_lock_states_the_entry_values_it_holds() {
          };",
         "owns held: kept(q); requires held.n <= 1; owns p[0..1];
          ensures 0 <= i and i < old(held.n) implies old(p[i]) == old(p[i]);",
+        "owns flagged(p, i); requires i != 0 implies p[0] == 5;",
+        "owns flagged(p, i); requires i == 0 or p[0] == 5;",
+        // The function's own copy of an argument.
+        "requires v.x == 1; ensures v.y == old(v.y);",
+        // Bounds that follow by arithmetic.
+        "requires 0 <= n; owns p[0..n];
+         requires forall (k: int32) { 0 <= k and k < n - 1 implies p[k] <= p[k + 1] };",
+        "requires 0 <= n; owns p[0..n];
+         requires forall (k: int32) { 0 <= k and k + 1 < n implies p[k] <= p[k + 1] };",
+        "requires 0 <= n; owns p[0..n]; requires 0 <= i and i < n implies p[n - 1 - i] == 5;",
+        "owns p[0..3]; requires i == 1 or i == 2 implies p[i] == 5;",
         // An address, and a value at exit.
         "requires separate(memory(p[0..1]), memory(c->value));",
         "requires &p[1] != q;",
     ];
     verify(&format!("owns {RIGHT};"), &clauses).unwrap();
+}
+
+/// `result` is one value, whichever state it indexes.
+#[test]
+fn a_contract_that_can_lock_indexes_entry_values_by_its_result() {
+    let c = "#include <pthread.h>
+        int f(pthread_mutex_t *m, int *p, int result) { return 0; }";
+    let verify = |bound: &str| {
+        let click = format!(
+            "target \"x86_64-unknown-linux-gnu\"; runtime \"modeled-pthread\";
+             verifying \"m.c\";
+             int32 f(pthread_mutex_t *m, int32* p, int32 result) {{
+                 owns mutex_use(m); owns p[0..4];
+                 ensures 0 <= {bound} and {bound} < 4 implies old(p)[result] == p[result];
+             }}"
+        );
+        verify_c_sources(&click, &[("m.c", c)])
+            .map(|_| ())
+            .map_err(|error| error.report())
+    };
+    verify("result").unwrap();
+    // The parameter of that name is another value.
+    let error = verify("program::result").unwrap_err();
+    assert!(error.contains("had at entry"), "{error}");
 }

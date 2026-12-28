@@ -68,9 +68,10 @@ impl MemoryAccessElementBound {
     }
 }
 
-/// Whether nothing outside the holder of `held` can change the `width` bytes
-/// at `pointer`: `held` owns or views them, or they are a constant of static
-/// storage in `state`.
+/// Whether nothing outside the holder of `held`, a function at its entry
+/// `state`, can change the `width` bytes at `pointer`: `held` owns or views
+/// them, they are a constant of static storage, or they are in the function's
+/// own frame, as its copies of its arguments are.
 pub fn holds_unchanged(
     state: &ExecutionState,
     held: &ResourceContext,
@@ -79,6 +80,7 @@ pub fn holds_unchanged(
     assumptions: &PureFactContext,
 ) -> bool {
     state.memory().is_permanent_constant_block(&pointer.base)
+        || SymbolicMemory::is_frame_storage(&pointer.base)
         || held.permits_memory_read(pointer, width, assumptions)
 }
 

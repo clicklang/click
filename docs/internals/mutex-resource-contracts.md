@@ -703,10 +703,14 @@ functions and clause addresses read. Naming an address reads nothing, so
 need no cover.
 
 The check runs on the function's entry state, so any spelling of a held cell
-is covered, under the guards and quantifier bounds the read is made under.
-Bounds are compared, not solved: with `p[0..n]` held, write
-`1 <= k and k < n implies p[k - 1] <= p[k]`, not `k < n - 1 implies p[k] <= p[k + 1]`.
-A value at a program point inside the body is always refused.
+is covered, under the guards and quantifier bounds the read is made under. In
+an `ensures`, a guard or bound counts only if everything in it has its entry
+value or is the integer `result`: `k < old(*n)` counts and `k < *n` does not.
+Index bounds may follow by linear arithmetic from the guards and up to eight
+required comparisons connected to them by name, as `p[k + 1]` does from
+`k < n - 1` with `p[0..n]` held. Division, an index through an equal pointer
+(`q == p + 3`, `q[-1]`) and a guard inside a predicate are not followed. A
+value at a program point inside the body is always refused.
 
 A function that needs a protected value can own or view the memory at entry,
 take the protected resource and name its field, or state the fact in the

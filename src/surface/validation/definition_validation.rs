@@ -2603,7 +2603,7 @@ impl<'a> ResourceReadCollector<'a> {
         while let Some((expression, place)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             if let ProgramExpression::Variable(name) = expression {
-                if name.named() == Some("result") {
+                if *name == crate::kernel::CONTRACT_RESULT || name.named() == Some("result") {
                     decided_by_state += 1;
                 }
                 if !place && (contract.is_static_scalar)(name) {
