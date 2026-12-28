@@ -41,6 +41,7 @@ int32 f(struct box* b, int32* r) {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 1;
+        invariant b->q == r;
         decreases 1 - i;
     }
     step_until(function.exit);
