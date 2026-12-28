@@ -4060,3 +4060,4 @@ generated in resource bodies. Speed not measured.
 - 05:25 (real, 12-28): 419 READY FOR USER: 867cc76af9 (2 commits; forms 3,5,6 closed, 1,2,4 documented; three #8122 losses back): 117->0 false of 543, loses 33 of 1,557 correct, 0 repo verdicts changed; pr-returned-block.md. Next list.
 - 05:33 (real, 12-28): 388 PUSHED 2b866aa90d (master 4a685f8066 + 8932ddf32b): gate 11,417+5, Clippy, 383/383 false refused, 18/18 correct a[k]/a[k+1], 0/20 false. Lanes 26, 12 rerun; then page for the user; lands after 8932ddf32b. #8130-8132 all in the merge queue.
 - 05:35 (real, 12-28): row 422 opened (419 found). Panic fix 0f8ec9713 (lane 27, 13 lines; h = malloc into a global): 648 programs panicked, now 0; 0 false; needs USER yes.
+- 05:38 (real, 12-28): tree 9b2a88896c finished: lane 16's sets 0 of 642 C and 0 of 160 Rust false, 0 lost. Lane 7: times f193a69658 (ten proofs), then next tree.
