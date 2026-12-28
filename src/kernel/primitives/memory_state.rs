@@ -5270,6 +5270,24 @@ where
     union
 }
 
+/// What every arm's set holds, visiting only what an arm holds that the first
+/// does not, or the reverse.
+fn intersection_of_arm_sets<'a, K>(
+    first: &HashedOrdSet<K>,
+    others: impl Iterator<Item = &'a HashedOrdSet<K>>,
+) -> HashedOrdSet<K>
+where
+    K: Ord + Clone + std::hash::Hash + 'a,
+{
+    let mut intersection = first.clone();
+    for other in others {
+        for key in first.symmetric_difference(other) {
+            intersection.remove(key);
+        }
+    }
+    intersection
+}
+
 /// The widest typed overlay recorded at each address, so that the borrow
 /// question above covers every byte the cell can be read as.
 fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
@@ -6886,6 +6904,42 @@ impl SymbolicMemory {
             .ptr_eq(&other.heap.deallocated_allocations)
     }
 
+    /// Records the starts of blocks a call returned that was given none.
+    pub(in crate::kernel) fn with_blocks_made_by_a_call(mut self, starts: Vec<Address>) -> Self {
+        if starts.is_empty() {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .made_by_calls
+            .extend(starts);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
+    /// Whether every block freed since `earlier`, or that may have been, was
+    /// also made since. Visits only the blocks freed since.
+    pub(in crate::kernel) fn frees_only_blocks_made_since(&self, earlier: &Self) -> bool {
+        self.shares_heap_deallocations_with(earlier)
+            || earlier
+                .heap
+                .deallocated_allocations
+                .diff(&self.heap.deallocated_allocations)
+                .all(|change| {
+                    let start = change.key();
+                    match start.base {
+                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
+                        _ => {
+                            self.heap.made_by_calls.contains(start)
+                                && !earlier.heap.made_by_calls.contains(start)
+                        }
+                    }
+                })
+    }
+
     #[cfg(test)]
     pub(in crate::kernel) fn take_heap_containment_checks() -> usize {
         HEAP_CONTAINMENT_CHECKS.with(|checks| checks.replace(0))
@@ -7964,6 +8018,10 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
         );
+        let made_by_calls = intersection_of_arm_sets(
+            &first.heap.made_by_calls,
+            others.iter().map(|memory| &memory.heap.made_by_calls),
+        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -8222,6 +8280,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            made_by_calls,
             effective_types,
             sealed_allocations,
         });

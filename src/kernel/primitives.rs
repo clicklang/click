@@ -10274,6 +10274,9 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10300,6 +10303,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.returned_allocations.is_empty() {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
+        }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
         }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
@@ -10349,6 +10356,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            made_by_calls: _,
             effective_types: _,
             sealed_allocations,
         } = self;
@@ -10411,6 +10419,9 @@ impl HeapMemory {
             && self
                 .returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
+            && self
+                .made_by_calls
+                .eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)

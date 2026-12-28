@@ -6,7 +6,7 @@ use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
-    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
+    freed_local_read_next_pass, pointers_overwritten_before_read, pointers_read, settle_marks,
     with_equal_pointers_freed,
 };
 
@@ -1709,8 +1709,9 @@ impl LoopExitFacts {
 }
 
 /// The blocks the loop's folds could own where it was entered, if a pass freed
-/// something and nothing `exit` holds could own them: a loop that frees a list
-/// moves its fold past the first node.
+/// a block it did not make itself and nothing `exit` holds is known to own
+/// them: a loop that frees a list moves its fold past the first node, and one
+/// that renews a block holds another one after it.
 fn blocks_given_up_at_exit(
     head: &LoopHead,
     definitions: &[CompositeResourceDefinition],
@@ -1721,32 +1722,44 @@ fn blocks_given_up_at_exit(
     if !head.passes_free
         && exit
             .memory()
-            .shares_heap_deallocations_with(head.top.memory())
+            .frees_only_blocks_made_since(head.top.memory())
     {
-        return Vec::new();
-    }
-    // What the loop never touched is held at the same occurrence still, beside
-    // the folds the loop was given.
-    let entered = head.entry.resources();
-    let given_up = super::functions::blocks_of_given_up_folds(
-        entered.facts_added_since(exit.resources()),
-        definitions,
-        &head.entry,
-        assumptions,
-    );
-    if given_up.is_empty() {
         return Vec::new();
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-    super::functions::blocks_left_unowned(
-        given_up,
-        exit.resources().facts_added_since(entered),
-        entered,
+    // What the loop never touched is held at the same occurrence still, beside
+    // the folds the loop was given.
+    let entered = head.entry.resources();
+    let given = entered.facts_added_since(exit.resources());
+    let held = exit.resources().facts_added_since(entered);
+    blocks_not_held_since_entry(head, (given, held), definitions, exit, &at_exit)
+}
+
+/// The blocks the folds in `given` could own where the loop was entered that
+/// nothing in `held`, read at `state`, is known to own.
+fn blocks_not_held_since_entry(
+    head: &LoopHead,
+    (given, held): (Vec<&ResourceFact>, Vec<&ResourceFact>),
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let blocks = super::functions::blocks_of_folds(
+        given.iter().copied(),
+        true,
         definitions,
-        exit,
-        &at_exit,
-    )
+        &head.entry,
+        assumptions,
+    );
+    if blocks.is_empty() {
+        return blocks;
+    }
+    // A body's own equation may say that a cell holds what it held at entry.
+    let known =
+        super::functions::with_fold_facts(assumptions.clone(), given, definitions, &head.entry);
+    let known = super::functions::with_fold_facts(known, held.iter().copied(), definitions, state);
+    super::functions::blocks_not_shown_held(blocks, held, definitions, state, &known)
 }
 
 /// Joins every way out of one loop into the single successor path the
@@ -4073,7 +4086,7 @@ fn execute_program_loop_exit_paths(
                 proof.states.iter().any(|state| {
                     !state
                         .memory()
-                        .shares_heap_deallocations_with(proof.head.body.memory())
+                        .frees_only_blocks_made_since(proof.head.body.memory())
                 })
             });
             head
@@ -5333,7 +5346,12 @@ pub(super) fn collect_loop_preservation_summary(
                             )
                             .err()
                             .or_else(|| {
-                                freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                                freed_local_read_next_pass(
+                                    head,
+                                    &next_state,
+                                    composite_resource_definitions,
+                                    &path_assumptions,
+                                )
                             })
                         };
                         if let Some(message) = join_failure {
@@ -5608,9 +5626,12 @@ pub(super) struct LoopHead {
     /// The locals a pass may end with freed, by the block of the head's
     /// unknown value of each: every pass assigns them before reading them.
     overwritten: BTreeMap<BindingName, AddressBase>,
+    /// The pointer locals the body reads.
+    read: BTreeSet<BindingName>,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
-    /// Some pass that returns to the head frees an allocation, or may.
+    /// Some pass that returns to the head frees a block it did not make itself,
+    /// or may.
     passes_free: bool,
 }
 
@@ -6431,6 +6452,7 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
+    let read = pointers_read(&entry_state, body);
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -6442,6 +6464,7 @@ pub(super) fn prepare_loop_top_state(
         effect_checks,
         forgotten: loop_havoc_ranges,
         overwritten,
+        read,
         settled_marks: Default::default(),
         passes_free: false,
     })
@@ -7606,7 +7629,7 @@ pub(super) fn unabstracted_loop_write(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, definitions, assumptions) {
         return Some(refusal);
     }
     let entry_locals = &head.entry.locals;
