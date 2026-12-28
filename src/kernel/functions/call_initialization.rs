@@ -909,11 +909,11 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
     record_folded_body_initialization(state, owners, definitions, false, assumptions)
 }
 
-/// [`with_folded_body_initialization`] for the `owners` a call returns. A
-/// member of an `authorized` family is recorded even where nothing is marked
-/// unwritten: the call may have taken its bytes with the evidence that the
-/// caller wrote them, and `with` and `destroy` open it without recording it,
-/// as `unfold` does. That costs the clauses of the members returned.
+/// [`with_folded_body_initialization`] for the `owners` a call returns. They
+/// are recorded even where nothing is marked unwritten: the call may have
+/// taken their bytes with the evidence that the caller wrote them, and the
+/// caller can read such bytes while they are still folded. That costs the
+/// clauses of the owners returned.
 pub(super) fn with_returned_body_initialization<'a>(
     state: ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact> + Clone,
@@ -932,26 +932,13 @@ fn record_folded_body_initialization<'a>(
 ) -> ExecutionState {
     let unwritten = folded_unwritten_ranges(&state, owners.clone(), definitions, assumptions);
     state = state.with_initialization_view(unwritten.iter(), []);
-    let members_only = !state.holds_unwritten_objects();
-    if members_only && !returned {
+    if !returned && !state.holds_unwritten_objects() {
         return state;
     }
-    let is_member = |fact: &ResourceFact| {
-        let name = match fact.resource() {
-            Resource::Composite { name, .. } => name.as_str(),
-            Resource::Instance(instance) => instance.name(),
-            _ => return false,
-        };
-        definitions
-            .binary_search_by(|definition| definition.name().cmp(name))
-            .is_ok_and(|index| definitions[index].is_authorized())
-    };
     // The fold that made each owner checked its clauses.
     let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
     // A resource held no times has no bytes.
-    for owner in owners.filter(|fact| {
-        fact.has_proven_positive_quantity(assumptions) && (!members_only || is_member(fact))
-    }) {
+    for owner in owners.filter(|fact| fact.has_proven_positive_quantity(assumptions)) {
         state = match owner.resource() {
             Resource::Instance(instance) => {
                 let children = super::composite_expansion::instance_body_memory_children(
