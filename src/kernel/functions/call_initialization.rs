@@ -903,7 +903,8 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
     }
     // The fold that made each owner checked its clauses.
     let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
-    for owner in owners.filter(|fact| fact.is_own()) {
+    // A resource held no times has no bytes.
+    for owner in owners.filter(|fact| fact.has_proven_positive_quantity(assumptions)) {
         state = match owner.resource() {
             Resource::Instance(instance) => {
                 let children = super::composite_expansion::instance_body_memory_children(
@@ -986,8 +987,10 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
             .collect(),
         unwritten: if caller.holds_unwritten_objects() {
             // A mark may stand for more bytes than the folded resource took of
-            // them. It goes only where the resource has them all.
-            folded_unwritten_ranges(caller, owners, definitions, assumptions)
+            // them. It goes only where the resource has them all, and the call
+            // took one.
+            let taken = owners.filter(|fact| fact.has_proven_positive_quantity(assumptions));
+            folded_unwritten_ranges(caller, taken, definitions, assumptions)
                 .iter()
                 .map(|range| (range.start_pointer(), range))
                 .filter_map(|(object, range)| match range.constant_byte_count() {
