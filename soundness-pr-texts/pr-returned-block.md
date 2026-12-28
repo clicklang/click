@@ -10,6 +10,7 @@ Click refuses to compare a new allocation with a pointer that may have been kept
 
 This also accepts correct comparisons that were refused, for pointers and for their integers. The older pointer is now shown live by a viewed folded resource, by any of several held resources that name it, and by `owns allocation(q, 4)`, directly or inside a resource. A resource held `k` times shows it only when `k` is known to be positive.
 
+```text
 Design check
 - Part: symbolic execution (fast)
 - Why this part: each comparison and call decides whether it has undefined behavior
@@ -17,14 +18,18 @@ Design check
 - Slow: nothing
 - Fact-stable: facts only allow or refuse the comparison; its term does not change
 - Failure: the two existing refusals, unchanged
+```
 
-Measured before and after, before the last merge from master:
-- 9,869 mdtests, examples and design files: no existing one changed verdict because of this change.
-- 1,000 random programs that pass, store and compare such pointers and integers: of 263 that should be refused, 57 were accepted before and none is now. Of 737 correct ones, 17 are newly refused and 66 were already refused.
+Correct programs newly refused: comparing an older pointer with the result of a call that was given the new block, as in `z = pick(n, r); z == r`, when neither pointer is known to be live or null. Storing a new block in a local record makes later call results and reads count as possibly new, as on master; this now includes a record a call returned. Any one of these fixes it:
+1. Say in the function's contract that the older pointer's object is still there, as `views r[0..1]` does.
+2. Say in the called function's contract which pointer it returns, as `ensures result == q` does.
+3. Compare before the new block is made.
 
-Newly refused correct programs compare a call's result whose contract does not say which pointer it is. One case is less obvious: storing a new block in a local record makes later call results and reads count as possibly new, as on master, and this now includes a record a call returned.
+Measured against master e4eaa9afcd:
+- 9,882 mdtests, examples and design files: only this change's own tests changed verdict.
+- 1,000 random programs that pass, store and compare such pointers and integers: of 263 that should be refused, master accepts 57 and this accepts none. Of 737 correct ones, 17 are newly refused and 66 were already refused.
 
-Tests: `scripts/check.sh`, Clippy and formatting passed before the latest merge with master. `click audit fact-stability` had no failure on the 49 mdtests about new blocks and stale pointers. The nightly suite and `tests/rust_import.rs` were not run.
+Before the latest merge with master: `scripts/check.sh` (11,337 tests), Clippy and formatting. The nightly suite, `tests/rust_import.rs` and, since the last changes, `click audit fact-stability` were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

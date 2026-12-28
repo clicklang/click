@@ -45,6 +45,9 @@ Of the PR's first 25 false-claim tests that master accepts, #7710 refuses all 25
 
 The PR text lists the rarer ones.
 
+- A proof helper (`tactic`) that takes a resource and gives it back renews its hidden pointer, like a call. Way round:
+  compare the pointers before using the helper. (Added 13:50, from lane 14; its own page copy has it too, by its word.)
+
 ## Limits it does not remove
 - **A freed block and an integer address.** If a pointer is tied to a directly owned freed block only by an equal integer address, using it is still accepted, as on master. Equal addresses don't make equal pointers: one past the end of a block can have the address of the next one.
 - **Row 392** (a contract that views a cell it also owns) is lane 7's separate fix.
