@@ -1,33 +1,33 @@
-# Lend a held resource beside an unrelated owner
+Title: Let a call view a resource beside owners at unrelated addresses
 
 Design check
-- Part: planning a call's borrows (fast)
-- Why this part: every call that views a held resource has to establish that the resource's body is apart from what the caller keeps.
-- Fast: one lookup in the caller's held partition, by the occurrence of the lent resource, for each lent composite. Building that partition costs one removal per open `with` scope. Scaling test `a_held_head_is_lent_beside_symbolic_owners_without_a_boundary_check` grows the number of unrelated owners.
-- Slow: not touched
-- Fact-stable: no lowered term changes. The fact-stability audit has the same failure and refused counts with and without the change.
-- Failure: unchanged. Where the lookup does not apply, the call still asks for the separation it asked for before.
+- Part: checking a call's borrow of a folded resource (fast)
+- Why this part: every call that views a held resource must know the resource's memory is apart from what the caller keeps.
+- Fast: one lookup of the lent resource's occurrence among the caller's held resources, instead of comparing its body with their addresses. The list of held resources is prepared once, by the first resource a call lends; with a `with` open, that costs the open scopes. Scaling test `a_held_head_is_lent_beside_symbolic_owners_without_a_boundary_check`: constant beside 4, 16, 64 and 256 unrelated owners.
+- Slow: unchanged
+- Fact-stable: no term is built differently, and no fact is read to lower one
+- Failure: unchanged; an undecided case is still refused with the separation it needs, spelled so it can be pasted into a `have`
 
-A call that only views a resource the caller holds was refused when the caller also owned something unrelated at a symbolic address. Click compared the resource's body with every other owner by address, and could not tell them apart. But a resource the caller holds is already separate from the caller's other owners, so its body is too. Click now reads that from the partition.
+## Problem
 
-The address comparison stays in two cases:
-- the resource's body is open in a `with`, so the resource is listed beside its own body;
-- the resource's definition reads a cell it does not own, so its cells may have moved since it was folded.
+A caller holding `one(p)` and `*x` could not call a function that only views `one(p)`. Click asked for a proof that the resource's body is separate from `*x`, though holding both already means they are separate.
 
-Results from randomly generated programs, comparing this change with its base:
-- Correct programs: of 1,850 that were refused, at least 1,554 now verify. 5,959 of 6,245 verify in all.
-- False programs: none of 2,015 is accepted, and none of 1,409 more aimed at this lookup.
-- 178 hand-written false programs, about 150 of them usable: none is accepted that master refuses.
+## Change
 
-Still refused:
-- 286 of the 6,245 correct programs. In 248 of them an ordinary store runs while a resource is folded, and Click forgets a value the resource depends on. The smallest example has no call in it and master refuses it too.
-- A resource that lists a pointer's own clause after the cells it points to, or that reaches the cells through a hidden `let`.
+A folded resource the caller holds is now known to be apart from the caller's other owners, with two limits:
 
-Little or no testing: a `with` around a whole loop, and recursive, conditional and iterated resources.
+- The definition must own every cell its size and addresses are read from. Otherwise its body may have moved onto another owner since it was folded.
+- The resource must not be open in a `with`, where it is listed beside its own body. `an_open_resource_is_not_lent_apart_from_its_own_body` covers this.
 
-Tests: two calls that now verify, one open resource that is still refused, the edited test described above, and the scaling test.
+All other cases are checked as before.
 
-Validation, on top of the change it builds on: the full gate, 11,341 of 11,341 passed; formatting and Clippy are clean. The random and hand-written programs, the audits and the benchmark ran on an earlier merge with the same verifier change. The raise-lower audit has the same failures with and without it. `scripts/benchmark-verify.py` on its three default examples shows no slowdown. The nightly suite was not run.
+## Changed test
+
+`an_ownership_boundary_refusal_spells_a_goal_that_pastes_back` checks that a refusal prints a goal you can paste back. Its program was correct and is now accepted, so it no longer showed a refusal. The resource now reads its length from a cell it doesn't own, which is still refused. The expected message is unchanged.
+
+## Tests
+
+Three new mdtests and one scaling test. Full gate: 11,387 tests passed. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

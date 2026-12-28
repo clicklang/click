@@ -3982,3 +3982,4 @@ generated in resource bodies. Speed not measured.
 - 00:01 (real, 12-28): F follow-up 476d55b112 (lane 19, on c1eb54716e, ungated; gate when F merges): parameter types + predicate free names + C++ regression; unknown struct names left as is. Lane 19 PAUSED. When F merges: tell lane 19.
 - 00:03 (real, 12-28): USER: 'yes to all' (a)+(b). Opened #8111 item 1, #8112 item 2, #8113 item 5, #8114 A/377, #8115 B, #8116 D, #8117 E, #8118 Clippy+setup, #8119 F/415. After #8111: casts (item 3) + C + J; after #8112: item 4; after casts: item 9.
 - 00:06 (real, 12-28): two nightly test corrections ready: ba4ef6a93f on claude/soundness-21-nightly-expectations (on 4825307c2d; needs USER yes: count 1->2 after #8110; measured operation changed); gate not run.
+- 00:14 (real, 12-28): lend be6568ee06 gate 11,387; pr-lend.md fresh; open after #8111. #8119 site-preview job re-run once (network).
