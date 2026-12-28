@@ -2085,6 +2085,31 @@ int32 views(int32 *a, int32 i, int32 j, int32 n) {
 After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
 `put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
 
+One call can borrow several elements of an array at positions in no known
+order. Each must be inside the array the caller held before the call, and no
+two may overlap. Click takes the overlap question from the facts and does not
+work out an order. When the facts do not settle it, the call is refused with
+the `separate(...)` fact it needs, which the caller proves first:
+
+<!-- verified-example: mdtests/two_borrowed_elements_need_only_be_separate.md -->
+```click
+void unordered(int32 *a, int32 i, int32 j, int32 n) {
+    ...
+    requires i != j;
+    owns a[0..n];
+    ...
+} by {
+    have separate(memory(a[i]), memory(a[j])) by {
+        apply(separation::separate_elements(a, i, j));
+    }
+    step_until(function.exit);
+}
+```
+
+The array comes back whole after the call. This applies to elements the call
+gives back. A call that keeps one element with `consumes` cuts the array
+around it, and every other element must then be in a known piece.
+
 ## Element width
 
 Memory-resource ranges use the element width of the pointer expression.

@@ -905,12 +905,35 @@ pub(super) fn transfer_population_call_facts<'a>(
 /// the same way. A piece still under a borrow keeps its own occurrence. The
 /// caller frame is not rebuilt. The second result is the partition held before
 /// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
+///
+/// An owner the call set aside comes back in place of its returned pieces.
+/// The caller's frame did not show it during the call, so the ownership the
+/// call produced is checked against it here.
 fn rejoin_borrowed_memory(
-    resources: ResourceContext,
+    mut resources: ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
+    boundary: &EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
-) -> (ResourceContext, Option<ResourceContext>) {
+) -> Result<(ResourceContext, Option<ResourceContext>), RuntimeError> {
+    let set_aside = transfer
+        .stable_view_plan
+        .as_ref()
+        .map_or(&[][..], |plan| &plan.set_aside_owners);
+    if !set_aside.is_empty() && !boundary.is_framed() {
+        let protected = ResourceContext::new_with_equalities(assumptions)
+            .unchecked_with_facts(set_aside.iter().map(|owner| owner.fact().clone()));
+        boundary.admit(&protected, false, &resources, assumptions)?;
+    }
+    let mut separate = None;
+    for owner in set_aside {
+        if let Some(restored) = owner
+            .restore(resources.clone(), assumptions)
+            .map_err(resource_context_runtime_error)?
+        {
+            separate.get_or_insert(std::mem::replace(&mut resources, restored));
+        }
+    }
     let seeds = transfer
         .borrowed_inputs
         .iter()
@@ -919,9 +942,10 @@ fn rejoin_borrowed_memory(
         .chain(recovered)
         .collect::<Vec<_>>();
     if seeds.is_empty() {
-        return (resources, None);
+        return Ok((resources, separate));
     }
-    resources.rejoined_memory_around(&seeds, assumptions)
+    let (resources, joined) = resources.rejoined_memory_around(&seeds, assumptions);
+    Ok((resources, separate.or(joined)))
 }
 
 /// `output_assumptions` carries the call's certified output facts (the
@@ -969,8 +993,13 @@ fn recover_candidate_stable_view_resources(
                 ReturnedBorrowReason::InactiveSource,
             ));
         }
-        let (return_resources, separate) =
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
+        let (return_resources, separate) = rejoin_borrowed_memory(
+            return_resources,
+            transfer,
+            Vec::new(),
+            &escrow_boundary,
+            assumptions,
+        )?;
         return Ok((
             return_resources,
             caller_borrows(),
@@ -1003,8 +1032,13 @@ fn recover_candidate_stable_view_resources(
         && plan.transferred_holds.is_empty()
         && transfer.produced_borrowing_pieces.is_empty()
     {
-        let (return_resources, separate) =
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
+        let (return_resources, separate) = rejoin_borrowed_memory(
+            return_resources,
+            transfer,
+            Vec::new(),
+            &escrow_boundary,
+            assumptions,
+        )?;
         return Ok((
             return_resources,
             caller_borrows(),
@@ -1309,8 +1343,13 @@ fn recover_candidate_stable_view_resources(
     } else {
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
-    let (recovered_resources, separate) =
-        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions);
+    let (recovered_resources, separate) = rejoin_borrowed_memory(
+        recovered_resources,
+        transfer,
+        returned_memory,
+        &escrow_boundary,
+        assumptions,
+    )?;
     Ok((
         recovered_resources,
         ledger,
@@ -15164,6 +15203,17 @@ fn prepare_contract_resource_transfer_unexplained(
                 {
                     return Ok(Err(resource_context_runtime_error(
                         ResourceContextValidityError::UnestablishedOwnedBoundary(required.clone()),
+                    )));
+                }
+                if let super::borrows::StableViewPlanError::UnestablishedLentSeparation(goal) =
+                    &error
+                {
+                    return Ok(Err(RuntimeError::PendingCallObligations(
+                        vec![
+                            ProofObligation::verification_condition((**goal).clone())
+                                .with_context("memory borrowed by two arguments must be separate"),
+                        ]
+                        .into(),
                     )));
                 }
                 if let Some(diagnostic) = error.borrow_diagnostic(BorrowRefusalOperation::Plan) {

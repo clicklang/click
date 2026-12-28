@@ -1836,6 +1836,32 @@ impl MemorySplitOrigins {
         crate::instrumentation::record_deterministic_work(1);
         self.origins.get(&occurrence).copied().unwrap_or(occurrence)
     }
+
+    /// The live pieces `original` was split into, in occurrence order.
+    pub(crate) fn pieces_of(
+        &self,
+        original: ResourceOccurrenceId,
+    ) -> impl Iterator<Item = ResourceOccurrenceId> + '_ {
+        let mut last = (original, ResourceOccurrenceId::default());
+        std::iter::from_fn(move || {
+            crate::instrumentation::record_deterministic_work(1);
+            let (&key, ()) = self.pieces.get_greater_than(&last)?;
+            last = key;
+            (key.0 == original).then_some(key.1)
+        })
+    }
+
+    fn insert(&mut self, piece: ResourceOccurrenceId, original: ResourceOccurrenceId) {
+        self.origins.insert(piece, original);
+        self.pieces.insert((original, piece), ());
+    }
+
+    fn remove(&mut self, piece: ResourceOccurrenceId) {
+        if let Some(original) = self.origins.get(&piece).copied() {
+            self.origins.remove(&piece);
+            self.pieces.remove(&(original, piece));
+        }
+    }
 }
 
 /// Whether the resources held permit a read, and the entry that does.
@@ -9977,7 +10003,7 @@ impl ResourceContext {
             return false;
         }
         crate::instrumentation::record_deterministic_work(1);
-        origins.origins.remove(&occurrence);
+        origins.remove(occurrence);
         self.remove_entry_only_preparing_footprint(entry, false);
         true
     }
@@ -10551,6 +10577,29 @@ impl ResourceContext {
         (self, separate)
     }
 
+    /// Takes the exactly described pieces a call was lent from one owner it
+    /// set aside, before that owner is restored whole. `None` when a piece did
+    /// not come back, or carries a borrow the join would retire.
+    pub(crate) fn without_returned_memory_pieces(
+        mut self,
+        pieces: &[ResourceFact],
+    ) -> Option<Self> {
+        for piece in pieces {
+            crate::instrumentation::record_deterministic_work(1);
+            let entry = self.storage.index.exact.get(piece).and_then(|entries| {
+                entries
+                    .iter()
+                    .copied()
+                    .find(|entry| self.storage.supported_by.get(entry).is_none())
+            })?;
+            if !self.collect_removed_support(entry, &mut Vec::new(), &mut Vec::new()) {
+                return None;
+            }
+            self.remove_entry(entry);
+        }
+        Some(self)
+    }
+
     /// The piece that ends where `entry` starts, or starts where it ends, by
     /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
     /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
@@ -10911,7 +10960,7 @@ impl ResourceContext {
                     return true;
                 }
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&self.occurrence(entry));
+                    origins.remove(self.occurrence(entry));
                 }
                 self.remove_entry(entry);
                 return true;
@@ -10928,7 +10977,7 @@ impl ResourceContext {
                         .map(|origins| origins.origin_of(occurrence))
                 });
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&occurrence);
+                    origins.remove(occurrence);
                 }
                 self.remove_entry(entry);
                 for residual in residual {
@@ -10944,7 +10993,7 @@ impl ResourceContext {
                             None,
                             Some(occurrence),
                         );
-                        origins.origins.insert(occurrence, original);
+                        origins.insert(occurrence, original);
                     } else {
                         self.insert_fact(residual);
                     }
