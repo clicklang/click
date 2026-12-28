@@ -4212,3 +4212,4 @@ generated in resource bodies. Speed not measured.
 - 11:55 (real, 12-28): trial 9459801ea2 (lane 23): 1 correct test still lost (user's decision); 407 NOT covered; index needed only for cost. Lane 23 -> audits our merged PRs since 12-24 for side effects.
 - 11:56 (real, 12-28): lane 29 CORRECTS: 429's refusal of the returned list came in between 12-12 and 12-26 (likely #7994, confirming); underlying mistake older.
 - 11:57 (real, 12-28): 423 92562c346d HOLDS (lane 21, all break/return/continue/switch exits; goto/catch joins unreachable). Lane 21: reduces two C++ try tool defects (user's yes later).
+- 11:57 (real, 12-28): 421 attacked by lane 20: nothing new introduced (confirm), leftovers match + loop-replaced block. Panic 'missing resource registration at memory input admission' -> lane 20 fixes (user's yes).
