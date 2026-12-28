@@ -389,9 +389,12 @@ pub enum ValueDrop {
     /// The abstract drop, `mem::drop<T>(*b)`: a type parameter's value or a
     /// generic struct.
     Abstract { value_type: Type },
-    /// Each variant drops its initialized fields in declaration order.
+    /// Run the user method on the place, then drop the fields of its
+    /// current variant in declaration order.
     Enum {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destructor: Option<String>,
         variants: Vec<(String, Vec<ValueDrop>)>,
     },
     /// A box in the box, of type `value_type`: Rust's box drop of `*b`, the
@@ -404,7 +407,17 @@ pub enum ValueDrop {
 }
 impl ValueDrop {
     pub fn is_nothing(&self) -> bool {
-        *self == ValueDrop::Nothing
+        matches!(self, Self::Nothing)
+    }
+
+    pub fn borrows_place(&self) -> bool {
+        matches!(
+            self,
+            Self::Enum {
+                destructor: Some(_),
+                ..
+            }
+        )
     }
 }
 /// Destruction of a record's fields, or a source-written `Drop::drop` method.
@@ -414,38 +427,12 @@ pub enum Destructor {
     Implicit,
     Explicit(String),
 }
-/// A crate enum before its parameters are instantiated. Each field
-/// carries a parameter or scalar, directly or through owning pointers.
+/// A crate enum's fields in the parameter scope of its declaration.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnumTemplate {
     pub parameters: Vec<String>,
     pub variants: Vec<Variant>,
-}
-
-impl EnumTemplate {
-    pub(super) fn instantiate(&self, arguments: &[Type]) -> Result<Vec<Variant>, String> {
-        if arguments.len() != self.parameters.len() {
-            return Err("wrong number of generic enum arguments".into());
-        }
-        let bindings = self
-            .parameters
-            .iter()
-            .zip(arguments)
-            .collect::<BTreeMap<_, _>>();
-        let mut variants = self.variants.clone();
-        for field in variants.iter_mut().flat_map(|variant| &mut variant.fields) {
-            crate::instrumentation::record_deterministic_work(1);
-            let mut leaf = field;
-            while let Type::Box { pointee } = leaf {
-                leaf = pointee;
-            }
-            if let Type::Parameter { name } = leaf {
-                *leaf = (*bindings.get(name).ok_or("unknown enum field parameter")?).clone();
-            }
-        }
-        Ok(variants)
-    }
 }
 
 /// A Rust enum is a value of the corresponding `spec enum`.
@@ -455,6 +442,8 @@ impl EnumTemplate {
 #[serde(deny_unknown_fields)]
 pub struct Enum {
     pub name: String,
+    #[serde(default)]
+    pub has_drop: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generic: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

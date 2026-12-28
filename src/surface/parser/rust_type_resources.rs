@@ -374,6 +374,27 @@ struct Types<'a> {
 }
 
 impl Types<'_> {
+    /// In a variant a record is a single-constructor product, not the
+    /// address of a local object. Project its fields in declaration order
+    /// both when determining ownership and when writing the owner.
+    fn payload_fields<'a>(
+        &'a self,
+        field: &'a crate::languages::rust::schema::Type,
+    ) -> impl Iterator<Item = (Option<usize>, &'a crate::languages::rust::schema::Type)> {
+        let product = match field {
+            crate::languages::rust::schema::Type::Record { name } => self.enums.get(name),
+            _ => None,
+        };
+        let fields = match product {
+            Some(instance) => instance.declaration.variants[0].fields.as_slice(),
+            None => std::slice::from_ref(field),
+        };
+        fields
+            .iter()
+            .enumerate()
+            .map(move |(index, field)| (product.map(|_| index), field))
+    }
+
     /// What a value of the type named `name` owns; `None` for a name that
     /// is not a type.
     fn owned(&self, name: &str) -> Option<Owned> {
@@ -437,7 +458,12 @@ impl Types<'_> {
                 holds
             } else {
                 let mut holds = false;
-                for field in declaration.variants.iter().flat_map(|v| &v.fields) {
+                for (_, field) in declaration
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .flat_map(|field| self.payload_fields(field))
+                {
                     if let Some(ty) = field.resource_type_name() {
                         holds |= self.owned(&ty)? != Owned::Nothing;
                     }
@@ -811,8 +837,14 @@ impl Writer<'_> {
                     }
                     body.extend([Token::FatArrow, Token::LBrace]);
                     for (field, binding) in variant.fields.iter().zip(bindings) {
-                        if let Some(ty) = field.resource_type_name() {
-                            body.extend(text(format!("owns {ty}({binding});"))?);
+                        for (index, field) in self.types.payload_fields(field) {
+                            if let Some(ty) = field.resource_type_name() {
+                                let value = match index {
+                                    Some(i) => format!("{binding}.{i}"),
+                                    None => binding.clone(),
+                                };
+                                body.extend(text(format!("owns {ty}({value});"))?);
+                            }
                         }
                     }
                     body.extend([Token::RBrace, Token::Comma]);
@@ -921,18 +953,47 @@ pub(super) fn guard_payload(
                 ));
             }
             for argument in arguments {
-                let index = match argument {
+                crate::instrumentation::record_deterministic_work(1);
+                let (binding, projection) = match &*argument {
+                    SyntaxTerm::MethodCall {
+                        receiver,
+                        method,
+                        arguments,
+                    } if arguments.is_empty()
+                        && let Some(index) =
+                            crate::surface::tuples::projection_method_index(method) =>
+                    {
+                        (receiver.as_ref(), Some(index))
+                    }
+                    binding => (binding, None),
+                };
+                let index = match binding {
                     SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-                        indices.get(name)
+                        indices.get(name).copied()
                     }
                     _ => None,
                 }
                 .ok_or_else(|| ClickError::new("expected a program enum payload binding"))?;
-                *argument = SyntaxTerm::ProgramExpression(ProgramExpression::EnumField {
+                let mut field = ProgramExpression::EnumField {
                     value: value.clone(),
                     variant: arm.variant.clone(),
-                    index: *index,
-                });
+                    index,
+                };
+                if let Some(component) = projection {
+                    if let Some(product) = ty.resolve_nested_type(&variant.fields[index])
+                        && let [constructor] = product.variants()
+                        && component < constructor.fields.len()
+                    {
+                        field = ProgramExpression::EnumField {
+                            value: Box::new(field),
+                            variant: constructor.name.clone(),
+                            index: component,
+                        };
+                    } else {
+                        return Err(ClickError::new("expected a field of a product payload"));
+                    }
+                }
+                *argument = SyntaxTerm::ProgramExpression(field);
             }
             body.contains.push(clause);
         }
