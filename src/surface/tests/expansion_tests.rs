@@ -31687,6 +31687,31 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay a call whose paths have different lengths"]
+fn a_conditional_literal_expands_into_one_call_map_per_arm() {
+    let c = r#"uint64 measured(int32 c) { return locate(c ? "abX" : "X"); }"#;
+    let inputs = [("literal.c", c)];
+    let source = LITERAL_CALL_PROOF.replace(
+        "uint64 measured() { ensures result == 2u64; } by { step(); step(); close(); }",
+        "uint64 measured(int32 c) { ensures c != 0 implies result == 2u64; ensures c == 0 implies result == 0u64; }",
+    );
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for length in ["step(locate, { n: 2u64 })", "step(locate, { n: 0u64 })"] {
+        assert_eq!(expanded.matches(length).count(), 1, "{expanded}");
+    }
+    verify_c_sources(&expanded, &inputs)
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    // Neither arm may take the other's length.
+    let swapped = expanded
+        .replace("{ n: 2u64 }", "{ n: 9u64 }")
+        .replace("{ n: 0u64 }", "{ n: 2u64 }")
+        .replace("{ n: 9u64 }", "{ n: 0u64 }");
+    verify_c_sources(&swapped, &inputs).expect_err("each length belongs to its own literal");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expand and replay a call with implicit resource transport"]
 fn literal_call_length_keeps_resource_transport_implicit() {
     let inputs = [(
