@@ -2379,11 +2379,10 @@ impl Parser {
             }
         }
         for target in layouts.rust_destructor_instances {
-            let (record, arguments) =
-                crate::languages::rust::names::split_type_arguments(&target.record);
+            let (method, arguments) = target.split_instance();
             if !arguments.is_empty() {
                 impl_instances
-                    .entry(ImplKey::Destruct(record))
+                    .entry(ImplKey::Destructor(method))
                     .or_default()
                     .insert(arguments);
             }
@@ -3783,6 +3782,28 @@ impl Parser {
                 "`{name}` is a Click library primitive type; a `spec enum` cannot redeclare it"
             )));
         }
+        // A field can refer to a parameter inside a Rust type, e.g.
+        // Box<T>. Give the nested type parser the declaration's scope
+        // too, restoring it even on a failed indexing pass.
+        let saved = std::mem::replace(
+            &mut self.rust_abstract_type_parameters,
+            type_parameters.iter().cloned().collect(),
+        );
+        let variants = self.parse_algebraic_variants(&type_parameters);
+        self.rust_abstract_type_parameters = saved;
+        Ok(AlgebraicTypeDefinition {
+            name,
+            type_parameters,
+            variants: variants?,
+            primitive: false,
+            struct_value: None,
+        })
+    }
+
+    fn parse_algebraic_variants(
+        &mut self,
+        type_parameters: &[String],
+    ) -> Result<Vec<AlgebraicVariantDefinition>, ClickError> {
         self.expect(Token::LBrace)?;
         let mut variants = Vec::new();
         while self.peek() != Some(&Token::RBrace) {
@@ -3792,7 +3813,7 @@ impl Parser {
                 self.position += 1;
                 if self.peek() != Some(&Token::RParen) {
                     loop {
-                        fields.push(self.parse_algebraic_field_type(&type_parameters)?);
+                        fields.push(self.parse_algebraic_field_type(type_parameters)?);
                         match self.peek() {
                             Some(Token::Comma) => self.position += 1,
                             Some(Token::RParen) => break,
@@ -3819,13 +3840,7 @@ impl Parser {
             }
         }
         self.expect(Token::RBrace)?;
-        Ok(AlgebraicTypeDefinition {
-            name,
-            type_parameters,
-            variants,
-            primitive: false,
-            struct_value: None,
-        })
+        Ok(variants)
     }
 
     /// `type Vec<T>;` in a Click library module: a primitive type with no
@@ -16099,10 +16114,15 @@ impl Parser {
         } else {
             self.parse_type()?
         };
-        if let InterfaceType::Parameter(parameter) = parsed_type.interface_type
-            && parameter.has_abstract_size()
-        {
-            return Ok(Alignment::Of(parameter));
+        // A datatype with a compiler layout shares the abstract value
+        // carrier. Its alignment comes from that layout, independently
+        // of its size and of the ABI of the other scalar types.
+        if let InterfaceType::Parameter(parameter) = parsed_type.interface_type {
+            return Ok(if parameter.has_abstract_size() {
+                Alignment::Of(parameter)
+            } else {
+                Alignment::Bytes(parameter.cell_alignment())
+            });
         }
         match parsed_type.interface_type.struct_name() {
             Some(name) => struct_alignment(self, name),
@@ -18331,26 +18351,31 @@ impl Parser {
         };
         self.position += 1;
         let (source, function) = if self.peek() == Some(&Token::ColonColon) {
-            self.position += 1;
-            let Some(Token::Ident(function)) = self.peek() else {
+            let source = if first.0 {
+                Some(first.1.clone())
+            } else {
+                self.lookup_source_alias(&first.1)?.cloned()
+            };
+            let function = if source.is_some() {
+                self.position += 1;
+                let Some(Token::Ident(function)) = self.peek() else {
+                    self.position = start;
+                    return Ok(None);
+                };
+                let function = function.clone();
+                self.position += 1;
+                function
+            } else {
+                first.1.clone()
+            };
+            if self.rust_literal_owner() {
+                (source, self.rust_call_selector_function(function)?)
+            } else if source.is_some() {
+                (source, function)
+            } else {
                 self.position = start;
                 return Ok(None);
-            };
-            let function = function.clone();
-            self.position += 1;
-            let source = if first.0 {
-                first.1.clone()
-            } else {
-                // Source aliases use the same qualification as C objects.
-                match self.lookup_source_alias(&first.1)? {
-                    Some(source) => source.clone(),
-                    None => {
-                        self.position = start;
-                        return Ok(None);
-                    }
-                }
-            };
-            (Some(source), function)
+            }
         } else {
             if first.0 {
                 self.position = start;
@@ -18941,7 +18966,14 @@ impl Parser {
                 // Click does not know: `sizeof(T)`, which each instance reads
                 // as its type argument's size.
                 if let InterfaceType::Parameter(parameter) = parsed_type.interface_type {
-                    return Ok(SyntaxTerm::ProgramExpression(parameter.size_expression()));
+                    let size = if parameter.has_abstract_size() {
+                        parameter.size_expression()
+                    } else {
+                        crate::kernel::program_expression::layout_bytes_literal(
+                            parameter.cell_width(),
+                        )
+                    };
+                    return Ok(SyntaxTerm::ProgramExpression(size));
                 }
                 match parsed_type.interface_type.struct_name() {
                     Some(name) => {
