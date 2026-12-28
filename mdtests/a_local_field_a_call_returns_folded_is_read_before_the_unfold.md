@@ -1,8 +1,8 @@
 # A local's field that a call returns inside a resource is read before the unfold
 
-`fill` consumes `b->p` and returns it inside `outer(b)`, which holds it one
-resource deeper. The returned resource says that the field is written, so the
-C reads it without an `unfold`.
+`fill` consumes `b->p` and returns it inside `outer(b, 1)`, which holds it one
+resource deeper and behind a guard that is true here. The returned resource
+says that the field is written, so the C reads it without an `unfold`.
 
 ```c filename=t.c
 struct box { int *p; };
@@ -23,20 +23,22 @@ resource inner(b: struct box*) {
     owns b->p;
 }
 
-resource outer(b: struct box*) {
-    owns inner(b);
+resource outer(b: struct box*, k: int32) {
+    if k > 0 {
+        owns inner(b);
+    }
 }
 
 extern void fill(struct box* b) {
     consumes b->p;
-    produces outer(b);
+    produces outer(b, 1);
 }
 
 int32 f() {
     ensures result == 0 or result == 1;
 } by {
     step_until(statement(4).entry);
-    unfold(outer(&s));
+    unfold(outer(&s, 1));
     unfold(inner(&s));
     step_until(function.exit);
     close();
