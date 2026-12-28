@@ -528,6 +528,7 @@ local libc++ copy, which is not included.
 | 422 | 27 | a new block stored to a global or cell BEFORE its null check keeps an old address, so freeing it through the local isn't noticed there: `h = t; if (!t) return 9; free(t); return h == 0;` is accepted; stored after the check it's refused; no wrong value known (4 routes tried) | `rebase_allocation_locals` updates only locals | yes, since ~12-26 or earlier | open, lane 27 |
 | 423 | 3, 23, 19 | SEVERE (Click proves 2, clang 18 -O2/-O3 returns 1; program private): an `if` arm or a loop that assigns a new block to a local (or passes `m + 0`, a cast or a local copy of it to a call) lets it be compared afterwards with a pointer that may be freed: `while (i < 1) { x = m; i = i + 1; } x == q`; also after an `if` | the join/loop head forgets that x may be the new block | yes | open, lane 19 (on top of 419) |
 | 424 | 27 | `k = id(p); t = realloc(p, 16); r = k == 0;` before `t` is tested is accepted, though the block may be gone; no wrong value known | that check never uses equalities | yes | open, lane 27 |
+| 425 | 17 | SEVERE: a resource held zero times (`owns k of R(p)`, k == 0 or unknown) lets the function read R's memory and treats it as unchanged; out-of-bounds and wrong value on master | the view inside a counted resource is published without showing the count is at least 1 | yes, complete programs kept off pushed branches | open, lane 17 fixing (shared check for 410, 419) |
 
 ## Large findings
 
@@ -4093,3 +4094,4 @@ generated in resource bodies. Speed not measured.
 - 06:40 (real, 12-28): panic fix 0f8ec9713 and row 422 c3df6e36c7 (63 lines, 0 lost of 834) done LOCALLY in lane 27; push needs USER yes. Row 424 opened (421 found). ASKED USER: A cJSON access, C log change PR, D session 27 may push its branches + panic fix PR, E label fix PR (lane 20 e66891e4b5).
 - 06:41 (real, 12-28): OPENED #8137 (thread-join), auto-merge.
 - 06:42 (real, 12-28): 422 PR text saved (pr-stale-copy-before-null-check). 422 needs the push yes, then lane 20's attack; it's a small soundness fix (standing approval once pushed and attacked).
+- 06:44 (real, 12-28): ROW 425 SEVERE (zero counts) opened, lane 17 fixes, lane 20 attacks. Clippy on #8137's merge passes. ASKED USER: A, C, D (27 pushes + panic PR), E (label PR).
