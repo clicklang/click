@@ -2224,15 +2224,17 @@ impl LocalEnvironment {
         );
     }
 
-    /// Bind a resource definition's parameters to its argument fields as
-    /// they are stored: a retained field by its retained value, a native
-    /// input as written. Each argument must be a program value of its
-    /// parameter's type.
+    /// Open a resource body's scope: bind the definition's parameters to its
+    /// argument fields as they are stored, a retained field by its retained
+    /// value, a native input as written, and nothing else. A body never reads
+    /// the locals of the function that opens it. Each argument must be a
+    /// program value of its parameter's type.
     pub(in crate::kernel) fn bind_resource_parameters(
         &mut self,
         parameters: &[ProgramParameter],
         arguments: &ResourceArguments,
     ) -> Result<(), ResourceParameterRefusal> {
+        *self = Self::default();
         for (index, parameter) in parameters.iter().enumerate() {
             let argument = arguments
                 .program_value(index)
