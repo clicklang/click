@@ -336,11 +336,15 @@ Converting a pointer to a block a call returned, when nothing shows the block
 still live, is refused by itself
 (`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
 
-For these integers and for the pointers, a folded resource shows its argument
-live when its body owns some byte of the object it points to, always or unless
-the pointer is null, or passes it to a resource that does. Every arm of a `match`
-must do so or state that it is null
+For these integers and for the pointers, a folded resource held or viewed shows its
+argument live when its body owns some byte of the object it points to or its
+allocation, always or unless the pointer is null, or passes it to a resource that
+does. Every arm of a `match` must do so or state that it is null. Owning
+`allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
+that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
+the first 8 viewed
 (`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_new_block_is_compared_with_a_pointer_any_held_resource_shows_live.md`,
 `mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
 `mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
 

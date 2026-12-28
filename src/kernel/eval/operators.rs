@@ -7649,27 +7649,35 @@ pub(super) fn is_shown_live_or_null(
         || object_is_live(state, pointer, assumptions)
         || object_is_live(state, &pointer.object_base(), assumptions)
         || is_known_null(pointer, assumptions)
-        || is_named_by_held_resource(state, pointer)
+        || is_shown_by_held_resource(state, pointer, assumptions)
 }
 
-/// Whether the sole folded resource held about `pointer` shows it live or null,
-/// by its definition.
-fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
+/// The most folded resources of each kind asked whether they show a pointer live.
+const FOLDED_RESOURCES_ASKED: usize = 8;
+
+/// Whether the function holds the allocation that starts at `pointer`, or a
+/// folded resource held or viewed about `pointer` shows it live or null by its
+/// definition. Asks a fixed number of the resources that name it.
+fn is_shown_by_held_resource(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
     let resources = state.resources();
-    let Some(definitions) = &state.resource_definitions else {
-        return false;
-    };
-    let shows = |fact: &ResourceFact| {
-        fact.resource()
-            .shows_pointer_live_or_null(pointer, definitions)
-    };
-    resources
-        .owned_instances_with_pointer_argument(pointer)
-        .next()
-        .is_some_and(|(_, fact)| shows(fact))
+    state
+        .resource_definitions
+        .as_ref()
+        .is_some_and(|definitions| {
+            resources
+                .first_folded_with_pointer_argument(pointer, FOLDED_RESOURCES_ASKED)
+                .any(|fact| {
+                    fact.resource()
+                        .shows_pointer_live_or_null(pointer, definitions)
+                })
+        })
         || resources
-            .unique_owned_composite_with_pointer_argument(pointer)
-            .is_some_and(shows)
+            .owned_allocation_at(pointer, assumptions)
+            .is_some()
 }
 
 /// The most terms of an integer's value looked at for addresses in it.
@@ -7821,7 +7829,7 @@ fn compares_with_possibly_stale_pointer(
     let is_shown = |pointer: &Address| {
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
-            || is_named_by_held_resource(state, pointer)
+            || is_shown_by_held_resource(state, pointer, assumptions)
     };
     let may_be_stale = |new: Option<Address>, other: &Address| {
         new.is_some_and(|new| {

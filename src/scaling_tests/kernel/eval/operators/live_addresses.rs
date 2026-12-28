@@ -271,6 +271,43 @@ fn returned_argument_checks_ignore_other_calls() {
     }
 }
 
+/// Only a fixed number of the resources that name a pointer are asked whether
+/// they show it live, whether the function owns or views them.
+#[test]
+fn a_fixed_number_of_resources_about_a_pointer_are_asked() {
+    for owned in [true, false] {
+        let samples = [8u64, 32, 128, 512].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let pointer = Address::symbolic(Variable(999_600));
+            let facts = PureFactContext::new();
+            let mut resources = ResourceContext::new_with_equalities(&facts);
+            for index in 0..size {
+                let arguments = vec![ProgramValue::Pointer(crate::kernel::Pointer::new(
+                    pointer.clone(),
+                    ProgramType::Int32.ptr(),
+                ))];
+                let name = format!("note{index}");
+                resources = resources.unchecked_with_fact(if owned {
+                    ResourceFact::own_composite(name, arguments)
+                } else {
+                    ResourceFact::view_composite(name, arguments)
+                });
+            }
+            let mut state = ExecutionState::new().with_resource_context(resources);
+            state.resource_definitions = Some(Vec::new().into());
+            let (shown, work) = crate::instrumentation::measure_deterministic_work(|| {
+                is_shown_by_held_resource(&state, &pointer, &facts)
+            });
+            assert!(!shown, "owned={owned}, size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 8),
+            "owned={owned}: {samples:?}"
+        );
+    }
+}
+
 /// Whether an operation combines a new block's integer with a stale pointer's is
 /// a question about its operands and one entry of each heap record, however many
 /// blocks were freed, are live or were returned, and whatever is held.
