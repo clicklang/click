@@ -2178,6 +2178,17 @@ fn abstract_loop_exit_states(
                     .map_err(exhausted_identities)?
                     .ok_or("a cell only one exit wrote has no abstract value of its type")?,
             };
+            // Each way out may leave another pointer in the cell.
+            if super::eval::reasons::on() && value.pointer().is_some() {
+                let sources = rebound.iter().enumerate().map(|(index, state)| {
+                    let facts = retained_contexts.get(index).and_then(Option::as_ref).or(contexts.get(index)).unwrap_or(assumptions);
+                    let held = state.memory().known_value(pointer).unwrap_or_else(|| {
+                        state.program_point().symbolic_pointer_version_load(pointer, ProgramType::Void.ptr())
+                    });
+                    (held, Some(super::eval::reasons::origin(state, facts)))
+                }).collect();
+                super::eval::reasons::merged(&value, sources);
+            }
             writes.push((pointer.clone(), value));
         }
     }

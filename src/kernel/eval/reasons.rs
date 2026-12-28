@@ -191,7 +191,7 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
     let facts = &facts.clone();
     let left_freed = |cell: &Address| {
         BUSY.with(|busy| busy.set(true));
-        let mut search = Search { now: end, facts, visits: 0, open: Vec::new() };
+        let mut search = Search { now: end, facts, visits: 0, open: Vec::new(), tried: Vec::new() };
         let now = [Context { state: None, facts: facts.clone(), here: true, same: Vec::new() }];
         let result = search.held(Some(end), &end.program_point(), cell, &now, false, 0);
         BUSY.with(|busy| busy.set(false));
@@ -314,6 +314,7 @@ struct Search<'a> {
     now: &'a ExecutionState,
     facts: &'a PureFactContext,
     visits: usize,
+    tried: Vec<Address>,
     open: Vec<(Address, bool)>,
 }
 fn equal(facts: &[Context], left: &Address, right: &Address) -> Option<bool> {
@@ -447,7 +448,21 @@ impl Search<'_> {
         self.open.push((pointer.clone(), looped));
         let result = self.sources(pointer, contexts, looped, depth);
         self.open.pop();
-        result
+        let Err(why) = result else { return result };
+        if why.ends_with("freed") || why == "steps" || why == "store-may-hit" {
+            return result;
+        }
+        // An equal value's reason serves. Two values never serve each other.
+        self.tried.push(pointer.clone());
+        let mut found = result;
+        for alias in &class[1..] {
+            if !self.tried.contains(alias) && self.reason(alias, contexts, looped, depth + 1).is_ok() {
+                found = Ok(());
+                break;
+            }
+        }
+        self.tried.pop();
+        found
     }
     fn sources(&mut self, pointer: &Address, contexts: &[Context], looped: bool, depth: usize) -> Result<(), &'static str> {
         let sources = MERGED.with(|all| all.borrow().get(&pointer.base).cloned());
@@ -562,6 +577,11 @@ impl Search<'_> {
                         contexts.iter().filter(|context| context.here).any(|context| {
                             crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(range, cell, 8, &context.facts).is_some()
                         })
+                        // A few whole cells are compared one by one, as stores are.
+                        || range.element_width() >= 8
+                            && range.constant_byte_count().or_else(|| single_element(range)).is_some_and(|bytes| {
+                                bytes <= 512 && (0..i64::from(bytes) / 8).all(|at| equal(&contexts, &shifted(&range.start_pointer(), 8 * at), cell) == Some(false))
+                            })
                     });
                     if !clear {
                         return Err("call");
@@ -600,11 +620,12 @@ fn limit() -> usize {
 }
 /// Whether `pointer` may be used at `state`.
 pub(in crate::kernel) fn lacks_a_reason(state: &ExecutionState, pointer: &Address, facts: &PureFactContext) -> bool {
+    if std::env::var_os("TRIALDBG").is_some() && !busy() { eprintln!("DBGQ flagged {} lost {} {pointer:?}", flagged(state), is_lost(pointer)); }
     if !flagged(state) || busy() || !is_lost(pointer) {
         return false;
     }
     BUSY.with(|busy| busy.set(true));
-    let mut search = Search { now: state, facts, visits: 0, open: Vec::new() };
+    let mut search = Search { now: state, facts, visits: 0, open: Vec::new(), tried: Vec::new() };
     let now = [Context { state: None, facts: search.facts.clone(), here: true, same: Vec::new() }];
     WORK.with(|work| work.set([0; 6]));
     let start = std::time::Instant::now();
@@ -716,4 +737,12 @@ fn index_and_constant(
         };
     }
     (index, sum)
+}
+
+/// The bytes of a range such as `k..k + 1`.
+fn single_element(range: &crate::kernel::MemoryRange) -> Option<u32> {
+    let (start, end) = range.retained_bounds();
+    let ((start, from), (end, to)) = (index_and_constant(start.operand_view()), index_and_constant(end.operand_view()));
+    let same = start.root() == end.root() || start.variable().is_some_and(|variable| end.variable() == Some(variable));
+    (same && to.wrapping_sub(from) == 1).then(|| range.element_width())
 }
