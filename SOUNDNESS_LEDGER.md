@@ -4432,3 +4432,4 @@ generated in resource bodies. Speed not measured.
 - 21:52 (real, 12-28): MERGED #8153, #8154 (items 11, 23). Check-in re-armed for ~23:07.
 - 21:55 (real, 12-28): MERGED #8158 (425). OPENED 15A (branch claude/soundness-lock-rule), auto-merge.
 - 21:57 (real, 12-28): MERGED #8155 (428, item 1). 15A = #8168 testing; 8165 queued.
+- 22:00 (real, 12-28): **46/95 028ce2bd57 CLEARED by lane 20 too** (0 false; C++ templates 357 correct vs master 217, 4 lost); with 432 merged: 11,466 pass, 0 of 2,810 false, 281 gained/5 lost. Both NEXT LIST. #8166 queued. 8159 locked in queue (push refused), combined head in w-1759.
