@@ -4126,3 +4126,4 @@ generated in resource bodies. Speed not measured.
 - 08:06 (real, 12-28): 380 = 311d341cff PUSHED, all checks ok (441 lines); lane 26 recounts, then NEXT LIST. stored+381 420c5ddcfc gate running. Trial: joins with a call-set pointer lose 99 of 1,123; same-shape FALSE program accepted on master (v = same(d) in one arm).
 - 08:06 (real, 12-28): #8142 open (quotient). 423 options (lane 19): loop analysis 876 of 1,006 random correct accepted (419 alone 521), simple rules 399/444; 0 repo proofs depend; waiting for lane 3's narrower simple rule measured on the same sets, then USER page. Ints across loop stay a documented gap.
 - 08:10 (real, 12-28): #8141 queued. 46/95: one more hash coming (memset partial + write through *h fixed).
+- 08:11 (real, 12-28): 425 fix: gate ok, 3,942 programs 0 false; text pr-held-at-least-once.md (fact-stability line pending). Lane 17 prototypes a follow-up that would restore the k > 0 losses.
