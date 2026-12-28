@@ -4156,3 +4156,4 @@ generated in resource bodies. Speed not measured.
 - 09:39 (real, 12-28): long-or = b3b7787958 (lane 21, on a7cd1655bc, pr-long-or.md) READY -> NEXT LIST.
 - 09:39 (real, 12-28): 388: big version (935999515b) DROPPED; small check 75c2a966e7 (~200 lines) joins lane 29's rule (05a9c9cb23): 383 random false: master 135, rule 34, with check 0; hand 74 -> 4; loses 2 correct repository tests (a_box_a_loop_does_not_list_still_holds_older_pointers, a_later_read_is_compared_with_a_block_a_call_may_have_freed), 3 of 14 everyday array loops; threads untried; needs an index.
 - 09:39 (real, 12-28): 426: 0 false contracts of 1,680 before or after; 120 false proof steps accepted -> 0; 32 correct proofs recovered, 0 lost; no checked-in proof breaks; hash after gate rerun.
+- 09:44 (real, 12-28): ALL-IN tree f061842508 (lane 3): only real conflict 423/425 in operators.rs (keep lane 19's is_shown_by_held_resource; lane 19 confirms); scaling_tests.rs keep both for 380/speed.
