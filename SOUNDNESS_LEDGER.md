@@ -4073,3 +4073,4 @@ generated in resource bodies. Speed not measured.
 - 05:49 (real, 12-28): ASKED USER: build the real freed-pointer design (design-freed-pointers.md) instead of 412? Building only; merge asked separately.
 - 05:50 (real, 12-28): OPENED #8135 (pointer-index-proofs), auto-merge.
 - 05:52 (real, 12-28): **817358a7ab MUST NOT LAND** (lane 3 found a false accept: pointer copied byte by byte in a loop); new hash coming. Row 423 opened (420 found). #8133 queued, #8134 #8135 in CI.
+- 05:54 (real, 12-28): #8135 timed by lane 7 on the slow machine: test 27.0 -> 17.7 s, ten proofs 13.0 -> 4.0 s.
