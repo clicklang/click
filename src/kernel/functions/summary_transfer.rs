@@ -10,6 +10,9 @@ pub(in crate::kernel) struct SummaryResourceTransferRule {
     /// Payloads are independent clauses, including any pieces exposed by
     /// unfolding a protected resource in the function body.
     pub(in crate::kernel) guards: GuardTransfers,
+    /// A typed use can expose population authorities on acquisition. Only
+    /// the indicated member clauses change those populations.
+    pub(super) acquired_members: AcquiredMemberTransfers,
     // Adoption on return considers only instance families with exactly
     // one output, in declaration order. All binder names remain reserved.
     pub(super) binders: BTreeSet<InstanceId>,
@@ -39,8 +42,101 @@ pub(in crate::kernel) struct GuardTransfer {
     pub(in crate::kernel) produced: Option<usize>,
 }
 
+/// A preserved use supplies the same permission at entry and return.
+/// The callee may use it to transfer a guard, change members, or both.
+fn preserved_mutex_uses(interface: &FunctionContractInterface) -> Vec<(usize, &ResourceSpec)> {
+    let preserved = |spec: &ResourceSpec| {
+        spec.family() == ResourceFamily::MutexUse
+            && spec.role() == ResourceTransferRole::Borrow
+            && spec.guard().is_none()
+            && !spec.is_view()
+    };
+    let returned = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| preserved(spec))
+        .map(|spec| (spec.term(), spec.authority_binding()))
+        .collect::<BTreeSet<_>>();
+    interface
+        .resource_requires()
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| {
+            preserved(spec) && returned.contains(&(spec.term(), spec.authority_binding()))
+        })
+        .collect()
+}
+
+/// Indices in the ordinary resource sections. Family membership only picks
+/// candidate clauses. The body must acquire the exact population and effect
+/// exactly the declared change, including the member's arguments.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct AcquiredMemberTransfers {
+    pub(super) families: BTreeSet<String>,
+    pub(super) consumed: BTreeSet<usize>,
+    pub(super) produced: BTreeSet<usize>,
+}
+
+impl AcquiredMemberTransfers {
+    fn compile(interface: &FunctionContractInterface, uses: &[(usize, &ResourceSpec)]) -> Self {
+        let controls = uses
+            .iter()
+            .filter_map(|(_, spec)| {
+                let ResourceTerm::MutexUse {
+                    protected: Some(protected),
+                    ..
+                } = spec.term()
+                else {
+                    return None;
+                };
+                protected.resource.contained_definition_name()
+            })
+            .collect::<BTreeSet<_>>();
+        let mut result = Self::default();
+        for control in controls {
+            let Some(definition) = interface.composite_resource_definition(control) else {
+                continue;
+            };
+            result
+                .families
+                .extend(control_member_families(definition).map(str::to_owned));
+        }
+        if result.families.is_empty() {
+            return result;
+        }
+        for (section, role, indices) in [
+            (
+                interface.resource_requires(),
+                ResourceTransferRole::Consume,
+                &mut result.consumed,
+            ),
+            (
+                interface.resource_ensures(),
+                ResourceTransferRole::Produce,
+                &mut result.produced,
+            ),
+        ] {
+            for (index, spec) in section.iter().enumerate() {
+                crate::instrumentation::record_deterministic_work(1);
+                if spec.role() == role
+                    && let ResourceTerm::Composite { name, .. } = spec.term()
+                    && result.families.contains(name)
+                    && spec.quantity() == &ResourceQuantity::One
+                    && authority_member_quantity_admitted(interface, spec)
+                {
+                    indices.insert(index);
+                }
+            }
+        }
+        result
+    }
+}
+
 impl GuardTransfers {
-    fn compile(interface: &FunctionContractInterface) -> Self {
+    fn compile(
+        interface: &FunctionContractInterface,
+        preserved: &[(usize, &ResourceSpec)],
+    ) -> Self {
         let mut result = Self::default();
         let inputs = interface.resource_requires();
         let outputs = interface.resource_ensures();
@@ -64,24 +160,9 @@ impl GuardTransfers {
         }
         // Associate the written mutex expressions once. The contract may
         // mention several locks, including locks with the same payload type.
-        let returned = outputs
-            .iter()
-            .filter(|spec| {
-                spec.family() == ResourceFamily::MutexUse
-                    && spec.role() == ResourceTransferRole::Borrow
-                    && spec.guard().is_none()
-                    && !spec.is_view()
-            })
-            .map(|spec| (spec.term(), spec.authority_binding()))
-            .collect::<BTreeSet<_>>();
         let mut uses = BTreeMap::new();
-        for (i, spec) in inputs.iter().enumerate() {
-            if let ResourceTerm::MutexUse { mutex, .. } = spec.term()
-                && spec.role() == ResourceTransferRole::Borrow
-                && spec.guard().is_none()
-                && !spec.is_view()
-                && returned.contains(&(spec.term(), spec.authority_binding()))
-            {
+        for &(i, spec) in preserved {
+            if let ResourceTerm::MutexUse { mutex, .. } = spec.term() {
                 uses.entry(mutex)
                     .and_modify(|slot| *slot = None)
                     .or_insert(Some(i));
@@ -130,8 +211,10 @@ impl SummaryResourceTransferRule {
             .collect::<BTreeMap<_, _>>();
         let identity = parameter_bindings(parameters.keys().copied());
         let mut inputs = BTreeMap::<_, VecDeque<usize>>::new();
+        let preserved = preserved_mutex_uses(interface);
         let mut rule = Self {
-            guards: GuardTransfers::compile(interface),
+            guards: GuardTransfers::compile(interface, &preserved),
+            acquired_members: AcquiredMemberTransfers::compile(interface, &preserved),
             ..Self::default()
         };
         let mut raw_source = false;
