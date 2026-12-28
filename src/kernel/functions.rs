@@ -5805,7 +5805,22 @@ fn execute_verified_function_applications_with_suspension(
         // TRIAL ONLY (row 437), never merged: a call may replace a block of a
         // fold it is lent, so the fold it gives back must be shown to own it.
         if std::env::var_os("TRIAL437").is_some() {
-            let lent = || transfer.borrowed_inputs.iter().map(|input| &input.fact);
+            fn fold(fact: &ResourceFact) -> Option<(&str, &ResourceArguments)> {
+                match fact.resource() {
+                    Resource::Instance(instance) => Some((instance.name(), instance.arguments())),
+                    Resource::Composite { name, arguments } => Some((name.as_str(), arguments)),
+                    _ => None,
+                }
+            }
+            let returned: BTreeSet<_> = output_resources.facts().iter().filter_map(fold).collect();
+            // A fold taken and given back at the same arguments is as good as lent.
+            let lent = || {
+                let borrowed = transfer.borrowed_inputs.iter().map(|input| &input.fact);
+                let consumed = transfer.consumed_inputs.iter().map(|input| &input.fact);
+                borrowed.chain(
+                    consumed.filter(|fact| fold(fact).is_some_and(|fold| returned.contains(&fold))),
+                )
+            };
             let lent_blocks = blocks_of_folds(
                 lent(),
                 true,
