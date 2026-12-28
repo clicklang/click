@@ -149,7 +149,8 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         return false;
     }
     let ids = heads.iter().filter_map(|head| head.program_point_id()).collect::<BTreeSet<_>>();
-    let read = PENDING.with(|all| ids.iter().filter_map(|id| all.borrow().get(id).cloned()).flatten().collect::<BTreeSet<_>>());
+    let pending = || PENDING.with(|all| ids.iter().filter_map(|id| all.borrow().get(id).cloned()).flatten().collect::<BTreeSet<_>>());
+    let mut read = pending();
     if read.is_empty() {
         return false;
     }
@@ -165,12 +166,21 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         result.is_err()
     };
     let mut left: Option<Vec<Address>> = None;
-    for cell in &read {
+    let mut seen = BTreeSet::new();
+    // What a cell holds at the end may be what another held at the head.
+    while let Some(cell) = &read.pop_first() {
+        if !seen.insert(cell.clone()) {
+            continue;
+        }
+        if seen.len() > 64 {
+            return true;
+        }
         let (other, differs) = in_another_pass(first, cell);
         if !differs {
             if left_freed(cell) {
                 return true;
             }
+            read.extend(pending());
             continue;
         }
         let left = left.get_or_insert_with(|| {
@@ -193,6 +203,7 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         if left.iter().any(|left| !apart(left)) {
             return true;
         }
+        read.extend(pending());
     }
     false
 }
