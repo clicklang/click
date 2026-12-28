@@ -481,10 +481,11 @@ Unlocking and relocking cannot satisfy that promise. A helper that replaces an
 acquisition must consume an input guard and produce a new output guard, just
 as it would replace any other resource occurrence.
 
-User-defined wrappers may package a guard and protected state together. They
-may also package lifecycle or use authority subject to the ordinary lifetime
-rules. Folding a wrapper changes the presentation of owned resources; it does
-not initialize a mutex, acquire it, grant access, or discharge a borrow.
+A wrapper can own both a guard and protected state. A verified helper can
+produce or consume that wrapper with the same lifetime requirements as a
+direct guard. Lifecycle and use inputs still have to be preserved. Folding
+only packages resources the thread already owns. All acquisition, release
+and lifetime effects come from the protocol operations.
 
 The selected runtime supplies the default contracts. User-defined helpers can
 use the same clauses and binding machinery. Trusted code remains responsible
@@ -618,12 +619,35 @@ must establish the real acquisition and the owned protected state. The
 releasing body must discharge the acquisition's lifetime hold by unlocking;
 dropping its visible guard resource does not establish `consumes`.
 
-Each direct `consumes mutex_guard` or `produces mutex_guard` clause
-depends on a preserved `mutex_use` for the same mutex expression. Both
-the guard and this use must be unconditional. The contract records the
-clause indices once. It does not pair a guard with a resource family.
-Ordinary input reservation and output construction move the other resources
-just as they do for any verified call.
+Each consumed or produced guard depends on one preserved `mutex_use` for
+the same mutex expression. Both must be unconditional. The guard may be
+an ingredient of a larger resource. For example, `take` can return the
+following resource to a caller that needs to update the counter.
+
+<!-- verified-example: mdtests/mutex_guard_package.md -->
+```click
+resource holding(obj: struct counter*) {
+    field value: uint32;
+    owns mutex_guard(&obj->mu);
+    owns obj->value;
+    fact obj->value == value;
+}
+```
+
+In `mdtests/mutex_guard_package.md`, `take` declares
+`produces packed: holding(c);` and `give` declares `consumes h: holding(c);`.
+Both preserve `mutex_use(&c->mu, contents(c))`. Opening the returned
+instance exposes the acquisition, writable field and value fact. The
+caller can fold a replacement around the same acquisition after the write.
+
+At contract construction the verifier substitutes each resource's
+parameters along the ownership path, including named children. It records
+the outer clause index against each selected use. A match, conditional
+body, recursive definition, model field or memory read cannot select a
+guard for transfer. A guard cannot occur twice in one section, even if one
+copy is direct. The ordinary call partition moves each outer occurrence
+once. It also checks all other ownership, independent of how the helper
+packages the protected state.
 
 At independent entry a consumed guard already holds its use share. Returning
 a guard requires a live acquisition on the exact input share and initialization.
@@ -647,6 +671,18 @@ An equal resource reintroduced elsewhere cannot revive the name.
 
 * `mdtests/mutex_unlock_named_child.md` passes a folded instance with a
   named child to an extracted unlock.
+* `mdtests/mutex_guard_package_fieldless.md` returns a fieldless package
+  from its open ingredients. As for other resources, a call that consumes
+  the package requires the folded input. See
+  `mdtests/mutex_guard_package_open_input.md`. The package's value facts
+  also have to hold, as `mdtests/mutex_guard_package_output_fact.md` checks.
+* `mdtests/mutex_guard_package_preserved.md` opens and restores a guard
+  without permission to release it.
+* `mdtests/mutex_guard_package_pair.md` moves two guards in one instance.
+  Its named children use the same definition with different arguments.
+  Each guard holds its own use share.
+* `mdtests/mutex_guard_package_requires_relock.md` rejects a new instance
+  around the input guard when the contract promises a new acquisition.
 * `mdtests/mutex_guard_open_payload.md` passes just the writable field.
   The first helper unfolds the instance and the second folds the replacement.
 * `mdtests/mutex_guard_handoff.md` replaces one guard, then hands off to
@@ -667,7 +703,8 @@ An equal resource reintroduced elsewhere cannot revive the name.
 A unary `mutex_use(mu)` with no payload projection can transfer a guard for
 an empty mutex. A typed mutex requires a concrete type or the projection
 below. All these transfers stay on the same thread.
-`mdtests/mutex_guard_worker_boundary.md` rejects an attempt to return a
+`mdtests/mutex_guard_worker_boundary.md` and
+`mdtests/mutex_guard_package_worker_boundary.md` reject attempts to return a
 worker's acquisition to the parent through `pthread_create`.
 
 Creating a worker splits a use share from the parent's `mutex_live` or
