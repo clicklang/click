@@ -5795,8 +5795,11 @@ fn execute_verified_function_applications_with_suspension(
             &effective_assumptions,
         );
         if !given_up.is_empty() {
-            let after =
-                assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+            let after = assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+            let definitions = interface.composite_resource_definitions();
+            let lent = transfer.borrowed_inputs.iter().map(|input| &input.fact);
+            let after = with_fold_facts(after, lent, definitions, &entry_state);
+            let after = with_fold_facts(after, output_resources.facts(), definitions, &post_state);
             let unowned = if shown_only {
                 blocks_not_shown_held(
                     given_up,
@@ -12575,7 +12578,7 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
+    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{

@@ -371,6 +371,72 @@ pub(in crate::kernel) fn blocks_not_shown_held<'a>(
     blocks
 }
 
+/// TRIAL ONLY: `assumptions` with the facts plain folded bodies state.
+pub(in crate::kernel) fn with_fold_facts<'a>(
+    mut assumptions: PureFactContext,
+    folds: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+) -> PureFactContext {
+    if std::env::var_os("TRIAL437").is_none() {
+        return assumptions;
+    }
+    for fact in folds.into_iter().filter(|fact| fact.is_own()) {
+        let Resource::Instance(instance) = fact.resource() else {
+            continue;
+        };
+        let Some(definition) =
+            composite_definition(definitions, instance.name()).filter(|definition| {
+                definition.matched.is_none()
+                    && definition.witnesses.is_empty()
+                    && definition.condition.is_none()
+            })
+        else {
+            continue;
+        };
+        let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition) else {
+            continue;
+        };
+        evaluation.resources = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_facts(
+                instance_body_with_children(fact, definitions, state, &assumptions)
+                    .into_iter()
+                    .filter(|fact| matches!(fact.resource(), Resource::Memory(_))),
+            );
+        let mut body = assumptions
+            .clone()
+            .allow_symbolic_contract_loads()
+            .prefer_symbolic_external_loads();
+        for range in evaluation
+            .resources
+            .facts()
+            .iter()
+            .filter_map(ResourceFact::memory_range)
+        {
+            body =
+                body.assume_proposition(range.loadable_fact(state.memory(), state.memory_point()));
+        }
+        for clause in &definition.facts {
+            let mut budget = ExecutionBudget::beside_live_state();
+            if let Ok((records, _)) = lower_selected_resource_body_clauses(
+                &evaluation,
+                std::slice::from_ref(clause),
+                None,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &body,
+                None,
+                &mut budget,
+            ) {
+                for record in records {
+                    assumptions = assumptions.assume_proposition(record.proposition);
+                }
+            }
+        }
+    }
+    assumptions
+}
+
 impl ExecutionState {
     /// Records that `blocks` may have been freed on the way to this state.
     pub(in crate::kernel) fn note_possibly_freed(

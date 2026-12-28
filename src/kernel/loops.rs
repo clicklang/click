@@ -1741,6 +1741,11 @@ fn blocks_given_up_at_exit(
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
+    use super::functions::with_fold_facts;
+    let before = entered.facts_added_since(exit.resources());
+    let at_exit = with_fold_facts(at_exit, before, definitions, &head.entry);
+    let after = exit.resources().facts_added_since(entered);
+    let at_exit = with_fold_facts(at_exit, after, definitions, exit);
     super::functions::blocks_not_shown_held(
         given_up,
         exit.resources().facts_added_since(entered),
