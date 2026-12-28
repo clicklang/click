@@ -529,6 +529,7 @@ local libc++ copy, which is not included.
 | 423 | 3, 23, 19 | SEVERE (Click proves 2, clang 18 -O2/-O3 returns 1; program private): an `if` arm or a loop that assigns a new block to a local (or passes `m + 0`, a cast or a local copy of it to a call) lets it be compared afterwards with a pointer that may be freed: `while (i < 1) { x = m; i = i + 1; } x == q`; also after an `if` | the join/loop head forgets that x may be the new block | yes | open, lane 19 (on top of 419) |
 | 424 | 27 | `k = id(p); t = realloc(p, 16); r = k == 0;` before `t` is tested is accepted, though the block may be gone; no wrong value known | that check never uses equalities | yes | open, lane 27 |
 | 425 | 17 | SEVERE: a resource held zero times (`owns k of R(p)`, k == 0 or unknown) lets the function read R's memory and treats it as unchanged; out-of-bounds and wrong value on master | the view inside a counted resource is published without showing the count is at least 1 | yes, complete programs kept off pushed branches | open, lane 17 fixing (shared check for 410, 419) |
+| 426 | 12 | written proof steps skipped: in the first arm of an outer `if`, when that arm's first step at the function exit is itself an `if`, the rest of the arm (e.g. `have 1 == 2`) is never checked; the contract still is, 9 false contracts refused | both `if`s share a site number, so the outer finds the inner's join | yes | fix written (one condition in driver/claims.rs), lane 12, gate to come |
 
 ## Large findings
 
@@ -4109,3 +4110,4 @@ generated in resource bodies. Speed not measured.
 - 07:18 (real, 12-28): LOCK RULE fadfbdec99 (lane 14): guard, p[n..n] hang, program:: global fixed; counts unchanged; gate running; waits for 425 check + lane 17/20 rerun. #7710 merge now 397e3d0b32 (local).
 - 07:28 (real, 12-28): 380 now 311d341cff (raise-lower defect fixed), stored+381 420c5ddcfc, on 1fab3c4cb3; checks running. Trial 48f4890589 (local): equality class, memcpy, forced writes free; 2 more padded losses fixed; ~2,445 padded programs running, hours.
 - 07:35 (real, 12-28): LOCK RULE fadfbdec99 attacked by lane 21: 0 false with wrong result, no hang; refuses some correct contracts (by-value struct param = bug; conditional resource; index by result; sorted-array i < n - 1): back to lane 14. Slow long 'or' on master (200 alternatives 113 s): lane 21 traces. #8139 queued.
+- 07:38 (real, 12-28): row 426 opened (skipped proof steps). Nested-if expansion fix on 1fab3c4cb3, gate running. 388's new hash is 935999515b (lane 23).
