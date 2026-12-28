@@ -60,9 +60,9 @@ fn loan_argument(
 pub(super) fn write_returned_loans(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
-    loans: &BTreeMap<String, crate::languages::rust::LoanInterface>,
+    loans: &BTreeMap<String, crate::languages::rust::LoanResult>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
-    use crate::languages::rust::{LoanInput, names, standard_library};
+    use crate::languages::rust::{LoanPath, names, standard_library};
     if loans.is_empty() {
         return Ok((tokens, positions));
     }
@@ -82,7 +82,9 @@ pub(super) fn write_returned_loans(
                 {
                     return Err(error_at(position, "duplicate library function"));
                 }
-            } else if let Some(loan) = loans.get(&name) {
+            } else if let Some(loan) = loans.get(&name)
+                && loan.contract_bindings().next().is_some()
+            {
                 if matches!(source.get(open), Some((Token::LessThan, _))) {
                     let Some(close) = matching(&source, open) else {
                         continue;
@@ -118,17 +120,14 @@ pub(super) fn write_returned_loans(
         let end = matching(&source, body)
             .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
         let clauses = split_clauses(&source[body + 1..end]);
-        // A pair of independent loans contributes two single-result
-        // contracts. Qualify both the result and the private view labels.
-        for (field, loan) in std::iter::once(result)
-            .chain(result.second.as_deref())
-            .enumerate()
-        {
+        // The resolved result selects the default contracts and gives
+        // each projected result and private view label the same path.
+        for (path, loan) in result.contract_bindings() {
             let (generic, arguments) = names::split_type_arguments(&loan.operation);
             let block = library
                 .get(&generic)
                 .ok_or_else(|| error_at(position, "missing returned loan interface"))?;
-            if block.parameters_named.len() != loan.inputs.len()
+            if block.parameters_named.len() != 1 + loan.arguments.len()
                 || block.names.len() != arguments.len()
             {
                 return Err(error_at(
@@ -138,11 +137,9 @@ pub(super) fn write_returned_loans(
             }
             // Explicit authority for this loan takes the place of the default.
             // Clauses for other arguments are independent of the returned slot.
-            let receiver = match loan.inputs.first() {
-                Some(LoanInput::Parameter(index)) => parameters.get(*index),
-                _ => None,
-            }
-            .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
+            let receiver = parameters
+                .get(loan.receiver)
+                .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
             if clauses.iter().any(|clause| {
                 rust_reference_authority::states_authority(clause, receiver)
                     || rust_reference_authority::states_authority(clause, "result")
@@ -150,12 +147,12 @@ pub(super) fn write_returned_loans(
                 continue;
             }
             let mut bindings = BTreeMap::new();
-            for (name, input) in block.parameters_named.iter().zip(&loan.inputs) {
+            for (name, input) in block.parameters_named.iter().zip(loan.inputs()) {
                 let name = name
                     .as_deref()
                     .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
                 let mut value = Vec::new();
-                loan_argument(input, &parameters, position, &mut value)?;
+                loan_argument(&input, &parameters, position, &mut value)?;
                 bindings.insert(name, value);
             }
             let mut contract = Vec::new();
@@ -185,7 +182,7 @@ pub(super) fn write_returned_loans(
                     _ => continue,
                 }
                 for (mut token, _) in clause {
-                    if result.second.is_some() {
+                    if let LoanPath::Field(field) = path {
                         if let Token::RustLoanSource(label) = &mut token {
                             label.push_str(&field.to_string());
                         }

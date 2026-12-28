@@ -2224,15 +2224,17 @@ impl LocalEnvironment {
         );
     }
 
-    /// Bind a resource definition's parameters to its argument fields as
-    /// they are stored: a retained field by its retained value, a native
-    /// input as written. Each argument must be a program value of its
-    /// parameter's type.
+    /// Open a resource body's scope: bind the definition's parameters to its
+    /// argument fields as they are stored, a retained field by its retained
+    /// value, a native input as written, and nothing else. A body never reads
+    /// the locals of the function that opens it. Each argument must be a
+    /// program value of its parameter's type.
     pub(in crate::kernel) fn bind_resource_parameters(
         &mut self,
         parameters: &[ProgramParameter],
         arguments: &ResourceArguments,
     ) -> Result<(), ResourceParameterRefusal> {
+        *self = Self::default();
         for (index, parameter) in parameters.iter().enumerate() {
             let argument = arguments
                 .program_value(index)
@@ -14204,6 +14206,7 @@ impl ExecutionState {
         // made.
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14249,6 +14252,7 @@ impl ExecutionState {
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14311,6 +14315,24 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Take the blocks that `other`, joined with this state, may hold freed.
+    /// Visits only what the two do not share.
+    pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
+        use crate::kernel::loops::FreedMark;
+        let own = self.maybe_freed.clone();
+        for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
+            if let Some(theirs) = theirs {
+                let mark = FreedMark::either(ours.cloned(), theirs.clone());
+                self.maybe_freed.insert(block.clone(), mark);
+            }
+        }
+    }
+
+    /// Whether no pointer value held here can be stale.
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
     }
 
     /// `pointer`, read from a cell that the step its read is named after

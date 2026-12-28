@@ -4332,6 +4332,87 @@ mod contract_name_tests {
     }
 
     #[test]
+    fn a_resource_body_reads_only_names_its_declaration_binds() {
+        let parse = |declaration: &str| {
+            parser::parse(&format!(
+                "spec enum tree {{ leaf, node(int32) }}\n\
+                 abstract resource tok(k: int32);\n\
+                 resource plain(q: int32*) {{ owns *q; }}\n\
+                 resource cell(q: int32*) {{ field v: int32; owns *q; fact *q == v; }}\n\
+                 {declaration}"
+            ))
+        };
+        let iterated = |range: &str, guard: &str, base: &str| {
+            format!(
+                "resource r(g: int32*, b: int32*, m: int32) {{ owns g[0..m]; \
+                 forall (k: int32) where 0 <= k and k < {range} {{ \
+                 if g[k] == {guard} {{ owns {base}[k..k + 1]; }} }} }}"
+            )
+        };
+        let body = |clauses: &str| format!("resource r(p: int32*) {{ {clauses} }}");
+        for declaration in [
+            // Memory, borrowed memory, a named child and an unnamed one.
+            body("owns *n;"),
+            body("owns p[0..n];"),
+            body("owns p[0..program::n];"),
+            body("views p[n..4];"),
+            body("owns c: cell(n);"),
+            body("field w: int32; owns c: cell(p + n); fact c.v == w;"),
+            body("owns plain(n);"),
+            body("views plain(n);"),
+            // A token's argument and quantity, and an allocation's size.
+            body("owns tok(n);"),
+            body("owns n of tok(1);"),
+            body("owns allocation(p, n as uint64);"),
+            // The guard, a fact, a field equation and a witness's condition.
+            body("if n != 0 { owns *p; }"),
+            body("owns *p; fact *p == n;"),
+            body("owns *p; fact viewable(n[0..1]);"),
+            body("field w: int32; owns *p; fact w == n;"),
+            body("let q: int32* where q == n; owns *q;"),
+            // A binder ends with its own clause or arm, and the guard comes
+            // before the witnesses.
+            body("owns *p; fact (forall (n: int32) { n == n }) and n == 0;"),
+            body("if n != 0 { let n: int32* where n == p; owns *n; }"),
+            "resource r(p: int32*) { field m: tree; match m { \
+             tree::leaf => { owns *p; fact *p == n; }, \
+             tree::node(n) => { owns *p; fact *p == n; } } }"
+                .to_owned(),
+            // Iterated ownership, and an abstract resource's memory.
+            iterated("n", "1", "b"),
+            iterated("m", "n", "b"),
+            iterated("m", "1", "n"),
+            "abstract resource r(p: int32*) { field w: int32; owns p[0..n]; }".to_owned(),
+        ] {
+            let error = parse(&declaration).expect_err(&declaration);
+            assert!(
+                error.message().contains("unknown name `n` in `")
+                    && error.message().contains("(resource `r` body)"),
+                "{declaration}: {}",
+                error.message()
+            );
+        }
+        for declaration in [
+            body("field n: int32; owns p[0..n]; fact n == 0;"),
+            body("let n: int32* where n == p; owns *n;"),
+            body("owns *p; fact forall (n: int32) { n == n };"),
+            "resource r(p: int32*) { field m: tree; match m { \
+             tree::leaf => { owns *p; }, \
+             tree::node(n) => { owns *p; fact *p == n; } } }"
+                .to_owned(),
+            iterated("m", "1", "b"),
+            // A program function's name is a constant.
+            "contract void clears(int32* q) { owns *q; }\n\
+             void n(int32* q) { owns *q; }\n\
+             resource r(p: int32*) { owns *p; fact clears(&n); }"
+                .to_owned(),
+        ] {
+            parse(&declaration)
+                .unwrap_or_else(|error| panic!("{declaration}: {}", error.message()));
+        }
+    }
+
+    #[test]
     fn true_and_false_are_bool_literals_that_compare_only_with_bool_values() {
         for (clause, accepted) in [
             ("ensures result == true;", false),

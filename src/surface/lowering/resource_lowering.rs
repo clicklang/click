@@ -3971,7 +3971,9 @@ pub(in crate::surface) fn array_refs_for_values(
 
 /// The parameter names explicitly read by a resource clause. Iterated clauses
 /// retain their existing environment construction until their binders are handled.
-fn resource_clause_referenced_names(resource: &ResourceClause) -> Option<BTreeSet<String>> {
+pub(in crate::surface) fn resource_clause_referenced_names(
+    resource: &ResourceClause,
+) -> Option<BTreeSet<String>> {
     match resource {
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => Some(
             super::source_layout::contract_segment_referenced_names(segment),
