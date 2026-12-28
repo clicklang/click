@@ -137,11 +137,44 @@ fn in_another_pass(first: u64, cell: &Address) -> (Address, bool) {
     crate::kernel::reasoning::collect_pointer_offset_bitvector_variables(&cell.offset, &mut variables);
     let mut other = cell.clone();
     let mut differs = base_varies(first, &cell.base);
+    // The next pass may hold any pointer there, this pass's other ones too.
+    if differs {
+        other = Address::new(AddressBase::Symbolic(Variable(5_899_999_999)), AddressOffset::constant(0));
+        return (other, true);
+    }
     for (at, variable) in variables.into_iter().filter(|variable| varies(first, *variable)).enumerate() {
         differs = true;
         other = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(&other, variable, &KernelTerm::variable(crate::kernel::KernelType::Program(crate::kernel::MachineIntegerType::Int32.program_type()), Variable(5_900_000_000 + at as u64)));
     }
     (other, differs)
+}
+fn cells_apart(left: &Address, other: &Address, facts: &PureFactContext) -> bool {
+    let constant = |cell: &Address| match cell.offset.view() { OffsetView::Constant(at) => Some(at), _ => None };
+    neighbours_apart(left, other)
+        || crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(left, other, facts)
+        || left.base == other.base && matches!((constant(left), constant(other)), (Some(left), Some(other)) if (left - other).abs() >= 8)
+}
+/// The cells the pass from `head` to `end` wrote, and the ranges a call may
+/// have written whose cells are not listed. `None` when that is not known. A
+/// named object of this function is left out: only its own name reaches it.
+fn cells_written(head: &ExecutionState, end: &ExecutionState) -> Option<(BTreeSet<Address>, Vec<MemoryRange>)> {
+    let writes = crate::kernel::RecordedWrites::between(head.path_link(), end.path_link())?;
+    let (mut cells, mut ranges) = (BTreeSet::new(), Vec::new());
+    let mut add = |cell: Address| {
+        crate::instrumentation::record_deterministic_work(1);
+        if !cell.base.is_local_block() {
+            cells.insert(cell);
+        }
+    };
+    writes.accesses.iter().for_each(|(cell, _)| add(cell.clone()));
+    for (range, _) in &writes.ranges {
+        match range.constant_byte_count().filter(|bytes| *bytes <= 512) {
+            Some(bytes) => (0..i64::from(bytes) / 8).for_each(|at| add(shifted(&range.start_pointer(), 8 * at))),
+            None => ranges.push(range.clone()),
+        }
+    }
+    writes.ended.iter().filter_map(|(range, _)| Some(range.base().as_loaded_value()?.defining_address)).for_each(add);
+    Some((cells, ranges))
 }
 /// Whether the next pass may use a cell this one leaves freed.
 pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: &ExecutionState, facts: &PureFactContext) -> bool {
@@ -165,7 +198,7 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGP {cell:?} {result:?}"); }
         result.is_err()
     };
-    let mut left: Option<Vec<Address>> = None;
+    let mut left = None;
     let mut seen = BTreeSet::new();
     // What a cell holds at the end may be what another held at the head.
     while let Some(cell) = &read.pop_first() {
@@ -183,24 +216,18 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
             read.extend(pending());
             continue;
         }
+        // Each write of the pass is looked at once, whatever is read.
         let left = left.get_or_insert_with(|| {
-            let Some(writes) = crate::kernel::RecordedWrites::between(heads[1].path_link(), end.path_link()) else { return vec![] };
-            let mut cells = writes.accesses.iter().map(|(cell, _)| cell.clone()).collect::<BTreeSet<_>>();
-            for (range, _) in &writes.ranges {
-                if range.element_width() >= 8 && let Some(bytes) = range.constant_byte_count().filter(|bytes| *bytes <= 512) {
-                    cells.extend((0..i64::from(bytes) / 8).map(|at| shifted(&range.start_pointer(), 8 * at)));
-                }
-            }
-            cells.extend(writes.ended.iter().filter_map(|(range, _)| Some(range.base().as_loaded_value()?.defining_address)));
-            cells.into_iter().filter(|cell| !cell.base.is_local_block()).filter(|cell| left_freed(cell)).collect()
+            let (cells, ranges) = cells_written(heads[1], end)?;
+            let left = cells.into_iter().filter(|cell| { crate::instrumentation::record_deterministic_work(1); left_freed(cell) }).take(65).collect::<Vec<_>>();
+            (left.len() + ranges.len() <= 64).then_some((left, ranges))
         });
-        let constant = |cell: &Address| match cell.offset.view() { crate::kernel::OffsetView::Constant(at) => Some(at), _ => None };
-        let apart = |left: &Address| {
-            neighbours_apart(left, &other) ||
-            crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(left, &other, facts)
-                || matches!((constant(left), constant(&other)), (Some(left), Some(other)) if (left - other).abs() >= 8)
-        };
-        if left.iter().any(|left| !apart(left)) {
+        let Some((left, ranges)) = left else { return true };
+        crate::instrumentation::record_deterministic_work(left.len() + ranges.len());
+        let anywhere = base_varies(first, &cell.base);
+        if left.iter().any(|left| anywhere || !cells_apart(left, &other, facts))
+            || ranges.iter().any(|range| anywhere || crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(range, &other, 8, facts).is_none())
+        {
             return true;
         }
         read.extend(pending());
