@@ -5918,7 +5918,9 @@ pub(super) fn prepare_loop_top_state(
         );
     }
     let entered_at = freed_cells::EnteredAt::new(entry_state, budget);
-    let may_leave_a_block = statement_may_make_a_block(body, environment)
+    let handles_blocks = statement_allocates_frees_or_calls(body);
+    let may_leave_a_block = handles_blocks
+        && statement_may_make_a_block(body, environment)
         && loop_may_hold_a_block(entry_state, resource_specs, definitions);
     let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
         |kept| match may_leave_a_block {
@@ -6398,14 +6400,11 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
-    let expected = std::sync::Arc::new(freed_cells::ExpectedCells::of(
-        body,
-        &calls,
-        &body_state,
-        &entered_at,
-        assumptions,
-        budget,
-    ));
+    let expected = std::sync::Arc::new(if handles_blocks {
+        freed_cells::ExpectedCells::of(body, &calls, &body_state, &entered_at, assumptions, budget)
+    } else {
+        Default::default()
+    });
     // A cell the passes don't write may hold a block they free.
     if let Some(step) = step
         && expected.frees
@@ -9189,6 +9188,19 @@ fn loop_may_hold_a_block(
             || spec.access() == ResourceAccessMode::Own
                 && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
     })
+}
+
+/// Whether `statement` has a statement that could make or free an allocation.
+/// An ordinary loop has none, and then nothing else has to walk its body.
+fn statement_allocates_frees_or_calls(statement: &ProgramStatement) -> bool {
+    match statement {
+        ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CallConstruct { .. } => true,
+        _ => any_statement_child(statement, statement_allocates_frees_or_calls),
+    }
 }
 
 /// Whether running `statement` can produce an allocation: it allocates, or calls

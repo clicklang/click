@@ -202,6 +202,16 @@ impl LeftCell {
                     let (low, high) = (*span)?;
                     Some(from >= high.saturating_add(POINTER) || to <= low.saturating_sub(POINTER))
                 };
+                // The facts place each: `a[k]` and `a[1 - k]` where `k` is 0.
+                let apart_by_place = || {
+                    let (from, to) = assumptions.indexed_byte_displacement(&cell.offset)?;
+                    let (start, end) = assumptions.indexed_byte_displacement(&root.offset)?;
+                    let (low, high) = (*span)?;
+                    Some(
+                        from >= end.checked_add(high)?.checked_add(POINTER)?
+                            || to <= start.checked_add(low)?.checked_sub(POINTER)?,
+                    )
+                };
                 // Different elements, such as `a[j]` and `a[k]` with `j != k`.
                 let apart_by_index = || {
                     span.is_some_and(|(low, high)| low == high) && {
@@ -235,6 +245,7 @@ impl LeftCell {
                 root.base == cell.base
                     && summands(&root.offset).0 == summands(&cell.offset).0
                     && apart_by_offset() != Some(true)
+                    && apart_by_place() != Some(true)
                     && !apart_by_index()
                     && !apart_by_owner()
             }
@@ -461,6 +472,7 @@ pub(super) fn cells_left_freed(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> BTreeSet<LeftCell> {
+    let assumptions = &assumptions.clone();
     if state.has_no_stale_pointers() {
         return BTreeSet::new();
     }
@@ -506,6 +518,7 @@ pub(super) fn note_joined_cells(
     contexts: &[Option<PureFactContext>],
     assumptions: &PureFactContext,
 ) {
+    let assumptions = &assumptions.clone();
     if exits.iter().all(|exit| exit.has_no_stale_pointers()) {
         return;
     }
@@ -1054,6 +1067,9 @@ impl ExpectedCells {
         assumptions: &PureFactContext,
         budget: &ExecutionBudget,
     ) -> Self {
+        // A lookup registers the address it is given. These are the kernel's own
+        // questions, so what they register stays out of the caller's context.
+        let assumptions = &assumptions.clone();
         let mut pointer_budget = budget.clone();
         let mut called = |name: &str,
                           dispatch: crate::kernel::CallDispatch,
@@ -1215,6 +1231,7 @@ pub(super) fn freed_cell_read_next_pass(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    let assumptions = &assumptions.clone();
     if head.expected.frees
         && !state.has_no_stale_pointers()
         && head
