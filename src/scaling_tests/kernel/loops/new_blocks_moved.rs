@@ -1,0 +1,61 @@
+use super::*;
+use crate::kernel::program_expression::variable;
+
+/// A chain of locals, each assigned from the next. If one of them may take a new
+/// block, all are marked; if none may, none is. Either way the work is linear in
+/// the body.
+#[test]
+fn asking_whether_a_loop_moves_a_new_block_is_linear_in_the_body() {
+    let block = Address::new(
+        crate::kernel::primitives::AddressBase::Heap(996_300),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let memory = SymbolicMemory::new()
+        .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+        .expect("a new allocation");
+    let search = |links: usize, source: Address| {
+        let pointer = |address| {
+            ProgramValue::Pointer(crate::kernel::primitives::Pointer::new(
+                address,
+                ProgramType::Int32.ptr(),
+            ))
+        };
+        let mut entry = ExecutionState::new().with_memory(memory.clone());
+        for index in 0..links {
+            entry = entry.with_local(format!("z{index}"), pointer(Address::null()));
+        }
+        entry = entry.with_local(format!("z{links}"), pointer(source));
+        let target = Address::symbolic(Variable(996_301));
+        entry = entry.with_local(
+            "cell",
+            ProgramValue::Pointer(crate::kernel::primitives::Pointer::new(
+                target,
+                ProgramType::Int32.ptr().ptr(),
+            )),
+        );
+        let mut body = ProgramStatement::Store {
+            pointer: variable("cell"),
+            value: variable("z0"),
+        };
+        for index in 0..links {
+            let next = variable(&format!("z{}", index + 1));
+            let assign = crate::kernel::program_assign(format!("z{index}"), next);
+            body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(assign));
+        }
+        crate::instrumentation::measure_deterministic_work(|| {
+            new_blocks_moved(&body, &entry, &BTreeSet::new())
+        })
+    };
+    let costs = [16, 64, 256].map(|links| {
+        let (found, work) = search(links, block.clone());
+        assert!(found.stored, "links={links}");
+        assert_eq!(found.assigned.len(), links);
+        let (other, unmoved) = search(links, Address::symbolic(Variable(996_302)));
+        assert_eq!(other, NewBlocksMoved::default(), "links={links}");
+        work.max(unmoved)
+    });
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
+        "the search grows faster than the body: {costs:?}"
+    );
+}
