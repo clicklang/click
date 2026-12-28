@@ -6724,14 +6724,14 @@ fn completion_result_survives_only_on_agreeing_branches() {
     let arm = |completion| {
         let mut records = ancestor.clone();
         records.insert(exit.clone(), state.clone());
-        records.record_call_transition_result(index, status.clone(), completion);
+        records.record_call_transition_result(index, Some(status.clone()), completion);
         records.set_call_result_snapshot(&point, Some(records.call_results.clone()));
         records
     };
     let first = pointer(762021);
-    let left = arm(Some(first.clone()));
+    let left = arm(Some([Some(first.clone())].into()));
     for returned in [Some(first.clone()), Some(pointer(762022)), None] {
-        let right = arm(returned.clone());
+        let right = arm(returned.clone().map(|r| [Some(r)].into()));
         let common = left.common_descendant(&right, &ancestor).unwrap();
         let expected = (returned.as_ref() == Some(&first)).then_some(&first);
         for results in [
@@ -6739,7 +6739,7 @@ fn completion_result_survives_only_on_agreeing_branches() {
             common.call_results_at(&point).unwrap(),
         ] {
             assert_eq!(results.get(&index), Some(&status));
-            assert_eq!(results.completion(index), expected);
+            assert_eq!(results.completion(index, None), expected);
         }
         let address = first.value().pointer().unwrap().address();
         assert_eq!(
@@ -6747,10 +6747,36 @@ fn completion_result_survives_only_on_agreeing_branches() {
             expected.is_some()
         );
     }
+    let both = arm(Some([Some(first.clone()), Some(pointer(762022))].into()));
+    let different = arm(Some([Some(first.clone()), Some(pointer(762023))].into()));
+    let common = both.common_descendant(&different, &ancestor).unwrap();
+    for results in [
+        &common.call_results,
+        common.call_results_at(&point).unwrap(),
+    ] {
+        assert_eq!(results.completion(index, None), None);
+        assert_eq!(results.completion(index, Some(0)), Some(&first));
+        assert_eq!(results.completion(index, Some(1)), None);
+        assert_eq!(results.completion(index, Some(2)), None);
+    }
+    assert_eq!(
+        common.call_result_naming_pointer(first.value().pointer().unwrap().address()),
+        Some(common.completion_region(index, Some(0)))
+    );
+    let mut void = ancestor.clone();
+    void.insert(exit.clone(), state);
+    void.record_call_transition_result(index, None, Some([Some(first.clone())].into()));
+    assert!(
+        void.region_result_value(&CodeRegionRef::Region(index))
+            .is_err()
+    );
+    let shared = left.call_results.intersection(&void.call_results);
+    assert_eq!(shared.get(&index), None);
+    assert_eq!(shared.completion(index, None), Some(&first));
     let only_one = left.common_descendant(&ancestor, &ancestor).unwrap();
     assert!(
         only_one
-            .region_result_value(&left.completion_region(index))
+            .region_result_value(&left.completion_region(index, None))
             .is_err()
     );
 }
@@ -12298,7 +12324,9 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 
 #[test]
 fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
-    use crate::kernel::{ExecutionValue, KernelMatch, KernelTerm, KernelType, MachineOperandView};
+    use crate::kernel::{
+        ExecutionValue, KernelMatch, KernelTerm, KernelTermExport, KernelType, MachineOperandView,
+    };
 
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(1_083_995);
@@ -12330,13 +12358,17 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     .into_iter()
     .enumerate()
     {
+        // Boolean literals are process-wide and can already have an argument.
+        let cached_literal = std::ptr::eq(root, &literal) && root.has_cached_native_argument();
+        let exports = KernelTermExport::machine_export_count();
         points
             .record_retained_call_result(index, Some(ExecutionValue::Shared(root.clone()).into()));
         assert_eq!(
             points.call_result_naming_integer(written),
             Some(CodeRegionRef::Region(index))
         );
-        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(root.has_cached_native_argument(), cached_literal);
     }
     assert!(
         points
@@ -13810,8 +13842,8 @@ fn a_string_slice_raises_with_its_own_operations() {
     let _name = folds::Binding::enter(
         (folds::BinderCarrier::Program, variable),
         SurfaceBinder::Written("s".into()),
+        Some(string),
     );
-    let _slice = folds::PointerBinding::enter(variable, ProgramType::Str.ptr());
     let raise = |slice: &crate::kernel::Pointer| {
         slices::raise_slice(
             slice,

@@ -396,7 +396,8 @@ impl<'a> Names<'a> {
                     self.expression(e);
                 }
             }
-            SpecResource::MutexGuard { mutex: anchor, .. }
+            SpecResource::Completion { handle: anchor }
+            | SpecResource::MutexGuard { mutex: anchor, .. }
             | SpecResource::MutexLive { mutex: anchor, .. }
             | SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
         }
@@ -531,9 +532,9 @@ impl<'a> Names<'a> {
             ResourceTerm::PopulationAuthority { protected, .. } => {
                 self.resource_spec(&mut protected.resource)
             }
-            ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
-                self.c(mutex)
-            }
+            ResourceTerm::Completion { handle: mutex, .. }
+            | ResourceTerm::MutexGuard { mutex, .. }
+            | ResourceTerm::MutexLive { mutex, .. } => self.c(mutex),
             ResourceTerm::MutexUse {
                 mutex, protected, ..
             } => {

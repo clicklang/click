@@ -3805,6 +3805,11 @@ impl Renderer<'_> {
                 self.pointer(carrier.mutex());
                 self.push("); }");
             }
+            Resource::Completion(handle) => {
+                self.push("completion(");
+                self.bitvector_operand(handle.operand_view());
+                self.push(")");
+            }
             Resource::MutexGuard(identity) => {
                 self.push("mutex_guard(");
                 self.pointer(identity.mutex());

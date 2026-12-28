@@ -87,7 +87,10 @@ fn child_witness_aliases_use_the_published_point_index() {
         let opening = state
             .resources()
             .open_structural_witness(&parent, &assumptions);
-        let mut resources = state.resources().clone().unchecked_with_fact(child.clone());
+        let mut resources = state
+            .resources()
+            .fork_with_equalities(&assumptions)
+            .unchecked_with_fact(child.clone());
         let owned_child = ResourceFact::own(child.resource().clone());
         resources =
             resources.with_opened_structural_witnesses(opening, &[owned_child], true, &assumptions);

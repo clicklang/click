@@ -38,5 +38,5 @@ int32 run(struct cell *p) { consumes p->value; ensures result == 0 or result == 
 ```
 
 ```expect
-fail: loop state join changes live thread completion rights
+fail: loop state join changes resource ownership, live thread completion rights
 ```

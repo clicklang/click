@@ -19,5 +19,5 @@ int collect(pthread_t h) {
 ```
 
 ```expect
-fail: a completion helper must directly return the declared invocation and status
+fail: a collecting helper must join every consumed completion
 ```

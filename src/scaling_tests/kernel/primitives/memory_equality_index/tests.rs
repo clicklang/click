@@ -59,15 +59,14 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             roots::conditions::uint64_less_than(full.clone(), roots::uint64_literal(22208)),
             true,
         );
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            crate::kernel::test_terms::wide_range(
+        let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
+            ResourceFact::view_memory(crate::kernel::test_terms::wide_range(
                 base.clone(),
                 crate::kernel::test_terms::uint64_literal(0),
                 crate::kernel::test_terms::uint64_literal(22208),
                 1,
-            ),
-        ));
-        resources.admit_memory_input(&facts);
+            )),
+        );
         let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.permits_memory_read(&query, 1, &facts)
         });
@@ -137,14 +136,14 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
                 ),
                 true,
             );
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            crate::kernel::test_terms::wide_range(
+        let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
+            ResourceFact::view_memory(crate::kernel::test_terms::wide_range(
                 bytes,
                 crate::kernel::test_terms::uint64_literal(0),
                 crate::kernel::test_terms::uint64_literal(15),
                 1,
-            ),
-        ));
+            )),
+        );
         for item in 0..count {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::address_equal(
@@ -258,11 +257,12 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
                 true,
             );
         }
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            t::uint64_range(bytes.clone(), t::uint64_literal(0), length, 1)
-                .with_pointer_carrier(&bytes_value),
-        ));
-        resources.admit_memory_input(&facts);
+        let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
+            ResourceFact::view_memory(
+                t::uint64_range(bytes.clone(), t::uint64_literal(0), length, 1)
+                    .with_pointer_carrier(&bytes_value),
+            ),
+        );
         let query = cursor.offset_by_typed_elements(t::view(&advance), 1, true, true);
         let permits = |resources: &ResourceContext,
                        query: &Address,
@@ -350,14 +350,15 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             );
-        let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|index| {
-            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-                model.clone(),
-                index * 8 + 2,
-                index * 8 + 6,
-            ))
-        }));
-        resources.admit_memory_input(&prefix);
+        let resources = ResourceContext::new_with_equalities(&prefix).unchecked_with_facts(
+            (0..count).map(|index| {
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    model.clone(),
+                    index * 8 + 2,
+                    index * 8 + 6,
+                ))
+            }),
+        );
         // A late base alias must update the indexed payload, not force a
         // search through all the other spans relative to that same base.
         let facts = prefix
@@ -431,15 +432,16 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
                 StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             );
-        let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|index| {
-            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
-                old_read.offset_by_bytes(index * 16),
-                0,
-                1,
-                8,
-            ))
-        }));
-        resources.admit_memory_input(&prefix);
+        let resources = ResourceContext::new_with_equalities(&prefix).unchecked_with_facts(
+            (0..count).map(|index| {
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                    old_read.offset_by_bytes(index * 16),
+                    0,
+                    1,
+                    8,
+                ))
+            }),
+        );
         // Publish the cursor alias after the suppliers. Only address
         // applications affected by this equality may be reindexed.
         let facts = prefix
@@ -476,15 +478,14 @@ fn mixed_span_read_hits_and_misses_do_not_scan_unrelated_ranges() {
     for size in [16_u32, 64, 256, 1024] {
         let base = Address::symbolic(Variable(851_030));
         let alias = Address::symbolic(Variable(851_031));
-        let mut resources = ResourceContext::new()
+        let empty = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(view(&base, 0, 4))
             .unchecked_with_fact(view(&base, 1, 2));
         for index in 1..=size {
             resources =
                 resources.unchecked_with_fact(view(&base, index * 8, index * 8 + 1 + index % 2));
         }
-        let empty = PureFactContext::new();
-        resources.admit_memory_input(&empty);
         let facts = empty.assume_condition_field(
             StoredConditionTerm::address_equal(&base, &alias.clone()),
             true,
@@ -523,11 +524,10 @@ fn a_read_does_not_materialize_all_covering_views() {
     for size in [16_u32, 64, 256, 1024] {
         let base = Address::symbolic(Variable(851_040));
         let facts = PureFactContext::new();
-        let mut resources = ResourceContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&facts);
         for end in 1..=size {
             resources = resources.unchecked_with_fact(view(&base, 0, end));
         }
-        resources.admit_memory_input(&facts);
         let (allowed, work) = crate::persistent::measure_persistent_work(|| {
             resources.permits_memory_read(&base, 1, &facts)
         });
@@ -548,9 +548,10 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
         let owner = Address::symbolic(Variable(955_930))
             .offset_by_elements(roots::view(&roots::int32_variable(955_931)), 4);
         let alias = Address::symbolic(Variable(955_932));
-        let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),
-        ));
+        let mut resources = ResourceContext::new_with_equalities(&PureFactContext::new())
+            .unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),
+            ));
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
                 crate::kernel::test_terms::int32_literal_range(
@@ -560,7 +561,6 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
                 ),
             ));
         }
-        resources.admit_memory_input(&PureFactContext::new());
         let mut context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources))
             .assume_condition_field(
@@ -862,19 +862,21 @@ fn memory_index_registers_each_range_endpoint_once() {
     for count in [1_u64, 8, 64] {
         for shared in [true, false] {
             let _session = crate::kernel::VerificationSession::enter();
-            let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
-                let base = Address::symbolic(Variable(982_000 + if shared { 0 } else { i }))
-                    .with_offset(AddressOffset::constant(if shared { 0 } else { 4 }));
-                ResourceFact::view_memory(roots::int32_width_range(
-                    base,
-                    0u32,
-                    roots::int32_variable(982_200 + i),
-                    1,
-                ))
-            }));
             let facts = PureFactContext::new();
             let before = registrations.get();
-            resources.admit_memory_input(&facts);
+            let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(
+                (0..count).map(|i| {
+                    let base = Address::symbolic(Variable(982_000 + if shared { 0 } else { i }))
+                        .with_offset(AddressOffset::constant(if shared { 0 } else { 4 }));
+                    ResourceFact::view_memory(roots::int32_width_range(
+                        base,
+                        0u32,
+                        roots::int32_variable(982_200 + i),
+                        1,
+                    ))
+                }),
+            );
+
             let index = MemoryFrames::get(&facts.equality_graph, &resources.storage).unwrap();
             let objects = if shared { 0 } else { count };
             assert_eq!(registrations.get() - before, (count * 2 + objects) as usize);
@@ -898,17 +900,17 @@ fn wide_read_keeps_the_bounded_index_beside_other_wide_aliases() {
         );
         let i = roots::uint64_var(Variable(970_202));
         let bounded = bytes.offset_by_typed_elements(roots::view(&i), 1, true, true);
-        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            roots::wide_range(
+        let mut facts = PureFactContext::new().assume_condition_field(
+            roots::conditions::uint64_less_than(i, roots::uint64_literal(1)),
+            true,
+        );
+        let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
+            ResourceFact::view_memory(roots::wide_range(
                 bytes.clone(),
                 roots::uint64_literal(0),
                 roots::uint64_literal(1),
                 1,
-            ),
-        ));
-        let mut facts = PureFactContext::new().assume_condition_field(
-            roots::conditions::uint64_less_than(i, roots::uint64_literal(1)),
-            true,
+            )),
         );
         for j in 0..count {
             let other = roots::uint64_var(Variable(971_000 + j));

@@ -588,6 +588,7 @@ pub(super) fn instance_body_clauses_are_exchangeable(contains: &[ResourceSpec]) 
                 ResourceFamily::Parameter => false,
                 ResourceFamily::Memory
                 | ResourceFamily::Iterated
+                | ResourceFamily::Completion
                 | ResourceFamily::MutexGuard
                 | ResourceFamily::MutexLive
                 | ResourceFamily::MutexUse => true,

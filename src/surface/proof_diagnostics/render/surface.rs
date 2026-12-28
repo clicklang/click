@@ -3349,6 +3349,14 @@ impl Printer<'_> {
                     crate::surface::diagnostics::describe_mutex_pointer(carrier.mutex(), binding);
                 format!("if {condition} {{ owns mutex_guard({mutex}); }}")
             }
+            Resource::Completion(handle) => {
+                let word = source_machine_word(
+                    handle.operand_view(),
+                    MachineIntegerType::UInt64,
+                    self.labels,
+                );
+                format!("completion({word})")
+            }
             Resource::MutexGuard(identity) => format!(
                 "mutex_guard({})",
                 crate::surface::diagnostics::describe_mutex_pointer(identity.mutex(), binding)

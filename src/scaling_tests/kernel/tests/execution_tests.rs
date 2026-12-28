@@ -19,11 +19,16 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
             )
             .unwrap()
         };
+    let entry = PureFactContext::new();
+    let initial = ExecutionState::new();
     let state = normal_state(&execute(
-        &ExecutionState::new(),
+        &initial,
         &program_declare("x", ProgramType::Int32),
-        &PureFactContext::new(),
+        &entry,
     ));
+    state
+        .resources()
+        .publish_memory_changes_from(initial.resources(), &entry);
     let slot = state.locals().slot("x").unwrap().clone();
     let borrow = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(930_000)),
@@ -35,7 +40,7 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
 
     let mut samples = Vec::new();
     for count in [4, 16, 64] {
-        let mut assumptions = PureFactContext::new();
+        let mut assumptions = entry.clone();
         for i in 0..count {
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::address_equal(
@@ -547,6 +552,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &[],
                     &[],
                     &body,
+                    None,
                     &assumptions,
                     size,
                 )

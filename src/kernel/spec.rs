@@ -5355,6 +5355,10 @@ fn evaluate_spec_resource_at_state_in(
     }
     let (expressions, build): (Vec<SpecExpression>, SpecResourceBuilder) = match resource {
         SpecResource::Star(..) => unreachable!(),
+        SpecResource::Completion { handle } => (
+            vec![*handle.clone()],
+            Box::new(|values| Resource::completion(values.into_iter().next()?)),
+        ),
         SpecResource::MutexGuard { mutex, at_entry }
         | SpecResource::MutexLive { mutex, at_entry } => {
             use crate::kernel::SpecMutexResourceKind;

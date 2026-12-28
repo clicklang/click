@@ -5003,6 +5003,7 @@ pub(super) fn validate_resource_clause(
             )
         }
         ResourceClause::Declared {
+            kind,
             name,
             arguments,
             parameter_types,
@@ -5022,7 +5023,14 @@ pub(super) fn validate_resource_clause(
                     context,
                 )?;
             }
-            let Some(arity) = resources.get(name) else {
+            // The runtime contributes this primitive locally. A user
+            // declaration of the same spelling has its own checked kind.
+            let arity = if *kind == crate::surface::ResourceKind::Completion {
+                Some(&1)
+            } else {
+                resources.get(name)
+            };
+            let Some(arity) = arity else {
                 return Err(ClickError::new(format!(
                     "unknown resource `{name}` in {context}{}",
                     crate::surface::validation::library_import_hint(name)

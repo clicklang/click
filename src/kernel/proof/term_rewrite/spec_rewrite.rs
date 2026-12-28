@@ -627,7 +627,8 @@ fn collect_spec_resource_carriers(
         SpecResource::Composite { arguments, .. }
         | SpecResource::Token { arguments, .. }
         | SpecResource::Iterated { arguments, .. } => arguments.as_slice(),
-        SpecResource::MutexGuard { mutex: anchor, .. }
+        SpecResource::Completion { handle: anchor }
+        | SpecResource::MutexGuard { mutex: anchor, .. }
         | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
@@ -1763,6 +1764,9 @@ impl<'a> TermRewrite<'a> {
                     .map(|argument| self.rewrite_spec_expression(argument))
                     .collect::<Result<Vec<_>, _>>()?,
                 point: point.clone(),
+            },
+            SpecResource::Completion { handle } => SpecResource::Completion {
+                handle: Box::new(self.rewrite_spec_expression(handle)?),
             },
             SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
                 mutex: Box::new(self.rewrite_spec_expression(mutex)?),

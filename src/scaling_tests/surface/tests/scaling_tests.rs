@@ -11431,10 +11431,16 @@ fn recorded_completion_results_survive_replacement_and_branching() {
     for size in [1usize, 16, 256, 1024] {
         let mut points = RecordedStates::new();
         for i in 0..size {
-            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+            points.record_call_transition_result(
+                i,
+                Some(status()),
+                Some([Some(pointer(i).into())].into()),
+            );
         }
-        let expected =
-            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let expected = CodeRegionRef::Path(vec![
+            SourcePathStep::Region(0),
+            SourcePathStep::Completion(None),
+        ]);
         let branch = points.clone();
         let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -11452,14 +11458,18 @@ fn recorded_completion_results_survive_replacement_and_branching() {
                 );
                 // A second worker returned the same address. Only this
                 // occurrence still names it after a new pass replaces #0.
-                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_transition_result(
+                    size,
+                    Some(status()),
+                    Some([Some(pointer(0).into())].into()),
+                );
                 points.record_call_result(0, Some(t::int32_literal_value(0)));
                 assert!(points.region_result_value(&named).is_err());
                 assert_eq!(
                     points.call_result_naming_pointer(&address),
                     Some(CodeRegionRef::Path(vec![
                         SourcePathStep::Region(size),
-                        SourcePathStep::Completion
+                        SourcePathStep::Completion(None)
                     ]))
                 );
                 points.record_call_result(size, None);
@@ -11477,9 +11487,12 @@ fn recorded_completion_results_survive_replacement_and_branching() {
             branch.call_results.intersection(&points.call_results)
         });
         assert_eq!(common.get(&0), Some(&status()));
-        assert!(common.completion(0).is_none());
+        assert!(common.completion(0, None).is_none());
         if size > 1 {
-            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+            assert_eq!(
+                common.completion(size - 1, None),
+                Some(&pointer(size - 1).into())
+            );
         }
         assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
     }
@@ -14056,4 +14069,84 @@ fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
         samples[2..].iter().all(|work| *work <= samples[1] + 64),
         "{samples:?}"
     );
+}
+
+/// A loop's head keeps the cells its writes miss, one question per cell. Each
+/// must read the owners of that cell and of the write, not every other owned
+/// cell the loop leaves alone.
+#[test]
+fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |kind: &str, size: usize| {
+        let (c_type, click_type) = if kind == "cells" {
+            ("int *", "int32*")
+        } else {
+            ("struct node *", "struct node*")
+        };
+        let mut c_parameters = String::new();
+        let mut parameters = String::new();
+        let mut owned = String::new();
+        for index in 0..size {
+            c_parameters += &format!(", {c_type}p{index}");
+            parameters += &format!(", {click_type} p{index}");
+            owned += &match kind {
+                "cells" => format!("owns *p{index};\n"),
+                _ => format!("owns x{index}: list_at(p{index});\n"),
+            };
+        }
+        let c_source = format!(
+            "struct node {{ struct node *next; int v; }};\n\
+             void f(int *a{c_parameters}) {{\n\
+             int i = 0;\n while (i < 3) {{ *a = i; i = i + 1; }}\n *a = 4;\n}}\n"
+        );
+        let source = format!(
+            r#"verifying "loop.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+void f(int32* a{parameters}) {{
+    owns *a;
+    {owned}
+}} by {{
+    step();
+    step();
+    loop {{
+        invariant 0 <= i;
+        invariant i <= 3;
+        owns *a;
+        decreases 3 - i;
+        initialize by close();
+        maintain by {{ step(); step(); close(); }}
+    }}
+    step();
+    step_until(function.exit);
+    close();
+}}
+"#
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("loop.c", &c_source)]));
+        result.unwrap_or_else(|error| panic!("{kind} {size}: {}", error.message()));
+        work
+    };
+    for kind in ["cells", "lists"] {
+        // The first size only warms what the session keeps.
+        let samples = [4, 16, 32, 64].map(|size| measure(kind, size));
+        // Twice as many more resources cost about twice as much more work.
+        let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
+        assert!(
+            first > 0 && second * 10 <= first * 22,
+            "{kind}: {samples:?}"
+        );
+    }
 }

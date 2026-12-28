@@ -1212,6 +1212,18 @@ fn expand_declarations(
         );
     }
     resource_definitions.insert("authority".into(), DeclaredResourceInfo::token(Vec::new()));
+    if file.selected_thread_runtime()
+        == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
+    {
+        resource_definitions
+            .entry("completion".into())
+            .or_insert_with(|| DeclaredResourceInfo {
+                kind: ResourceKind::Completion,
+                ..DeclaredResourceInfo::token(vec![InterfaceType::UInt64(
+                    crate::languages::c::target::LongRank::Long,
+                )])
+            });
+    }
     let constructors = ConstructorTypes::new(
         &types,
         visible
@@ -2554,19 +2566,11 @@ fn expand_declared_resource_clause(
             } else {
                 arguments.len() + resource_arguments.len()
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if is_exclusive_authority(&name, resource_definitions) {
                 if binding.fold_fields.is_some() || binding.child_bindings.is_some() {
-                    return Err(ClickError::new(
-                        "mutex authority has no fields or resource body to fold or unfold",
-                    ));
+                    return Err(ClickError::new(format!(
+                        "{name} authority has no fields or resource body to fold or unfold"
+                    )));
                 }
                 let resource_type_arguments = expand_resource_type_arguments(
                     &name,
@@ -2806,12 +2810,7 @@ fn expand_resource_application(
                 resource_definitions,
             )?;
             if (name == ResourceFact::ALLOCATION_RESOURCE_NAME
-                || name == "mutex_guard"
-                || name == "mutex_live"
-                || name == "mutex_use"
-                || name == "authority"
-                || name == "publisher"
-                || name == "subscriber")
+                || is_exclusive_authority(&name, resource_definitions))
                 && access == ResourceAccessMode::View
             {
                 return Err(ClickError::new(format!(
@@ -4188,30 +4187,25 @@ fn declared_resource_info_with_fields(
     Ok(info.clone())
 }
 
+/// The same exclusive units reject views, quantities and field bindings.
+/// A project may declare an unrelated resource with the name `completion`.
+fn is_exclusive_authority(name: &str, definitions: &DeclaredResourceScope) -> bool {
+    matches!(
+        name,
+        "mutex_live" | "mutex_guard" | "mutex_use" | "authority" | "publisher" | "subscriber"
+    ) || definitions
+        .get(name)
+        .is_some_and(|info| info.kind == ResourceKind::Completion)
+}
+
 fn reject_counted_field_resource(
     resource: &ResourceClause,
     definitions: &DeclaredResourceScope,
 ) -> Result<(), ClickError> {
     match resource {
-        ResourceClause::Declared { name, .. } if name == "mutex_use" => Err(ClickError::new(
-            "`mutex_use` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. }
-            if matches!(name.as_str(), "publisher" | "subscriber") =>
-        {
-            Err(ClickError::new(format!(
-                "`{name}` is exclusive and not countable"
-            )))
-        }
-        ResourceClause::Declared { name, .. } if name == "mutex_live" => Err(ClickError::new(
-            "`mutex_live` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. } if name == "mutex_guard" => Err(ClickError::new(
-            "`mutex_guard` is exclusive and not countable",
-        )),
-        ResourceClause::Declared { name, .. } if name == "authority" => Err(ClickError::new(
-            "`authority` is exclusive and not countable",
-        )),
+        ResourceClause::Declared { name, .. } if is_exclusive_authority(name, definitions) => Err(
+            ClickError::new(format!("`{name}` is exclusive and not countable")),
+        ),
         ResourceClause::Declared { name, .. }
             if definitions.get(name).is_some_and(|info| info.has_fields) =>
         {

@@ -1,4 +1,4 @@
-# Modeled pthread create/join, mutex, and publication specification, version 13
+# Modeled pthread create/join, mutex, and publication specification, version 14
 
 This trusted specification is an explicit assumption of a conditional Click
 client proof. It does not certify an operating system's pthread implementation.
@@ -112,16 +112,18 @@ Other intervening operations and additional pending creates are refused until
 their guarded authority can be represented and checked.
 
 The selected `library/c/pthread.interface.click` declares the six contracts.
-A completion name denotes the one right already owned by the parent. It
-becomes available only on the zero-status path of creation. Joining with a
-name checks the same invocation as joining by handle. Either form consumes
-the right. A failed creation leaves every earlier right unchanged. Preserving
-a right frames its outstanding loans, including across a loop.
+Creation gives the parent one owned completion on the zero-status path.
+Failure leaves every earlier right unchanged. Only the parent can collect
+the completion. Joining by name or by handle requires and consumes the same
+owned occurrence. A name or a copy of the handle cannot substitute for it.
+The suspended application retains its loans and checked result while the
+parent holds the resource, including across a loop or preserving call.
 
-A forwarding helper must prove the declared invocation with its exact worker,
-argument, slot or handle and return the call's status unchanged. Its caller
-supplies the actual resources and receives the actual effects of the selected
-transition once. Only the worker's verified summary can supply its outputs.
+A launch helper must prove one suspension with the declared worker, argument
+and slot and return its status unchanged. A collecting helper must join each
+consumed completion on every returning path, directly or through a verified
+call. Its own return value follows its contract. Each collection releases
+the saved worker outputs into the current parent frame exactly once.
 
 The ordinary call map selects a named owned occurrence. An explicit `storage`
 input must own the entire mutex segment. At initialization an optional `state`

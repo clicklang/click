@@ -14482,6 +14482,7 @@ theorem nonnegative_remainder_from_reconstruction(n: Integer, d: Integer, q: Int
 
 The pointer translation axioms and addition associativity theorems below
 share two checks. See the scalar-width strict replay matrix in [`pointer_offsets.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/pointer_offsets.rs) and representative named applications in [`pointer_offset_explicit_bridge.md`](https://github.com/clicklang/click/blob/master/mdtests/pointer_offset_explicit_bridge.md).
+The `_pointer_add_int32_as_uint64` theorems relate a C `int` step to a `uint64` bound; [`a_wide_cursor_advanced_by_a_narrow_count_reads_its_sum.md`](https://github.com/clicklang/click/blob/master/mdtests/a_wide_cursor_advanced_by_a_narrow_count_reads_its_sum.md) applies them, and [`a_negative_index_is_not_its_uint64_cast.md`](https://github.com/clicklang/click/blob/master/mdtests/a_negative_index_is_not_its_uint64_cast.md) checks the refusal.
 
 ### `integer::uint8_pointer_translate_int32`
 
@@ -14550,6 +14551,40 @@ theorem uint8_pointer_add_associate_uint64(p: uint8*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint8_pointer_add_int32_as_uint64`
+
+```click
+theorem uint8_pointer_add_int32_as_uint64(p: uint8*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint8_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint8_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -14623,6 +14658,40 @@ theorem int8_pointer_add_associate_uint64(p: int8*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int8_pointer_add_int32_as_uint64`
+
+```click
+theorem int8_pointer_add_int32_as_uint64(p: int8*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int8_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int8_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint16_pointer_translate_int32`
 
 ```click
@@ -14690,6 +14759,40 @@ theorem uint16_pointer_add_associate_uint64(p: uint16*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint16_pointer_add_int32_as_uint64`
+
+```click
+theorem uint16_pointer_add_int32_as_uint64(p: uint16*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint16_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint16_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -14763,6 +14866,40 @@ theorem int16_pointer_add_associate_uint64(p: int16*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int16_pointer_add_int32_as_uint64`
+
+```click
+theorem int16_pointer_add_int32_as_uint64(p: int16*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int16_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int16_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint32_pointer_translate_int32`
 
 ```click
@@ -14830,6 +14967,40 @@ theorem uint32_pointer_add_associate_uint64(p: uint32*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint32_pointer_add_int32_as_uint64`
+
+```click
+theorem uint32_pointer_add_int32_as_uint64(p: uint32*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -14903,6 +15074,40 @@ theorem int32_pointer_add_associate_uint64(p: int32*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int32_pointer_add_int32_as_uint64`
+
+```click
+theorem int32_pointer_add_int32_as_uint64(p: int32*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::uint64_pointer_translate_int32`
 
 ```click
@@ -14970,6 +15175,40 @@ theorem uint64_pointer_add_associate_uint64(p: uint64*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::uint64_pointer_add_int32_as_uint64`
+
+```click
+theorem uint64_pointer_add_int32_as_uint64(p: uint64*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::uint64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::uint64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
@@ -15043,6 +15282,40 @@ theorem int64_pointer_add_associate_uint64(p: int64*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::int64_pointer_add_int32_as_uint64`
+
+```click
+theorem int64_pointer_add_int32_as_uint64(p: int64*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::int64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::int64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::float32_pointer_translate_int32`
 
 ```click
@@ -15113,6 +15386,40 @@ theorem float32_pointer_add_associate_uint64(p: float*, i: uint64, j: uint64) {
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 
+### `integer::float32_pointer_add_int32_as_uint64`
+
+```click
+theorem float32_pointer_add_int32_as_uint64(p: float*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::float32_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::float32_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
 ### `integer::float64_pointer_translate_int32`
 
 ```click
@@ -15180,6 +15487,40 @@ theorem float64_pointer_add_associate_uint64(p: double*, i: uint64, j: uint64) {
 ```
 
 **Proved:** from pointer translation and the corresponding addition observation theorem.
+
+**Verified use:** [pointer offset tests](#pointer-offset-tests).
+
+### `integer::float64_pointer_add_int32_as_uint64`
+
+```click
+theorem float64_pointer_add_int32_as_uint64(p: double*, i: int32) {
+    requires 0 <= i;
+    ensures p + i == p + (i as uint64) by {
+        let ih = induct(i);
+        if i <= 0 {
+            have i == 0 by close();
+            rewrite(i, 0);
+            close();
+        } else {
+            have 0 < i by close();
+            apply(integer::int32_sub_one_nonneg_of_pos(i));
+            apply(integer::int32_sub_one_lt_of_pos(i));
+            apply(ih(i - 1));
+            have (i - 1) + 1 == i by close();
+            have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
+            apply(integer::float64_pointer_add_associate_int32(p, i - 1, 1));
+            apply(integer::float64_pointer_add_associate_uint64(p, ((i - 1) as uint64), 1u64));
+            have (p + (i - 1)) + 1 == (p + ((i - 1) as uint64)) + 1u64 by {
+                rewrite(p + (i - 1), p + ((i - 1) as uint64));
+                close();
+            }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on the index, from the two association theorems. A negative index is refused, because its `uint64` cast wraps.
 
 **Verified use:** [pointer offset tests](#pointer-offset-tests).
 

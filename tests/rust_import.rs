@@ -4636,12 +4636,15 @@ fn charon_returned_splits_reject_unknown_midpoints() {
     for (root, source) in [
         (
             "ranges::shifted",
-            "pub fn shifted<T>(v: &Vec<T>, n: usize) -> &[T] { v.split_at(n + 1).1 }",
+            "pub fn shifted<T>(v: &Vec<T>, n: usize, flag: bool) -> &[T] {
+                let mid = if flag { n } else { 0 };
+                v.split_at(mid + 1).1
+            }",
         ),
         (
             "ranges::mixed",
-            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>, n: usize) -> (&'a mut [T], &'a mut [T]) {
-            (v.split_at_mut(1).0, w.split_at_mut(n + 1).1)
+            "pub fn mixed<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>, n: &usize) -> (&'a mut [T], &'a mut [T]) {
+            (v.split_at_mut(1).0, w.split_at_mut(*n + 1).1)
         }",
         ),
     ] {
@@ -4654,6 +4657,52 @@ fn charon_returned_splits_reject_unknown_midpoints() {
         assert!(
             error.contains("each returned split field must have a vector origin"),
             "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a returned pair is lowered with no single half before it"]
+fn charon_a_returned_pair_needs_no_earlier_half() {
+    for (reference, split, offset) in [
+        ("&", "split_at", "offset"),
+        ("&mut ", "split_at_mut", "offset_mut"),
+    ] {
+        let p = Project::from_fixture("design/charon-trial/nested-splits");
+        let signature = format!(
+            "pair<T>(v: {reference}Vec<T>, start: usize, cut: usize) -> ({reference}[T], {reference}[T])"
+        );
+        fs::write(
+            p.root.join("ranges.rs"),
+            format!("pub fn {signature} {{ v.{split}(start).1.{split}(cut) }}"),
+        )
+        .unwrap();
+        let (mut project, unit) = p.project_json();
+        project["units"][unit]["crate"]["roots"] = serde_json::json!(["ranges::pair"]);
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        let proof = |first: &str| {
+            format!(
+                "import click::rust::vec;\nverifying \"ranges.rs\";\nfn ranges::{signature} {{
+                    requires start <= v.len();
+                    requires cut <= v.len() - start;
+                    ensures vec::{offset}<T>(result.0) == {first};
+                }} by {{ step_until(function.exit); }}"
+            )
+        };
+        fs::write(p.root.join("borrow.click"), proof("start")).unwrap();
+        p.refresh().unwrap();
+        let prepared = p.prepared().unwrap();
+        ProgramVerificationSession::new_program_prepared(&proof("start"), &prepared)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let error = ProgramVerificationSession::new_program_prepared(&proof("cut"), &prepared)
+            .map(|_| ())
+            .expect_err("the first half starts at the outer midpoint");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{}",
+            error.report()
         );
     }
 }
@@ -4725,6 +4774,62 @@ fn charon_returned_halves_keep_independent_vectors() {
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: computed element and split origins, panic checks and exact writeback"]
+fn charon_computed_loan_origins_keep_entry_operands() {
+    check_split_claims(
+        "design/charon-trial/computed-origins",
+        include_str!("../design/charon-trial/computed-origins/ranges.click"),
+        [
+            ("next", "i + 1u64 < v.len()", "i + 1u64 <= v.len()"),
+            // A wrapped sum can be in bounds when Rust's addition panics.
+            ("next_mut", "i + 1u64 <", "((i + 1u64) as uint64) <"),
+            (
+                "after_mut",
+                "start + skip + 1u64 <",
+                "((start + skip) as uint64) + 1u64 <",
+            ),
+            ("snapshot", "v[old(i) + 1u64] == x", "v[j + 1u64] == x"),
+            (
+                "take_after",
+                "vec::set(old(*v), start + skip + 1u64",
+                "vec::set(old(*v), start + skip",
+            ),
+            ("shifted", "result) == n + 1u64", "result) == n"),
+            ("middle_mut", "requires lo <= hi;", ""),
+            (
+                "take_middle",
+                "vec::set(old(*v), lo + (hi - lo) / 2u64",
+                "vec::set(old(*v), (hi - lo) / 2u64",
+            ),
+            ("mixed", "n < b.len()", "n <= b.len()"),
+            (
+                "take_second",
+                "vec::set(old(*b), n + 1u64",
+                "vec::set(old(*b), n",
+            ),
+            ("lookup_next", "i < 18446744073709551615u64", "true"),
+            (
+                "take_if_present",
+                "vec::set(old(*v), i + 1u64",
+                "vec::set(old(*v), i",
+            ),
+            (
+                "stride_mut",
+                "9223372036854775807u64",
+                "9223372036854775808u64",
+            ),
+            ("stride_mut", "0u64 < width", "0u64 <= width"),
+            (
+                "take_stride",
+                "vec::set(old(*v), (i * 2u64) % old(v.len())",
+                "vec::set(old(*v), i",
+            ),
+        ],
+    );
+}
+
 #[cfg(not(feature = "fast-gate"))]
 fn check_split_claims<'a>(
     fixture: &str,
@@ -4738,13 +4843,20 @@ fn check_split_claims<'a>(
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
     for (function, before, after) in mutations {
-        let head = format!("fn ranges::{function}<");
-        let start = source.find(&head).unwrap();
+        let (head, start) = ['<', '(']
+            .into_iter()
+            .find_map(|delimiter| {
+                let head = format!("fn ranges::{function}{delimiter}");
+                source.find(&head).map(|start| (head, start))
+            })
+            .unwrap();
         let mut changed = source.to_string();
-        let at = start + source[start..].find(before).unwrap();
+        let body = source[start..].split("\nfn ").next().unwrap();
+        let at = start + body.find(before).unwrap();
         changed.replace_range(at..at + before.len(), after);
         let error = verify_rust_proof_after(&changed, &prepared, &head)
-            .expect_err("the split must retain its relative bounds and absolute offset");
+            .err()
+            .unwrap_or_else(|| panic!("{function} verified with {before} changed to {after}"));
         assert_eq!(
             error.kind(),
             click::surface::ClickErrorKind::Proof,
@@ -5173,7 +5285,24 @@ fn charon_returned_vector_loans_require_a_single_live_origin() {
             ORIGIN,
         ),
         (
-            "pub fn next(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i + 1] }",
+            "pub fn next(v: &mut Vec<u32>, mut i: usize) -> &mut u32 { i += 1; &mut v[i] }",
+            ORIGIN,
+        ),
+        (
+            "pub fn next(v: &mut Vec<u32>, i: usize) -> &mut u32 {
+                let mut j = i;
+                let r = &mut j;
+                *r = 0;
+                &mut v[j + 1]
+            }",
+            ORIGIN,
+        ),
+        (
+            "pub fn middle(v: &Vec<u32>) -> &u32 { &v[v.len() / 2] }",
+            ORIGIN,
+        ),
+        (
+            "pub fn next<'a>(v: &'a mut Vec<u32>, i: &usize) -> &'a mut u32 { &mut v[*i + 1] }",
             ORIGIN,
         ),
         ("pub fn identity(v: &u32) -> &u32 { v }", ORIGIN),
@@ -5247,6 +5376,9 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                  let (_, r) = v.split_at_mut(mid);
                  r
              }}
+             pub fn both<'a, T>(v: &'a mut Vec<T>, w: &'a mut Vec<T>) -> (&'a mut [T], &'a mut [T]) {{
+                 (v.split_at_mut(1).0, w.split_at_mut(1).1)
+             }}
              pub fn f<T>(v: &mut Vec<Option<Box<T>>>, w: &mut Vec<Option<Box<T>>>, x: &mut Option<Box<T>>) {{
                  {body}
              }}"
@@ -5291,6 +5423,10 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
         halves("let mut l = suffix(v, 1); let mut m = suffix(w, 1);
                 std::mem::swap(&mut l, &mut m); std::mem::swap(&mut l[0], x);"),
+        // One call returned both halves, each from its own vector.
+        halves("let (mut l, mut r) = both(v, w); std::mem::swap(&mut l, &mut r);"),
+        halves("let (mut l, r) = both(v, w); { let q = &mut l; *q = r; }"),
+        halves("let (l, r) = both(v, w); let mut m = r; let mut n = l; exchange(&mut m, &mut n);"),
         // Only one side's loan is opened here.
         format!(
             "{HELPERS} pub fn f<'a, T>(v: &'a mut Vec<Option<Box<T>>>, b: &mut IterMut<'a, Option<Box<T>>>) {{
@@ -5336,6 +5472,11 @@ fn charon_a_mutable_reference_cannot_exchange_the_loan_it_holds() {
                 std::mem::swap(&mut l[0], x);",
         ),
         halves("let (l, r) = v.split_at_mut(1); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves("let (l, r) = both(v, w); std::mem::swap(&mut l[0], &mut r[0]);"),
+        halves(
+            "let (_, r) = both(v, w); let (mut m, mut n) = r.split_at_mut(1);
+                std::mem::swap(&mut m, &mut n);",
+        ),
         // Rust freezes both vectors until the last shared cursor ends.
         format!(
             "{HELPERS} pub fn f<T>(v: &Vec<Option<Box<T>>>, w: &Vec<Option<Box<T>>>) -> bool {{

@@ -16,11 +16,11 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
                         4,
                     ))
                 };
-                let mut resources = ResourceContext::new();
+                let mut facts = PureFactContext::new();
+                let mut resources = ResourceContext::new_with_equalities(&facts);
                 if held {
                     resources = resources.unchecked_with_fact(range(pointer.clone(), 0));
                 }
-                let mut facts = PureFactContext::new();
                 for index in 0..size {
                     let other = Address::symbolic(Variable(994_100 + index));
                     match grow {
@@ -118,7 +118,7 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                     let word = || AllocationSize::int32(4);
                     let old = Address::symbolic(Variable(997_000));
                     let mut facts = PureFactContext::new();
-                    let mut resources = ResourceContext::new();
+                    let mut resources = ResourceContext::new_with_equalities(&facts);
                     let mut memory = crate::kernel::SymbolicMemory::new();
                     if shown {
                         resources = resources.unchecked_with_fact(own(old.clone()));
@@ -175,6 +175,66 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                     "{grow}, returned={returned}, shown={shown}: {samples:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
+    for grow in ["returned", "live", "resources"] {
+        for hidden in [true, false] {
+            let samples = [8u64, 32, 128].map(|size| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let old = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+                let read = Address::symbolic(Variable(995_000));
+                let mut facts = PureFactContext::new();
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(&read, &Address::null()),
+                    false,
+                );
+                let mut resources = ResourceContext::new_with_equalities(&facts);
+                let mut memory = crate::kernel::SymbolicMemory::new();
+                for index in 1..=size {
+                    let other = Address::symbolic(Variable(995_000 + index));
+                    if grow == "resources" {
+                        resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                            MemoryRange::new_with_element_width(
+                                other,
+                                &int32_literal(0),
+                                &int32_literal(1),
+                                4,
+                            ),
+                        ));
+                    } else if grow == "returned" {
+                        memory = memory
+                            .with_returned_heap_allocation_claim(other, AllocationSize::int32(4))
+                            .expect("a new allocation");
+                    } else {
+                        let start = Address::new(
+                            AddressBase::Heap(995_000 + index),
+                            AddressOffset::constant(0),
+                        );
+                        memory = memory
+                            .with_heap_allocation_claim(start, AllocationSize::int32(4))
+                            .expect("a new allocation");
+                    }
+                }
+                if hidden {
+                    memory = memory.with_unnamed_new_block();
+                }
+                let state = ExecutionState::new()
+                    .with_memory(memory)
+                    .with_resource_context(resources);
+                let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    compares_with_possibly_stale_pointer(&state, &old, &read, &facts)
+                });
+                assert_eq!(stale, hidden, "{grow}, size={size}");
+                work
+            });
+            assert!(
+                samples.iter().all(|work| *work <= samples[0] + 64),
+                "{grow}, hidden={hidden}: {samples:?}"
+            );
         }
     }
 }

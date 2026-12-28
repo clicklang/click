@@ -31,5 +31,5 @@ theorem unsafe_refinement() {
 ```
 
 ```expect
-fail: the signatures or resource interfaces are incompatible
+fail: the target contract does not supply the resources required by the source contract
 ```
