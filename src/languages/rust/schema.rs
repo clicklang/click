@@ -19,6 +19,10 @@ pub struct RustExport {
     pub records: Vec<Record>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<Enum>,
+    /// The generic declarations behind the crate's enum instances. Keep
+    /// parameter identity even when two actual arguments coincide.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enum_templates: BTreeMap<String, EnumTemplate>,
     /// The layout of each datatype value the functions and structs hold. A
     /// capture made before layouts were recorded has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -410,8 +414,41 @@ pub enum Destructor {
     Implicit,
     Explicit(String),
 }
-/// An enum whose fields are scalars: its values are values of the
-/// `spec enum` of the same name, which the import declares for the sidecar.
+/// A crate enum before its parameters are instantiated. Each field
+/// carries a parameter or scalar, directly or through owning pointers.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumTemplate {
+    pub parameters: Vec<String>,
+    pub variants: Vec<Variant>,
+}
+
+impl EnumTemplate {
+    pub(super) fn instantiate(&self, arguments: &[Type]) -> Result<Vec<Variant>, String> {
+        if arguments.len() != self.parameters.len() {
+            return Err("wrong number of generic enum arguments".into());
+        }
+        let bindings = self
+            .parameters
+            .iter()
+            .zip(arguments)
+            .collect::<BTreeMap<_, _>>();
+        let mut variants = self.variants.clone();
+        for field in variants.iter_mut().flat_map(|variant| &mut variant.fields) {
+            crate::instrumentation::record_deterministic_work(1);
+            let mut leaf = field;
+            while let Type::Box { pointee } = leaf {
+                leaf = pointee;
+            }
+            if let Type::Parameter { name } = leaf {
+                *leaf = (*bindings.get(name).ok_or("unknown enum field parameter")?).clone();
+            }
+        }
+        Ok(variants)
+    }
+}
+
+/// A Rust enum is a value of the corresponding `spec enum`.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

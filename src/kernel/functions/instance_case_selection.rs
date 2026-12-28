@@ -613,7 +613,7 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
         .matched
         .as_ref()
         .ok_or("missing resource match body")?;
-    if definition.condition.is_some()
+    if definition.has_conditional_body()
         || !definition.contains.is_empty()
         || !definition.children.is_empty()
         || !definition.facts.is_empty()
