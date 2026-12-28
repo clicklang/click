@@ -1,7 +1,7 @@
 # A piece joined after a call cannot supply a cell twice
 
-The first range takes the joined piece up to `a[j + 1]`. Only that last cell is
-left, so the second range cannot have `a[j]` again.
+The call's cell rejoins the array, so the function holds `a[0..j + 1]` and the
+cell after it. Both ranges it hands back have `a[j]`, so they cannot be separate.
 
 ```c filename=pieces.c
 void fill(int *d);
@@ -33,5 +33,5 @@ void first(int32* a, int32 j) {
 ```
 
 ```expect
-fail: missing resource fact
+fail: separate(memory(a[j..(j + 2)]), memory(a[0..(j + 1)]))
 ```

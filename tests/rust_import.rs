@@ -8083,6 +8083,135 @@ fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
+fn check_rust_round_trip(directory: &str, sidecar: &str) -> String {
+    let p = Project::from_fixture(directory);
+    // `Project::cli` leaves audits out unless the whole nightly suite runs.
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["audit", "raise-lower", "--records"])
+        .arg(p.root.join("records"))
+        .arg(p.root.join(sidecar))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    // The audit reports a failing fact without failing, and also succeeds
+    // when a proof does not verify and it checks nothing.
+    assert!(!report.contains("did not verify"), "{report}");
+    assert!(!report.contains(" of 0 facts checked"), "{report}");
+    assert!(report.contains("audit: 0 failing of "), "{report}");
+    fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_enum_payload_containment_round_trips_through_nested_binders() {
+    let records = check_rust_round_trip("design/charon-trial/owned-variants", "slot.click");
+    let mut facts = records.lines().filter_map(|row| row.split('\t').nth(6));
+    // The same pattern binding is both an owned child of Err and the
+    // parent of Some's box. Check that both facts actually occurred.
+    assert!(
+        facts
+            .clone()
+            .any(|fact| fact.starts_with("contains(Result<")
+                && fact.ends_with(", Option<Box<E>>(o))"))
+    );
+    assert!(facts.any(|fact| fact == "contains(Option<Box<E>>(o), Box<E>(b))"));
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const OWNED_VARIANTS: &str = include_str!("../design/charon-trial/owned-variants/slot.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust enum payload transfers and negative contracts"]
+fn charon_enum_owners_transfer_only_the_active_payload() {
+    let p = Project::from_fixture("design/charon-trial/owned-variants");
+    fs::write(p.root.join("borrow.click"), OWNED_VARIANTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VARIANTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after, expected) in [
+        // A folded owner can move without a case split. Its children cannot.
+        (
+            "drop_result",
+            "    match input {",
+            "    unfold(Result<Box<T>, Box<E>>(input));\n    match input {",
+            "needs a known enum constructor",
+        ),
+        (
+            "drop_result",
+            "unfold(Box<E>(e));",
+            "unfold(Box<T>(e));",
+            "does not match the parameter type",
+        ),
+        // Neither a library enum nor a crate enum may retain a payload
+        // that the opposite constructor already returned.
+        (
+            "flip",
+            "fold(Result<E, T>(result));",
+            "fold(Result<T, E>(input));\n            fold(Result<E, T>(result));",
+            "missing resource fact",
+        ),
+        (
+            "reverse",
+            "fold(owned_variants::Either<B, A>(result));",
+            "fold(owned_variants::Either<A, B>(input));\n            fold(owned_variants::Either<B, A>(result));",
+            "missing resource fact",
+        ),
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "unfold(Box<E>(a));",
+            "does not match the parameter type",
+        ),
+        // After dropping the first box, the other cannot close the pair.
+        // The missing projection should name the original program value.
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "fold(owned_variants::Packet<T, E>(input));\n            unfold(Box<E>(b));",
+            "missing resource fact `Box<T>((input as Pair).1)`",
+        ),
+    ] {
+        let head = format!("fn owned_variants::{function}<");
+        let (prefix, rest) = OWNED_VARIANTS.split_once(&head).unwrap();
+        let invalid = format!("{prefix}{head}{}", rest.replacen(before, after, 1));
+        assert_ne!(invalid, OWNED_VARIANTS);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an inactive, mistyped or spent payload cannot supply ownership");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(report.contains(expected), "{function}: {report}");
+        assert!(!report.contains("AlgebraicTerm {"), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust multiple owning variant certificates"]
+fn charon_enum_payload_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "owned-variants",
+        OWNED_VARIANTS,
+        &[
+            "drop_result",
+            "flip",
+            "into_inner",
+            "reverse",
+            "drop_either",
+            "drop_packet",
+            "drop_word",
+            "drop_nested",
+            "round_trip",
+            "unbox",
+            "box_both",
+        ],
+    );
+}
+
 // The value a clause reads at another point needs an origin in the entry
 // state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
 // clause does not read the value itself, which the call may have dropped.

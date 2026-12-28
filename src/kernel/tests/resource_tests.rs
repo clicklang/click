@@ -3157,7 +3157,9 @@ fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
             let adjacent = context.clone().unchecked_with_fact(neighbour.clone());
             for restored in [
                 adjacent.clone().normalized(&facts),
-                adjacent.rejoined_memory_around(std::slice::from_ref(&neighbour), &facts),
+                adjacent
+                    .rejoined_memory_around(std::slice::from_ref(&neighbour), &facts)
+                    .0,
             ] {
                 assert!(restored.borrow_dependency(borrowed_occurrence).is_some());
                 assert!(restored.owned_occurrence_matches(support_occurrence, &owner));

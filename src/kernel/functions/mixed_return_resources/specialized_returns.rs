@@ -80,7 +80,7 @@ pub(super) fn classify(
         }
         Resource::Composite { .. } => {
             if definition.matched.is_some()
-                || definition.condition.is_some()
+                || definition.has_conditional_body()
                 || definition
                     .instance_schema
                     .as_ref()
@@ -303,7 +303,7 @@ pub(super) fn construct(
             ReturnOwnershipOrigin::Description
         } else if borrowed
             && (fixed_memory_shape(spec, &parameters).is_some()
-                || definition.condition.is_none()
+                || !definition.has_conditional_body()
                     && summary_transfer::invariant_memory_shape(spec, &parameters))
         {
             ReturnOwnershipOrigin::EntryBorrow

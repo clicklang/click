@@ -241,7 +241,7 @@ impl AssumedMutexProtocol {
             // expose their authorities when unfolded.
             if definition.matched.is_none()
                 && definition.witnesses.is_empty()
-                && definition.condition.is_none()
+                && !definition.has_conditional_body()
                 && definition.children.is_empty()
                 && definition.resource_parameters.is_empty()
                 && definition.contains().iter().any(|spec| {
@@ -721,7 +721,7 @@ pub(super) fn mint_protected_instance(
         || definition.instance_field_schema() != Some(description.schema())
         || definition.recursive
         || definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || !definition.resource_parameters().is_empty()
         || !description.resource_arguments().is_empty()

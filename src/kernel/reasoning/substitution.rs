@@ -1005,6 +1005,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .condition
                 .as_ref()
                 .map(|condition| s.spec_proposition(condition)),
+            payloads: definition.payloads.clone(),
             matched: definition.matched.as_ref().map(|body| ResourceMatchBody {
                 field_index: body.field_index,
                 algebraic_type: body.algebraic_type.clone(),
