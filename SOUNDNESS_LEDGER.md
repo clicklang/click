@@ -4205,3 +4205,4 @@ generated in resource bodies. Speed not measured.
 - 11:43 (real, 12-28): NEW HASHES: 419 = 3722cbced3d05868d0e45587950e29ac1e6f7aed, 423 = 92562c346de900a59aab5e31803686bd79e8be33 (on 419); gate/Clippy/corpus running; lanes 21, 7, 17, 3 rerun.
 - 11:49 (real, 12-28): lane 29 follow-up aab1052233 (119 lines) + row 429 e451a23d1f (28 lines; not our regression, predates #8041), local, gate + lane 7's 3,771 running; both after 380+381.
 - 11:50 (real, 12-28): row 330 measured (page330.md): recommend (a)+(c); lane 1 prepares n*4 and the index. USER DECISION -> next list.
+- 11:50 (real, 12-28): 427 fixed inside 46/95 (lane 13, ~120 lines, index with scaling test), suite running, new hash to lane 20; lane 7 0 of 3,141 on b602a7c6d3. Later list: initialized-byte lookup by class.
