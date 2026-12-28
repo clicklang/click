@@ -14342,6 +14342,48 @@ void f(struct node* y, {}) {{
     }
 }
 
+/// A call that frees a block asks the body of a kept owner whether it owns each
+/// published field and holds the allocation around it, by lookup.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_beside_a_struct_owned_by_field_is_linear_in_its_blocks() {
+    let work = |blocks: usize| {
+        let c = format!(
+            "struct s {{ {} }};\nvoid drop(int *x);\nvoid f(struct s *p, int *q) {{ drop(q); }}\n",
+            pointers(blocks, " ", |i| format!("int *b{i};"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource many(p: struct s*) {{
+    field v: int32;
+    owns allocation(p, sizeof(struct s));
+    {}
+}}
+resource blk(x: int32*) {{ field v: int32; owns allocation(x, 8); owns x[0..1]; }}
+extern void drop(int32* x) {{ consumes h: blk(x); }}
+void f(struct s* p, int32* q) {{
+    owns kept: many(p);
+    consumes gone: blk(q);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ h: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(blocks, "\n    ", |i| format!(
+                "owns p->b{i};\n    owns allocation(p->b{i}, 4);\n    owns p->b{i}[0];"
+            )),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
 /// A loop's head keeps the cells its writes miss, one question per cell. Each
 /// must read the owners of that cell and of the write, not every other owned
 /// cell the loop leaves alone.

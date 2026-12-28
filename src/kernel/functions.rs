@@ -13033,9 +13033,17 @@ fn apply_verified_heap_allocation_delta(
             continue;
         }
         let allocation_range = bytes.byte_range(base.clone());
+        // Initializing a mutex gives up the ownership of its storage, and
+        // automatic storage is never in a heap block, so a live mutex has no
+        // bytes in a block the caller gave up owning whole.
         if let Some(error) = super::mutexes::storage_retirement_refusal(
             mutex_state,
             &allocation_range,
+            &allocation_assumptions,
+        ) && !heap_retirement::lent_owned_memory_covers_allocation(
+            &input,
+            &base,
+            bytes,
             &allocation_assumptions,
         ) {
             return Err(VerifiedAllocationDeltaError::Runtime(error));

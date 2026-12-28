@@ -54,9 +54,11 @@ pub(in crate::kernel) fn heap_retirement_refusal(
 /// (the view a caller holds of an object it also owns, such as a descriptor
 /// whose cells a callee published as read authority) names only those owned
 /// bytes, so it is disjoint from the allocation for the same reason. So is a
-/// view of exactly the bytes the body of a kept, folded owner owns, which
+/// view of bytes the body of a kept, folded owner owns, which
 /// `body_of` reads for the one owner that supplies the view, and so is a kept
-/// composite that [`is_member_that_views_nothing`]. That is all the
+/// composite that [`is_member_that_views_nothing`]. If that body also holds
+/// the allocation of those bytes, the lent owners need not cover the retired
+/// one ([`holds_allocation_of`]). That is all the
 /// partition speaks for: any other kept view, any other composite, or any
 /// kept fact when the lent owners do not cover the whole allocation, still
 /// needs a separation the path facts prove (a stated `separate(memory(..),
@@ -127,22 +129,29 @@ fn first_stale_resource<'a>(
     let mut opened_owners = BTreeMap::new();
     for resource in std::iter::once(first).chain(candidates) {
         if let Some((lent, body_of, definitions)) = lent {
-            let owned_by_the_caller =
+            let mut owned_by_the_caller =
                 is_member_that_views_nothing(resource, kept, definitions, assumptions)
                     || resource.memory_own_range().is_some()
-                        && resource.has_proven_positive_quantity(assumptions)
-                    || resource.memory_view_range().is_some_and(|range| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        let owned = ResourceFact::own(Resource::Memory(range.clone()));
-                        kept.contains_exact_representation(&owned)
-                            || kept.owner_projecting_view(resource).is_some_and(|owner| {
-                                owner.has_proven_positive_quantity(assumptions)
-                                    && opened_owners
-                                        .entry(owner.resource())
-                                        .or_insert_with(|| body_of(owner))
-                                        .is_independent_member(&owned)
-                            })
-                    });
+                        && resource.has_proven_positive_quantity(assumptions);
+            if let Some(range) = resource.memory_view_range() {
+                crate::instrumentation::record_deterministic_work(1);
+                let owned = ResourceFact::own(Resource::Memory(range.clone()));
+                if kept.contains_exact_representation(&owned) {
+                    owned_by_the_caller = true;
+                } else if let Some(owner) = kept.owner_projecting_view(resource)
+                    && owner.has_proven_positive_quantity(assumptions)
+                {
+                    let body = opened_owners
+                        .entry(owner.resource())
+                        .or_insert_with(|| body_of(owner));
+                    if body.directly_supporting_fact(&owned, assumptions).is_some() {
+                        if holds_allocation_of(body, range, assumptions) {
+                            continue;
+                        }
+                        owned_by_the_caller = true;
+                    }
+                }
+            }
             if owned_by_the_caller
                 && *lent_owners_cover_allocation.get_or_insert_with(|| {
                     lent_owned_memory_covers_allocation(lent, base, bytes, assumptions)
@@ -166,6 +175,30 @@ fn first_stale_resource<'a>(
         }
     }
     None
+}
+
+/// Whether an owner with this `body` holds the allocation that `range` lies in.
+/// No two allocations held at once are one block, so the range is then apart
+/// from any other block the partition held, however much of that block was owned.
+/// Looks up one allocation, by the start of the object `range` is in.
+fn holds_allocation_of(
+    body: &ResourceContext,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let token = ResourceFact::own_allocation(range.base().object_base(), 0u32);
+    body.direct_match_candidates_for(&token, assumptions)
+        .first()
+        .is_some_and(|held| {
+            held.has_proven_positive_quantity(assumptions)
+                && held.allocation_size().is_some_and(|(base, bytes)| {
+                    memory_range_covers(
+                        &bytes.byte_range(base.address().clone()),
+                        range,
+                        assumptions,
+                    )
+                })
+        })
 }
 
 /// Whether `resource` is a folded member of the partition whose whole meaning
@@ -284,7 +317,8 @@ impl RetiredBlock {
                                     ResourceContext::new_with_equalities(assumptions)
                                         .unchecked_with_facts(body)
                                 })
-                                .is_independent_member(&owned))
+                                .directly_supporting_fact(&owned, assumptions)
+                                .is_some())
                 })
     }
 }
@@ -293,7 +327,7 @@ impl RetiredBlock {
 /// byte range `base[0..bytes]`. Coverage is the ordinary proof-aware
 /// `memory_range_covers`, so the owner may spell the range in another element
 /// width or with provably equal endpoints.
-fn lent_owned_memory_covers_allocation(
+pub(super) fn lent_owned_memory_covers_allocation(
     lent: &ResourceContext,
     base: &Address,
     bytes: &AllocationSize,
