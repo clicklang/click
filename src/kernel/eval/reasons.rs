@@ -613,6 +613,10 @@ impl Search<'_> {
                     match equal(&contexts, pointer, cell) {
                         Some(true) => return self.stored(&value, &contexts, looped, depth),
                         Some(false) => {}
+                        // A narrower store never leaves a whole pointer there.
+                        None if value.pointer().is_none() && value.byte_width() < crate::kernel::C_POINTER_BYTE_WIDTH => {
+                            contexts = assume(&contexts, pointer, cell, false);
+                        }
                         None => {
                             WORK.with(|work| { let mut all = work.get(); all[3] += 1; work.set(all); });
                             let hit = assume(&contexts, pointer, cell, true);
