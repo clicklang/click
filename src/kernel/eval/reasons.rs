@@ -451,6 +451,7 @@ impl Search<'_> {
             let arguments = match resource {
                 Resource::Composite { arguments, .. } => arguments,
                 Resource::Instance(instance) => instance.arguments(),
+                Resource::Token { arguments, .. } => arguments,
                 _ => return false,
             };
             if std::env::var_os("TRIALDBG").is_some() {
@@ -682,6 +683,14 @@ impl Search<'_> {
         if before.is_empty() {
             return if entry { Ok(()) } else { Err("start") };
         }
+        // One way back with nothing to choose isn't a step. The real version
+        // looks the last write up instead of walking.
+        let depth = if before.len() == 1 {
+            self.visits = self.visits.saturating_sub(1);
+            depth.saturating_sub(1)
+        } else {
+            depth
+        };
         for point in before {
             self.held(None, &point, cell, &contexts, looped, depth)?;
         }
