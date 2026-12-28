@@ -4149,3 +4149,4 @@ generated in resource bodies. Speed not measured.
 - 09:22 (real, 12-28): 425 = eb96e7da88 (2 commits, 34+/7- source lines; viewed wrappers fixed; gate+audit running; lanes 20, 21 attack; PR text updated, AUDIT PENDING).
 - 09:28 (real, 12-28): 419 = c29f19200d READY, gate ok -> NEXT LIST (17 of 737 lost; + requires 1 <= k; owns w(q,k) form). Tree 9c5b76cb2e (380+381) gate 11,436/11,436; lane 7's 3,216 mixed programs running; old false stash() form noted. Small 388 = 3aba8d1830 being judged.
 - 09:29 (real, 12-28): #8143 queued. FREED-POINTER + 388 combined trial 05a9c9cb23 (TRIAL=8; +185 lines from lane 23). Pre-merge totals: lane 7's 60 of 1,176 lost, 64 -> 4 false; padded 12-24 of 160 lost (all at the step limit); totals restarted, a few hours.
+- 09:30 (real, 12-28): 425 eb96e7da88 audit 0 of 813,130; gate rerunning (OOM first); lane 17's 1,451 false vs 419/423: no new hole.

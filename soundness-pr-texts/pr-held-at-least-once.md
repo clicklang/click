@@ -16,7 +16,7 @@ Design check
 - Why this part: entry is where the view and the named cells are granted
 - Fast: one quantity check per resource entry already visits, by exact lookup and atomic decision (`stored_quantity_is_positive`); no new scan. No new scaling test
 - Slow: none
-- Fact-stable: `k > 0` only decides whether a view is granted. AUDIT PENDING on eb96e7da88
+- Fact-stable: `k > 0` only decides whether a view is granted. The fact-stability audit over all mdtests reports 0 failures and the same tracked counts as master
 - Failure: "missing resource fact `views p[0]`"
 ```
 
