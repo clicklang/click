@@ -14431,6 +14431,46 @@ void f(struct s* p, int32* q) {{
     );
 }
 
+/// A call that frees a block given field by field joins the fields from the
+/// base, one lookup each.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_a_struct_given_by_field_is_linear_in_its_fields() {
+    let work = |fields: usize| {
+        let c = format!(
+            "struct s {{ {} }};\nvoid drop(struct s *x);\nvoid f(struct s *p, struct s *q) {{ drop(q); }}\n",
+            pointers(fields, " ", |i| format!("int b{i};"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource whole(p: struct s*) {{
+    field v: int32;
+    owns allocation(p, sizeof(struct s));
+    {}
+}}
+resource cell(p: struct s*) {{ field v: int32; owns p->b0; }}
+extern void drop(struct s* x) {{ consumes gone: whole(x); }}
+void f(struct s* p, struct s* q) {{
+    owns kept: cell(p);
+    consumes gone: whole(q);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ gone: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(fields, "\n    ", |i| format!("owns p->b{i};")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
 /// Work to verify `program` over one owned int beside `size` resources of
 /// `kind` that it does not name.
 fn work_beside_unrelated_resources(program: &str, kind: &str, size: usize) -> usize {
