@@ -4185,3 +4185,4 @@ generated in resource bodies. Speed not measured.
 - 10:49 (real, 12-28): row 427 (lane 20) -> lane 13; 46/95 b602a7c6d3 accepts 24 more false of this kind via a folded resource (master can't express them).
 - 10:50 (real, 12-28): bisect REDONE correctly (earlier exit codes were date's).
 - 10:50 (real, 12-28): row 330 in C++ too (lane 21): reinterpret_cast<std::byte*>(e) + n unchecked; UB only there (no wrong value reachable: no pointer comparison in the C++ front end); Rust not reachable; one kernel fix should cover both. Program NOT to be pushed.
+- 10:54 (real, 12-28): lane 21 rediscovered row 423 independently (also C++); tests its set on c2f7e358bc.
