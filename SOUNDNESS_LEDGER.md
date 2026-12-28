@@ -4310,3 +4310,4 @@ generated in resource bodies. Speed not measured.
 - 16:27 (real, 12-28): 419+423 lane 7 ALL sets done, clean (2,338 identical). ORDER: 380 -> 381 -> lane 29 follow-ups -> 421+433+434 (433 alone lets >=12 known-false loop programs through). 46/95 0 of 450 false.
 - 16:30 (real, 12-28): 436 fix: gate + Clippy ok, before/after comparison running. 430 rebased on d0775df614, being extended, not built. Row 444 split off.
 - 16:31 (real, 12-28): 437 and 430 in-loop use are documented gaps in the 380 branch docs only, not on master. 437 narrow rule refuses all known, keeps 4 mdtests; full runs going. d0775df614: 0 of 706 false (lane 12).
+- 16:32 (real, 12-28): d0775df614 on lane 12's four attack sets: 0 of 706 false, no correct lost. 430 rule loses a correct program (a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it, corrected).
