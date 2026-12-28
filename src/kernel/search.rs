@@ -11,6 +11,7 @@ pub struct ProofSearch<P: ?Sized> {
     _context: PhantomData<fn(&P)>,
 }
 
+pub mod call_values;
 mod permission;
 pub mod proposition_search;
 pub mod store_separation;

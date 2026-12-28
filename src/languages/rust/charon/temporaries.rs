@@ -129,9 +129,11 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                     statement,
                     S::Assert { .. } | S::Assign { .. } | S::Initialize { .. }
                 )
-            } else if let T::DropValue { local, .. } = &code.terminator {
+            } else if let T::DropValue { local, action, .. } = &code.terminator {
                 reads.insert(local.clone(), 1);
-                true
+                // Drop::drop needs the address of the place, not a
+                // retained value of the expression that initialized it.
+                !action.borrows_place()
             } else {
                 terminator_uses(&code.terminator, &mut reads, &mut excluded);
                 excluded.extend(call_destination(&code.terminator).cloned());
@@ -765,6 +767,8 @@ fn remove_folded_statements(block: &mut MirBlock, removed: &BTreeSet<MirLocalId>
             target: E::Local { name },
             ..
         }
+        | S::Move { target: name, .. }
+        | S::Copy { target: name, .. }
         | S::BeginStorage { local: name }
         | S::EndStorage { local: name } => !removed.contains(name),
         _ => true,
@@ -3131,6 +3135,98 @@ pub(in crate::languages::rust) fn moved_drop_operands(mir: &MirBody) -> BTreeMap
         .collect()
 }
 
+/// Rust can move an enum into a temporary for `drop(x)`, or a record
+/// into one for `Variant(x)`. An adjacent, uniquely used operand can
+/// refer directly to the source, including all projections of a product.
+/// Do not fold across a change of storage or any intervening computation.
+pub(super) fn bind_enum_operands(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    temporaries: &BTreeSet<MirLocalId>,
+) {
+    let is_receiver = |term: &T| {
+        matches!(term,
+        T::DropValue { local, action, .. } if action.borrows_place() && temporaries.contains(local))
+    };
+    let is_pack = |s: &S| {
+        matches!(s, S::Assign {
+        value: E::EnumConstruct { fields, .. }, ..
+    } if fields.iter().any(|field| matches!(field, E::EnumConstruct { .. })))
+    };
+    if !blocks
+        .iter()
+        .any(|b| is_receiver(&b.terminator) || b.statements.iter().any(is_pack))
+    {
+        return;
+    }
+    let counts = mention_counts(blocks);
+    let mut removed = BTreeSet::new();
+    let adjacent = |target: &MirLocalId, source: &MirLocalId, gap: &[S]| {
+        target != source
+            && temporaries.contains(target)
+            && counts.get(target) == Some(&2)
+            && !gap.iter().any(|s| {
+                matches!(s,
+                S::BeginStorage { local } | S::EndStorage { local } if local == source)
+            })
+    };
+    for block in &mut *blocks {
+        crate::instrumentation::record_deterministic_work(1);
+        let mut previous = None;
+        for at in 0..block.statements.len() {
+            let (before, rest) = block.statements.split_at_mut(at);
+            let current = &mut rest[0];
+            if is_storage_or_site(current) {
+                continue;
+            }
+            if is_pack(current)
+                && let Some(position) = previous
+                && let S::Move {
+                    target,
+                    source,
+                    record,
+                }
+                | S::Copy {
+                    target,
+                    source,
+                    record,
+                } = &before[position]
+                && adjacent(target, source, &before[position + 1..])
+                && let S::Assign {
+                    value: E::EnumConstruct { fields, .. },
+                    ..
+                } = current
+            {
+                for field in fields {
+                    if let E::EnumConstruct { name, fields, .. } = field
+                        && name == record && !fields.is_empty()
+                        && fields.iter().all(|field| matches!(field,
+                            E::Field { base, .. } if matches!(base.as_ref(), E::Local { name } if name == target)))
+                    {
+                        replace_local(field, target, &E::Local { name: source.clone() });
+                        removed.insert(target.clone());
+                    }
+                }
+            }
+            previous = Some(at);
+        }
+        if is_receiver(&block.terminator)
+            && let T::DropValue { local, .. } = &mut block.terminator
+            && let Some(position) = previous
+            && let S::Assign {
+                target: E::Local { name: target },
+                value: E::Local { name: source },
+            } = &block.statements[position]
+            && local == target
+            && adjacent(target, source, &block.statements[position + 1..])
+        {
+            removed.insert(target.clone());
+            *local = source.clone();
+        }
+    }
+    remove_folded_locals(locals, blocks, &removed);
+}
+
 /// Pass an adjacent by-value copy or move directly to the call that takes it.
 /// The call prepares the destination, so this temporary needs no storage.
 pub(super) fn bind_owned_call_arguments(
@@ -4835,6 +4931,7 @@ fn mentions_in(blocks: &[MirBlock]) -> impl Iterator<Item = MirLocalId> {
 fn mention_counts(blocks: &[MirBlock]) -> BTreeMap<MirLocalId, usize> {
     let mut counts = BTreeMap::new();
     for name in mentions_in(blocks) {
+        crate::instrumentation::record_deterministic_work(1);
         *counts.entry(name).or_default() += 1;
     }
     counts
