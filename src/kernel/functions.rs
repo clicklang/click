@@ -10467,24 +10467,21 @@ fn open_plain_instance_body(
     Some(expanded)
 }
 
-/// `resources` with each owned instance whose body can own an allocation
-/// replaced by what that body owns, read at `state`. An instance whose body is
+/// `resources` with each owned instance of a definition that `opens` accepts
+/// replaced by what its body owns, read at `state`. An instance whose body is
 /// not decided stays folded. What the opened bodies state is added to `facts`
 /// when it is given. The work is the selected families' instances and their
 /// bodies.
-fn with_allocating_instances_opened(
+fn with_instances_opened(
     resources: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
+    opens: impl Fn(&CompositeResourceDefinition) -> bool,
     state: impl FnOnce() -> ExecutionState,
     assumptions: &PureFactContext,
     mut facts: Option<&mut Vec<Proposition>>,
 ) -> ResourceContext {
-    let may_own = |name: &str| {
-        resource_definition(definitions, name)
-            .is_some_and(CompositeResourceDefinition::may_own_allocation)
-    };
     let instances = resources
-        .owned_folded_of_families(may_own)
+        .owned_folded_of_families(|name| resource_definition(definitions, name).is_some_and(&opens))
         .filter(|fact| matches!(fact.resource(), Resource::Instance(_)))
         .cloned()
         .collect::<Vec<_>>();
@@ -12500,27 +12497,25 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let expand_allocations = |resources: &ResourceContext,
-                              state: &ExecutionState,
-                              memory_of: &ExecutionState,
-                              facts: Option<&mut Vec<Proposition>>| {
-        let opened = with_allocating_instances_opened(
-            resources,
-            interface.composite_resource_definitions(),
-            || state.clone().with_memory_of(memory_of),
-            assumptions,
-            facts,
-        );
-        expand_composites(&opened, state, memory_of)
-    };
-    let input =
-        expand_allocations(input_resources, mutex_state, entry_state, None).ok_or_else(|| {
-            VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
-                "could not inspect input allocation effects at call".to_string(),
-            ))
-        })?;
-    let output = expand_allocations(output_resources, output_state, output_state, None)
-        .ok_or_else(|| {
+    let expand_allocations =
+        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
+            let opened = with_instances_opened(
+                resources,
+                interface.composite_resource_definitions(),
+                CompositeResourceDefinition::may_own_allocation,
+                || state.clone().with_memory_of(memory_of),
+                assumptions,
+                None,
+            );
+            expand_composites(&opened, state, memory_of)
+        };
+    let input = expand_allocations(input_resources, mutex_state, entry_state).ok_or_else(|| {
+        VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+            "could not inspect input allocation effects at call".to_string(),
+        ))
+    })?;
+    let output =
+        expand_allocations(output_resources, output_state, output_state).ok_or_else(|| {
             VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                 "could not inspect output allocation effects at call".to_string(),
             ))
@@ -12561,7 +12556,7 @@ fn apply_verified_heap_allocation_delta(
     let moved = if input.has_owned_allocation_tokens() && owners.peek().is_some() {
         let moved = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owners);
         Some(
-            expand_allocations(&moved, mutex_state, entry_state, None).ok_or_else(|| {
+            expand_allocations(&moved, mutex_state, entry_state).ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                     "could not inspect moved allocation effects at call".to_string(),
                 ))
@@ -12597,7 +12592,6 @@ fn apply_verified_heap_allocation_delta(
                 frontier.as_ref().unwrap_or(preserved_caller_resources),
                 mutex_state,
                 output_state,
-                None,
             )
             .ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
@@ -12633,9 +12627,9 @@ fn apply_verified_heap_allocation_delta(
         .collect::<Vec<_>>();
     // The memory the call was given, indexed so that pieces meeting at a
     // symbolic place can be joined. Built once per call.
-    let lent_under = |assumptions: &PureFactContext| {
+    let lent_under = |given: &ResourceContext, assumptions: &PureFactContext| {
         ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(
-            input
+            given
                 .memory_input_facts()
                 .keys()
                 .filter(|fact| fact.is_own())
@@ -12645,9 +12639,10 @@ fn apply_verified_heap_allocation_delta(
     let lent = if input_allocations.is_empty() {
         ResourceContext::new()
     } else {
-        lent_under(&allocation_assumptions)
+        lent_under(&input, &allocation_assumptions)
     };
-    // The same under what holding the consumed resources states: the facts of
+    // The same with every consumed instance opened, whether or not its body can
+    // own an allocation, and under what holding them states: the facts of
     // their bodies and the order of their ranges' ends, as `unfold` would
     // publish them. Read once per call, only when a retirement would otherwise
     // be refused, and used for nothing but that question.
@@ -12655,14 +12650,16 @@ fn apply_verified_heap_allocation_delta(
     let lent_as_unfolded = || {
         lent_as_unfolded.get_or_init(|| {
             let mut facts = Vec::new();
-            with_allocating_instances_opened(
+            let opened = with_instances_opened(
                 input_resources,
                 interface.composite_resource_definitions(),
+                |_| true,
                 || mutex_state.clone().with_memory_of(entry_state),
                 assumptions,
                 Some(&mut facts),
             );
-            for fact in input.memory_input_facts().keys() {
+            let given = expand_composites(&opened, mutex_state, entry_state).unwrap_or(opened);
+            for fact in given.memory_input_facts().keys() {
                 if let Some(range) = fact.memory_own_range() {
                     crate::instrumentation::record_deterministic_work(1);
                     facts.extend(crate::kernel::admitted_memory_range_span_facts(range));
@@ -12673,7 +12670,7 @@ fn apply_verified_heap_allocation_delta(
                 .fold(allocation_assumptions.clone(), |assumptions, fact| {
                     assumptions.assume_proposition(fact)
                 });
-            (lent_under(&stated), stated)
+            (lent_under(&given, &stated), stated)
         })
     };
     // A call may retire a consumed allocation, so inspect the frame for

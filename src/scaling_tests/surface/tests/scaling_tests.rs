@@ -14475,6 +14475,55 @@ void f(int32* z, int32* d, int32 len, int32 cap) {{
     );
 }
 
+/// A call may be given one array in several resources. Each is opened once to
+/// find that together they are the whole block.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_an_array_given_in_several_resources_is_linear_in_them() {
+    let c = "void drop(int *d, int len, int cap);\n\
+             void f(int *z, int *d, int len, int cap) { drop(d, len, cap); }\n";
+    let work = |parts: usize| {
+        let consumes = format!(
+            "requires 1 <= cap and cap <= 1000;\n    \
+             requires 0 <= len and len <= 900;\n    requires len + {parts} <= cap;\n    \
+             consumes first: head(d, len, cap);\n    consumes last: tail(d, len + {parts}, cap);\n    {}",
+            pointers(parts, "\n    ", |i| format!(
+                "consumes x{i}: slot(d, len + {i});"
+            )),
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource head(d: int32*, len: int32, cap: int32) {{
+    field v: int32;
+    owns allocation(d, cap * 4);
+    owns d[0..len];
+}}
+resource slot(d: int32*, at: int32) {{ field v: int32; owns d[at]; }}
+resource tail(d: int32*, from: int32, cap: int32) {{ field v: int32; owns d[from..cap]; }}
+extern void drop(int32* d, int32 len, int32 cap) {{
+    {consumes}
+}}
+void f(int32* z, int32* d, int32 len, int32 cap) {{
+    {consumes}
+    owns z[0];
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ first: first, last: last, {} }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(parts, ", ", |i| format!("x{i}: x{i}")),
+        );
+        verified_work_of(c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
 /// The check that a freed array was given whole reads what the resource states
 /// about its bounds, each fact once.
 #[test]
