@@ -3446,18 +3446,18 @@ mod tests {
             let late = Address::symbolic(Variable(895_103));
             let mut graph = EqualityGraph::default();
             for base in [&array, &block] {
-                graph.address_class(base);
-                graph.address_class(&base.offset_by_bytes(4));
+                graph.register_address(base);
+                graph.register_address(&base.offset_by_bytes(4));
             }
-            graph.address_class(&array.with_offset(scaled.clone()));
+            graph.register_address(&array.with_offset(scaled.clone()));
             graph.add_int32_equality(&index, &crate::kernel::test_terms::int32_literal(value));
             assert!(!graph.affine_addresses_complete(&array.base));
             assert!(graph.affine_addresses_complete(&block.base));
             // Addresses registered later follow the same rule.
-            graph.address_class(&late.offset_by_bytes(4));
-            graph.address_class(&late);
+            graph.register_address(&late.offset_by_bytes(4));
+            graph.register_address(&late);
             assert!(graph.affine_addresses_complete(&late.base));
-            graph.address_class(&late.with_offset(scaled.clone()));
+            graph.register_address(&late.with_offset(scaled.clone()));
             assert!(!graph.affine_addresses_complete(&late.base));
         }
     }
@@ -3480,8 +3480,8 @@ mod tests {
                     let step = steps.remove(rest % steps.len());
                     rest /= steps.len() + 1;
                     match step {
-                        0 => drop(graph.address_class(&array)),
-                        1 => drop(graph.address_class(&pointer)),
+                        0 => drop(graph.register_address(&array)),
+                        1 => drop(graph.register_address(&pointer)),
                         2 => drop(graph.add_equality(&pointer, &array.with_offset(scaled.clone()))),
                         _ => drop(graph.add_int32_equality(
                             &index,
