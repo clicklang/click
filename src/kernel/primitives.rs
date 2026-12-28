@@ -453,6 +453,7 @@ mod iterated;
 pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
+pub(in crate::kernel) use composition_member_index::OwnerLookup;
 mod memory_equality_index;
 pub(in crate::kernel) use memory_equality_index::{AddressCoordinate, MemoryFrames, ReadIntervals};
 mod sequence_values;
@@ -8935,12 +8936,14 @@ impl RuntimeError {
     }
 
     /// Whether evaluating or admitting the declared entry resources identified a
-    /// violation of a contract rule.
+    /// violation of a contract rule, or a value the contract does not state
+    /// enough to evaluate.
     pub fn is_contract_entry_resource_error(&self) -> bool {
         self.missing_contract_read().is_some()
             || matches!(
                 self,
                 Self::InvalidContractResource(_)
+                    | Self::UnsuppliedResourceValue(_)
                     | Self::OverlappingOwnedMemoryResources { .. }
                     | Self::OverlappingContractInputView { .. }
             )
@@ -18054,6 +18057,9 @@ pub(super) struct AtomicConnectionFacts {
     pub conditions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub propositions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub disjunctions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
+    /// Whether some fact filed here may equate two addresses; see
+    /// [`PureFactContext::may_relate_scalar_address`].
+    pub relates_addresses: bool,
 }
 
 /// The representation and deferral choices a context reasons under, one bit
