@@ -39,7 +39,8 @@ without a crash.
 
 ## Checked
 
-@@CHECKED@@
+`scripts/check.sh` passes (11,356 tests, then the 5 that run apart). Clippy reports only the `let_and_return` in
+`src/kernel/tests/resource_tests.rs` that master already has. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

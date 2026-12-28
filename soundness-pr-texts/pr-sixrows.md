@@ -14,9 +14,9 @@ Click now records since when each held resource has covered the same bytes, and 
 
 At a function's exit, `close()` now also finds a claimed cell inside a larger range the function holds, as `have` already did.
 
-Some correct proofs now need the separation stated earlier with a `have`.
+Some correct proofs now need the separation stated earlier with a `have`. In a set of 283 correct programs written to exercise this rule, 15 are refused until it is.
 
-Full gate: 11,371 tests passed. The nightly suite was not run.
+Full gate, merged with master 48d9f78f1d: 11,386 tests passed. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
