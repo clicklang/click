@@ -15,7 +15,7 @@ Design check
 - Failure: the existing missing-resource message.
 ```
 
-Four regression programs: two that verify, and two that are refused (a joined piece can't supply a cell twice; a cell that a grown resource took isn't kept). `scripts/check.sh` and Clippy pass. The nightly suite was not run.
+Four regression programs: two that verify, and two that are refused (a joined piece can't supply a cell twice; a cell that a grown resource took isn't kept). `scripts/check.sh` and Clippy passed before the latest merge with master. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

@@ -39,7 +39,7 @@ integer converted in a called function or returned by one, converted in a loop
 and used after it, or kept in memory across a call; and a pointer past the first
 256 terms of an integer's value.
 
-Testing: `scripts/check.sh` and Clippy pass; no existing mdtest or example changes
+Testing: `scripts/check.sh` and Clippy passed before the latest merge with master; no existing mdtest or example changes
 result. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

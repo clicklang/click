@@ -27,7 +27,7 @@ All other cases are checked as before.
 
 ## Tests
 
-Three new mdtests and one scaling test. Full gate: 11,387 tests passed. The nightly suite was not run.
+Three new mdtests and one scaling test. Full gate, before the latest merge with master: 11,387 tests passed. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
