@@ -4123,3 +4123,4 @@ generated in resource bodies. Speed not measured.
 - 07:54 (real, 12-28): #8141 open (repair). ROW 425 FIX 4e2581064b (lane 17, 18 lines, on a7cd1655bc): all false refused; 0 of 3,204 repo files change; loses count-tested-in-C reads (way round observe, none for authorized) and k == m + 1 style. ASKING USER with A, C, D, E. Lanes 20, 21 attack; gate running.
 - 08:02 (real, 12-28): QUOTIENT b0de849e13 cleared by lane 20 (5,427 programs, 0 false, 0 lost); opening after Clippy. #8129 clean (2,480 programs).
 - 08:06 (real, 12-28): OPENED #8142 (quotient-argument), auto-merge.
+- 08:06 (real, 12-28): 380 = 311d341cff PUSHED, all checks ok (441 lines); lane 26 recounts, then NEXT LIST. stored+381 420c5ddcfc gate running. Trial: joins with a call-set pointer lose 99 of 1,123; same-shape FALSE program accepted on master (v = same(d) in one arm).
