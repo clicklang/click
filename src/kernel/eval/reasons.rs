@@ -524,6 +524,11 @@ impl Search<'_> {
                         contexts.iter().filter(|context| context.here).any(|context| {
                             crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(range, cell, 8, &context.facts).is_some()
                         })
+                        // A few whole cells are compared one by one, as stores are.
+                        || range.element_width() >= 8
+                            && range.constant_byte_count().or_else(|| single_element(range)).is_some_and(|bytes| {
+                                bytes <= 512 && (0..i64::from(bytes) / 8).all(|at| equal(&contexts, &shifted(&range.start_pointer(), 8 * at), cell) == Some(false))
+                            })
                     });
                     if !clear {
                         return Err("call");
@@ -678,4 +683,12 @@ fn index_and_constant(
         };
     }
     (index, sum)
+}
+
+/// The bytes of a range such as `k..k + 1`.
+fn single_element(range: &crate::kernel::MemoryRange) -> Option<u32> {
+    let (start, end) = range.retained_bounds();
+    let ((start, from), (end, to)) = (index_and_constant(start.operand_view()), index_and_constant(end.operand_view()));
+    let same = start.root() == end.root() || start.variable().is_some_and(|variable| end.variable() == Some(variable));
+    (same && to.wrapping_sub(from) == 1).then(|| range.element_width())
 }
