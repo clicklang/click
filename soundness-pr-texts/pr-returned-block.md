@@ -6,9 +6,9 @@ Click refuses to compare a new allocation with a pointer that may have been kept
 - **It was in a returned record.** `w = wrap(n); w.p == q` was accepted.
 - **Its integer was read back at an unknown index.** `u[0] = (uintptr_t)n; u[k] == (uintptr_t)q` was accepted. A 64-bit read now counts as made from the pointers whose integers the last 16 memory steps may have left there.
 
-`undefined-behavior.md` now lists the forms that are still accepted: comparing the two after conversion to floating point, comparing each with a third integer, and copying the pointer's bytes with `memcpy`. These are unsound: Clang 18 at -O2 gives a wrong answer for a program that compares a `memcpy` copy of the address. I found none for the other two.
+`undefined-behavior.md` now lists the forms that are still accepted. Among them: comparing the two after conversion to floating point, comparing each with a third integer, copying a pointer's bytes with `memcpy`, and converting such an integer back to a pointer when Click no longer sees where it came from. A `memcpy` form is known to give a wrong result with Clang.
 
-The second commit accepts correct comparisons that were refused, for pointers and for their integers. The older pointer is now shown live by a viewed folded resource, by any of several held resources that name it, and by `owns allocation(q, 4)`, directly or inside a resource.
+This also accepts correct comparisons that were refused, for pointers and for their integers. The older pointer is now shown live by a viewed folded resource, by any of several held resources that name it, and by `owns allocation(q, 4)`, directly or inside a resource. A resource held `k` times shows it only when `k` is known to be positive.
 
 Design check
 - Part: symbolic execution (fast)
@@ -18,13 +18,13 @@ Design check
 - Fact-stable: facts only allow or refuse the comparison; its term does not change
 - Failure: the two existing refusals, unchanged
 
-Measured before and after:
-- 9,407 mdtests and 422 example and design files: no verdict changed.
-- 2,100 random programs that pass, store and compare such pointers and integers: of 543 that should be refused, 117 were accepted before and none is now. Of 1,557 correct ones, 33 are newly refused and 117 were already refused.
+Measured before and after, before the last merge from master:
+- 9,869 mdtests, examples and design files: no existing one changed verdict because of this change.
+- 1,000 random programs that pass, store and compare such pointers and integers: of 263 that should be refused, 57 were accepted before and none is now. Of 737 correct ones, 17 are newly refused and 66 were already refused.
 
-Newly refused correct programs mostly compare a call's result whose contract does not say which pointer it is. The others store a returned record in a local, which makes later call results and reads count as possibly new, as storing the pointer there already did.
+Newly refused correct programs compare a call's result whose contract does not say which pointer it is. One case is less obvious: storing a new block in a local record makes later call results and reads count as possibly new, as on master, and this now includes a record a call returned.
 
-Tests: `scripts/check.sh` (11,314 tests), Clippy and formatting. `click audit fact-stability` has 0 failures on the 49 mdtests about new blocks and stale pointers. The nightly suite and `tests/rust_import.rs` were not run.
+Tests: `scripts/check.sh`, Clippy and formatting passed before the latest merge with master. `click audit fact-stability` had no failure on the 49 mdtests about new blocks and stale pointers. The nightly suite and `tests/rust_import.rs` were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

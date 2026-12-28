@@ -4147,3 +4147,4 @@ generated in resource bodies. Speed not measured.
 - 09:01 (real, 12-28): lock rule: 24 ms/read is a debug build, constant work, no scan; page update saved; hold for gate + lane 21.
 - 09:14 (real, 12-28): OPENED #8143 (nested-case-expansion), auto-merge.
 - 09:22 (real, 12-28): 425 = eb96e7da88 (2 commits, 34+/7- source lines; viewed wrappers fixed; gate+audit running; lanes 20, 21 attack; PR text updated, AUDIT PENDING).
+- 09:28 (real, 12-28): 419 = c29f19200d READY, gate ok -> NEXT LIST (17 of 737 lost; + requires 1 <= k; owns w(q,k) form). Tree 9c5b76cb2e (380+381) gate 11,436/11,436; lane 7's 3,216 mixed programs running; old false stash() form noted. Small 388 = 3aba8d1830 being judged.
