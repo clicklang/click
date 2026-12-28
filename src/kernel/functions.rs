@@ -560,7 +560,7 @@ fn population_transfer_frontier<'a>(
                 && definition.instance_schema.is_none()
                 && definition.matched.is_none()
                 && definition.witnesses.is_empty()
-                && definition.condition.is_none()
+                && !definition.has_conditional_body()
                 && !definition.facts_claim_liveness
                 && definition.children.is_empty()
                 && definition.contains().iter().all(|child| {
@@ -750,10 +750,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 definition.name().cmp(name)
             })
             && let definition = &definitions[index]
-            && definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            && definition.contains_direct_authority()
         {
             let children = validation_state
                 .checked_authority_wrapper_body(fact, definition, assumptions)
@@ -932,17 +929,20 @@ fn borrowed_ranges_returned_written(
         .collect()
 }
 
-/// Rejoins returned owned pieces with their immediate indexed neighbours on
-/// the non-stable-view route. Stable-view recovery restores each exact escrow
-/// without normalizing its block. Neither route rebuilds the caller frame.
+/// Rejoins returned owned pieces with their immediate indexed neighbours.
+/// `recovered` names the owners stable-view recovery restored, which come back
+/// the same way. A piece still under a borrow keeps its own occurrence. The
+/// caller frame is not rebuilt. The second result is the partition held before
+/// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
 /// A range taken for good and produced again, written, rejoins as a borrowed
 /// one does: `memset` takes unwritten bytes and hands them back written. One
 /// indexed lookup for each range taken.
 fn rejoin_borrowed_memory(
     resources: ResourceContext,
     transfer: &FunctionResourceTransfer,
+    recovered: Vec<ResourceFact>,
     assumptions: &PureFactContext,
-) -> ResourceContext {
+) -> (ResourceContext, Option<ResourceContext>) {
     let seeds = transfer
         .borrowed_inputs
         .iter()
@@ -955,9 +955,10 @@ fn rejoin_borrowed_memory(
             })
         }))
         .map(|input| input.fact.clone())
+        .chain(recovered)
         .collect::<Vec<_>>();
     if seeds.is_empty() {
-        return resources;
+        return (resources, None);
     }
     resources.rejoined_memory_around(&seeds, assumptions)
 }
@@ -969,6 +970,8 @@ fn rejoin_borrowed_memory(
 /// `return_resources` and `transfer.candidate_output_views` come from the same
 /// contract-return construction: the latter names every newly declared view.
 /// The unchanged frame and supported owner projections need no new authority.
+/// The last result is the partition the return held before its pieces rejoined,
+/// for the caller to record (`joined_partition_facts`).
 fn recover_candidate_stable_view_resources(
     caller_state: &ExecutionState,
     callee_state: &ExecutionState,
@@ -985,6 +988,7 @@ fn recover_candidate_stable_view_resources(
         Option<super::borrows::BorrowParticipantId>,
         BorrowBindings,
         Option<Arc<CheckedBorrowCallEvidence>>,
+        Option<ResourceContext>,
     ),
     RuntimeError,
 > {
@@ -1004,12 +1008,15 @@ fn recover_candidate_stable_view_resources(
                 ReturnedBorrowReason::InactiveSource,
             ));
         }
+        let (return_resources, separate) =
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, assumptions),
+            return_resources,
             caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
+            separate,
         ));
     };
     let Some(actual_ledger) = callee_state.borrow_ledger() else {
@@ -1035,12 +1042,15 @@ fn recover_candidate_stable_view_resources(
         && plan.transferred_holds.is_empty()
         && transfer.produced_borrowing_pieces.is_empty()
     {
+        let (return_resources, separate) =
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, assumptions),
+            return_resources,
             caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
+            separate,
         ));
     }
     // Do not use the path assumptions to decide this: they intentionally
@@ -1292,6 +1302,7 @@ fn recover_candidate_stable_view_resources(
         preserved_holds,
         plan.caller_participant(),
     )?;
+    let returned_memory = recovery.returned_memory();
     let borrow_evidence = Arc::new(CheckedBorrowCallEvidence::new(
         plan.clone(),
         recovery.ledger.clone(),
@@ -1337,13 +1348,36 @@ fn recover_candidate_stable_view_resources(
     } else {
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
+    let (recovered_resources, separate) =
+        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions);
     Ok((
         recovered_resources,
         ledger,
         participant,
         recovered_bindings,
         Some(borrow_evidence),
+        separate,
     ))
+}
+
+/// The facts of the partition a call's return held before its pieces rejoined.
+/// They keep the separation of what the call was lent from what it was not,
+/// which the rejoined owner no longer states.
+fn joined_partition_facts(
+    caller_state: &ExecutionState,
+    separate: Option<ResourceContext>,
+    assumptions: &PureFactContext,
+) -> impl Iterator<Item = ExecutionPureFact> {
+    separate
+        .map(|separate| {
+            caller_state
+                .clone()
+                .with_resource_context(separate)
+                .observable_facts_assuming_valid(assumptions)
+        })
+        .into_iter()
+        .flatten()
+        .map(ExecutionPureFact::new)
 }
 
 /// An opaque representation cannot be reconstructed from its token.
@@ -6077,6 +6111,7 @@ fn execute_verified_function_applications_with_suspension(
             return_participant,
             return_view_bindings,
             borrow_evidence,
+            separate,
         ) = match recover_candidate_stable_view_resources(
             caller_state,
             &post_state,
@@ -6099,6 +6134,11 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        facts.extend(joined_partition_facts(
+            caller_state,
+            separate,
+            &effective_assumptions,
+        ));
 
         let mut return_state = caller_state.clone().with_call_return(
             &post_state,
@@ -6781,7 +6821,7 @@ fn exceptional_direct_function_path(
     transfer.candidate_output_views = ensured_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
     post_state.resources = return_resources.clone();
-    let (resources, ledger, participant, bindings, borrow_evidence) =
+    let (resources, ledger, participant, bindings, borrow_evidence, separate) =
         match recover_candidate_stable_view_resources(
             caller_state,
             &post_state,
@@ -6801,6 +6841,11 @@ fn exceptional_direct_function_path(
                 ));
             }
         };
+    facts.extend(joined_partition_facts(
+        caller_state,
+        separate,
+        effective_assumptions,
+    ));
     let mut throw_state =
         caller_state
             .clone()
@@ -7031,11 +7076,7 @@ fn checked_returned_control_wrappers(
         let Some(definition) = interface.composite_resource_definition(name) else {
             continue;
         };
-        if definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if definition.contains_direct_authority() {
             state = state
                 .with_checked_current_control_wrapper(fact, definition, assumptions)
                 .map_err(RuntimeError::FunctionContract)?;
@@ -7061,11 +7102,7 @@ fn checked_contract_control_read_state(
         let Some(definition) = interface.composite_resource_definition(name) else {
             continue;
         };
-        if !definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if !definition.contains_direct_authority() {
             continue;
         }
         let Some(owned) = resources
@@ -10637,7 +10674,7 @@ fn matched_instance_body_ownership(
         })
         .ok()?;
     let definition = &definitions[index];
-    if definition.condition.is_some() || !definition.witnesses.is_empty() {
+    if definition.has_conditional_body() || !definition.witnesses.is_empty() {
         return None;
     }
     let matched = definition.matched.as_ref()?;
@@ -10720,7 +10757,7 @@ fn open_unmatched_instance_body(
         .ok()?;
     let definition = &definitions[index];
     if definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || definition.contains.is_empty()
     {
@@ -11239,15 +11276,13 @@ impl<'a> OwnedFootprintDerivation<'a> {
             self.reaches_unnamed = true;
             return;
         }
-        self.body(
-            definition,
-            evaluation,
-            &definition.contains,
-            &[],
-            &[],
-            None,
-            None,
-        );
+        let Some((_, members)) =
+            definition.selected_members(&evaluation, &self.evaluation_assumptions)
+        else {
+            self.reaches_unnamed = true;
+            return;
+        };
+        self.body(definition, evaluation, members, &[], &[], None, None);
     }
 
     fn instance(
@@ -11804,7 +11839,7 @@ fn requirements_reach_a_guarded_composite(interface: &FunctionContractInterface)
             .iter()
             .find(|definition| definition.name() == name)
             .is_some_and(|definition| {
-                definition.condition().is_some()
+                definition.has_conditional_body()
                     || definition
                         .contains()
                         .iter()
@@ -13346,7 +13381,14 @@ fn evaluate_resource_population_body_resources(
         if !body_active {
             continue;
         }
-        for contained in definition.contains() {
+        let Some((_, members)) =
+            definition.selected_members(&population_state, &evaluation_assumptions)
+        else {
+            return Ok(Err(RuntimeError::FunctionContract(format!(
+                "counted population `{name}` needs a known enum constructor"
+            ))));
+        };
+        for contained in members {
             let fact = match evaluate_function_resource_spec(
                 &population_state,
                 contained,
@@ -14919,14 +14961,9 @@ fn prepare_contract_resource_transfer_unexplained(
             let Resource::Composite { name, .. } = checked.fact.resource() else {
                 continue;
             };
-            let is_control =
-                interface
-                    .composite_resource_definition(name)
-                    .is_some_and(|definition| {
-                        definition.contains().iter().any(|child| {
-                            matches!(child.term(), ResourceTerm::PopulationAuthority { .. })
-                        })
-                    });
+            let is_control = interface
+                .composite_resource_definition(name)
+                .is_some_and(|definition| definition.contains_direct_authority());
             if caller_state
                 .resources()
                 .exact_resource_facts(checked.fact.resource())
@@ -16557,11 +16594,7 @@ fn evaluate_contract_return_resource_context(
             let Some(definition) = interface.composite_resource_definition(name) else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-            {
+            if !definition.contains_direct_authority() {
                 continue;
             }
             // An entry checker may already have opened this control.
@@ -16607,11 +16640,7 @@ fn evaluate_contract_return_resource_context(
                 };
                 interface
                     .composite_resource_definition(name)
-                    .filter(|definition| {
-                        definition.contains().iter().any(|child| {
-                            matches!(child.term(), ResourceTerm::PopulationAuthority { .. })
-                        })
-                    })
+                    .filter(|definition| definition.contains_direct_authority())
                     .map(|_| checked.fact.clone())
             }),
         )
@@ -19993,6 +20022,7 @@ pub(super) struct CompositeBodyConstruction {
     pub(super) children: Vec<ResourceFact>,
     pub(super) raw_children: Vec<ResourceFact>,
     pub(super) anonymous_witnesses: Vec<AnonymousResourceWitness>,
+    first_member: usize,
     occurrences: Vec<(ResourceFact, ResourceOccurrenceId)>,
     transferred: Vec<Option<mixed_return_resources::ConsumedCellReturn>>,
     opened: bool,
@@ -20006,6 +20036,7 @@ impl CompositeBodyConstruction {
             children: Vec::new(),
             raw_children: Vec::new(),
             anonymous_witnesses: Vec::new(),
+            first_member: 0,
             occurrences: Vec::new(),
             transferred: Vec::new(),
             opened: false,
@@ -20190,11 +20221,12 @@ fn construct_composite_resource_body_with_source(
         // decides its condition.
         return Ok(CompositeBodyConstruction::opaque(context));
     };
-    let contained = if body_active {
-        definition.contains()
-    } else {
-        &[]
+    let Some((first_member, contained)) =
+        definition.selected_members(&state, &evaluation_assumptions)
+    else {
+        return Ok(CompositeBodyConstruction::opaque(context));
     };
+    let contained = if body_active { contained } else { &[] };
     for (index, contained) in contained.iter().enumerate() {
         let child_result = crate::instrumentation::measure_operation(
             name,
@@ -20353,6 +20385,7 @@ fn construct_composite_resource_body_with_source(
         children,
         raw_children,
         anonymous_witnesses,
+        first_member,
         occurrences: inserted,
         transferred,
         opened: true,
@@ -20622,11 +20655,7 @@ fn expand_checked_authority_controls(
             .ok_or_else(|| {
                 ContractEntryRefusal::Internal(format!("missing definition of composite `{name}`"))
             })?;
-        if !definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if !definition.contains_direct_authority() {
             continue;
         }
         let children = state
@@ -21261,9 +21290,13 @@ pub(super) fn assembled_composite_body_facts_hold(
             .clone()
             .allow_symbolic_contract_loads()
             .prefer_symbolic_external_loads();
+        let Some((_, clauses)) = definition.selected_members(&state, &evaluation_assumptions)
+        else {
+            return false;
+        };
         let Ok(Ok((_, pieces))) = evaluate_function_resource_context_with_normalization(
             &state,
-            definition.contains(),
+            clauses,
             &[],
             &evaluation_assumptions,
             &mut budget,
@@ -21274,7 +21307,7 @@ pub(super) fn assembled_composite_body_facts_hold(
         if call_initialization::unwritten_body_range(
             &state,
             &state,
-            definition.contains(),
+            clauses,
             definitions,
             pieces
                 .iter()
@@ -22593,7 +22626,7 @@ pub fn unmatched_instance_body_views(
     };
     let definition = &definitions[index];
     if definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || definition.contains.is_empty()
     {
@@ -24491,6 +24524,55 @@ fn argument_with_stored_values(path: &super::spec::SpecExpressionPath) -> Execut
     value
 }
 
+/// Whether `goal` is that a cell read at `state` was written, and a plain
+/// argument naming that cell may read it there. A resource body's computed
+/// argument reads its cells under the rule of a plain one: the storage and the
+/// clauses held decide, not whether the state still caches the value, which a
+/// loop forgets while the bytes stay written. One read of the named cell.
+fn plain_argument_reads_cell(
+    state: &ExecutionState,
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    let Proposition::MemoryReadDefined {
+        memory,
+        point,
+        pointer,
+        value_type,
+        ..
+    } = goal
+    else {
+        return Ok(false);
+    };
+    // A read of another state, such as `old(p[0])`, is not one this state answers.
+    if *point != state.memory_point() || memory != state.memory() {
+        return Ok(false);
+    }
+    let cell = super::program_expression::typed_load(
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            pointer.clone(),
+            value_type.ptr(),
+        )),
+        *value_type,
+    );
+    let read = crate::instrumentation::measure_operation(
+        "resource argument",
+        "resource lowering",
+        "resource argument: read of a cell",
+        || {
+            super::loops::evaluate_loop_effect_segment_value_retained(
+                state,
+                &cell,
+                assumptions,
+                "resource argument read",
+                budget,
+            )
+        },
+    )?;
+    Ok(read.is_ok())
+}
+
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -24540,15 +24622,23 @@ fn evaluate_function_declared_resource_spec(
             // context, never facts from the value's own evaluation path. A
             // read's own equation, such as the value last stored there, is no
             // condition on the argument.
-            if path.facts.has_path_conditions()
-                || path.obligations.iter().any(|obligation| {
-                    !super::loops::held_body_defines_read(obligation, assumptions)
-                        && !ProofObligation::evaluation_requirement_is_established(
+            let mut unresolved = path.facts.has_path_conditions();
+            for obligation in &path.obligations {
+                unresolved = unresolved
+                    || !(super::loops::held_body_defines_read(obligation, assumptions)
+                        || ProofObligation::evaluation_requirement_is_established(
                             assumptions,
                             obligation.proposition(),
                         )
-                })
-            {
+                        || assumptions.reads_body_cells_from_storage()
+                            && plain_argument_reads_cell(
+                                argument_state,
+                                obligation.proposition(),
+                                assumptions,
+                                budget,
+                            )?);
+            }
+            if unresolved {
                 return Ok(Err(RuntimeError::InvalidContractResource(format!(
                     "resource `{name}` argument {index} has unresolved obligations"
                 ))));
@@ -25024,11 +25114,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-            {
+            if !definition.contains_direct_authority() {
                 continue;
             }
             let Some(supporting) = actual_state
@@ -25105,10 +25191,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            if !definition.contains_direct_authority()
                 || actual_state.resources().satisfies_fact(fact, assumptions)
             {
                 continue;
@@ -25138,10 +25221,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            if definition.contains_direct_authority()
                 && let Err(reason) = returned_read_state.checked_authority_wrapper_body(
                     fact,
                     definition,
@@ -26114,6 +26194,8 @@ fn function_outcome_from_body_with_resource_transfer(
         return_participant,
         return_view_bindings,
         borrow_evidence,
+        // The function ends here, so no later step asks what the body held.
+        _,
     ) = match recover_candidate_stable_view_resources(
         caller_state,
         &state,

@@ -244,10 +244,7 @@ fn expand_composite_body_propositions_at_state(
             && let Some(definition) = definitions
                 .iter()
                 .find(|definition| definition.name() == name)
-            && definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            && definition.contains_direct_authority()
         {
             let children = state
                 .checked_authority_wrapper_body(&composite, definition, assumptions)
@@ -408,8 +405,12 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
         // that body is opaque in the surface proof context. Expose the body
         // only in this kernel-local state so heap-dependent invariants can
         // discharge their own loadability obligations.
-        if definition
-            .contains()
+        let Some((_, members)) =
+            definition.selected_members(&population_state, &evaluation_assumptions)
+        else {
+            continue;
+        };
+        if members
             .iter()
             .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
@@ -426,7 +427,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
                 })?;
             population_state.resources = projected;
         } else {
-            for (index, contained) in definition.contains().iter().enumerate() {
+            for (index, contained) in members.iter().enumerate() {
                 let body_resource = evaluate_function_resource_spec(
                     &population_state,
                     contained,
@@ -637,7 +638,9 @@ fn composite_resource_relation_propositions(
         &mut budget,
     )?;
     for contained in if body_active {
-        definition.contains()
+        definition
+            .selected_members(&state, &evaluation_assumptions)?
+            .1
     } else {
         &[]
     } {
@@ -735,8 +738,8 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
     }
 
     let mut ranges = Vec::new();
-    let mut clauses = definition
-        .contains()
+    let (_, members) = definition.selected_members(&state, &evaluation_assumptions)?;
+    let mut clauses = members
         .iter()
         .filter(|resource| resource.memory_segment().is_some())
         .peekable();
@@ -1023,10 +1026,16 @@ pub fn lower_composite_resource_contained(
     let assumptions = &assumptions
         .clone()
         .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads();
+        .prefer_symbolic_external_loads()
+        .read_body_cells_from_storage();
     let mut budget = ExecutionBudget::beside_live_state();
-    let mut children = Vec::with_capacity(definition.contains().len());
-    for (index, contained) in definition.contains().iter().enumerate() {
+    let (_, members) = definition
+        .selected_members(&state, assumptions)
+        .ok_or_else(|| {
+            format!("match `{name}` on its enum constructor before opening its payload")
+        })?;
+    let mut children = Vec::with_capacity(members.len());
+    for (index, contained) in members.iter().enumerate() {
         // A contained authority is custody, not a footprint: it is named from
         // its declared type, as an instance body names it, and is not
         // required to be held already.
@@ -1073,6 +1082,24 @@ fn memory_children(
         .filter_map(|(index, child)| Some((index, child.memory_range()?)))
 }
 
+/// The clauses [`lower_composite_resource_contained`] paired its children with:
+/// those of the enum constructor `names` binds, or the whole body.
+fn selected_body_clauses<'a>(
+    definition: &'a CompositeResourceDefinition,
+    names: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<&'a [ResourceSpec], String> {
+    definition
+        .selected_members(names, assumptions)
+        .map(|(_, clauses)| clauses)
+        .ok_or_else(|| {
+            format!(
+                "match `{}` on its enum constructor before opening its payload",
+                definition.name()
+            )
+        })
+}
+
 /// The first of `children`, as [`lower_composite_resource_contained`] returned
 /// them, whose clause claims initialized bytes that `state` has not written.
 pub fn composite_body_unwritten_range<'a>(
@@ -1087,7 +1114,7 @@ pub fn composite_body_unwritten_range<'a>(
     Ok(call_initialization::unwritten_body_range(
         state,
         &names,
-        definition.contains(),
+        selected_body_clauses(definition, &names, assumptions)?,
         definitions,
         memory_children(children),
         assumptions,
@@ -1134,11 +1161,12 @@ pub(super) fn open_composite_memory_initialization(
     state: ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, String> {
-    let (definition, _) =
+    let (definition, names) =
         bind_composite_resource_body(composite, definitions, &state, assumptions)?;
+    let clauses = selected_body_clauses(definition, &names, assumptions)?;
     Ok(call_initialization::open_body_initialization(
         state,
-        call_initialization::child_segments(definition.contains(), memory_children(children)),
+        call_initialization::child_segments(clauses, memory_children(children)),
         definition.beside_unwritten,
         assumptions,
     ))
@@ -1277,7 +1305,7 @@ pub fn instance_body_memory_children(
         return Vec::new();
     };
     let definition = &definitions[index];
-    if definition.condition.is_some() || !definition.witnesses.is_empty() {
+    if definition.has_conditional_body() || !definition.witnesses.is_empty() {
         return Vec::new();
     }
     let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
@@ -1494,7 +1522,15 @@ pub fn composite_resource_contained_value_domains(
         .defer_non_exact_loadability_obligations();
     let mut budget = ExecutionBudget::beside_live_state();
     let mut domains = Vec::new();
-    for (clause, contained) in definition.contains().iter().enumerate() {
+    let (_, members) = definition
+        .selected_members(&state, &assumptions)
+        .ok_or_else(|| {
+            format!(
+                "match `{}` on its enum constructor before folding its payload",
+                definition.name()
+            )
+        })?;
+    for (clause, contained) in members.iter().enumerate() {
         let mut values = Vec::new();
         match contained.term() {
             ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
@@ -1663,7 +1699,8 @@ fn instantiate_composite_resource_facts_in_state(
     }
     // The facts may read any cell of the body.
     if !definition.facts().is_empty() {
-        state = with_body_clauses_written(state, definition.contains(), &evaluation_assumptions)?;
+        let (_, clauses) = definition.selected_members(&state, &evaluation_assumptions)?;
+        state = with_body_clauses_written(state, clauses, &evaluation_assumptions)?;
     }
     let mut pending = definition.facts().iter().enumerate().collect::<Vec<_>>();
     while !pending.is_empty() {

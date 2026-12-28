@@ -1335,8 +1335,8 @@ fn supplier_claims_written(
     let asked = ResourceFact::view_memory(range.clone());
     state
         .resources()
-        .directly_supporting_fact(&asked, assumptions)
-        .is_some_and(|supplier| supplier.claims_written(&asked, assumptions))
+        .supplier_and_claim(&asked, assumptions)
+        .is_some_and(|(_, claims)| claims)
 }
 
 /// A callee that took the bytes as a struct may have left its padding
@@ -1396,11 +1396,9 @@ pub fn held_range_is_written(
     // of it under the name it has there.
     let is_supplied_written = |range: &MemoryRange| {
         let asked = ResourceFact::view_memory(range.clone());
-        let supplier = state
-            .resources()
-            .directly_supporting_fact(&asked, assumptions);
-        supplier.is_some_and(|supplier| {
-            supplier.claims_written(&asked, assumptions)
+        let supplier = state.resources().supplier_and_claim(&asked, assumptions);
+        supplier.is_some_and(|(supplier, claims)| {
+            claims
                 || supplier.memory_range().is_some_and(|held| {
                     held.base() != range.base()
                         && held.constant_byte_count().is_some()
@@ -1838,14 +1836,11 @@ impl<'a> Lender<'a> {
     fn supplies_without_a_value(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
         let required = ResourceFact::view_memory(range.clone());
         let no_value = |resources: &ResourceContext| {
-            let supplier = resources.directly_supporting_fact(&required, assumptions)?;
+            let (supplier, claims) = resources.supplier_and_claim(&required, assumptions)?;
             // Two abutting clauses compose to one range; the one that claims
             // written bytes still supplies its own part as such.
-            let claimed = || {
-                !self.memory.holds_copied_unwritten()
-                    && supplier.claims_written(&required, assumptions)
-            };
-            Some(composite_expansion::promises_no_value(supplier) && !claimed())
+            let claimed = claims && !self.memory.holds_copied_unwritten();
+            Some(composite_expansion::promises_no_value(supplier) && !claimed)
         };
         if range.base().base.is_local_block() || !self.resources.has_folded_composites() {
             return false;

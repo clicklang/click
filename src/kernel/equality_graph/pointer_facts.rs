@@ -175,6 +175,11 @@ impl EqualityGraph {
         if keys.is_empty() && predicate.is_none() {
             return;
         }
+        let coverage = Self::coverage_extent(proposition);
+        if let Some((_, start, end)) = &coverage {
+            self.register_address(start);
+            self.register_address(end);
+        }
         let mut state = self.state.lock().expect("equality graph");
         let condition = matches!(proposition, Proposition::ConditionIs(..));
         let inputs = if condition {
@@ -188,6 +193,11 @@ impl EqualityGraph {
             state
                 .terms
                 .admit_pointer_fact(address.0, key, order, source);
+        }
+        if let Some((origin, start, end)) = coverage {
+            // A coverage fact's predicate key names its bounds owner.
+            let owner = predicate_address.expect("coverage bounds owner");
+            state.admit_coverage_range((&origin, owner), [&start, &end], order.1, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -293,6 +303,95 @@ impl EqualityGraph {
             .collect()
     }
 
+    /// The bounds owner a coverage fact names, and the ends of its range. An
+    /// empty range covers nothing.
+    fn coverage_extent(proposition: &Proposition) -> Option<(Address, Address, Address)> {
+        use crate::kernel::{MachineOperandView, RangeIndexKind, SubobjectBounds};
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if !name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) {
+            return None;
+        }
+        let origin = arguments.first()?.pointer_value()?.address().clone();
+        if let Some([_, to]) = SubobjectBounds::claimed_position(proposition) {
+            return Some((origin, to.clone(), to.clone()));
+        }
+        let (start, end) = if let Some(range) = SubobjectBounds::covered_wide_range(proposition) {
+            let (start, end) = range.wide_bound_operands()?;
+            let at = |index: MachineOperandView<'_>| {
+                crate::kernel::range_element_address(
+                    range.base(),
+                    index,
+                    range.element_width(),
+                    RangeIndexKind::UInt64,
+                )
+            };
+            (at(start), at(end))
+        } else {
+            let [_, from, to] = arguments.as_slice() else {
+                return None;
+            };
+            (
+                from.pointer_value()?.address().clone(),
+                to.pointer_value()?.address().clone(),
+            )
+        };
+        (start != end).then_some((origin, start, end))
+    }
+
+    /// The few facts that may cover the `bytes` at `position` for the bounds
+    /// `origin` names, stated of a pointer equal to it. They are selected by
+    /// place; the caller decides whether one covers. A fact in the origin's
+    /// own address class is left out: `subobject_coverage_facts` has it.
+    pub(in crate::kernel) fn nearby_coverage_facts(
+        &self,
+        origin: &Address,
+        address: &Address,
+        position: &Address,
+        bytes: u32,
+    ) -> Vec<Proposition> {
+        let Some(query) = self.prepare_coverage_query(origin, address, position) else {
+            return Vec::new();
+        };
+        let state = self.state.lock().expect("equality graph");
+        let facts = state.terms.coverage_candidates(&query, bytes);
+        facts
+            .iter()
+            .map(|source| source.proposition().clone())
+            .collect()
+    }
+
+    /// Register the terms a coverage lookup reads. `None` if no coverage is
+    /// filed under these bounds, or a pointer has no canonical spelling.
+    fn prepare_coverage_query(
+        &self,
+        origin: &Address,
+        address: &Address,
+        position: &Address,
+    ) -> Option<terms::CoverageQuery> {
+        let owner = self.register_address(origin);
+        let bounds = {
+            let mut state = self.state.lock().expect("equality graph");
+            let bounds = state.terms.register_bounds_owner(origin);
+            if !state.terms.has_coverage(bounds) {
+                return None;
+            }
+            bounds
+        };
+        for pointer in [address, position] {
+            self.register_address(pointer);
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        let operand = state.canonical(address)?;
+        let place = state.canonical(position)?;
+        Some(state.terms.prepare_coverage_query(
+            [owner.0, bounds],
+            [&operand, &place],
+            &position.offset,
+        ))
+    }
+
     /// Call consumers use the same class-bucket mechanism as predicates.
     /// The caller still checks the declared contract's exact call signature.
     /// A contract appears once for each distinct list of values its facts
@@ -321,5 +420,29 @@ impl EqualityGraph {
             })
             .collect::<Vec<_>>()
             .into_iter()
+    }
+}
+
+impl EqualityGraphState {
+    fn admit_coverage_range(
+        &mut self,
+        (origin, owner): (&Address, RegisteredAddress),
+        [start, end]: [&Address; 2],
+        order: usize,
+        source: &std::sync::Arc<dyn terms::PointerFactSource>,
+    ) {
+        let start = self.canonical(start);
+        let end = self.canonical(end);
+        let block = start.as_ref().map(|start| start.representative.clone());
+        let order = u64::try_from(order).expect("pointer fact ordinal");
+        if self
+            .terms
+            .admit_coverage_range((origin, owner.0), [start, end], order, source)
+            && let Some(block) = block
+        {
+            // A block merge moves the lighter block, so its ranges count.
+            let weight = self.weight(&block) + 1;
+            self.weights.insert(block, weight);
+        }
     }
 }

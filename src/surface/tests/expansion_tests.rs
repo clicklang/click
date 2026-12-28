@@ -26018,6 +26018,20 @@ fn terminal_model_match_in_open_keeps_expanded_outcome_steps_in_its_arms() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_81")]
+fn steps_after_a_nested_case_at_function_exit_stay_after_it() {
+    let (click, sources) = mdtest_sources(
+        "mdtests/an_outer_case_keeps_memory_after_an_undecided_case_at_function_exit.md",
+    );
+    let sources = crate::source::source_refs(&sources);
+    let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
+    verify_c_sources(&expanded, &sources)
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    // One fold in each arm of the outer case, and none in the inner arms.
+    assert_eq!(expanded.matches("fold(cell(p));").count(), 2, "{expanded}");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_81")]
 fn rejoined_model_match_in_open_expands_without_moving_the_continuation_inside() {
     let (click, sources) = mdtest_sources("mdtests/open_scope_model_match_rejoins.md");
     let sources = crate::source::source_refs(&sources);
@@ -28995,6 +29009,7 @@ test_batches! {
         a_bare_open_expands_its_close_proof_and_needs_it,
     ],
     expansion_batch_81: [
+        steps_after_a_nested_case_at_function_exit_stay_after_it,
         rejoined_model_match_in_open_expands_without_moving_the_continuation_inside,
         retained_project_recheck_ignores_shifted_import_positions_but_checks_paths,
     ],

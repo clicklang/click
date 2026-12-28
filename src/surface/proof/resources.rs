@@ -617,7 +617,7 @@ fn name_folded_composite_resource_cells(
         let Some(composite_body) = definition.composite_body() else {
             continue;
         };
-        if composite_body.condition().is_some()
+        if composite_body.has_conditional_body()
             || (resource.is_own() && !resource.has_proven_positive_quantity(assumptions))
         {
             continue;
@@ -631,6 +631,7 @@ fn name_folded_composite_resource_cells(
             name,
             resource.resource(),
             composite_body,
+            composite_body.contains(),
             compiled,
             &naming_state,
             assumptions,
@@ -866,7 +867,7 @@ pub(super) fn project_initial_composite_resource_cores(
             resource_environment,
             spec_definitions,
         )?;
-        let Some(body_active) = try_select_composite_resource_body(
+        let Some(SelectedBody::Active(clauses)) = try_select_composite_resource_body(
             definition,
             head.resource(),
             compiled,
@@ -881,13 +882,11 @@ pub(super) fn project_initial_composite_resource_cores(
         else {
             continue;
         };
-        if !body_active {
-            continue;
-        }
         let (named, contained_resources) = instantiate_composite_resource_body_from_definition(
             &name,
             head.resource(),
             composite_body,
+            clauses,
             compiled,
             &state,
             &assumptions.clone().assume_entry_clause_spans().assume_held_resource_domains(),
@@ -1673,7 +1672,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         Some(spec_definitions),
     )
     .map_err(|error| error.raw_summary().to_string())?;
-    let Some(active) = try_select_composite_resource_body(
+    let Some(SelectedBody::Active(clauses)) = try_select_composite_resource_body(
         definition,
         parent.resource(),
         compiled,
@@ -1683,9 +1682,6 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     else {
         return Ok(());
     };
-    if !active {
-        return Ok(());
-    }
     let state = fact_state.description();
     let described = |resource: &Resource| Box::new(resource.described_in(compiled, &state));
     let parent_subject = resource_clause_subject(resource);
@@ -1703,7 +1699,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
             .assume_entry_clause_spans()
             .assume_held_resource_domains(),
     )?;
-    for (contained, lowered) in composite_body.contains().iter().zip(children) {
+    for (contained, lowered) in clauses.iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
             // An iterated clause has no `contains(...)` or `separate(...)`
             // spelling; its element facts come from indexed `unfold`.
@@ -1873,7 +1869,7 @@ pub(super) fn record_initial_composite_surface_facts(
         )
         .map_err(|error| error.raw_summary().to_string())?;
         // Only a guarded body needs the instance's arguments to select it.
-        if body.condition().is_some() {
+        if body.has_conditional_body() {
             let composite = lower_resource_clause_at_state_with_assumptions(
                 resource,
                 parameter_binding,
@@ -1888,7 +1884,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 spec_definitions,
             )
             .map_err(|error| error.raw_summary().to_string())?;
-            let Some(true) = try_select_composite_resource_body(
+            let Some(SelectedBody::Active(_)) = try_select_composite_resource_body(
                 definition,
                 composite.resource(),
                 compiled,
@@ -1999,20 +1995,39 @@ fn owned_quantity_is_positive(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn try_select_composite_resource_body(
-    definition: &ResourceDefinition,
+/// Keep the source clauses paired with the compiled children of one arm.
+/// An undecided match leaves the owner opaque. A known inactive body has
+/// no children, but can still be folded or unfolded.
+enum SelectedBody<'a> {
+    Active(&'a [ResourceClause]),
+    Inactive,
+}
+
+fn try_select_composite_resource_body<'a>(
+    definition: &'a ResourceDefinition,
     composite: &Resource,
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<Option<bool>, String> {
-    if definition
-        .composite_body()
-        .and_then(CompositeResourceBody::condition)
-        .is_none()
-    {
-        return Ok(Some(true));
+) -> Result<Option<SelectedBody<'a>>, String> {
+    let Some(body) = definition.composite_body() else {
+        return Ok(Some(SelectedBody::Active(&[])));
+    };
+    if let Some(arms) = &body.payloads {
+        let Resource::Composite { arguments, .. } = composite else {
+            return Err("expected an enum resource".into());
+        };
+        let Some(range) = arms.select(arguments, assumptions) else {
+            return Ok(None);
+        };
+        return Ok(Some(if range.is_empty() {
+            SelectedBody::Inactive
+        } else {
+            SelectedBody::Active(&body.contains()[range])
+        }));
+    }
+    if body.condition().is_none() {
+        return Ok(Some(SelectedBody::Active(body.contains())));
     }
     // The condition is the definition's, compiled once and lowered here at
     // the instance's arguments.
@@ -2025,7 +2040,7 @@ fn try_select_composite_resource_body(
                 )
             })?
     else {
-        return Ok(Some(true));
+        return Ok(Some(SelectedBody::Active(body.contains())));
     };
     let proves_condition = |proposition: &Proposition| match proposition {
         Proposition::ConditionIs(condition, value) => {
@@ -2043,7 +2058,7 @@ fn try_select_composite_resource_body(
         _ => holds_by_lookup_or_decision(assumptions, proposition),
     };
     if proves_condition(&lowered) {
-        return Ok(Some(true));
+        return Ok(Some(SelectedBody::Active(body.contains())));
     }
     let negated = match &lowered {
         Proposition::ConditionIs(condition, value) => {
@@ -2053,7 +2068,7 @@ fn try_select_composite_resource_body(
         proposition => Proposition::Not(Box::new(proposition.clone())),
     };
     if proves_condition(&negated) {
-        return Ok(Some(false));
+        return Ok(Some(SelectedBody::Inactive));
     }
     let is_atomic_condition = matches!(&lowered, Proposition::ConditionIs(_, _))
         || matches!(
@@ -2068,28 +2083,43 @@ fn try_select_composite_resource_body(
         return Ok(None);
     }
     if fact_conflicts_with_assumptions(&lowered, assumptions) {
-        return Ok(Some(false));
+        return Ok(Some(SelectedBody::Inactive));
     }
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn composite_resource_body_is_active_with_assumptions(
-    definition: &ResourceDefinition,
+/// Explicit folds and unfolds require a decision. An active body may
+/// contain only facts, so distinguish it from an inactive one.
+fn select_composite_resource_body<'a>(
+    definition: &'a ResourceDefinition,
     composite: &Resource,
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<bool, ClickError> {
-    try_select_composite_resource_body(definition, composite, compiled, state, assumptions)
+) -> Result<Option<&'a [ResourceClause]>, ClickError> {
+    match try_select_composite_resource_body(definition, composite, compiled, state, assumptions)
         .map_err(ClickError::new)?
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "resource `{}` condition is undecided: prove it or its negation before using its body",
-                definition.name()
-            ))
-            .with_proof_refusal(ProofRefusal::Tactic)
-        })
+    {
+        Some(SelectedBody::Active(clauses)) => Ok(Some(clauses)),
+        Some(SelectedBody::Inactive) => Ok(None),
+        None => {
+            let message = if definition
+                .composite_body()
+                .is_some_and(|body| body.payloads.is_some())
+            {
+                format!(
+                    "resource `{}` needs a known enum constructor: match the value before using its payload",
+                    definition.name()
+                )
+            } else {
+                format!(
+                    "resource `{}` condition is undecided: prove it or its negation before using its body",
+                    definition.name()
+                )
+            };
+            Err(ClickError::new(message).with_proof_refusal(ProofRefusal::Tactic))
+        }
+    }
 }
 
 enum CompositeObservation<'a> {
@@ -2128,7 +2158,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         )
         .map_err(|error| error.raw_summary().to_string())?,
     };
-    let Some(body_active) = try_select_composite_resource_body(
+    let Some(selected) = try_select_composite_resource_body(
         definition,
         &Resource::Composite {
             name: definition.name().to_owned(),
@@ -2140,9 +2170,9 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     )?
     else {
         if let CompositeObservation::Explicit(substitutions, _) = observation {
-            let guard = composite_body
-                .condition()
-                .expect("only a guarded body can be undecided");
+            let guard = composite_body.condition().ok_or_else(|| {
+                format!("resource `{}` needs a known enum constructor: match the value before observing its payload", definition.name())
+            })?;
             let guard = substitute_click_proposition(guard, substitutions)?;
             return Err(format!(
                 "guard `{}` is undecided: prove it or its negation before observing the body",
@@ -2151,9 +2181,9 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         }
         return Ok((state.memory().clone(), ResourceContext::new(), false));
     };
-    if !body_active {
+    let SelectedBody::Active(clauses) = selected else {
         return Ok((state.memory().clone(), ResourceContext::new(), false));
-    }
+    };
     let (mut fact_state, contained_resources) = match observation {
         CompositeObservation::Explicit(_, prepared) => {
             let mut named = state.clone();
@@ -2173,6 +2203,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
                 arguments: resource_arguments.clone(),
             },
             composite_body,
+            clauses,
             compiled,
             state,
             &available_pure_facts
@@ -2454,6 +2485,7 @@ fn instantiate_composite_resource_body_from_definition(
     name: &str,
     composite: &Resource,
     composite_body: &CompositeResourceBody,
+    clauses: &[ResourceClause],
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
@@ -2479,7 +2511,7 @@ fn instantiate_composite_resource_body_from_definition(
     )?;
     let mut memory = state.memory().clone();
     let mut resources = ResourceContext::new();
-    for (source, child) in composite_body.contains().iter().zip(children) {
+    for (source, child) in clauses.iter().zip(children) {
         memory = materialize_composite_resource_cells_from_state(
             memory,
             &naming_point,
@@ -2783,7 +2815,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         available_pure_facts.assumptions(),
         Some(spec_definitions),
     )?;
-    let body_active = composite_resource_body_is_active_with_assumptions(
+    let selected = select_composite_resource_body(
         definition,
         abstract_resource.resource(),
         crate::surface::verification::compiled_composite_resource_definitions(
@@ -2802,7 +2834,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // A witness the proof names here, `let { w: name } = unfold(...)`, is
     // written by that name in the body facts this unfold publishes.
     let mut witnesses = Vec::new();
-    if body_active || !witness_names.is_empty() {
+    if selected.is_some() || !witness_names.is_empty() {
         for witness in composite_body.witnesses() {
             let slot = witness.name();
             let Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))) =
@@ -2821,12 +2853,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             }
         }
     }
-    let contained_clauses = if body_active {
-        composite_body.contains()
-    } else {
-        &[]
-    };
-    let body_facts = if body_active {
+    let contained_clauses = selected.unwrap_or_default();
+    let body_facts = if selected.is_some() {
         composite_body.facts()
     } else {
         &[]
@@ -2910,9 +2938,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .facts()
         .iter()
         .any(proposition_contains_resource_count);
-    let authority_control_body = composite_body.contains().iter().any(|contained| {
-            matches!(contained, ResourceClause::Declared { name, .. } if name == "authority")
-        });
+    let authority_control_body = composite_body.contains_direct_authority();
     // The authority inside a folded control resource is the count witness.
     // Authenticate and project it before taking apart the folded resource;
     // this projection is used only to lower its invariant, while the kernel
@@ -3244,7 +3270,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         } else {
             abstract_resource.is_own()
         };
-    let body_was_already_exposed = composite_body.condition().is_none()
+    let body_was_already_exposed = !composite_body.has_conditional_body()
         && (already_unfolded || access == ResourceBodyAccess::Open || viewed_body_is_exposed)
         && unfolded_facts
             .iter()
@@ -3733,7 +3759,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             pure_facts.assumptions(),
             Some(spec_definitions),
         )?;
-        let mut body_active = composite_resource_body_is_active_with_assumptions(
+        let mut selected = select_composite_resource_body(
             definition,
             guard_target.resource(),
             crate::surface::verification::compiled_composite_resource_definitions(
@@ -3758,9 +3784,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut folded_representation_already_present = false;
         let mut folded_authority_occurrence = None;
         let mut folded_quantity = None;
-        let authority_control_body = composite_body.contains().iter().any(|contained| {
-                matches!(contained, ResourceClause::Declared { name, .. } if name == "authority")
-            });
+        let authority_control_body = composite_body.contains_direct_authority();
         if closure == ResourceBodyClosure::Initialize {
             let population = lower_resource_clause_at_state_with_assumptions(
                 resource,
@@ -3810,7 +3834,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                     describe_resource_clause(resource)
                 )));
             }
-            body_active &= quantity_is_positive;
+            if !quantity_is_positive {
+                selected = None;
+            }
             if state.resources().satisfies_fact(&population, assumptions) {
                 // Exact execution preserves the abstract contract resource
                 // while the proof may still carry its exposed body. This is
@@ -3940,16 +3966,12 @@ fn fold_composite_resources_on_outcome_with_facts(
                 )));
             }
         }
-        let body_facts = if body_active {
+        let body_facts = if selected.is_some() {
             composite_body.facts()
         } else {
             &[]
         };
-        let contained_clauses = if body_active {
-            composite_body.contains()
-        } else {
-            &[]
-        };
+        let contained_clauses = selected.unwrap_or_default();
         let body_assumptions = pure_facts.assumptions().clone();
         let mut body_borrow_dependency = None;
         let mut temporary_unbound_views = Vec::new();
@@ -4732,6 +4754,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 post_state = Box::new(post_state.with_resource_context(resources));
             }
         }
+        let mut closed = None;
         if matches!(closure, ResourceBodyClosure::CloseOpen { .. }) {
             let selected = lower_resource_clause_at_state_with_assumptions(
                 resource,
@@ -4741,6 +4764,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
+            let selected = post_state
+                .innermost_open_member(&selected, pure_facts.assumptions())
+                .unwrap_or(selected);
             let resources = post_state
                 .resources()
                 .clone()
@@ -4790,18 +4816,22 @@ fn fold_composite_resources_on_outcome_with_facts(
                     &post_state,
                 ));
             }
+            closed = Some(selected);
         }
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source
         // operand with a different state or normalization context.
-        let selected = lower_resource_clause_at_state_with_assumptions(
-            resource,
-            parameter_binding,
-            &post_state,
-            result,
-            pure_facts.assumptions(),
-            Some(spec_definitions),
-        )?;
+        let selected = match closed {
+            Some(closed) => closed,
+            None => lower_resource_clause_at_state_with_assumptions(
+                resource,
+                parameter_binding,
+                &post_state,
+                result,
+                pure_facts.assumptions(),
+                Some(spec_definitions),
+            )?,
+        };
         contained.extend(crate::kernel::composite_extents_kept_since_opened(
             &selected,
             crate::surface::verification::compiled_composite_resource_definitions(
@@ -6480,6 +6510,7 @@ mod guarded_unmatched_materialization_tests {
             definition.name(),
             &composite,
             definition.composite_body().unwrap(),
+            definition.composite_body().unwrap().contains(),
             compiled,
             &state,
             &PureFactContext::new(),
