@@ -2446,14 +2446,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                 }
                 // Or the one an arm holds to a new block.
                 if let ProgramValue::Pointer(pointer) = &joined
-                    && sibling_states.iter().any(|arm| {
-                        arm.locals
-                            .get(name)
-                            .and_then(|value| value.pointer().cloned())
-                            .is_some_and(|held| {
-                                arm.memory().may_be_a_named_new_block(held.address())
-                            })
-                    })
+                    && sibling_states
+                        .iter()
+                        .any(|arm| arm.local_may_hold_a_new_block(name))
                 {
                     possibly_new.push(pointer.address().clone());
                 }

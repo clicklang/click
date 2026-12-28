@@ -323,8 +323,9 @@ One that held a new block before the loop may still hold it, whatever the body d
 `mdtests/a_new_block_a_loop_passed_on_as_an_integer_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`).
 A local that branches join with different values may be to a new block when an arm
-holds one in it
+holds one in it, and so may one that the ways out of a loop do
 (`mdtests/a_new_block_an_arm_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_break_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
@@ -381,8 +382,9 @@ new allocation or does not check the comparison:
   `(uintptr_t)k == (uintptr_t)n`;
 - of integers made from the two, when the verifier no longer sees which pointer
   an integer came from: it was converted in a called function or returned by
-  one, converted in a loop and used after it, kept in memory across a call, a
-  loop or a join of branches, or stored in memory in fewer than 64 bits, or the
+  one, converted in a loop or in an arm of an `if` and used after it, kept in
+  memory across a call, a loop or a join of branches, or stored in memory in
+  fewer than 64 bits, or the
   pointer is past the first 256 terms of the integer's value;
 - of a pointer converted back from such an integer, as in
   `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;

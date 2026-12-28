@@ -2180,6 +2180,43 @@ fn abstract_loop_exit_states(
             writes.push((pointer.clone(), value));
         }
     }
+    // Every exit's record of the pointers calls returned still holds.
+    let (mut starts, mut possibly_new) = (Vec::new(), Vec::new());
+    for exit in &rebound[1..] {
+        let (more_starts, more_possibly_new) =
+            rebound[0].memory().returned_pointers_only_in(exit.memory());
+        starts.extend(more_starts);
+        possibly_new.extend(more_possibly_new);
+    }
+    // A joined value may be the pointer to a new block that an exit holds there.
+    let joined_locals = locals.iter().filter_map(|(name, _, _)| {
+        rebound
+            .iter()
+            .any(|exit| exit.local_may_hold_a_new_block(name))
+            .then(|| successor.locals.get(name)?.pointer().cloned())
+            .flatten()
+    });
+    let written = writes.iter().map(|(cell, value)| (cell, value.clone()));
+    let kept = cells.iter().filter_map(|cell| {
+        let value = successor.memory().known_value(cell)?;
+        Some((cell, value))
+    });
+    let joined_cells = written.chain(kept).filter_map(|(cell, value)| {
+        let pointer = value.pointer().cloned()?;
+        rebound
+            .iter()
+            .any(|exit| exit.cell_may_hold_a_new_block(cell))
+            .then_some(pointer)
+    });
+    possibly_new.extend(
+        joined_locals
+            .chain(joined_cells)
+            .map(|pointer| pointer.address().clone()),
+    );
+    if !starts.is_empty() || !possibly_new.is_empty() {
+        let memory = successor.memory().clone();
+        successor.set_memory(memory.with_returned_pointers(starts, possibly_new));
+    }
     Ok((successor, restatements, writes))
 }
 
@@ -3648,6 +3685,10 @@ fn loop_exit_residual_difference(
         witness = witness.with_resource_context(resources.unchecked_with_fact(held_fact.clone()));
         seated = seated.with_resource_context(exit_resources.unchecked_with_fact(held_fact));
     }
+    // The successor takes every exit's record of the pointers calls returned.
+    witness
+        .memory_mut()
+        .take_returned_pointers_of(seated.memory());
     for name in uninitialized {
         // This exit's own binding, initialized or not, is what the successor
         // left without a value.

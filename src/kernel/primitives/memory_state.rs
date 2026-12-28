@@ -6884,6 +6884,46 @@ impl SymbolicMemory {
         self
     }
 
+    /// What `other` records of the pointers calls returned and this state does
+    /// not, as [`Self::with_returned_pointers`] takes them. Visits only what the
+    /// two do not share.
+    pub(in crate::kernel) fn returned_pointers_only_in(
+        &self,
+        other: &Self,
+    ) -> (Vec<Address>, Vec<Address>) {
+        let only_in_other = |own: &HashedOrdSet<Address>, other: &HashedOrdSet<Address>| {
+            own.symmetric_difference(other)
+                .into_iter()
+                .filter(|pointer| !own.contains(pointer))
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .cloned()
+                .collect()
+        };
+        (
+            only_in_other(
+                &self.heap.returned_allocations,
+                &other.heap.returned_allocations,
+            ),
+            only_in_other(
+                &self.heap.possibly_returned_arguments,
+                &other.heap.possibly_returned_arguments,
+            ),
+        )
+    }
+
+    /// Takes `other`'s record of the pointers calls returned, to compare the
+    /// rest of the two states.
+    pub(in crate::kernel) fn take_returned_pointers_of(&mut self, other: &Self) {
+        if self.heap.returned_allocations == other.heap.returned_allocations
+            && self.heap.possibly_returned_arguments == other.heap.possibly_returned_arguments
+        {
+            return;
+        }
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations = other.heap.returned_allocations.clone();
+        heap.possibly_returned_arguments = other.heap.possibly_returned_arguments.clone();
+    }
+
     /// Whether no allocation has been freed in this state, or may have been
     /// by a `realloc` whose outcome is undecided.
     pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
@@ -14402,6 +14442,27 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Whether the pointer in local `name` may be to a new block, so that the
+    /// value a join puts in its place may be too.
+    pub(in crate::kernel) fn local_may_hold_a_new_block(&self, name: &BindingName) -> bool {
+        self.locals
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+            .is_some_and(|held| self.memory().may_be_a_named_new_block(held.address()))
+    }
+
+    /// Whether the pointer in `cell` may be, likewise.
+    pub(in crate::kernel) fn cell_may_hold_a_new_block(&self, cell: &Address) -> bool {
+        self.memory()
+            .known_value(cell)
+            .is_some_and(|value| match value {
+                ProgramValue::Pointer(held) => {
+                    self.memory().may_be_a_named_new_block(held.address())
+                }
+                _ => false,
+            })
     }
 
     /// Take the blocks that `other`, joined with this state, may hold freed.
