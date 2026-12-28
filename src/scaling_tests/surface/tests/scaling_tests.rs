@@ -14473,7 +14473,6 @@ int32 f(uint8* p, uint8* q, int32 k) {{
     assert!(grown(3) <= 32 * 8_000, "{samples:?}");
 }
 
-
 /// A fold after a loop reads each cell of a quotient as a plain argument reads
 /// it, whatever else is held.
 #[test]
