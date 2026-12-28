@@ -21,6 +21,7 @@ fn name_cell(
     pointer: Address,
     ty: ProgramType,
     naming_point: &ProgramPoint,
+    beside: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> SymbolicMemory {
     if crate::kernel::functions::cell_is_unwritten_through_an_alias(
@@ -28,6 +29,7 @@ fn name_cell(
         naming_point.path_link(),
         &pointer,
         ty,
+        beside,
         assumptions,
     ) {
         return memory;
@@ -44,15 +46,29 @@ impl ResourceCellLayout {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> SymbolicMemory {
+        self.name_range_beside(None, memory, naming_point, range, assumptions)
+    }
+
+    /// The same for a clause of a resource owned `beside` these resources,
+    /// which therefore hold none of its bytes.
+    pub fn name_range_beside(
+        &self,
+        beside: Option<&ResourceContext>,
+        memory: SymbolicMemory,
+        naming_point: &ProgramPoint,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> SymbolicMemory {
         let memory = match &self.padding {
             Some(padding) => memory.with_range_padding(range, padding),
             None => memory,
         };
-        self.name_cells(memory, naming_point, range, assumptions)
+        self.name_cells(beside, memory, naming_point, range, assumptions)
     }
 
     fn name_cells(
         &self,
+        beside: Option<&ResourceContext>,
         mut memory: SymbolicMemory,
         naming_point: &ProgramPoint,
         range: &MemoryRange,
@@ -71,7 +87,14 @@ impl ResourceCellLayout {
                 };
                 let pointer = range.base().offset_by_layout(layout.field_offset(field));
                 if !memory.cells.contains_key(&pointer) {
-                    memory = name_cell(memory, pointer, field_type, naming_point, assumptions);
+                    memory = name_cell(
+                        memory,
+                        pointer,
+                        field_type,
+                        naming_point,
+                        beside,
+                        assumptions,
+                    );
                 }
             }
             return memory;
@@ -88,6 +111,7 @@ impl ResourceCellLayout {
                     pointer,
                     self.element_type,
                     naming_point,
+                    beside,
                     assumptions,
                 );
             }
@@ -133,8 +157,14 @@ impl ResourceCellLayout {
                         } else {
                             ty
                         };
-                        memory =
-                            name_cell(memory, pointer, storage_type, naming_point, assumptions);
+                        memory = name_cell(
+                            memory,
+                            pointer,
+                            storage_type,
+                            naming_point,
+                            beside,
+                            assumptions,
+                        );
                     }
                 }
             }
@@ -204,6 +234,7 @@ impl ResourceCellLayout {
                 &memory,
                 pointer,
                 width,
+                beside,
                 assumptions,
             )
         };
@@ -232,7 +263,7 @@ impl ResourceCellLayout {
             if memory.cells.contains_key(&pointer) {
                 continue;
             }
-            memory = name_cell(memory, pointer, run_type, naming_point, assumptions);
+            memory = name_cell(memory, pointer, run_type, naming_point, beside, assumptions);
         }
         memory
     }
@@ -260,10 +291,21 @@ impl ExecutionState {
         cells: impl IntoIterator<Item = (&'a ResourceCellLayout, &'a MemoryRange)>,
         assumptions: &PureFactContext,
     ) -> Self {
+        self.naming_resource_cells_beside(None, point, cells, assumptions)
+    }
+
+    /// The same for clauses of a resource owned `beside` these resources.
+    pub(in crate::kernel) fn naming_resource_cells_beside<'a>(
+        &self,
+        beside: Option<&ResourceContext>,
+        point: &ProgramPoint,
+        cells: impl IntoIterator<Item = (&'a ResourceCellLayout, &'a MemoryRange)>,
+        assumptions: &PureFactContext,
+    ) -> Self {
         let mut memory = self.memory().clone();
         for (layout, range) in cells {
             crate::instrumentation::record_deterministic_work(1);
-            memory = layout.name_range(memory, point, range, assumptions);
+            memory = layout.name_range_beside(beside, memory, point, range, assumptions);
         }
         self.viewing_memory_at_point(memory)
     }
