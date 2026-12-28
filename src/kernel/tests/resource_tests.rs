@@ -737,9 +737,7 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         ];
         let whole = memory(0, 2, 4);
         let context = |fields: Vec<ResourceFact>| {
-            let resources =
-                ResourceContext::new_with_equalities(&facts).unchecked_with_facts(fields);
-            resources
+            ResourceContext::new_with_equalities(&facts).unchecked_with_facts(fields)
         };
         let resources = context(fields.to_vec());
         let (remaining, supports) = resources
