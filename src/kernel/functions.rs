@@ -13517,46 +13517,39 @@ fn composite_definition_facts_hold(
     Ok(true)
 }
 
-fn written_pointer_argument(arguments: &ResourceFieldValues, index: usize) -> Option<Address> {
-    let argument = arguments.program_value(index)?;
-    argument
-        .shared_pointer()?
-        .node()
-        .address
-        .written()
-        .ok()
-        .cloned()
-}
-
-/// The one literal address a stated fact makes `written` equal to.
-fn string_literal_alias(written: &Address, assumptions: &PureFactContext) -> Option<Address> {
-    assumptions
-        .equality_graph
-        .unique_string_literal_alias(written)
-        .cloned()
-}
-
-/// `arguments` with each pointer that is not itself a literal's but that a
-/// stated fact makes equal to one ([`string_literal_alias`]) replaced by that
-/// literal address, so the definition's facts are decided by its bytes.
-fn string_literal_instance_fields(
-    arguments: &ResourceFieldValues,
+/// The literal spelling used to check storage. Borrow the original fields
+/// unless at least one pointer needs its unique stated literal alias.
+fn string_literal_instance_fields<'a>(
+    arguments: &'a ResourceFieldValues,
     assumptions: &PureFactContext,
-) -> Vec<StoredResourceField> {
-    (0..arguments.len())
-        .map(|index| {
-            written_pointer_argument(arguments, index)
-                .filter(|written| !matches!(written.base, AddressBase::StringLiteral { .. }))
-                .and_then(|written| string_literal_alias(&written, assumptions))
-                .zip(arguments.program_value(index))
-                .map(|(literal, argument)| {
-                    StoredResourceField::from_program(
-                        ProgramValue::typed_pointer(literal, argument.program_type()).into(),
-                    )
-                })
-                .unwrap_or_else(|| arguments.stored_field(index).expect("resource field"))
-        })
-        .collect()
+) -> Option<std::borrow::Cow<'a, ResourceFieldValues>> {
+    let mut fields = None;
+    let mut has_pointer = false;
+    for index in 0..arguments.len() {
+        let Some(pointer) = arguments.pointer(index) else {
+            continue;
+        };
+        has_pointer = true;
+        let written = pointer.shared().node().address.written().ok()?;
+        if matches!(written.base, AddressBase::StringLiteral { .. }) {
+            continue;
+        }
+        let literal = assumptions
+            .equality_graph
+            .unique_string_literal_alias(written)?;
+        let fields = fields.get_or_insert_with(|| {
+            (0..arguments.len())
+                .map(|i| arguments.stored_field(i).expect("resource field"))
+                .collect::<Vec<_>>()
+        });
+        fields[index] = StoredResourceField::from_program(
+            ProgramValue::typed_pointer(literal.clone(), pointer.program_type()).into(),
+        );
+    }
+    has_pointer.then(|| match fields {
+        Some(fields) => std::borrow::Cow::Owned(ResourceFieldValues::from_stored(fields)),
+        None => std::borrow::Cow::Borrowed(arguments),
+    })
 }
 
 /// What a composite over string-literal bytes gives a call that views it.
@@ -13596,23 +13589,12 @@ fn string_literal_composite_view(
     {
         return Ok(None);
     }
-    let written_arguments = arguments;
-    let arguments =
-        ResourceFieldValues::from_stored(string_literal_instance_fields(arguments, assumptions));
-    let literal_pointer = |argument: ResourceFieldValue<'_>| {
-        matches!(argument.as_program_value(), Some(ProgramValue::Pointer(pointer))
-            if matches!(pointer.address().base, AddressBase::StringLiteral { .. }))
-    };
-    let pointers_are_literal = arguments.iter().all(|argument| {
-        !matches!(argument.as_program_value(), Some(ProgramValue::Pointer(_)))
-            || literal_pointer(argument)
-    });
-    if !pointers_are_literal || !arguments.iter().any(literal_pointer) {
+    let Some(literal) = string_literal_instance_fields(arguments, assumptions) else {
         return Ok(None);
-    }
+    };
     let owned = ResourceFact::own(Resource::Composite {
         name: name.clone(),
-        arguments: arguments.clone(),
+        arguments: literal.as_ref().clone(),
     });
     let Some((frontier, written)) =
         unheld_composite_frontier(&owned, definitions, state, assumptions)
@@ -13637,21 +13619,17 @@ fn string_literal_composite_view(
     if !whole_blocks_cover_pieces(&written, assumptions, literal_size) {
         return Ok(None);
     }
-    // The bytes decide the facts at the literal's own name. A fact the caller
-    // established is about the pointer it passed.
+    // The caller's proof pairs the written pointer with the written
+    // length. Try that spelling first. Keep its diagnostic even if checking
+    // the body at a distinct literal alias also fails.
     let mut unestablished = None;
-    for arguments in [&arguments, written_arguments] {
-        unestablished = None;
-        if composite_definition_facts_hold(
-            definition,
-            arguments,
-            state,
-            assumptions,
-            budget,
-            &mut unestablished,
-        )? {
-            return Ok(Some(LiteralCompositeView::Holds));
-        }
+    let mut holds = |fields, gap| {
+        composite_definition_facts_hold(definition, fields, state, assumptions, budget, gap)
+    };
+    if holds(arguments, &mut unestablished)?
+        || matches!(literal, std::borrow::Cow::Owned(_)) && holds(&literal, &mut None)?
+    {
+        return Ok(Some(LiteralCompositeView::Holds));
     }
     Ok(unestablished.map(|fact| LiteralCompositeView::Unestablished(Box::new(fact))))
 }

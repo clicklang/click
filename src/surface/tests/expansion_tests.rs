@@ -31687,6 +31687,31 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks two calls through a displaced literal alias"]
+fn literal_call_length_checks_the_alias_but_reports_the_written_arguments() {
+    let inputs = [(
+        "literal.c",
+        r#"uint64 measured(const uint8 *arg) { return locate(arg, "XabXcX" + 1); }"#,
+    )];
+    let source = LITERAL_CALL_PROOF
+        .replace("locate(const uint8* p)", "locate(const uint8* p, const uint8* tag)")
+        .replace(
+            "measured() {",
+            "measured(const uint8* arg) { requires arg == (measured.string_literal(0) as (const uint8 *)) + 1;",
+        )
+        .replace("step(); step();", "step(locate, { n: 2u64 }); step();");
+    // The caller states only an equality. The bytes must supply both facts.
+    verify_c_sources(&source, &inputs).unwrap_or_else(|error| panic!("{}", error.report()));
+    let wrong = source.replace("n: 2u64", "n: 4u64");
+    let failure = verify_c_sources(&wrong, &inputs)
+        .expect_err("a second marker cannot discharge the prefix")
+        .report();
+    assert!(failure.contains("missing pure fact"), "{failure}");
+    assert!(failure.contains("with p = arg, n = 4u64"), "{failure}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expand and replay a call with implicit resource transport"]
 fn literal_call_length_keeps_resource_transport_implicit() {
     let inputs = [(
