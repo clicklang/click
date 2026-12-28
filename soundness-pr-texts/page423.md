@@ -12,7 +12,7 @@
 | Code for loops | none | 469 lines | **218 lines** | 218 lines |
 | Correct random programs accepted, of 1,006 | 521 | 876 | **876** | 703 |
 | List and builder programs accepted, of 15 | 11 | 10 | **10** | 10 |
-| Everyday loops lost, of 40 | none | 0 | **3** | 15 |
+| Everyday loops lost, of 34 | none | 0 | **3** | 14 |
 | Wrong loop and join programs refused | no | all but one | **all but one** | all but one |
 
 - The exception keeps the pointer as an integer: already a documented gap.
