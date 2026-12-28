@@ -2693,3 +2693,45 @@ fn looking_back_over_loops_and_joins_is_bounded() {
     });
     assert!(joins[1] <= joins[0] + 8, "{joins:?}");
 }
+
+/// An integer read looks back through a fixed number of stores for the values
+/// it may give, however many the path made.
+#[test]
+fn values_an_integer_read_may_give_are_looked_for_in_bounded_work() {
+    use crate::kernel::primitives::AddressBase;
+    let samples = [2u64, 32, 128].map(|stores| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index: u64| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let unknown = Address::symbolic(Variable(996_100));
+        let mut state = ExecutionState::new();
+        for index in 0..stores {
+            let next = state.memory().clone().store(
+                cell(index),
+                crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(
+                    Variable(996_200 + index),
+                )),
+            );
+            state = state.with_memory(next);
+        }
+        let read = crate::kernel::WrittenMachineRead::named(
+            state.program_point(),
+            Box::new(unknown),
+            crate::kernel::LoadKind::Bits64,
+        );
+        let facts = PureFactContext::new();
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recent_values_possibly_read(&read, &facts)
+        });
+        assert_eq!(
+            found.len(),
+            (stores as usize).min(STEPS_CHECKED_FOR_A_NEW_BLOCK)
+        );
+        work
+    });
+    assert!(samples[2] <= samples[1] + 8, "{samples:?}");
+}
