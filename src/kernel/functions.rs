@@ -21383,6 +21383,10 @@ pub(super) fn assembled_composite_body_facts_hold(
             return false;
         }
     }
+    // What the pieces say is read whole, so only for a fact to check.
+    if definition.facts().is_empty() {
+        return true;
+    }
     let piece_facts = resources.observable_facts_assuming_valid(assumptions);
     let assumptions = assumptions_with_propositions(assumptions, &piece_facts);
     definition.facts().iter().all(|fact| {
@@ -27534,9 +27538,9 @@ pub use call_initialization::{
 pub(in crate::kernel) use call_initialization::{
     clause_can_be_folded_as_written, dropped_memory_is_written_again, family_hides_unwritten_bytes,
     handed_over_bytes, holds_unwritten_clause, iterated_elements_are_written,
-    new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
-    with_folded_body_initialization, without_drops_written_again, without_given_written_records,
-    without_hidden_written_records,
+    loop_body_keeps_written_records, new_marks_touch_only_folded_memory,
+    owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_folded_body_initialization,
+    without_drops_written_again, without_given_written_records, without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

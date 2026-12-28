@@ -5852,8 +5852,16 @@ impl SymbolicMemory {
         self
     }
 
-    /// Forget the unwritten object recorded at `pointer`, whose bytes this
-    /// memory's holder gave up.
+    /// Whether the unwritten object recorded at `pointer`, if any, is at most
+    /// `bytes` long.
+    pub(in crate::kernel) fn unwritten_object_fits(&self, pointer: &Address, bytes: u32) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let recorded = self.heap.uninitialized_objects.get(pointer);
+        recorded.is_none_or(|size| *size <= bytes)
+    }
+
+    /// Forget the unwritten object recorded at `pointer`, all of whose bytes
+    /// this memory's holder gave up.
     fn forget_uninitialized_object(&mut self, pointer: &Address) {
         if self.heap.uninitialized_objects.get(pointer).is_some() {
             std::sync::Arc::make_mut(&mut self.heap)
@@ -10575,9 +10583,15 @@ impl SymbolicMemory {
 
     /// Whether every byte and bit `earlier` records as initialized still is.
     /// Execution mostly adds initialization, but a byte copy carries its
-    /// source's unwritten bytes over the destination. The work is the
+    /// source's unwritten bytes over the destination, and a call that takes
+    /// bytes ends their record. `held_written` answers for bytes this record
+    /// lost that a held clause says were written again. The work is the
     /// entries the two records do not share.
-    pub(in crate::kernel) fn keeps_initialization_of(&self, earlier: &Self) -> bool {
+    pub(in crate::kernel) fn keeps_initialization_of(
+        &self,
+        earlier: &Self,
+        held_written: impl Fn(&Address, u32) -> bool,
+    ) -> bool {
         let (before, after) = (&earlier.heap.initialized, &self.heap.initialized);
         before.as_map().diff(after.as_map()).all(|change| {
             crate::instrumentation::record_deterministic_work(1);
@@ -10589,6 +10603,7 @@ impl SymbolicMemory {
                 || pointer.offset.as_const().is_some_and(|start| {
                     self.written_interval(&pointer.base, start, start + i64::from(*length))
                 })
+                || held_written(pointer, *length)
         }) && before
             .partial_map()
             .diff(after.partial_map())

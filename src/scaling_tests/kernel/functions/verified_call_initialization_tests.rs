@@ -1159,6 +1159,50 @@ fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
     }
 }
 
+/// A body that states no fact is assembled from its own pieces, whatever else
+/// is held. Comparing two contexts asks this once for each folded resource.
+#[test]
+fn assembling_a_body_with_no_fact_ignores_what_else_is_held() {
+    let definitions = [CompositeResourceDefinition::new(
+        "raw",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![uninitialized_cell_spec()],
+        vec![],
+    )];
+    let samples = [8, 32, 128, 512].map(|unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let cell = |index| {
+            ResourceFact::own_memory(MemoryRange::new(
+                parameter_address(1_000_000 + index),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
+            ))
+        };
+        let held = ResourceContext::new().unchecked_with_facts((0..unrelated).map(cell));
+        let address = crate::kernel::test_terms::int32_pointer(parameter_address(1_000_000));
+        let composite = ResourceFact::own(Resource::Composite {
+            name: "raw".into(),
+            arguments: vec![address.into()].into(),
+        });
+        let state = ExecutionState::new();
+        let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assembled_composite_body_facts_hold(
+                &composite,
+                &definitions,
+                &state.program_point(),
+                &held,
+                &assumptions,
+            )
+        });
+        assert!(holds);
+        work
+    });
+    assert!(samples.iter().all(|work| *work <= samples[0] + 8), "{samples:?}");
+}
+
 /// Marking the static objects a call took follows the ranges it took, not the
 /// other objects or equalities of the program.
 #[test]

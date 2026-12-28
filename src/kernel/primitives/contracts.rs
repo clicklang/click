@@ -3713,6 +3713,8 @@ impl MemoryRange {
         self.formation_coverage = source.formation_coverage.clone();
         self.typed_carrier = source.typed_carrier;
         self.carrier = source.carrier.clone();
+        // An `uninitialized(...)` clause is one in any coordinates.
+        self.promises_no_value |= source.promises_no_value;
         self.written = match &source.written {
             // A window keeps its meaning only over the same coordinates.
             WrittenPart::Windows(..)

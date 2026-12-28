@@ -951,9 +951,9 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
 
 /// What a call that takes `effects` makes the caller forget about which bytes
 /// are written, where a folded resource goes or comes back: what it wrote
-/// itself outside the memory clauses `lent`, and what it held unwritten inside
-/// the folded `owners`. The returned clauses say again what they establish. A
-/// mark that stayed would be compared with every later read.
+/// itself outside the memory clauses `lent`, and the objects it held unwritten
+/// wholly inside the folded `owners`. The returned clauses say again what they
+/// establish. A mark that stayed would be compared with every later read.
 pub(in crate::kernel) fn handed_over_bytes<'a>(
     caller: &ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact>,
@@ -985,9 +985,16 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
             .cloned()
             .collect(),
         unwritten: if caller.holds_unwritten_objects() {
+            // A mark may stand for more bytes than the folded resource took of
+            // them. It goes only where the resource has them all.
             folded_unwritten_ranges(caller, owners, definitions, assumptions)
                 .iter()
-                .map(MemoryRange::start_pointer)
+                .map(|range| (range.start_pointer(), range))
+                .filter(|(object, range)| match range.constant_byte_count() {
+                    Some(bytes) => caller.memory().unwritten_object_fits(object, bytes),
+                    None => caller.resources().is_unwritten_clause(object, range),
+                })
+                .map(|(object, _)| object)
                 .collect()
         } else {
             Vec::new()
@@ -1425,7 +1432,7 @@ pub fn held_range_is_written(
                     .memory_ranges_beside(&first)
                     .flat_map(|held| held.written_parts(assumptions))
                     .find_map(|piece| rest_after_piece(&piece, &first, &rest, assumptions))
-                    .or_else(|| is_supplied_written(&first).then_some(after))
+                    .or_else(|| (is_supplied_written(&first) || is_stored(&first)).then_some(after))
             });
             let Some(after) = after else {
                 return false;
@@ -1980,6 +1987,23 @@ pub(in crate::kernel) fn without_drops_written_again(
         }
     }
     memory.map(|memory| state.clone().with_memory(memory))
+}
+
+/// Whether every byte the first state records as written still is in the
+/// second, by its record or by the clause that holds it.
+pub(in crate::kernel) fn loop_body_keeps_written_records(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    end.memory()
+        .keeps_initialization_of(head.memory(), |start, bytes| {
+            let literal = |value: u32| {
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
+            };
+            let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
+            one_clause_claims_written(end, &range, assumptions)
+        })
 }
 
 /// Whether everything dropped between two states was written again by the

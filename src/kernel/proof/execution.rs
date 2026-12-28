@@ -4588,13 +4588,17 @@ fn interface_join_resources(
     )
     .ok_or("the interface arm resources do not descend from the branch root")?
     .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
-    .claiming_where(changed.iter(), |range| {
-        // An arm may have written again what a call in it left unwritten.
-        arms.iter().zip(arm_facts).all(|(arm, facts)| {
-            let state = arm.reached_state();
-            crate::kernel::held_range_is_written(state, range, facts.assumptions())
-        })
-    });
+    .claiming_where(
+        changed.iter(),
+        &[&arm_residuals[0], &arm_residuals[1]],
+        |range| {
+            // An arm may have written again what a call in it left unwritten.
+            arms.iter().zip(arm_facts).all(|(arm, facts)| {
+                let state = arm.reached_state();
+                crate::kernel::held_range_is_written(state, range, facts.assumptions())
+            })
+        },
+    );
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,

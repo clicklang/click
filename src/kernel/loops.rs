@@ -5728,7 +5728,7 @@ pub(crate) fn restore_loop_exit_state(
         let resources = resources
             .with_pieces_joined_beside(exchanged.iter(), assumptions)
             .restated_as(body, exchanged.iter(), assumptions)
-            .claiming_where(exchanged.iter(), |range| {
+            .claiming_where(exchanged.iter(), &[body], |range| {
                 crate::kernel::held_range_is_written(&state, range, assumptions)
             });
         state = state.with_resource_context(resources);
@@ -7676,7 +7676,7 @@ pub(super) fn unabstracted_loop_write(
         }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !state.memory().keeps_initialization_of(head.body.memory())
+    if !crate::kernel::functions::loop_body_keeps_written_records(&head.body, state, assumptions)
         || crate::kernel::functions::loop_body_loses_written_padding(
             &head.body,
             state.memory(),

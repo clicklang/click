@@ -6262,9 +6262,16 @@ impl ResourceContext {
             else {
                 continue;
             };
-            let claims_as_much = match range.written {
+            let claims_as_much = match &range.written {
                 WrittenPart::Unknown => false,
-                WrittenPart::Windows(..) => range != written,
+                // One more may not push out a window held already.
+                WrittenPart::Windows(windows) => {
+                    range != written
+                        && (windows.len() >= WrittenPart::WINDOW_LIMIT
+                            || windows.iter().any(|(start, end)| {
+                                *start == written.start_bound && *end == written.end_bound
+                            }))
+                }
                 WrittenPart::All => true,
             };
             if claims_as_much
@@ -6332,14 +6339,21 @@ impl ResourceContext {
                 continue;
             };
             // Where one side claims the whole range, both claim the other's
-            // part of it.
+            // part of it. Otherwise they share the windows both name.
             let shared = right.storage.index.exact.get(fact).and_then(|held| {
                 let mut held = held.iter().map(|entry| right.fact(*entry).memory_range());
                 let (only, None) = (held.next()??, held.next()) else {
                     return None;
                 };
-                let whole = matches!(fact.memory_range()?.written, WrittenPart::All);
-                whole.then(|| only.written.clone())
+                match (&fact.memory_range()?.written, &only.written) {
+                    (WrittenPart::All, theirs) => Some(theirs.clone()),
+                    (WrittenPart::Windows(ours), WrittenPart::Windows(theirs)) => {
+                        let both = ours.iter().filter(|window| theirs.contains(window));
+                        let both: std::sync::Arc<[_]> = both.cloned().collect();
+                        (!both.is_empty()).then_some(WrittenPart::Windows(both))
+                    }
+                    _ => None,
+                }
             });
             for entry in entries.iter() {
                 crate::instrumentation::record_deterministic_work(1);
@@ -6360,10 +6374,12 @@ impl ResourceContext {
     }
 
     /// This context with the claim that every byte is written on the owned
-    /// ranges of `facts`' bases that `is_written` shows so.
+    /// ranges of `facts`' bases that `is_written` shows so. Of the others it
+    /// asks about each window that one of `arms` claims of the same range.
     pub(in crate::kernel) fn claiming_where<'a>(
         mut self,
         facts: impl Iterator<Item = &'a ResourceFact>,
+        arms: &[&Self],
         is_written: impl Fn(&MemoryRange) -> bool,
     ) -> Self {
         let mut asked = BTreeSet::new();
@@ -6374,8 +6390,28 @@ impl ResourceContext {
                 .cloned()
                 .collect();
             for held in unclaimed {
-                if asked.insert(held.clone()) && is_written(&held) {
+                if !asked.insert(held.clone()) {
+                    continue;
+                }
+                if is_written(&held) {
                     self = self.with_claimed_written(&held.claimed_written(true));
+                    continue;
+                }
+                let mut windows = BTreeSet::new();
+                for arm in arms {
+                    let same = arm
+                        .memory_ranges_beside(&held)
+                        .filter(|other| **other == held);
+                    for window in same.flat_map(MemoryRange::claimed_windows) {
+                        if window != held {
+                            windows.insert(window);
+                        }
+                    }
+                }
+                for window in windows {
+                    if is_written(&window) {
+                        self = self.with_claimed_written(&window);
+                    }
                 }
             }
         }
@@ -17551,16 +17587,25 @@ fn memory_range_rebased(
     );
     let [start, end] =
         [start, end].map(|bound| StoredMachineTerm::new(MachineIntegerType::Int32, bound));
-    Some(
-        MemoryRange::from_bound_operands(
-            base.clone(),
-            start,
-            end,
-            range.element_width(),
-            RangeIndexKind::Int32,
-        )
-        .with_carrier_of(range),
+    let mut rebased = MemoryRange::from_bound_operands(
+        base.clone(),
+        start,
+        end,
+        range.element_width(),
+        RangeIndexKind::Int32,
     )
+    .with_carrier_of(range);
+    // Each claimed window names its bytes from the old base, so it is restated
+    // as the range is; one that cannot be is lost.
+    if matches!(range.written, WrittenPart::Windows(..)) && rebased.base != range.base {
+        for window in range.claimed_windows() {
+            if let Some(window) = memory_range_rebased(&window, base, assumptions) {
+                let [start, end] = window.stored_bounds();
+                rebased.written = rebased.written.with_window(start, end);
+            }
+        }
+    }
+    Some(rebased)
 }
 
 fn bitvector_operands_proven_equal(
