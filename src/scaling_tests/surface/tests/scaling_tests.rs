@@ -14360,3 +14360,107 @@ void f(int32* a{parameters}) {{
         );
     }
 }
+
+/// The work of the step of `f` that gives `given` blocks to one call while it
+/// holds `kept` others, each block owned through a resource with a field. The
+/// resources own allocations if `allocated`.
+fn work_of_giving_up_blocks(field: bool, given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let list = |separator: &str, item: &dyn Fn(usize) -> String, from: usize, to: usize| {
+        (from..to).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let parameter = |index: usize| format!("int *p{index}");
+    let c = format!(
+        "void drop({});\nvoid f({}) {{ drop({}); }}\n",
+        list(", ", &parameter, 0, given),
+        list(", ", &parameter, 0, all),
+        list(", ", &|index| format!("p{index}"), 0, given),
+    );
+    let click_parameter = |index: usize| format!("int32* p{index}");
+    let block = |index: usize| {
+        let name = if field {
+            format!("x{index}: ")
+        } else {
+            String::new()
+        };
+        format!("{name}blk(p{index});")
+    };
+    let consumes = list(
+        "\n",
+        &|index| format!("    consumes {}", block(index)),
+        0,
+        given,
+    );
+    let source = format!(
+        r#"verifying "t.c";
+resource blk(p: int32*) {{
+    {}
+    owns p[0..4];
+    {}
+    fact p != 0;
+}}
+extern void drop({}) {{
+{consumes}
+}}
+void f({}) {{
+{consumes}
+{}
+}} by {{
+    {}
+}}
+"#,
+        if field { "field v: Integer;" } else { "" },
+        if allocated {
+            "owns allocation(p, 16);"
+        } else {
+            ""
+        },
+        list(", ", &click_parameter, 0, given),
+        list(", ", &click_parameter, 0, all),
+        list(
+            "\n",
+            &|index| format!("    owns {}", block(index)),
+            given,
+            all,
+        ),
+        if field {
+            let names = list(", ", &|index| format!("x{index}: x{index}"), 0, given);
+            format!("step(drop, {{ {names} }});")
+        } else {
+            "step();".to_owned()
+        },
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// A block held through an instance retires within the cost of one held through
+/// a resource with no field, as the call takes more blocks and as the caller
+/// keeps more.
+#[test]
+fn retiring_blocks_through_instances_costs_no_more_than_without_a_field() {
+    let added = |field, given, kept| {
+        work_of_giving_up_blocks(field, given, kept, true)
+            - work_of_giving_up_blocks(field, given, kept, false)
+    };
+    for (given, kept) in [(2, 0), (6, 0), (1, 6)] {
+        let (instances, plain) = (added(true, given, kept), added(false, given, kept));
+        assert!(
+            0 < instances && instances <= plain,
+            "{given} given, {kept} kept: {instances} through instances, {plain} without a field"
+        );
+    }
+}
