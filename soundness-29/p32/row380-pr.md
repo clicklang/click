@@ -39,7 +39,7 @@ frees a list node by node had the same gap: at its exit nothing said what became
 3. **After a loop.** If a pass, or the way out, frees anything, the same is recorded for each resource
    the loop declares, unless something the loop leaves could own the block.
 
-It is 420 net source lines on top of rows 402 and 377. At a loop's exit both this rule and row 377's
+It is 420 net source lines on top of row 377. At a loop's exit both this rule and row 377's
 apply: `mdtests/pointers_to_the_first_and_last_nodes_are_not_usable_after_a_loop_frees_a_list.md`.
 
 ## What is lost
@@ -95,15 +95,25 @@ in a row cost the same as before, at 16 and 64.
 
 ## Checked
 
-On 85a32f0d5f, which is master d5098900f2 with rows 402 and 377 merged in first:
+On d49a5a1e13, over row 377 (ce14c2b812) and master d072f3b1b0:
 
-- `scripts/check.sh` passes: 11,332 tests, then 5 more, including all mdtests. Clippy is clean.
-- Audits on the mdtests that use `free` or `realloc`: fact-stability finds nothing in 55,573 checks.
-  Raise-lower lists 9 facts, as before the change.
-- cJSON (33 of 33) and json-c (16 of 16) verify on 8c343582f3, this change before it was merged with rows
-  402 and 377. Neither frees a list, so this shows no harm, not that the new cases work.
+- `scripts/check.sh`: 11,361 tests passed, then the 5 that run apart.
+
+On 14454422fe, which adds the stored-block fix and row 381 on top:
+
+- `scripts/check.sh`: 11,362 tests passed, then the 5 that run apart.
+- Clippy, all targets, warnings refused: one error, `let_and_return` at `kernel/tests/resource_tests.rs:740`. It is on
+  master already (#8107) and has its own one-line fix. Nothing else.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,324 differ.
+- `raise-lower` audit over the same proofs: 11 of 11,772 facts fail, the same 11 as without the change.
+
+On earlier versions of this change, and not repeated since:
+
+- cJSON (33 of 33) and json-c (16 of 16) verify on 8c343582f3. Neither frees a list, so this shows no harm, not that
+  the new cases work.
 - No proof step costs more than on master beside 2 to 128 unrelated lists or integers.
-- Not run: the nightly suite, rbtree and Bitcoin.
+
+Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

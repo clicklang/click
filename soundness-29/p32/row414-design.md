@@ -1,5 +1,7 @@
 # Row 414: a copy made before the arms meet, a free after it (design, no code yet)
 
+**Replaced by `freed-pointer-design.md`, which covers this row with six others.**
+
 **The gap.** All of these are accepted today, on master and with row 412:
 
 ```c

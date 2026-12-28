@@ -51,15 +51,15 @@ allocation would be refused as well.
 
 ## Checked
 
-On d5316f45ba, which is this change with the three before it, over master 524b18f183:
+On 14454422fe, which holds rows 377 and 380, the stored-block fix and row 381, over master d072f3b1b0:
 
-- `scripts/check.sh`: 11,347 tests passed, then the 5 that run apart.
-- Clippy, all targets, warnings refused: clean.
-- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,290 differ.
-- `raise-lower` audit over the same proofs: 11 of 11,743 facts fail, the same count as on master.
+- `scripts/check.sh`: 11,362 tests passed, then the 5 that run apart.
+- Clippy, all targets, warnings refused: one error, `let_and_return` at `kernel/tests/resource_tests.rs:740`. It is on
+  master already (#8107) and has its own one-line fix. Nothing else.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,324 differ.
+- `raise-lower` audit over the same proofs: 11 of 11,772 facts fail, the same 11 as without the change.
 
-This change's own commit was not gated apart from the others. Not run: the nightly suite, the red-black
-tree and the Bitcoin proofs.
+This change's own commit was not gated apart from the others. Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

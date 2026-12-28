@@ -57,7 +57,7 @@ thread_local! {
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
-    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<Variable>> = const { std::cell::Cell::new(None) };
+    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<(Variable, ProgramType)>> = const { std::cell::Cell::new(None) };
     static SYNTHESIS_RESULT_TERM: std::cell::RefCell<Option<crate::kernel::KernelTerm>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
@@ -136,10 +136,10 @@ impl Drop for SynthesisResultPointerScope {
 }
 
 pub(super) fn with_synthesis_result_variable<T>(
-    variable: Option<Variable>,
+    variable: Option<(Variable, ProgramType)>,
     synthesize: impl FnOnce() -> T,
 ) -> T {
-    struct Restore(Option<Variable>);
+    struct Restore(Option<(Variable, ProgramType)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.set(self.0));
@@ -203,7 +203,7 @@ fn synthesis_result_term(term: &crate::kernel::KernelTerm) -> Option<SyntaxTerm>
 
 fn synthesis_result_variable(variable: Variable) -> Option<SyntaxTerm> {
     SYNTHESIS_RESULT_VARIABLE
-        .with(|slot| slot.get() == Some(variable))
+        .with(|slot| slot.get().is_some_and(|(result, _)| result == variable))
         .then(|| {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::CONTRACT_RESULT,
@@ -4187,10 +4187,15 @@ fn synthesize_surface_bool_unaudited(
     .ok()
 }
 
-/// Whether `expression` reads a `bool` local of `state`, or reads one at a
-/// recorded point.
-fn names_bool_local(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
+/// A Boolean result has a byte carrier just like a local. Only the
+/// contract binding gets its type from the returned value. A program
+/// local also named `result` still gets its own type from the state.
+fn names_bool_binding(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
     match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::ContractResult,
+        )) => SYNTHESIS_RESULT_VARIABLE
+            .with(|slot| matches!(slot.get(), Some((_, ProgramType::Bool)))),
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => state
             .locals()
             .get(name)
@@ -4199,7 +4204,7 @@ fn names_bool_local(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
             .locals()
             .get(name)
             .is_some_and(|value| value.program_type() == ProgramType::Bool),
-        SyntaxTerm::At { expression, .. } => names_bool_local(expression, state),
+        SyntaxTerm::At { expression, .. } => names_bool_binding(expression, state),
         _ => false,
     }
 }
@@ -4461,7 +4466,7 @@ fn synthesize_surface_atomic_proposition(
             Some((MachineIntegerType::UInt8, 0))
         )
         && let Some(word) = raise_written_word(left, parameter_binding, state, bound_variables)
-        && names_bool_local(&word, state)
+        && names_bool_binding(&word, state)
     {
         let claim = crate::surface::bool_truth(word);
         return Some(if value {
@@ -10522,7 +10527,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 return raised;
             }
             let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
-            if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
+            if let Some(entry) = entry.filter(|entry| moment.is_of(entry)) {
                 return raise_at(
                     ProgramPointSelector::from(ProgramPointRef {
                         region: CodeRegionRef::Function,
@@ -10612,6 +10617,92 @@ pub(super) fn synthesize_surface_resource_subject(
     // consumed, produced or remade instance is another value of the binder.
     // Such an instance is spelled `at(P, b)`, with `P` the point its mint
     // recorded on it, when the state named there holds this very instance.
+    if let Resource::Instance(instance) = resource
+        && let Some(moment) = resource.moment()
+    {
+        let identity = instance.identity();
+        // The instance a state holds that this describes, with its storage.
+        let held_in = |state: &ExecutionState| {
+            let held = state.resource_instance_at_path(identity, &[])?;
+            let plain = resource.held_in(&state.description());
+            (plain == Resource::Instance(held.clone())).then(|| Resource::Instance(held.clone()))
+        };
+        if let Some(held) = held_in(state) {
+            return synthesize_surface_resource_subject(
+                &held,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
+        let recorded = entry
+            .filter(|entry| moment.is_of(entry))
+            .map(|entry| {
+                (
+                    ProgramPointSelector::from(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    entry,
+                )
+            })
+            .or_else(|| {
+                SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    slot.borrow()
+                        .as_ref()?
+                        .point_describing(moment)
+                        .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
+                })
+            });
+        let named = recorded.and_then(|(selector, recorded)| {
+            let held = held_in(&recorded)?;
+            Some((selector, recorded, held))
+        });
+        // One opened where the point was reached is held at the point's oldest
+        // name; a later name can record the state with it open.
+        let named = named.or_else(|| {
+            SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                let (selector, recorded) = points.as_ref()?.first_point_describing(moment)?;
+                Some((selector.clone(), recorded.clone(), held_in(recorded)?))
+            })
+        });
+        if let Some((selector, recorded, held)) = named {
+            return Some(ResourceSubject::At {
+                selector,
+                resource: Box::new(synthesize_surface_resource_subject(
+                    &held,
+                    parameter_binding,
+                    &recorded,
+                    bound_variables,
+                )?),
+            });
+        }
+        // Points between which only the proof moved share one memory, and the
+        // one above can precede the instance. The instance records where it was
+        // made, which names the state when it is described in that one.
+        let made = synthesize_surface_resource_subject(
+            &resource.undescribed(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+        if let Some(ResourceSubject::At { selector, .. }) = &made
+            && SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .and_then(|points| points.get(selector))
+                    .is_some_and(|recorded| resource.names_resource_of(&recorded.description()))
+            })
+        {
+            return made;
+        }
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "resource instance: no recorded state is the one it is described in".to_string()
+        });
+        return None;
+    }
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
         let recorded_proof_resource = || {

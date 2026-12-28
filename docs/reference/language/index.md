@@ -3391,6 +3391,12 @@ resource list(node: struct node*) {
 }
 ```
 
+A body reads only the names its declaration binds: its parameters, fields and
+witnesses, a match arm's constructor bindings, a clause's own binder, and
+program functions by address, as in `Contract(&f)`. Any other name, including
+a C global or a variable of the function that folds the resource, is refused
+at the declaration as an unknown name; pass its value as a parameter instead.
+
 A body may also bind an existential pointer with `let name: type where
 proposition;`. The witness is in scope for every later clause, and the `where`
 proposition is one of the body's pure facts:

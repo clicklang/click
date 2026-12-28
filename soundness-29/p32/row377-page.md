@@ -34,6 +34,11 @@ while (i < 3) { make(&d); free(d); i++; }        // or a call that frees d
 In 500 random loops built around locals whose address is taken, 10 of the 356 correct ones are
 lost, and none of the 144 false ones is accepted (91 are today). An earlier version lost 70, and 28 of
 those freed nothing.
+One more shape is lost: a pass fills a local through its address and frees it, `*h = get(); free(*h);` with `h = &x`.
+The next pass overwrites `x` before reading it, but only a write to `x` by name counts as that.
+`x = get(); free(*h);` verifies. In another worker's set, 12 of 80 correct programs that use an address-taken local
+are lost, all of this shape.
+
 A second worker counted the correct programs that Click accepts today and this change refuses:
 
 | Programs | Lost | Lost in an earlier version | False accepted: today | With this change |

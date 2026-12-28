@@ -70,7 +70,12 @@ A second worker counted the correct programs that Click accepts today and this c
 | Loops with calls that free, 1,420 correct | 80 (5.6%) | 215 | 583 of 896 | 0 |
 | Loops that free nothing, 1,494 correct | 0 | 26 | none | none |
 
-These counts are from 762f8f2cfd. Programs that only copy a freed pointer were counted apart, on an earlier
+One more shape is lost: a pass fills a local through its address and frees it, `*h = get(); free(*h);` with `h = &x`.
+The next pass overwrites `x` before reading it, but only a write to `x` by name counts as that.
+`x = get(); free(*h);` verifies. In another worker's set, 12 of 80 correct programs that use an address-taken local
+are lost, all of this shape.
+
+The counts in the table are from 762f8f2cfd. Programs that only copy a freed pointer were counted apart, on an earlier
 version: 80 of 124 and 58 of 90 were lost.
 
 A third worker tried loops in C++ and Rust: of 406 false C++ programs, 212 are accepted today and none with this
@@ -88,16 +93,19 @@ change, and none of 416 + 26 correct programs is lost. cJSON (33 of 33) and json
 
 ## Checked
 
-On 762f8f2cfd, over master 524b18f183:
+On ce14c2b812, over master d072f3b1b0:
 
-- `scripts/check.sh`: 11,344 tests passed, then the 5 that run apart. It took longer than its ten-minute
-  budget on a 4-CPU machine that was also building something else.
-- Clippy, all targets, warnings refused: clean.
+- `scripts/check.sh`: 11,359 tests passed, then the 5 that run apart. The 64 nightly scaling tests pass too.
+- Clippy, all targets, warnings refused: one error, `let_and_return` at `kernel/tests/resource_tests.rs:740`. It is on
+  master already (#8107) and has its own one-line fix. Nothing else.
+
+On 762f8f2cfd, the same change over the earlier master 524b18f183 (not repeated since):
+
 - `fact-stability` audit over the 698 proofs whose tests mention `free` or `realloc`: 0 of 56,010 differ.
 - `raise-lower` audit over the same proofs: 11 of 11,665 facts fail, and the same count fails with a master
   build (d5098900f2) on the same files.
 
-Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
+Not run: the rest of the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
