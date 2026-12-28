@@ -4055,3 +4055,4 @@ generated in resource bodies. Speed not measured.
 - 05:14 (real, 12-28): OPENED #8130 (row 420), #8131 (undeclared names), #8132 (nightly corrections); auto-merge next.
 - 05:15 (real, 12-28): lane 7: pair equal pointer + literal offset attacked on their rules: false 0 of 215 (40 say nothing), correct 93 of 155 vs 9 on master, none lost.
 - 05:16 (real, 12-28): 421 fix written, ~200 lines (over the standing limit -> ASK USER when hashed); leaves match resources to 380. 380/381 random: 2,622 programs, 0 correct lost, 113 false closed, 11 newly accepted (stored block).
+- 05:21 (real, 12-28): 46/95 (lane 13): strict rule measured: catches nothing extra, loses 142 correct programs -> rejected; building: written claims travel with the bytes at loops, unwritten marks removable only with a coverage value (types). Hash after suite; lands after freed-pointer rows and #8130.
