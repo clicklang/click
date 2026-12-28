@@ -602,7 +602,7 @@ fn population_transfer_frontier<'a>(
             if matches!(fact.resource(), Resource::Instance(_)) && fact.is_own() {
                 // The storage anchor of a block the body owns moves with it.
                 work.extend(
-                    instance_body_with_children(&fact, definitions, state, assumptions)
+                    instance_body_with_children(&fact, definitions, state, assumptions, None)
                         .into_iter()
                         .filter(|owned| owned.allocation_size().is_some())
                         .map(Work::Fact),
@@ -10371,13 +10371,15 @@ fn open_plain_instance_body(
 
 /// `resources` with each owned instance whose body can own an allocation
 /// replaced by what that body owns, read at `state`. An instance whose body is
-/// not decided stays folded. The work is the selected families' instances and
-/// their bodies.
+/// not decided stays folded. What the opened bodies state is added to `facts`
+/// when it is given. The work is the selected families' instances and their
+/// bodies.
 fn with_allocating_instances_opened(
     resources: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     state: impl FnOnce() -> ExecutionState,
     assumptions: &PureFactContext,
+    mut facts: Option<&mut Vec<Proposition>>,
 ) -> ResourceContext {
     let may_own = |name: &str| {
         resource_definition(definitions, name)
@@ -10394,7 +10396,13 @@ fn with_allocating_instances_opened(
     let state = state();
     let mut opened = resources.clone();
     for fact in instances {
-        let body = instance_body_with_children(&fact, definitions, &state, assumptions);
+        let body = instance_body_with_children(
+            &fact,
+            definitions,
+            &state,
+            assumptions,
+            facts.as_deref_mut(),
+        );
         if !body.is_empty()
             && let Some(rest) = opened.clone().without_exact_representation(&fact)
         {
@@ -10420,12 +10428,13 @@ fn resource_definition<'a>(
 /// What an owned instance owns through its body and the named children of
 /// that body, read at `state`. A body that is matched, has witnesses, is under
 /// a condition not known to hold, does not evaluate, or is inside a body of its
-/// own family adds nothing.
+/// own family adds nothing. `facts` receives what each body read states.
 fn instance_body_with_children(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
+    mut facts: Option<&mut Vec<Proposition>>,
 ) -> Vec<ResourceFact> {
     let mut owned = Vec::new();
     let mut pending = vec![(fact.clone(), BTreeSet::new())];
@@ -10446,6 +10455,22 @@ fn instance_body_with_children(
             continue;
         }
         let body = open_plain_instance_body(instance, definition, definitions, state, assumptions);
+        if let Some(facts) = facts.as_deref_mut()
+            && !definition.facts.is_empty()
+            && let Ok(evaluation) = instance_body_evaluation(state, instance, definition)
+        {
+            // The held instance's body holds, as `unfold` would publish it.
+            let evaluation_assumptions = assumptions
+                .clone()
+                .allow_symbolic_contract_loads()
+                .prefer_symbolic_external_loads();
+            facts.extend(lowered_body_facts(
+                &evaluation,
+                &definition.contains,
+                definition.facts.iter().collect(),
+                &evaluation_assumptions,
+            ));
+        }
         if !definition.children.is_empty()
             && let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition)
         {
@@ -12377,23 +12402,27 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let expand_allocations =
-        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let opened = with_allocating_instances_opened(
-                resources,
-                interface.composite_resource_definitions(),
-                || state.clone().with_memory_of(memory_of),
-                assumptions,
-            );
-            expand_composites(&opened, state, memory_of)
-        };
-    let input = expand_allocations(input_resources, mutex_state, entry_state).ok_or_else(|| {
-        VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
-            "could not inspect input allocation effects at call".to_string(),
-        ))
-    })?;
-    let output =
-        expand_allocations(output_resources, output_state, output_state).ok_or_else(|| {
+    let expand_allocations = |resources: &ResourceContext,
+                              state: &ExecutionState,
+                              memory_of: &ExecutionState,
+                              facts: Option<&mut Vec<Proposition>>| {
+        let opened = with_allocating_instances_opened(
+            resources,
+            interface.composite_resource_definitions(),
+            || state.clone().with_memory_of(memory_of),
+            assumptions,
+            facts,
+        );
+        expand_composites(&opened, state, memory_of)
+    };
+    let input =
+        expand_allocations(input_resources, mutex_state, entry_state, None).ok_or_else(|| {
+            VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                "could not inspect input allocation effects at call".to_string(),
+            ))
+        })?;
+    let output = expand_allocations(output_resources, output_state, output_state, None)
+        .ok_or_else(|| {
             VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                 "could not inspect output allocation effects at call".to_string(),
             ))
@@ -12434,7 +12463,7 @@ fn apply_verified_heap_allocation_delta(
     let moved = if input.has_owned_allocation_tokens() && owners.peek().is_some() {
         let moved = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owners);
         Some(
-            expand_allocations(&moved, mutex_state, entry_state).ok_or_else(|| {
+            expand_allocations(&moved, mutex_state, entry_state, None).ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                     "could not inspect moved allocation effects at call".to_string(),
                 ))
@@ -12470,6 +12499,7 @@ fn apply_verified_heap_allocation_delta(
                 frontier.as_ref().unwrap_or(preserved_caller_resources),
                 mutex_state,
                 output_state,
+                None,
             )
             .ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
@@ -12503,6 +12533,51 @@ fn apply_verified_heap_allocation_delta(
                 .map(|(pointer, bytes)| (fact, pointer, bytes))
         })
         .collect::<Vec<_>>();
+    // The memory the call was given, indexed so that pieces meeting at a
+    // symbolic place can be joined. Built once per call.
+    let lent_under = |assumptions: &PureFactContext| {
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(
+            input
+                .memory_input_facts()
+                .keys()
+                .filter(|fact| fact.is_own())
+                .cloned(),
+        )
+    };
+    let lent = if input_allocations.is_empty() {
+        ResourceContext::new()
+    } else {
+        lent_under(&allocation_assumptions)
+    };
+    // The same under what holding the consumed resources states: the facts of
+    // their bodies and the order of their ranges' ends, as `unfold` would
+    // publish them. Read once per call, only when a retirement would otherwise
+    // be refused, and used for nothing but that question.
+    let lent_as_unfolded = std::cell::OnceCell::new();
+    let lent_as_unfolded = || {
+        lent_as_unfolded.get_or_init(|| {
+            let mut facts = Vec::new();
+            with_allocating_instances_opened(
+                input_resources,
+                interface.composite_resource_definitions(),
+                || mutex_state.clone().with_memory_of(entry_state),
+                assumptions,
+                Some(&mut facts),
+            );
+            for fact in input.memory_input_facts().keys() {
+                if let Some(range) = fact.memory_own_range() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    facts.extend(crate::kernel::admitted_memory_range_span_facts(range));
+                }
+            }
+            let stated = facts
+                .into_iter()
+                .fold(allocation_assumptions.clone(), |assumptions, fact| {
+                    assumptions.assume_proposition(fact)
+                });
+            (lent_under(&stated), stated)
+        })
+    };
     // A call may retire a consumed allocation, so inspect the frame for
     // resources it would leave stale or tokens that continue it. Returned
     // projections affect continuity, but cannot be stale caller resources.
@@ -12705,15 +12780,21 @@ fn apply_verified_heap_allocation_delta(
         }
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
-        if let Some(resource) = caller_resource_left_stale_by_retirement(
-            &input,
-            &preserved,
-            &base,
-            bytes,
-            &body_of_kept,
-            interface.composite_resource_definitions(),
-            &allocation_assumptions,
-        ) {
+        let stale = |lent: &ResourceContext, assumptions: &PureFactContext| {
+            caller_resource_left_stale_by_retirement(
+                lent,
+                &preserved,
+                &base,
+                bytes,
+                &body_of_kept,
+                interface.composite_resource_definitions(),
+                assumptions,
+            )
+        };
+        if let Some(resource) = stale(&lent, &allocation_assumptions).and_then(|_| {
+            let (lent, stated) = lent_as_unfolded();
+            stale(lent, stated)
+        }) {
             return Err(VerifiedAllocationDeltaError::Runtime(
                 RuntimeError::StaleResourceAfterFree {
                     resource: Box::new(resource.clone()),
@@ -12729,16 +12810,25 @@ fn apply_verified_heap_allocation_delta(
         // Initializing a mutex gives up the ownership of its storage, and
         // automatic storage is never in a heap block, so a live mutex has no
         // bytes in a block the caller gave up owning whole.
-        if let Some(error) = super::mutexes::storage_retirement_refusal(
-            mutex_state,
-            &allocation_range,
-            &allocation_assumptions,
-        ) && !heap_retirement::lent_owned_memory_covers_allocation(
-            &input,
+        // A stated separation may spell the block in the elements its size is
+        // written in, so a refusal is reported that way too.
+        let refusal = |range: &MemoryRange| {
+            super::mutexes::storage_retirement_refusal(mutex_state, range, &allocation_assumptions)
+        };
+        if let Some(error) = refusal(&allocation_range).and_then(|error| {
+            match bytes.written_element_range(base.clone()) {
+                Some(elements) => refusal(&elements),
+                None => Some(error),
+            }
+        }) && !heap_retirement::lent_owned_memory_covers_allocation(
+            &lent,
             &base,
             bytes,
             &allocation_assumptions,
-        ) {
+        ) && {
+            let (lent, stated) = lent_as_unfolded();
+            !heap_retirement::lent_owned_memory_covers_allocation(lent, &base, bytes, stated)
+        } {
             return Err(VerifiedAllocationDeltaError::Runtime(error));
         }
 
@@ -22282,7 +22372,7 @@ fn held_owner_memory(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
-    let mut owned = instance_body_with_children(owner, definitions, state, assumptions);
+    let mut owned = instance_body_with_children(owner, definitions, state, assumptions, None);
     if let Resource::Instance(instance) = owner.resource() {
         let owns =
             |fact: &ResourceFact| fact.is_own() && fact.has_proven_positive_quantity(assumptions);
@@ -22721,14 +22811,25 @@ fn arm_binding_free_facts<'a>(
     evaluation_assumptions: &'a PureFactContext,
 ) -> impl Iterator<Item = Proposition> + 'a {
     let bound = arm.bindings.iter().cloned().collect::<BTreeSet<_>>();
-    let binding_free = arm
+    let facts = arm
         .facts
         .iter()
         .filter(|fact| !spec_proposition_mentions_any_name(fact, &bound))
-        .collect::<Vec<_>>();
+        .collect();
+    lowered_body_facts(evaluation, &arm.contains, facts, evaluation_assumptions)
+}
+
+/// `facts` of a body that owns `contains`, each lowered on demand in
+/// `evaluation` as [`arm_binding_free_facts`] describes.
+fn lowered_body_facts<'a>(
+    evaluation: &'a ExecutionState,
+    contains: &'a [ResourceSpec],
+    facts: Vec<&'a SpecProposition>,
+    evaluation_assumptions: &'a PureFactContext,
+) -> impl Iterator<Item = Proposition> + 'a {
     let mut budget = ExecutionBudget::beside_live_state();
     let prepared = std::cell::OnceCell::new();
-    binding_free.into_iter().filter_map(move |fact| {
+    facts.into_iter().filter_map(move |fact| {
         crate::instrumentation::record_deterministic_work(1);
         let lower = |state: &ExecutionState,
                      assumptions: &PureFactContext,
@@ -22772,7 +22873,7 @@ fn arm_binding_free_facts<'a>(
             .get_or_init(|| {
                 let body_resources = evaluate_function_resource_context_with_normalization(
                     evaluation,
-                    &arm.contains,
+                    contains,
                     &[],
                     evaluation_assumptions,
                     &mut budget,

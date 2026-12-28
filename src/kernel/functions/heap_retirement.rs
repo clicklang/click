@@ -328,6 +328,8 @@ impl RetiredBlock {
 /// `memory_range_covers`, so the owner may spell the range in another element
 /// width or with provably equal endpoints. Adjacent facts are joined as a plain
 /// `free` joins them: from the base, one lookup per fact, up to the first gap.
+/// A size written `n * w` is asked for as `n` elements first, as `free` asks for
+/// it: that is how an owner of a variable-size array spells its range.
 pub(super) fn lent_owned_memory_covers_allocation(
     lent: &ResourceContext,
     base: &Address,
@@ -342,5 +344,11 @@ pub(super) fn lent_owned_memory_covers_allocation(
         Some(constant) if constant > 0 => lent.owns_storage_access(base, constant, assumptions),
         _ => lent.directly_supporting_fact(&owned, assumptions).is_some(),
     };
-    in_one_fact || lent.satisfies_fact(&owned, assumptions)
+    in_one_fact
+        || bytes
+            .written_element_range(base.clone())
+            .is_some_and(|elements| {
+                lent.satisfies_fact(&ResourceFact::own_memory(elements), assumptions)
+            })
+        || lent.satisfies_fact(&owned, assumptions)
 }

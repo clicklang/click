@@ -14424,6 +14424,100 @@ void f(struct s* p, struct s* q) {{
     );
 }
 
+/// A call that frees a variable-size array given in pieces joins them from the
+/// base, one lookup each.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_a_variable_size_array_in_pieces_is_linear_in_them() {
+    let c = "void drop(int *d, int len, int cap);\n\
+             void f(int *z, int *d, int len, int cap) { drop(d, len, cap); }\n";
+    let work = |cells: usize| {
+        let bounds = format!(
+            "requires 1 <= cap and cap <= 1000;\n    \
+             requires 0 <= len and len <= 900;\n    requires len + {cells} <= cap;"
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(d: int32*, len: int32, cap: int32) {{
+    field v: int32;
+    owns allocation(d, cap * 4);
+    owns d[0..len];
+    {}
+    owns d[len + {cells}..cap];
+}}
+resource cell(p: int32*) {{ field v: int32; owns p[0]; }}
+extern void drop(int32* d, int32 len, int32 cap) {{
+    {bounds}
+    consumes gone: buf(d, len, cap);
+}}
+void f(int32* z, int32* d, int32 len, int32 cap) {{
+    {bounds}
+    owns kept: cell(z);
+    consumes gone: buf(d, len, cap);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ gone: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(cells, "\n    ", |i| format!(
+                "owns d[len + {i}..len + {}];",
+                i + 1
+            )),
+        );
+        verified_work_of(c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
+/// The check that a freed array was given whole reads what the resource states
+/// about its bounds, each fact once.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_an_array_is_linear_in_the_facts_of_its_resource() {
+    let c = "void drop(int *d, int len, int cap);\n\
+             void f(int *z, int *d, int len, int cap) { drop(d, len, cap); }\n";
+    let work = |facts: usize| {
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(d: int32*, len: int32, cap: int32) {{
+    field v: int32;
+    fact 1 <= cap;
+    fact cap <= 1000;
+    fact 0 <= len;
+    fact len <= cap;
+    {}
+    owns allocation(d, cap * 4);
+    owns d[0..len];
+    owns d[len..cap];
+}}
+extern void drop(int32* d, int32 len, int32 cap) {{ consumes gone: buf(d, len, cap); }}
+void f(int32* z, int32* d, int32 len, int32 cap) {{
+    owns z[0];
+    consumes gone: buf(d, len, cap);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ gone: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(facts, "\n    ", |i| format!("fact v != {i};")),
+        );
+        verified_work_of(c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [8, 16, 32].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
 /// A loop's head keeps the cells its writes miss, one question per cell. Each
 /// must read the owners of that cell and of the write, not every other owned
 /// cell the loop leaves alone.
