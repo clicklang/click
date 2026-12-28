@@ -1674,9 +1674,9 @@ pub(super) struct PreparedCallOutcomeSplit {
     pub(super) transitions: Vec<crate::surface::CertifiedStatementTransition>,
 }
 
-/// The loop region a `try` at `statement_index` starts with, through any
-/// directly nested `try`. The work is the depth of those `try` headers.
-pub(super) fn loop_starting_try_body(
+/// The loop or `if` region a `try` at `statement_index` starts with, through
+/// any directly nested `try`. The work is the depth of those `try` headers.
+pub(super) fn region_starting_try_body(
     layout: &crate::surface::lowering::SourceExecutionLayout,
     mut statement_index: usize,
 ) -> Option<usize> {
@@ -1690,16 +1690,19 @@ pub(super) fn loop_starting_try_body(
                 statement_index = try_statement_index;
                 entered = true;
             }
-            SourceStatementKind::Loop { .. } => return entered.then_some(statement_index),
+            SourceStatementKind::Loop { .. } | SourceStatementKind::If { .. } => {
+                return entered.then_some(statement_index);
+            }
             _ => return None,
         }
     }
 }
 
-/// Moves a frontier at a `try` whose body starts with a loop to that loop.
+/// Moves a frontier at a `try` whose body starts with a loop or an `if` to
+/// that statement.
 /// Entering a `try` runs no statement: this only records its handler, as a
 /// step onto the body's first statement does.
-pub(super) fn enter_try_starting_with_loop(
+pub(super) fn enter_try_starting_with_region(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     tactic_name: &str,
@@ -1708,13 +1711,13 @@ pub(super) fn enter_try_starting_with_loop(
     let mut statement_index = execution.core.frontier.next_statement_index;
     if execution.core.frontier.is_at_function_exit()
         || execution.core.frontier.is_at_region_boundary()
-        || loop_starting_try_body(layout, statement_index).is_none()
+        || region_starting_try_body(layout, statement_index).is_none()
     {
         return Ok(());
     }
     execution
         .core
-        .retain_frontier_source(proof_context.function)
+        .enter_leading_tries(proof_context.function)
         .map_err(ClickError::new)?;
     let (execution_start_state, current_state, mut statement, mut remaining) =
         next_top_level_statement_from_frontier_position(
@@ -2327,7 +2330,21 @@ fn execute_step_from_frontier_position_selecting_path(
     let checked_call_events = execution.core.checked_call_events();
     let _checked_call_event_scope = CheckedCallEventScope::start(&checked_call_events);
 
-    enter_try_starting_with_loop(execution, proof_context, tactic_name)?;
+    // A step at a `try` that starts with an `if` runs that whole `if`, so
+    // only a loop is entered here; `branch` enters the `if` itself.
+    if region_starting_try_body(
+        &proof_context.constants.source_layout,
+        execution.core.frontier.next_statement_index,
+    )
+    .is_some_and(|region| {
+        proof_context
+            .constants
+            .source_layout
+            .statement(region)
+            .is_some_and(|region| matches!(region.kind, SourceStatementKind::Loop { .. }))
+    }) {
+        enter_try_starting_with_region(execution, proof_context, tactic_name)?;
+    }
     let state: &mut ExecutionState = &mut execution.core.state;
 
     let mut statement_index = execution.core.frontier.next_statement_index;

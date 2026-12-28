@@ -755,7 +755,8 @@ Write both arms in either order. An arm body may be empty, and commas
 between arms are optional. An `ensuring` interface goes before the arm block.
 
 **Core.** At a C `if` frontier, prove every feasible arm and join nonreturning
-arms into one continuation. Arms that end in one state join as they are. Arms
+arms into one continuation. A `try` whose body starts with the `if` is such a
+frontier too (`mdtests/cpp_branch_splits_an_if_first_in_a_try.md`). Arms that end in one state join as they are. Arms
 that end in different states join keeping what both agree on: a local or cell
 both arms hold with the same value, and the resources both still own; what only
 one arm established is gone, and a local one arm never initialized is

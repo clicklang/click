@@ -57,7 +57,7 @@ pub(in crate::surface::proof) fn execute_until<'a>(
                 crate::surface::diagnostics::describe_execution_point(point)
             )));
         }
-        if target == current || proof.is_at_try_starting_with_loop(target) {
+        if target == current || proof.is_at_try_starting_with(target) {
             // Reaching the requested frontier is success, including inside
             // a proof branch or resource scope. `None` means unsupported to
             // those drivers and incorrectly declines a valid no-op.

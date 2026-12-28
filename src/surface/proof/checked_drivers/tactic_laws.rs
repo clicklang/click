@@ -55,7 +55,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;
 
-    crate::surface::proof::cursor_execution::enter_try_starting_with_loop(
+    crate::surface::proof::cursor_execution::enter_try_starting_with_region(
         execution,
         proof_context,
         "loop",
