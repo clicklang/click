@@ -3976,7 +3976,8 @@ fn prepare_produced_tokens<'a>(
 }
 
 /// The units of a claimed `n of r(..)` beyond those the outcome holds, when
-/// it holds some of them and both counts are literal.
+/// it holds some of them and both counts are literal, or when it holds all but
+/// one.
 fn units_still_to_fold(
     claimed: &ResourceClause,
     current: &Proof<'_>,
@@ -3999,12 +4000,20 @@ fn units_still_to_fold(
         )
         .ok()
     };
+    let expected = lower(claimed)?;
+    // A read that opened one of a symbolic count left the rest folded.
+    if expected
+        .without_one_unit()
+        .is_some_and(|rest| state.resources().contains_exact_representation(&rest))
+    {
+        return Some(resource.as_ref().clone());
+    }
     // Calls return units one at a time, so add up what is held.
     let held = state
         .resources()
         .owned_units_of(lower(resource)?.resource())
         .filter(|held| *held > 0)?;
-    let missing = lower(claimed)?
+    let missing = expected
         .owned_quantity()?
         .checked_sub(held)
         .filter(|missing| *missing > 0)?;

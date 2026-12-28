@@ -1010,6 +1010,9 @@ wrapper likewise shows only the resources its body holds at least once. Where a
 C test shows the count positive inside a branch, `observe(amount of ...)` there
 exposes the body; it also needs `0 <= amount`
 ([`a_resource_held_at_least_once_shows_its_memory.md`](https://github.com/clicklang/click/blob/master/mdtests/a_resource_held_at_least_once_shows_its_memory.md)).
+With no proof written, a step in that branch opens one unit of an ordinary
+resource, and the end of the proof folds it back into the count
+([`a_unit_opened_and_folded_restores_its_symbolic_count.md`](https://github.com/clicklang/click/blob/master/mdtests/a_unit_opened_and_folded_restores_its_symbolic_count.md)).
 Viewed facts remain idempotent and do not carry a count.
 
 Symbolic coefficients are rejected for memory, allocation, and recursively
