@@ -4067,3 +4067,4 @@ generated in resource bodies. Speed not measured.
 - 05:42 (real, 12-28): #8130 merged; row 420 fixed (365).
 - 05:43 (real, 12-28): #8131, #8132 merged; master b784c1e1c1. #8133 in CI.
 - 05:48 (real, 12-28): OPENED #8134 (abstract-lend-crash), auto-merge.
+- 05:48 (real, 12-28): 388 gap: a freed pointer put into the cell by a helper call in the loop isn't noticed (also on master). Lane 23 tries ~1 h, else 388 lands as pushed with the gap listed (own row). #8134 crash fix open. NEXT USER LIST so far: 419 (merged with #8127 repair), panic fix 0f8ec9713, mislabelled 'internal error' e66891e4b5 (lane 20), 388, 421, speed + inlining, 381 with stored block.
