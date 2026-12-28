@@ -239,6 +239,75 @@ fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
     }
 }
 
+/// Whether a call may have returned a new block it was given is two lookups by
+/// the compared pointer, however many calls did.
+#[test]
+fn returned_argument_checks_ignore_other_calls() {
+    for returned in [true, false] {
+        let samples = [8u64, 32, 128].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let old = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+            let result = Address::symbolic(Variable(999_000));
+            let facts = PureFactContext::new();
+            let mut memory = crate::kernel::SymbolicMemory::new();
+            for index in 1..=size {
+                let other = Address::symbolic(Variable(999_000 + index));
+                memory = memory.with_returned_pointers(Vec::new(), Some(other));
+            }
+            if returned {
+                memory = memory.with_returned_pointers(Vec::new(), Some(result.clone()));
+            }
+            let state = ExecutionState::new().with_memory(memory);
+            let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
+                compares_with_possibly_stale_pointer(&state, &old, &result, &facts)
+            });
+            assert_eq!(stale, returned, "size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "returned={returned}: {samples:?}"
+        );
+    }
+}
+
+/// Only a fixed number of the resources that name a pointer are asked whether
+/// they show it live, whether the function owns or views them.
+#[test]
+fn a_fixed_number_of_resources_about_a_pointer_are_asked() {
+    for owned in [true, false] {
+        let samples = [8u64, 32, 128, 512].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let pointer = Address::symbolic(Variable(999_600));
+            let facts = PureFactContext::new();
+            let mut resources = ResourceContext::new_with_equalities(&facts);
+            for index in 0..size {
+                let arguments = vec![ProgramValue::Pointer(crate::kernel::Pointer::new(
+                    pointer.clone(),
+                    ProgramType::Int32.ptr(),
+                ))];
+                let name = format!("note{index}");
+                resources = resources.unchecked_with_fact(if owned {
+                    ResourceFact::own_composite(name, arguments)
+                } else {
+                    ResourceFact::view_composite(name, arguments)
+                });
+            }
+            let mut state = ExecutionState::new().with_resource_context(resources);
+            state.resource_definitions = Some(Vec::new().into());
+            let (shown, work) = crate::instrumentation::measure_deterministic_work(|| {
+                is_shown_by_held_resource(&state, &pointer, &facts)
+            });
+            assert!(!shown, "owned={owned}, size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 8),
+            "owned={owned}: {samples:?}"
+        );
+    }
+}
+
 /// Whether an operation combines a new block's integer with a stale pointer's is
 /// a question about its operands and one entry of each heap record, however many
 /// blocks were freed, are live or were returned, and whatever is held.
@@ -342,6 +411,7 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
 #[test]
 fn addresses_are_looked_for_in_bounded_work() {
     let _session = crate::kernel::VerificationSession::enter();
+    let facts = PureFactContext::new();
     let samples = [8u64, 32, 128, 1024].map(|size| {
         let word = |id| crate::kernel::test_terms::int32_var(Variable(998_000 + id));
         let sum = (1..size).fold(word(0), |sum, id| {
@@ -351,8 +421,9 @@ fn addresses_are_looked_for_in_bounded_work() {
             crate::kernel::primitives::RetainedInt32::from_exact_root(&sum).expect("an int32 term"),
         );
         let mut found = Vec::new();
-        let (_, work) =
-            crate::instrumentation::measure_deterministic_work(|| addresses_in(&sum, &mut found));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            addresses_in(&sum, &facts, &mut found)
+        });
         assert!(found.is_empty());
         work
     });
