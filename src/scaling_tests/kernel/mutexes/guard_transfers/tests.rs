@@ -144,3 +144,112 @@ fn guard_transfer_work_tracks_the_selected_clauses() {
         );
     }
 }
+
+#[test]
+fn packaged_guards_follow_the_selected_declarations() {
+    use crate::kernel::program_expression::variable;
+    use crate::kernel::{
+        CompositeResourceDefinition, PreparedCompositeResourceDefinitions, program_parameter,
+    };
+
+    // Install the resource definitions once, as for a source file. Vary
+    // both the depth of the selected package and the number of irrelevant
+    // definitions. Every level renames the parameter.
+    let sample = |depth: usize, unrelated: usize, count: usize| {
+        let ty = ProgramType::Int32.ptr();
+        let package = |i: usize, argument: ProgramExpression| {
+            ResourceSpec::composite(
+                ResourceAccessMode::Own,
+                format!("level_{i}"),
+                vec![argument],
+                vec![ty],
+            )
+        };
+        let definitions = (0..depth + unrelated)
+            .map(|i| {
+                let formal = format!("slot_{i}");
+                let arg = variable(formal.clone());
+                let child = if i + 1 < depth {
+                    package(i + 1, arg)
+                } else {
+                    ResourceSpec::new(
+                        ResourceTerm::MutexGuard {
+                            mutex: Box::new(arg),
+                            state_source: ResourceStateSource::Current,
+                        },
+                        ResourceAccessMode::Own,
+                        ResourceQuantity::One,
+                        ResourceTransferRole::Consume,
+                        ResourceStateSource::Current,
+                    )
+                    .unwrap()
+                };
+                CompositeResourceDefinition::new(
+                    format!("level_{i}"),
+                    vec![program_parameter(formal, ty)],
+                    None,
+                    false,
+                    vec![child],
+                    vec![],
+                )
+            })
+            .collect();
+        let prepared = PreparedCompositeResourceDefinitions::new(definitions);
+        let mut parameters = Vec::new();
+        let mut uses = Vec::new();
+        let mut outputs = Vec::new();
+        for i in 0..count {
+            let name = format!("arg_{i}");
+            let pointer = variable(name.clone());
+            parameters.push(program_parameter(name, ty));
+            uses.push(
+                ResourceSpec::new(
+                    ResourceTerm::MutexUse {
+                        mutex: Box::new(pointer.clone()),
+                        protected: None,
+                        state_source: ResourceStateSource::Current,
+                    },
+                    ResourceAccessMode::Own,
+                    ResourceQuantity::One,
+                    ResourceTransferRole::Borrow,
+                    ResourceStateSource::Entry,
+                )
+                .unwrap(),
+            );
+            outputs.push(
+                package(0, pointer)
+                    .with_role(ResourceTransferRole::Produce)
+                    .with_state_source(ResourceStateSource::Post),
+            );
+        }
+        outputs.reverse();
+        outputs.extend(uses.iter().cloned());
+        let contract = program_function(ProgramType::Void, "give_out", parameters, program_skip())
+            .with_prepared_composite_resource_definitions(&prepared);
+        let (function, work) = crate::instrumentation::measure_deterministic_work(|| {
+            contract.with_resource_summary(uses, outputs)
+        });
+        let guards = &function.contract_interface().resource_transfer_rule.guards;
+        assert_eq!(guards.refusal, None);
+        assert_eq!(guards.output_count, count);
+        for i in 0..count {
+            assert_eq!(guards.by_use[&i].produced, Some(count - 1 - i));
+        }
+        work
+    };
+    let depths = [4, 16, 64].map(|n| sample(n, 0, 1));
+    let siblings = [4, 16, 64].map(|n| sample(3, 0, n));
+    let unrelated = [4, 32, 256].map(|n| sample(3, n, 1));
+    for samples in [depths, siblings] {
+        for pair in samples.windows(2) {
+            assert!(
+                pair[0] < pair[1] && pair[1] <= 6 * pair[0] + 1,
+                "guard projection should track the selected declarations: {samples:?}"
+            );
+        }
+    }
+    assert!(
+        unrelated[2] <= 2 * unrelated[0] + 1,
+        "guard projection visits unrelated definitions: {unrelated:?}"
+    );
+}

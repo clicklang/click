@@ -4501,30 +4501,47 @@ fn selects_a_member(pointer: &ProgramExpression) -> bool {
     }
 }
 
-/// Whether the clause has a `defined(p + i)`, which reads the bounds of any
-/// argument, member or not.
-fn claims_a_displaced_position(proposition: &SyntaxProposition) -> bool {
+/// Whether `place` is the address of a selected member, `&p->f`, or an array
+/// member, which is its first element's address. A scalar member's own value
+/// is not.
+fn is_a_member_place(place: &ProgramExpression) -> bool {
+    match place {
+        ProgramExpression::AddressOf(object)
+        | ProgramExpression::CheckedObjectAddress(_, object) => match object.as_ref() {
+            ProgramExpression::TypedLoad { pointer, .. } => selects_a_member(pointer),
+            _ => false,
+        },
+        ProgramExpression::Cast { expression, .. } => is_a_member_place(expression),
+        place => selects_a_member(place),
+    }
+}
+
+/// Whether the clause has a `defined(p + i)`, `defined(&p->f)` or
+/// `defined(p->a)` of an array member. Each reads the bounds of any argument,
+/// member or not.
+fn claims_a_place(proposition: &SyntaxProposition) -> bool {
     match proposition {
-        SyntaxProposition::Defined { expression } => matches!(
-            expression,
-            SyntaxTerm::Add(..)
-                | SyntaxTerm::Subtract(..)
-                | SyntaxTerm::ProgramExpression(
-                    ProgramExpression::Add(..) | ProgramExpression::Subtract(..)
-                )
-        ),
+        SyntaxProposition::Defined { expression } => {
+            matches!(
+                expression,
+                SyntaxTerm::Add(..)
+                    | SyntaxTerm::Subtract(..)
+                    | SyntaxTerm::ProgramExpression(
+                        ProgramExpression::Add(..) | ProgramExpression::Subtract(..)
+                    )
+            ) || crate::surface::lowering::contract_expression_to_program_expression(expression)
+                .is_some_and(|place| is_a_member_place(&place))
+        }
         SyntaxProposition::At { proposition, .. } | SyntaxProposition::Not(proposition) => {
-            claims_a_displaced_position(proposition)
+            claims_a_place(proposition)
         }
         SyntaxProposition::And(left, right)
         | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            claims_a_displaced_position(left) || claims_a_displaced_position(right)
-        }
+        | SyntaxProposition::Implies(left, right) => claims_a_place(left) || claims_a_place(right),
         SyntaxProposition::ForAll { body, .. }
         | SyntaxProposition::Exists { body, .. }
         | SyntaxProposition::RangeAll { body, .. }
-        | SyntaxProposition::RangeAny { body, .. } => claims_a_displaced_position(body),
+        | SyntaxProposition::RangeAny { body, .. } => claims_a_place(body),
         _ => false,
     }
 }
@@ -4791,7 +4808,7 @@ fn source_backed_call_requirement_surface(
     if source_parameter_names.len() != site.source_arguments.len() + value_parameter_count {
         return None;
     }
-    let claims_position = claims_a_displaced_position(&source_proposition);
+    let claims_position = claims_a_place(&source_proposition);
     let written_argument = |argument: &ProgramExpression| {
         if claims_position || selects_a_member(argument) {
             with_kept_bounds(argument)

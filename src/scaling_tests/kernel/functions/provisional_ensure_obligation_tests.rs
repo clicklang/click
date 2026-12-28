@@ -6,6 +6,52 @@ use super::*;
 use crate::kernel::test_terms as roots;
 
 #[test]
+fn return_checks_share_facts_but_keep_instance_obligations_private() {
+    use crate::kernel::execution_facts::take_fact_reads;
+    let named = |name: &str| Proposition::Predicate {
+        name: name.to_owned(),
+        arguments: vec![],
+    };
+    let obligations = [
+        ProofObligation::new(named("private")),
+        ProofObligation::verification_condition(named("owed")),
+    ];
+    let mut work = Vec::new();
+    for size in [1, 8, 64, 512] {
+        let mut base = PureFactContext::new();
+        let mut facts = ExecutionFacts::new();
+        for index in 0..size {
+            base = base.assume_proposition(named(&format!("base{index}")));
+            facts.push(ExecutionPureFact::certified(named(&format!(
+                "prefix{index}"
+            ))));
+        }
+        take_fact_reads();
+        let prefix = ReturnFactPrefix::new(&base, &facts);
+        let private = prefix.for_instance_bodies(&obligations);
+        assert_eq!(take_fact_reads(), size);
+        assert!(private.contains_proposition_fact(&named("private")));
+        assert!(!private.contains_proposition_fact(&named("owed")));
+        assert!(private.contains_proposition_fact(&named("prefix0")));
+        facts.push(ExecutionPureFact::certified(named("body")));
+        facts.push(ExecutionPureFact::certified(named("additional")));
+        take_fact_reads();
+        let (returned, units) =
+            crate::instrumentation::measure_deterministic_work(|| prefix.finish(&facts));
+        work.push(units);
+        assert_eq!(take_fact_reads(), 2, "only the new facts at size {size}");
+        assert!(!returned.contains_proposition_fact(&named("private")));
+        assert!(!returned.contains_proposition_fact(&named("owed")));
+        assert!(!private.contains_proposition_fact(&named("body")));
+        assert!(!base.contains_proposition_fact(&named("prefix0")));
+        for name in ["base0", "prefix0", "body", "additional"] {
+            assert!(returned.contains_proposition_fact(&named(name)));
+        }
+    }
+    assert!(work.iter().all(|&n| n <= 2 * work[0] + 16), "{work:?}");
+}
+
+#[test]
 fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
     let memory = SymbolicMemory::new();
     let data = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));

@@ -85,8 +85,8 @@ PYTHON
     # Name each failing sidecar so one failure does not hide the others.
     local sidecar
     for sidecar in "$@"; do
-        "${CLICK:-click}" verify --locked "$root/source/cjson-$sidecar.click" ||
-            failed+=("cjson-$sidecar.click")
+        "${CLICK:-click}" verify --locked "$root/source/cjson-$sidecar.click" 2>&1 |
+            tee "$work_dir/cjson-$sidecar.click.log" || failed+=("cjson-$sidecar.click")
     done
 }
 
@@ -103,6 +103,12 @@ verify_build ON types-null types-tag byte-cursors parse-string-empty parse-strin
 verify_build OFF new-item ensure-preallocated
 
 if (( ${#failed[@]} )); then
+    # Repeat why: later proofs and the second build have scrolled it out of
+    # the tail that `scripts/integrations.sh` prints.
+    for sidecar in "${failed[@]}"; do
+        echo "== $sidecar"
+        head -n 25 "$work_dir/$sidecar.log"
+    done >&2
     echo "failed: ${failed[*]}" >&2
     exit 1
 fi

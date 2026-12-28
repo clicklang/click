@@ -3881,6 +3881,34 @@ fn call_may_store_a_new_argument(
         })
 }
 
+/// The common, obligation-free prefix of the two return checks. Only facts
+/// appended by the returned bodies and additional interfaces can follow it.
+struct ReturnFactPrefix {
+    context: PureFactContext,
+    admitted: usize,
+}
+
+impl ReturnFactPrefix {
+    fn new(base: &PureFactContext, facts: &ExecutionFacts) -> Self {
+        Self {
+            context: assumptions_with_path_context(base, facts, &[]),
+            admitted: facts.len(),
+        }
+    }
+
+    fn for_instance_bodies(&self, obligations: &[ProofObligation]) -> PureFactContext {
+        // Only this fork may use the candidate's assumable obligations.
+        assumptions_with_path_context(&self.context, &[], obligations)
+    }
+
+    fn finish(mut self, facts: &ExecutionFacts) -> PureFactContext {
+        for fact in facts.facts_from(self.admitted) {
+            self.context = self.context.assume_execution_pure_fact(fact);
+        }
+        self.context
+    }
+}
+
 fn execute_verified_function_applications_with_suspension(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -5623,9 +5651,10 @@ fn execute_verified_function_applications_with_suspension(
             budget,
         )?;
         drop(ensure_timing);
-        if !output_resources.storage.index.instances.is_empty() {
-            let ensured_assumptions =
-                assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+        let return_prefix = (!output_resources.storage.index.instances.is_empty())
+            .then(|| ReturnFactPrefix::new(&effective_assumptions, &facts));
+        if let Some(prefix) = &return_prefix {
+            let ensured_assumptions = prefix.for_instance_bodies(&obligations);
             facts.extend(
                 checked_returned_instance_body_facts(
                     &output_resources,
@@ -5636,6 +5665,30 @@ fn execute_verified_function_applications_with_suspension(
                 .into_iter()
                 .map(ExecutionPureFact::certified),
             );
+        }
+        // A fold the call takes and gives nothing back for may have been freed
+        // with it, whichever arm it was in. The ensures may show that a fold it
+        // gives back is empty.
+        let given_up = blocks_of_given_up_folds(
+            transfer
+                .consumed_inputs
+                .iter()
+                .filter(|input| !input.moves_intact(interface))
+                .map(|input| &input.fact),
+            interface.composite_resource_definitions(),
+            &entry_state,
+            &effective_assumptions,
+        );
+        if !given_up.is_empty() {
+            let unowned = blocks_left_unowned(
+                given_up,
+                output_resources.facts(),
+                caller_state.resources(),
+                interface.composite_resource_definitions(),
+                &post_state,
+                &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
+            );
+            post_state.note_possibly_freed(unowned);
         }
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
@@ -5855,8 +5908,10 @@ fn execute_verified_function_applications_with_suspension(
         let needs_postconditions = !transfer.produced_borrowing_pieces.is_empty()
             || (entry_state.population_effects.creation.is_some()
                 && !output_resources.owned_non_memory_input_facts().is_empty());
-        let postconditions = needs_postconditions
-            .then(|| assumptions_with_path_context(&effective_assumptions, &facts, &[]));
+        let postconditions = needs_postconditions.then(|| match return_prefix {
+            Some(prefix) => prefix.finish(&facts),
+            None => assumptions_with_path_context(&effective_assumptions, &facts, &[]),
+        });
         let return_assumptions = postconditions.as_ref().unwrap_or(&effective_assumptions);
         let (
             return_resources,
@@ -8699,8 +8754,9 @@ fn loadability_obligation_shape(proposition: &Proposition) -> bool {
 /// or viewed, that agrees with every other argument of the clause the
 /// parameter appears in: `views cstr_at(s, n)` takes `n` from
 /// `cstr_at(src, k)` when `s` is `src`. No instance, or two that differ at
-/// the parameter, is a refusal naming the parameter; the proof can then name
-/// the value. The held lookup is the indexed candidate query by the clause's
+/// the parameter, normally requires an explicit call map. When there is no
+/// held instance, a planning step can supply the length of a literal prefix
+/// and record that value in the map. The held lookup is indexed by the clause's
 /// family and first pointer, so it reads only the caller's instances of that
 /// resource. A named value grants nothing: the call still requires the
 /// clause at it.
@@ -8720,15 +8776,9 @@ fn call_value_arguments(
         .filter(|selected| selected.0 == function)
         .map(|selected| selected.1.as_slice())
         .unwrap_or(&[]);
-    // The clauses are evaluated with each parameter at a placeholder: the
-    // probe only selects candidates, and a parameter position is never
-    // compared.
-    let mut probe_state = entry_state.clone();
-    let placeholders = parameters
-        .iter()
-        .map(|parameter| symbolic_call_result(parameter.program_type(), Variable(0)))
-        .collect::<Vec<_>>();
-    super::api::bind_contract_value_parameters(&mut probe_state, parameters, &placeholders);
+    // Explicit replay needs no probe state. Build it once, on the first
+    // omitted value, with placeholders at the ignored parameter positions.
+    let mut probe_state = None;
     let mut values = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         crate::instrumentation::record_deterministic_work(1);
@@ -8779,9 +8829,18 @@ fn call_value_arguments(
                 parameter.name()
             ))));
         };
+        let probe_state = probe_state.get_or_insert_with(|| {
+            let mut state = entry_state.clone();
+            let placeholders = parameters
+                .iter()
+                .map(|parameter| symbolic_call_result(parameter.program_type(), Variable(0)))
+                .collect::<Vec<_>>();
+            super::api::bind_contract_value_parameters(&mut state, parameters, &placeholders);
+            state
+        });
         let probe = match evaluate_function_declared_resource_spec(
-            &probe_state,
-            &probe_state,
+            probe_state,
+            probe_state,
             spec.access(),
             ResourceFamily::Composite,
             name,
@@ -8863,17 +8922,18 @@ fn call_value_arguments(
                 .into_iter(),
         );
         if found.is_empty()
+            && let Some(plan) = &environment.call_value_plan
             && let Some(definition) = interface.composite_resource_definition(name)
-        {
-            found = string_literal_instance_values(
+            && let Some(value) = plan.infer(
+                function,
+                parameter,
                 definition,
                 probe_arguments,
                 position,
-                parameter.program_type(),
-                caller_state,
                 assumptions,
-                budget,
-            )?;
+            )
+        {
+            found.push(value);
         }
         match found.as_slice() {
             [value] => values.push(value.clone()),
@@ -12059,9 +12119,28 @@ fn allocation_continuity(
     }
 }
 
+/// Whether the call says that these two allocations are different ones, as
+/// `ensures result != p` does. A question of exact facts, in either order.
+fn allocations_stated_apart(
+    consumed: &Pointer,
+    returned: &Pointer,
+    assumptions: &PureFactContext,
+) -> bool {
+    [(returned, consumed), (consumed, returned)]
+        .into_iter()
+        .any(|(left, right)| {
+            required_obligation_is_exactly_discharged(
+                assumptions,
+                &Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false),
+            )
+        })
+}
+
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod given_up_folds;
+pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
@@ -12132,6 +12211,35 @@ fn apply_verified_heap_allocation_delta(
     // the call can have consumed it out of that body.
     let preserved_caller_resources =
         &mutex_state.without_open_members(preserved_caller_resources, assumptions);
+    // A resource the call gives back that names a block it took, such as an
+    // abstract `held(p)`, may hold that block. Only what the call gives back is
+    // read, and only for a block it says it did not return.
+    let may_be_kept_inside = |block: &Pointer| {
+        output_resources.facts().iter().any(|fact| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (arguments, may_hold) = match fact.resource() {
+                Resource::Composite { name, arguments } => (
+                    arguments,
+                    interface
+                        .composite_resource_definition(name)
+                        .is_none_or(CompositeResourceDefinition::may_hide_a_block),
+                ),
+                Resource::Instance(instance) => (
+                    instance.arguments(),
+                    interface
+                        .composite_resource_definition(instance.name())
+                        .is_none_or(CompositeResourceDefinition::may_hide_a_block),
+                ),
+                Resource::Token { name, arguments } => (arguments, token_may_hold_memory(name)),
+                _ => return false,
+            };
+            fact.is_own()
+                && may_hold
+                && (0..arguments.len())
+                    .filter_map(|index| arguments.pointer(index))
+                    .any(|argument| argument.address() == block.address())
+        })
+    };
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -12318,18 +12426,36 @@ fn apply_verified_heap_allocation_delta(
         .filter_map(|(fact, kept)| {
             fact.allocation_size().map(|(base, bytes)| {
                 (
-                    base.address().clone(),
+                    base.clone(),
                     bytes,
                     output_resources
                         .contains_exact_representation(fact)
                         .then_some(fact),
                     kept,
+                    std::cell::OnceCell::new(),
                 )
             })
         })
         .collect::<Vec<_>>();
+    // The consumed allocation each of these is shown to be, asked only of one
+    // that may be another: the call took them as separate blocks.
+    let continues = |output: &Pointer, size: &AllocationSize| {
+        input_allocations.iter().position(|(_, pointer, bytes)| {
+            crate::instrumentation::record_deterministic_work(1);
+            matches!(
+                allocation_continuity(
+                    pointer.address(),
+                    bytes,
+                    output.address(),
+                    size,
+                    &allocation_assumptions,
+                ),
+                AllocationContinuity::Same
+            )
+        })
+    };
 
-    for (fact, pointer, bytes) in input_allocations {
+    for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
             .cached_support_exposing_fact(fact, &allocation_assumptions)
@@ -12351,13 +12477,14 @@ fn apply_verified_heap_allocation_delta(
             // `p`), that token continues the consumed one, and its creation
             // anchor returns under the consumed block's name. Only the
             // call's own returned tokens are compared.
-            for (output_base, output_bytes, returned, _) in &output_allocations {
+            for (output_pointer, output_bytes, returned, ..) in &output_allocations {
+                let output_base = output_pointer.address();
                 if let Some(returned) = returned
                     && output_base.base != base.base
                     && matches!(
                         allocation_continuity(
                             &base,
-                            &bytes,
+                            bytes,
                             output_base,
                             output_bytes,
                             &allocation_assumptions,
@@ -12375,15 +12502,16 @@ fn apply_verified_heap_allocation_delta(
         }
         let candidates = output_allocations
             .iter()
-            .filter(|(output_base, ..)| !base.blocks_proven_distinct(output_base))
+            .filter(|(output, ..)| !base.blocks_proven_distinct(output.address()))
             .collect::<Vec<_>>();
         let mut continuity_is_undecided = false;
         if !candidates.is_empty() {
             let mut retained = false;
-            for (output_base, output_bytes, returned, kept) in candidates {
+            for (output_pointer, output_bytes, returned, kept, continued) in candidates {
+                let output_base = output_pointer.address();
                 match allocation_continuity(
                     &base,
-                    &bytes,
+                    bytes,
                     output_base,
                     output_bytes,
                     &allocation_assumptions,
@@ -12398,7 +12526,19 @@ fn apply_verified_heap_allocation_delta(
                         }
                     }
                     AllocationContinuity::Distinct => {}
-                    AllocationContinuity::Undecided(_) => continuity_is_undecided |= !kept,
+                    AllocationContinuity::Undecided(_) => {
+                        let is_another = || {
+                            allocations_stated_apart(
+                                pointer,
+                                output_pointer,
+                                &allocation_assumptions,
+                            ) || continued
+                                .get_or_init(|| continues(output_pointer, output_bytes))
+                                .is_some()
+                        };
+                        continuity_is_undecided |=
+                            !kept && (!is_another() || may_be_kept_inside(pointer));
+                    }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
                     }
@@ -12425,7 +12565,7 @@ fn apply_verified_heap_allocation_delta(
             &input,
             &preserved,
             &base,
-            &bytes,
+            bytes,
             &allocation_assumptions,
         ) {
             return Err(VerifiedAllocationDeltaError::Runtime(
@@ -12456,7 +12596,7 @@ fn apply_verified_heap_allocation_delta(
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
             memory = memory
-                .retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions)
+                .retire_contract_heap_allocation_claim(&base, bytes, &allocation_assumptions)
                 .with_unmatched_sealed_allocations_ended(
                     &base,
                     &allocation_assumptions,
@@ -13215,7 +13355,7 @@ fn candidate_composite_view_adapter(
         caller_state,
         assumptions,
         budget,
-        CompositeFactCheck::Assembly(&mut gap),
+        &mut gap,
     )?;
     // A backing below is owned authority the view would be assembled from.
     // Where one exists but a body fact does not hold, the refusal names that
@@ -13403,11 +13543,6 @@ struct UnestablishedCompositeFact {
     source: Option<Box<ResourceBodyFactSource>>,
 }
 
-enum CompositeFactCheck<'a> {
-    LiteralCandidate { found_match: bool },
-    Assembly(&'a mut Option<UnestablishedCompositeFact>),
-}
-
 /// Whether a composite definition's body facts already hold at the call.
 ///
 /// This mirrors what the surface `fold` requires of the facts it re-asserts:
@@ -13423,7 +13558,7 @@ fn composite_definition_facts_hold(
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    check: CompositeFactCheck<'_>,
+    unestablished: &mut Option<UnestablishedCompositeFact>,
 ) -> ExecutionResult<bool> {
     if definition.facts().is_empty() {
         return Ok(true);
@@ -13458,27 +13593,7 @@ fn composite_definition_facts_hold(
     {
         return Ok(false);
     }
-    // Every body fact is checked independently at this state. When
-    // selecting a value from literal bytes, let comparisons such as
-    // p[len] == 0 reject it before checking a quantified prefix. Once
-    // a value matches, a prefix may fail immediately at that position
-    // for all later values. Use declaration order for the remaining
-    // ambiguity checks and for reporting the first missing body fact.
-    let prefilter = matches!(
-        check,
-        CompositeFactCheck::LiteralCandidate { found_match: false }
-    );
-    let facts = definition.facts();
-    let comparison = |&i: &usize| {
-        crate::instrumentation::record_deterministic_work(1);
-        matches!(facts[i], SpecProposition::Comparison { .. })
-    };
-    let first = if prefilter { 0..facts.len() } else { 0..0 };
-    for index in first
-        .filter(comparison)
-        .chain((0..facts.len()).filter(|i| !prefilter || !comparison(i)))
-    {
-        let fact = &facts[index];
+    for (index, fact) in definition.facts().iter().enumerate() {
         let paths = lower_spec_proposition_at_state_with_loop_entry(
             &state,
             fact,
@@ -13500,9 +13615,6 @@ fn composite_definition_facts_hold(
             || composite_view_body_fact_is_established(&established, &path.proposition)
             || string_literal_fact_holds(&path.proposition, &mut Vec::new()))
         {
-            let CompositeFactCheck::Assembly(unestablished) = check else {
-                return Ok(false);
-            };
             let source = definition.fact_source_spelling(index).map(|spelling| {
                 Box::new(ResourceBodyFactSource {
                     spelling: spelling.to_owned(),
@@ -13530,24 +13642,6 @@ fn composite_definition_facts_hold(
         }
     }
     Ok(true)
-}
-
-/// The string-literal address argument `index` names: its written address
-/// when that is a literal's, or else the one literal address a stated fact
-/// makes it equal to, read by that written address from the literal-alias
-/// index. A read of a table entry the facts select keeps its written term
-/// and states the entry's literal as a side equation; the literal's bytes
-/// decide the composite either way. Two different literals name none.
-fn string_literal_argument(
-    arguments: &ResourceFieldValues,
-    index: usize,
-    assumptions: &PureFactContext,
-) -> Option<Address> {
-    let written = written_pointer_argument(arguments, index)?;
-    if matches!(written.base, AddressBase::StringLiteral { .. }) {
-        return Some(written);
-    }
-    string_literal_alias(&written, assumptions)
 }
 
 fn written_pointer_argument(arguments: &ResourceFieldValues, index: usize) -> Option<Address> {
@@ -13590,90 +13684,6 @@ fn string_literal_instance_fields(
                 .unwrap_or_else(|| arguments.stored_field(index).expect("resource field"))
         })
         .collect()
-}
-
-/// The values of the instance parameter at `position` for which a composite
-/// over a string literal holds, its other arguments fixed: for `cstr_at(p,
-/// len)` with `p` into a literal, the one `len` its bytes give. A literal has
-/// no held instance, but its bytes decide the definition's facts, so the
-/// call chooses the value they leave; the call then assembles the view from
-/// the literal's bytes and checks those facts again. Every candidate value
-/// lies within the literal, since the definition's frontier covers it.
-fn string_literal_instance_values(
-    definition: &CompositeResourceDefinition,
-    arguments: &ResourceFieldValues,
-    position: usize,
-    parameter_type: ProgramType,
-    caller_state: &ExecutionState,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<StoredProgramValue>> {
-    if definition.is_recursive()
-        || definition.owns_population_authority()
-        || !definition.witnesses().is_empty()
-        || definition.facts().is_empty()
-    {
-        return Ok(Vec::new());
-    }
-    let Some(remaining) = (0..arguments.len()).find_map(|index| {
-        let pointer = string_literal_argument(arguments, index, assumptions)?;
-        let AddressBase::StringLiteral { bytes, .. } = &pointer.base else {
-            return None;
-        };
-        let offset = usize::try_from(pointer.offset.as_const()?).ok()?;
-        (index != position)
-            .then(|| bytes.len().checked_sub(offset))
-            .flatten()
-    }) else {
-        return Ok(Vec::new());
-    };
-    let mut values = Vec::new();
-    let mut fields = string_literal_instance_fields(arguments, assumptions);
-    for value in 0..remaining {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(candidate) = string_literal_instance_constant(parameter_type, value) else {
-            return Ok(Vec::new());
-        };
-        fields[position] = StoredResourceField::from_program(candidate.clone().into());
-        let instance = ResourceFieldValues::from_stored(fields.iter().cloned());
-        if composite_definition_facts_hold(
-            definition,
-            &instance,
-            caller_state,
-            assumptions,
-            budget,
-            CompositeFactCheck::LiteralCandidate {
-                found_match: !values.is_empty(),
-            },
-        )? {
-            values.push(candidate.into());
-        }
-    }
-    Ok(values)
-}
-
-fn string_literal_instance_constant(
-    program_type: ProgramType,
-    value: usize,
-) -> Option<ProgramValue> {
-    let value = u32::try_from(value).ok()?;
-    Some(match program_type {
-        ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        // The string bound is written as an unsigned length even at a
-        // signed use. Preserve that literal's carrier.
-        ProgramType::Int64 => ProgramValue::Int64(
-            crate::kernel::RetainedInt64::from_operator_result(
-                crate::kernel::KernelTerm::written_machine_literal(
-                    MachineIntegerType::UInt64,
-                    u128::from(value),
-                ),
-            )
-            .ok()?,
-        ),
-        ProgramType::UInt32 => crate::kernel::uint32(value),
-        ProgramType::Int32 => ProgramValue::int32_literal(value),
-        _ => return None,
-    })
 }
 
 /// What a composite over string-literal bytes gives a call that views it.
@@ -13765,7 +13775,7 @@ fn string_literal_composite_view(
             state,
             assumptions,
             budget,
-            CompositeFactCheck::Assembly(&mut unestablished),
+            &mut unestablished,
         )? {
             return Ok(Some(LiteralCompositeView::Holds));
         }
@@ -13895,7 +13905,7 @@ fn local_storage_composite_pieces(
         state,
         assumptions,
         budget,
-        CompositeFactCheck::Assembly(&mut unestablished),
+        &mut unestablished,
     )? && unestablished.is_none()
     {
         return Ok(None);
@@ -14121,32 +14131,11 @@ fn spec_contains_mutex_authority(
 }
 
 pub(crate) fn preserves_mutex_protocols(interface: &FunctionContractInterface) -> bool {
-    interface
-        .resource_requires()
-        .iter()
-        .any(|spec| spec_contains_mutex_authority(interface, spec))
+    interface.resource_transfer_rule.guards.has_inputs
 }
 
 pub fn guard_contract_refusal(interface: &FunctionContractInterface) -> Option<&'static str> {
-    if let Some(message) = interface.resource_transfer_rule.guards.refusal {
-        return Some(message);
-    }
-    interface
-        .resource_requires()
-        .iter()
-        .chain(interface.resource_ensures())
-        .any(|spec| {
-            if spec.family() == ResourceFamily::MutexGuard {
-                return spec.is_view();
-            }
-            spec_contains_mutex_authority(interface, spec)
-                && (!matches!(
-                    spec.family(),
-                    ResourceFamily::Instance | ResourceFamily::MutexLive | ResourceFamily::MutexUse
-                ) || spec.role() != ResourceTransferRole::Borrow
-                    || spec.is_view())
-        })
-        .then_some("mutex authority contracts currently require preserving owned inputs")
+    interface.resource_transfer_rule.guards.refusal
 }
 
 fn private_aggregate_storage_owner(slot: Address, layout: &AggregateLayout) -> ResourceFact {
@@ -19481,17 +19470,36 @@ pub(super) fn expand_composite_resource_fact_with_children(
         context,
         composite,
         definitions,
-        at,
+        CompositeRead::Point(at),
         assumptions,
     )
     .ok()
+}
+
+/// A memory-only description can use its point alone. Opening an actual
+/// resource also needs the identities that its protocol ingredients denote.
+#[derive(Clone, Copy)]
+pub(super) enum CompositeRead<'a> {
+    Point(Option<&'a ProgramPoint>),
+    State(&'a ExecutionState),
+}
+
+impl CompositeRead<'_> {
+    fn evaluation(self) -> ExecutionState {
+        match self {
+            Self::Point(point) => {
+                point.map_or_else(ExecutionState::stateless, ExecutionState::at_point)
+            }
+            Self::State(source) => ExecutionState::at_resource_state(source),
+        }
+    }
 }
 
 pub(super) fn checked_expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<
     (ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>),
@@ -19501,11 +19509,10 @@ pub(super) fn checked_expand_composite_resource_fact_with_children(
         context,
         composite,
         definitions,
-        at,
         assumptions,
         None,
         None,
-        CompositeBodySource::Held,
+        CompositeBodySource::Held(at),
     )
     .map(|body| (body.expanded, body.children, body.raw_children))
 }
@@ -19570,11 +19577,10 @@ fn construct_composite_resource_body(
         context,
         composite,
         definitions,
-        Some(at),
         assumptions,
         selected,
         return_admission,
-        CompositeBodySource::Held,
+        CompositeBodySource::Held(CompositeRead::Point(Some(at))),
     )
     .ok()
 }
@@ -19592,7 +19598,6 @@ pub(super) fn expand_composite_resource_naming_cells(
         context,
         composite,
         definitions,
-        Some(&point),
         assumptions,
         None,
         None,
@@ -19604,20 +19609,18 @@ pub(super) fn expand_composite_resource_naming_cells(
 }
 
 enum CompositeBodySource<'a> {
-    Held,
-    Description,
+    Held(CompositeRead<'a>),
+    Description(&'a ExecutionState),
     Opening {
         named: &'a mut ExecutionState,
         point: &'a ProgramPoint,
     },
 }
 
-#[allow(clippy::too_many_arguments)]
 fn construct_composite_resource_body_with_source(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
     selected: Option<ResourceOccurrenceId>,
     mut return_admission: Option<&mut mixed_return_resources::ReturnFrontierAdmission>,
@@ -19671,10 +19674,13 @@ fn construct_composite_resource_body_with_source(
         .clone()
         .without_exact_representation_for_occurrence(source)
         .ok_or_else(|| internal("the selected occurrence is missing from the frame"))?;
-    // A body opened at no state reads none: it evaluates in a state with no
-    // memory or point.
-    let mut state = at
-        .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
+    let read = match &source_kind {
+        CompositeBodySource::Held(at) => *at,
+        CompositeBodySource::Opening { named, .. } => CompositeRead::State(named),
+        CompositeBodySource::Description(state) => CompositeRead::State(state),
+    };
+    let mut state = read
+        .evaluation()
         .with_resource_context(expansion_base.clone());
     state
         .locals
@@ -19791,7 +19797,7 @@ fn construct_composite_resource_body_with_source(
             .filter(|_| definition.witnesses().is_empty());
         match scaled {
             Some(scaled) => child_facts = scaled,
-            None if matches!(source_kind, CompositeBodySource::Description) => {}
+            None if matches!(source_kind, CompositeBodySource::Description(_)) => {}
             None => return Ok(CompositeBodyConstruction::opaque(context)),
         }
     }
@@ -19802,8 +19808,8 @@ fn construct_composite_resource_body_with_source(
         // before the projection can enter the caller's resource context.
         child_facts
             .iter()
-            .map(|fact| {
-                let view = ResourceFact::View(fact.resource().clone());
+            .filter_map(|fact| Some((fact, fact.shown_in_viewed_body(assumptions)?)))
+            .map(|(fact, view)| {
                 if !view.has_valid_exclusive_access() {
                     return Err(ContractEntryRefusal::InvalidResource(format!(
                         "cannot view `{name}`: {} authority is owned and cannot be viewed or duplicated",
@@ -19833,23 +19839,24 @@ fn construct_composite_resource_body_with_source(
     } else {
         children.clone()
     };
-    let (mut expanded, inserted) =
-        if matches!(source_kind, CompositeBodySource::Description) && return_admission.is_none() {
-            // This head is an unevidenced return description. Its producer must
-            // construct its body against the already emitted description frontier.
-            expansion_base
-                .install_established_partition(emitted, assumptions)
-                .map_err(|_| internal("could not compose the returned body"))?
-        } else {
-            ResourceContext::install_held_composite_body(
-                HeldCompositeBody {
-                    source,
-                    frame: expansion_base,
-                    children: emitted,
-                },
-                assumptions,
-            )
-        };
+    let (mut expanded, inserted) = if matches!(source_kind, CompositeBodySource::Description(_))
+        && return_admission.is_none()
+    {
+        // This head is an unevidenced return description. Its producer must
+        // construct its body against the already emitted description frontier.
+        expansion_base
+            .install_established_partition(emitted, assumptions)
+            .map_err(|_| internal("could not compose the returned body"))?
+    } else {
+        ResourceContext::install_held_composite_body(
+            HeldCompositeBody {
+                source,
+                frame: expansion_base,
+                children: emitted,
+            },
+            assumptions,
+        )
+    };
     if let Some(binding) = borrowed_parent {
         for (child, occurrence) in &inserted {
             if child.is_view() {
@@ -20054,7 +20061,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
     checked_expand_all_composite_resource_facts_with_composites(
         context,
         definitions,
-        at,
+        CompositeRead::Point(Some(at)),
         assumptions,
     )
     .ok()
@@ -20063,7 +20070,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
 fn checked_expand_all_composite_resource_facts_with_composites(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<ResourceFact>), crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
@@ -20200,7 +20207,7 @@ pub(super) fn checked_expand_all_composite_resource_facts_at_state(
     checked_expand_all_composite_resource_facts_with_composites(
         &expanded,
         definitions,
-        &state.program_point(),
+        CompositeRead::State(state),
         assumptions,
     )
     .map(|(resources, _)| resources)
@@ -20691,7 +20698,7 @@ fn resource_context_satisfies_definitional_fact(
     let Some((required, assembled)) = expand_composite_resource_context(
         &required_context,
         definitions,
-        at,
+        CompositeRead::Point(Some(at)),
         &assumptions.clone().owe_clause_places(),
     )
     .ok() else {
