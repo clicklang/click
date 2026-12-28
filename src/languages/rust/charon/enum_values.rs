@@ -187,6 +187,9 @@ impl Adapter<'_> {
     /// Drop an embedded product by projecting its fields in declaration
     /// order. No address or standalone record object exists for it.
     pub(super) fn payload_drop(&self, ty: &a::Ty) -> Result<out::ValueDrop, String> {
+        if let Some(name) = self.consuming_glue(ty)? {
+            return Ok(out::ValueDrop::Consume { function: name });
+        }
         let Ok(id) = self.struct_id(ty) else {
             return self.value_drop(ty);
         };

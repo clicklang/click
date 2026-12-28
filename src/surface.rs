@@ -933,8 +933,14 @@ impl std::borrow::Borrow<str> for OverrideImplementation {
     }
 }
 
+/// Checked callees named by each instantiated library contract.
+type InterfaceCallbacks = BTreeMap<String, BTreeSet<String>>;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFile {
+    /// A call through an interface reaches these bodies for termination
+    /// and for reporting transitive assumptions.
+    interface_callbacks: std::sync::Arc<InterfaceCallbacks>,
     /// Physical struct strides retained for generic theorem instantiation.
     record_sizes: std::sync::Arc<BTreeMap<ProgramType, u32>>,
     /// Unique source spelling to C execution identity, shared by specification lowering.

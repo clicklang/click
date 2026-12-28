@@ -469,9 +469,12 @@ pub(super) fn derive_reference_authority(
     };
     let mut index = 0;
     // Keep the receiver type until the end of its implementation.
-    let mut receiver: Option<(&[Spanned], usize)> = None;
+    let mut receiver: Option<(&[Spanned], usize, bool)> = None;
     while index < source.len() {
-        if receiver.as_ref().is_some_and(|(_, close)| index > *close) {
+        if receiver
+            .as_ref()
+            .is_some_and(|(_, close, _)| index > *close)
+        {
             receiver = None;
         }
         if let Some(start) = receiver_start(&source, index)
@@ -481,7 +484,7 @@ pub(super) fn derive_reference_authority(
                 || super::rust_type_resources::signature_type(&source[start..open])
                     .is_some_and(|name| enum_types.contains_key(&name)))
         {
-            receiver = Some((&source[start..open], close));
+            receiver = Some((&source[start..open], close, written.contains(&index)));
             for at in index..=open {
                 copy(&mut output, &mut moved, at);
             }
@@ -511,7 +514,7 @@ pub(super) fn derive_reference_authority(
         let instance = written.contains(&index);
         let start = output.len();
         if is_ident(source.get(index), "fn")
-            && (!declared_elsewhere || instance)
+            && (!declared_elsewhere || instance || receiver.is_some_and(|(_, _, written)| written))
             && let Some(next) = rewrite_function(
                 &source,
                 index,
@@ -519,7 +522,7 @@ pub(super) fn derive_reference_authority(
                 Types {
                     structs: struct_layouts,
                     enums: enum_types,
-                    receiver: receiver.map(|(path, _)| path),
+                    receiver: receiver.map(|(path, _, _)| path),
                 },
                 &mut output,
             )?
@@ -558,7 +561,9 @@ fn receiver_start(source: &[Spanned], index: usize) -> Option<usize> {
     if matches!(source.get(at), Some((Token::LessThan, _))) {
         at = matching(source, at)? + 1;
     }
-    (is_ident(source.get(at), "Drop") && is_ident(source.get(at + 1), "for")).then_some(at + 2)
+    ((is_ident(source.get(at), "Drop") || is_ident(source.get(at), "Destruct"))
+        && is_ident(source.get(at + 1), "for"))
+    .then_some(at + 2)
 }
 
 /// `impl Type {`: an inherent `impl` block, which names no trait and no
@@ -702,7 +707,7 @@ fn rewrite_function(
 struct Types<'a> {
     structs: &'a BTreeMap<String, RecordLayout>,
     enums: &'a BTreeMap<String, crate::kernel::TypeParameterName>,
-    /// The type of a receiver in an inherent or Drop implementation.
+    /// The type of a receiver in an inherent, Drop or Destruct implementation.
     receiver: Option<&'a [Spanned]>,
 }
 
@@ -787,6 +792,21 @@ fn reference_parameter(
     types: Types<'_>,
     callable_type_parameters: &BTreeSet<String>,
 ) -> Option<ReferenceParameter> {
+    // A consuming destructor receives the entire value, including the
+    // resource of the selected variant.
+    if let [(Token::Ident(name), position)] = tokens
+        && name == "self"
+        && let Some(receiver) = types.receiver
+        && imported_value(receiver, types)
+    {
+        return Some(ReferenceParameter {
+            name: name.clone(),
+            grant: Grant::Owned {
+                owner: receiver.iter().map(|(t, _)| t.clone()).collect(),
+            },
+            position: position.clone(),
+        });
+    }
     // A receiver, `&'a mut self`, refers to a value of the block's type.
     if let Some((self_token, prefix)) = tokens.split_last()
         && matches!(&self_token.0, Token::Ident(word) if word == "self")
