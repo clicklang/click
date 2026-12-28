@@ -4220,3 +4220,4 @@ generated in resource bodies. Speed not measured.
 - 12:13 (real, 12-28): row 431 from the audit of our merged fixes. #8068, #8029, #8035 otherwise clean (two older accepts of 388's kind; b->p after free(p) also accepted by the trial, lane 29 told).
 - 12:16 (real, 12-28): lane 3: linux-rbtree 8/8, Bitcoin 195/195 pass on a430638ab4; repair 863f9079ae 1,630 files same as before #8139. All-in df93004fc2 (419+423, 425, 426, speed x3, rbtree repair, 380+381+421) builds; checks running.
 - 12:21 (real, 12-28): rbtree repair 863f9079ae: all checks clean (0 of 706 false; 1,630 files same).
+- 12:22 (real, 12-28): #7710 on 3068a49307 (397e3d0b32 local) gate/Clippy/scaling/audit ok; conflicts again with a430638ab4 (#8138), resolved, being rebuilt; attacks + integrations running; no hash yet.
