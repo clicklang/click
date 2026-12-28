@@ -4180,3 +4180,4 @@ generated in resource bodies. Speed not measured.
 - 10:42 (real, 12-28): lock rule 29ee273e93 HOLDS (lane 21; ~110 wrap attacks); most likely real loss p[n - 1 - i]; awaits lane 14's gate + lane 17 -> page. Later list: wrapped bytes in a refusal message. Lane 21 -> C++ side of row 330 + sweep.
 - 10:43 (real, 12-28): small 388 (3aba8d1830) on lane 7's 1,490: false 579 -> 0, correct 835 -> 831 of 851; 1ea53e3157 next with 1,200 visit-once programs.
 - 10:43 (real, 12-28): lock rule 29ee273e93 gate ok; backwards walk needs only 'and defined(n - 1 - i)'.
+- 10:43 (real, 12-28): bisect done: first bad = e2889f96ad (#8139).
