@@ -1805,7 +1805,8 @@ impl MemoryFactCandidates {
             return None;
         }
         let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
-        let class = self.index.graph.address_class(&root)?;
+        let address = self.index.graph.register_address(&root);
+        let class = self.index.graph.address_class(address);
         self.index.symbolic.sole_end_edge(class, distance)
     }
 
