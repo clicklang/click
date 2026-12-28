@@ -1,38 +1,12 @@
 //! Substitute the scalar inputs of a returned loan using pure usize
 //! arithmetic over entry values. Never chase a load or an arbitrary call.
 use super::*;
-use crate::languages::rust::{LoanCalculation, LoanOperator};
-use std::sync::Arc;
-
-// The contract spells every operation in parentheses. As with composed
-// generic types, bound both nesting and expansion (e.g. repeated f(i+i)).
-const MAX_DEPTH: usize = 16;
-const MAX_OPERATIONS: usize = 512;
-const TOO_LARGE: &str =
-    "unsupported Rust construct: computed loan argument exceeds the expression limit";
+use crate::languages::rust::{
+    LoanOperator,
+    loans::{MAX_DEPTH, TOO_LARGE},
+};
 
 impl LoanInput {
-    fn binary(operator: LoanOperator, left: Self, right: Self) -> Result<Self, String> {
-        let size = |arg: &Self| match arg {
-            Self::Computed(expr) => (expr.depth, expr.operations),
-            _ => (0, 0),
-        };
-        let (ld, ln) = size(&left);
-        let (rd, rn) = size(&right);
-        let depth = 1 + ld.max(rd);
-        let operations = 1 + ln + rn;
-        if depth > MAX_DEPTH || operations > MAX_OPERATIONS {
-            return Err(TOO_LARGE.into());
-        }
-        Ok(Self::Computed(Arc::new(LoanCalculation {
-            operator,
-            left,
-            right,
-            depth,
-            operations,
-        })))
-    }
-
     /// Simultaneous substitution at one forwarding edge. The caller's
     /// expressions already name its parameters and must not be rebound.
     pub(super) fn substitute(&self, actual: &[Self]) -> Result<Self, String> {
@@ -148,6 +122,7 @@ impl<'a> Inputs<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::languages::rust::loans::MAX_OPERATIONS;
 
     #[test]
     fn composition_rejects_exponential_and_deep_arguments() {
