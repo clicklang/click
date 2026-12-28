@@ -4346,3 +4346,4 @@ generated in resource bodies. Speed not measured.
 - 17:58 (real, 12-28): 421 6b00a2fade: lane 12: all 112 verify again, no new false (144+14+28), mutex ok; 706 rerunning. 437 on rbtree: 16 of 16 same, 8 fail either way (asked why).
 - 17:59 (real, 12-28): 15 A CLEAN with 13 on 11bbb1953e (dfd214d720): scaling 2,541/2,541 alone. Not run: integrations, nightly, lane 17's false-contract sets on this commit.
 - 18:00 (real, 12-28): 421 6b00a2fade: lane 21: no hole in ~140 new C + earlier C/C++ sets; 3 odd correct shapes lost (block split at symbolic k in a field resource). Lane 21 now attacks bec6511777.
+- 18:00 (real, 12-28): 421 sample on 6b00a2fade (800) = no change. 443 cause narrower: only resources WITH a field and without match withhold their facts (publish_instance_arms); lane 26 local trial.
