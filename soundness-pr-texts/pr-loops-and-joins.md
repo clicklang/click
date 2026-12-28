@@ -50,7 +50,7 @@ is all of `*b`.
 - `looking_back_over_loops_and_joins_is_bounded`: 2, 32 and 128 loops, and 32
   and 128 joins.
 
-The full local gate (11,416 + 5 tests) and Clippy pass. The nightly suite wasn't run.
+The full local gate (11,416 + 5 tests) and Clippy passed before the latest merge with master. The nightly suite wasn't run.
 
 ```text
 Design check

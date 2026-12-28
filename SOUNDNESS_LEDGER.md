@@ -4117,3 +4117,4 @@ generated in resource bodies. Speed not measured.
 - 07:46 (real, 12-28): #8139 merged (equal pointer).
 - 07:47 (real, 12-28): 46/95 now 3be1846d7d (zero counts closed with a stopgap); 8 of the 11 lost (write through *h, read through equal p) being fixed: hash may move.
 - 07:49 (real, 12-28): lane 3 attacked 92461eafa9 (423): 264 programs, 0 false, 0 lost vs c390e1e729. Lane 3 now builds the simple alternative to compare.
+- 07:50 (real, 12-28): REPAIR attack by lane 23: 0 new false, 0 lost; 8 of 13 back. Conditions met; opening 9efa33afc3 after Clippy. 388 pushed 935999515b on a7cd1655bc: gate ok, BUT ~2,660 lines and losses 38/2,256, 8/785, 80/3,151, 41/155, 552/1,161 (27 with no way round), corpus 0: USER decision; ask lane 29 if the freed-pointer rule covers it.
