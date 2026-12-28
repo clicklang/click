@@ -11,7 +11,7 @@ use super::*;
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
 
-const POINTER: i64 = crate::kernel::C_POINTER_BYTE_WIDTH as i64;
+pub(super) const POINTER: i64 = crate::kernel::C_POINTER_BYTE_WIDTH as i64;
 
 /// A pointer cell some pass left freed, as the code after the loop can name
 /// it. An address that depends on the pass has no name there.
@@ -37,6 +37,13 @@ pub(in crate::kernel) enum LeftCell {
 /// The cells a set names one by one. Every use of a pointer that a loop's
 /// memory held compares its cell with each, so a longer set is [`LeftCell::Any`].
 const MOST_CELLS: usize = 64;
+
+/// The equalities looked through for the cells that hold one freed pointer.
+const MOST_ALIASES: usize = 64;
+
+fn element_is_no_pointer(range: &MemoryRange) -> bool {
+    i64::from(range.element_width()) < POINTER
+}
 
 /// The pointers in the largest object whose copy is looked through.
 const MOST_COPIED: i64 = 1024;
@@ -535,13 +542,19 @@ pub(in crate::kernel) fn pointer_held_at(point: &ProgramPoint, cell: &Address) -
 struct Touched {
     /// The cells written, or freed through.
     cells: BTreeSet<Address>,
+    /// The cells a call may have written, where its contract bounds them.
+    by_calls: BTreeSet<Address>,
     /// The cells its own loops left freed that cannot be named one by one.
     inner: BTreeSet<LeftCell>,
     created: BTreeSet<AddressBase>,
 }
 
 /// The pointer cells written, or freed through, from `since` to `state`.
-fn touched_cells(since: &ExecutionState, state: &ExecutionState) -> Option<Touched> {
+fn touched_cells(
+    since: &ExecutionState,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Touched> {
     let recorded = crate::kernel::RecordedWrites::between(since.path_link(), state.path_link())?;
     let mut cells = BTreeSet::new();
     let mut inner = BTreeSet::new();
@@ -553,6 +566,34 @@ fn touched_cells(since: &ExecutionState, state: &ExecutionState) -> Option<Touch
             continue;
         }
         cells.extend((0..count).map(|at| displaced(pointer, at * POINTER)));
+    }
+    let mut by_calls = BTreeSet::new();
+    let mut listed = true;
+    for (range, _) in &recorded.ranges {
+        let count = range
+            .constant_byte_count()
+            .map(|bytes| i64::from(bytes) / POINTER);
+        // A clause such as `ensures a[k] == p` names one of many cells by an
+        // index, so listing them all does not find it.
+        listed &= count.is_some_and(|count| count <= 1) || element_is_no_pointer(range);
+        if let Some(count) = count.filter(|count| *count <= MOST_COPIED) {
+            let first = range.start_pointer();
+            by_calls.extend((0..count).map(|at| displaced(&first, at * POINTER)));
+        }
+    }
+    if !listed {
+        for (freed, _) in &recorded.ended {
+            match assumptions.few_pointer_aliases(freed.base(), MOST_ALIASES) {
+                Some(equal) => by_calls.extend(
+                    equal
+                        .iter()
+                        .filter_map(|equal| Some(equal.as_loaded_value()?.defining_address)),
+                ),
+                None => {
+                    inner.insert(LeftCell::Any);
+                }
+            }
+        }
     }
     for (_, _, across) in since
         .cells_across_loops
@@ -575,6 +616,7 @@ fn touched_cells(since: &ExecutionState, state: &ExecutionState) -> Option<Touch
     }
     Some(Touched {
         cells,
+        by_calls,
         inner,
         created: recorded.created,
     })
@@ -621,13 +663,13 @@ pub(super) fn cells_left_freed(
     if state.has_no_stale_pointers() {
         return BTreeSet::new();
     }
-    let Some(touched) = touched_cells(&head.body, state) else {
+    let Some(touched) = touched_cells(&head.body, state, assumptions) else {
         return BTreeSet::from([LeftCell::Any]);
     };
     let entry = &head.entered_at;
     let written = touched
         .cells
-        .iter()
+        .union(&touched.by_calls)
         .filter(|cell| holds_freed(state, cell, assumptions))
         .filter_map(|cell| LeftCell::of(cell, entry, &touched.created, state, assumptions));
     let inner = touched
@@ -642,12 +684,14 @@ pub(super) fn cells_left_freed(
 pub(super) fn cells_rewritten(
     head: &LoopHead,
     state: &ExecutionState,
+    assumptions: &PureFactContext,
 ) -> Option<BTreeSet<Address>> {
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
     let entry = &head.entered_at;
-    let mut cells = touched_cells(&head.body, state).map_or_else(BTreeSet::new, |it| it.cells);
+    let mut cells =
+        touched_cells(&head.body, state, assumptions).map_or_else(BTreeSet::new, |it| it.cells);
     cells.retain(|cell| entry.knows_base(&cell.base) && entry.knows_offset(&cell.offset));
     Some(cells)
 }
@@ -668,13 +712,15 @@ pub(super) fn note_joined_cells(
         return;
     }
     let mut cells = BTreeSet::new();
+    let mut by_calls = BTreeSet::new();
     let mut inner = BTreeSet::new();
     let mut created = BTreeSet::new();
     let mut unknown = false;
-    for exit in exits {
-        match touched_cells(&head.body, exit) {
+    for (exit, context) in exits.iter().zip(contexts) {
+        match touched_cells(&head.body, exit, context.as_ref().unwrap_or(assumptions)) {
             Some(touched) => {
                 cells.extend(touched.cells);
+                by_calls.extend(touched.by_calls);
                 inner.extend(touched.inner);
                 created.extend(touched.created);
             }
@@ -698,7 +744,7 @@ pub(super) fn note_joined_cells(
     }
     let entry = &head.entered_at;
     let mut left = cells
-        .iter()
+        .union(&by_calls)
         .filter(|cell| some_exit_holds_freed(cell))
         .filter_map(|cell| LeftCell::of(cell, entry, &created, joined, assumptions))
         .chain(
@@ -903,6 +949,10 @@ struct WrittenCells<'a> {
     /// argument that reaches the object, when it is one, and the place in the
     /// object. `None` is a cell not known at all.
     inside: Vec<Option<(Option<&'a ProgramExpression>, i64)>>,
+    /// The cells a call may put a pointer in that the body may free: the
+    /// argument that reaches the object and the place in it. `None` is a cell
+    /// not known at all.
+    given: Vec<Option<(&'a ProgramExpression, i64)>>,
     /// The address each local was last assigned a pointer from.
     from: BTreeMap<&'a BindingName, &'a ProgramExpression>,
     /// What the body frees: gathered by one walk, and used by the next.
@@ -920,13 +970,14 @@ struct WrittenCells<'a> {
     any_end: bool,
 }
 
-/// The blocks the calls of a body free: for a name, its dispatch and the
+/// The blocks the calls of a body free and the cells they write: for a name, its dispatch and the
 /// pointer it goes through, one list for each contract the call answers to.
-type FreedByCall<'r> = &'r mut dyn FnMut(
-    &str,
-    crate::kernel::CallDispatch,
-    Option<&crate::kernel::Callee>,
-) -> Vec<Arc<[GivenBlock]>>;
+type FreedByCall<'r> =
+    &'r mut dyn FnMut(
+        &str,
+        crate::kernel::CallDispatch,
+        Option<&crate::kernel::Callee>,
+    ) -> Vec<(Arc<[GivenBlock]>, Arc<super::calls_that_free::StoredCells>)>;
 
 impl<'a> WrittenCells<'a> {
     /// What `body` writes and frees.
@@ -959,6 +1010,14 @@ impl<'a> WrittenCells<'a> {
                     .ended
                     .as_ref()
                     .is_none_or(|ended| !ended.stale.contains_key(cell))
+    }
+
+    /// Whether every pass ends after it stored such a pointer in `cell`.
+    fn stores_usable(&self, cell: &ProgramExpression) -> bool {
+        !self.any_end
+            && self.ended.as_ref().is_some_and(|ended| {
+                ended.cells.contains_key(cell) && !ended.stale.contains_key(cell)
+            })
     }
 
     fn end(&mut self, written: Written) {
@@ -1007,6 +1066,42 @@ impl<'a> WrittenCells<'a> {
                     self.inside.push(None);
                 }
             }
+        }
+    }
+
+    /// A call may put any pointer it is given in the cells it may write. Those
+    /// in the object that pointer is to are not cells it is kept in.
+    fn call_stores(
+        &mut self,
+        stored: &super::calls_that_free::StoredCells,
+        arguments: &'a [ProgramExpression],
+    ) {
+        if stored.named.is_empty() && stored.unnamed.is_empty() {
+            return;
+        }
+        let given = || {
+            let pointers = stored.pointers.iter();
+            pointers.filter_map(|index| Some((*index, arguments.get(*index)?)))
+        };
+        self.freed.stored.extend(given().map(|(_, value)| value));
+        let Some(known) = &self.known else {
+            return;
+        };
+        let freed = given().filter(|(_, value)| known.may_free(value));
+        let freed = freed.map(|(index, _)| index).collect::<Vec<_>>();
+        let keeps = |cell: Option<usize>| freed.iter().any(|index| Some(*index) != cell);
+        for (argument, offset) in &stored.named {
+            crate::instrumentation::record_deterministic_work(1);
+            // The cells of an object the body frees go with it.
+            if keeps(Some(*argument))
+                && let Some(object) = arguments.get(*argument)
+                && as_local(object).is_none_or(|name| !known.locals.contains(name))
+            {
+                self.given.push(Some((object, *offset)));
+            }
+        }
+        if stored.unnamed.iter().any(|argument| keeps(*argument)) {
+            self.given.push(None);
         }
     }
 
@@ -1135,8 +1230,9 @@ impl<'a> WrittenCells<'a> {
                 ..
             } => {
                 self.calls = true;
-                for freed in called(function_name, *dispatch, callee.as_ref()) {
+                for (freed, stored) in called(function_name, *dispatch, callee.as_ref()) {
                     self.call(&freed, arguments, before);
+                    self.call_stores(&stored, arguments);
                 }
                 before.by_call = true;
             }
@@ -1223,7 +1319,7 @@ impl ExpectedCells {
             calls
                 .interfaces(name, dispatch, callee, state, assumptions, budget)
                 .into_iter()
-                .map(|interface| calls.blocks(interface))
+                .map(|interface| (calls.blocks(interface), calls.stored(interface)))
                 .collect()
         };
         // A local that a pass may leave freed is no cell to copy from.
@@ -1266,11 +1362,16 @@ impl ExpectedCells {
             return expected;
         }
         expected.frees = true;
+        // The cells every pass ends by giving a pointer the body does not free.
+        let mut kept = BTreeSet::new();
         for expression in std::mem::take(&mut written.left) {
             let cell = at(expression);
             let same = cell.as_ref().is_some_and(|cell| {
                 entry.knows_base(&cell.base) && entry.knows_offset(&cell.offset)
             });
+            if same && written.stores_usable(expression) {
+                kept.extend(cell.clone());
+            }
             if written.leaves_usable(expression, same) {
                 continue;
             }
@@ -1292,6 +1393,23 @@ impl ExpectedCells {
                     .map_or(Some(LeftCell::Member { offset }), |cell| {
                         LeftCell::of(&cell, entry, &BTreeSet::new(), state, assumptions)
                     }),
+                None => Some(LeftCell::Any),
+            };
+            expected.left.extend(left);
+        }
+        for cell in std::mem::take(&mut written.given) {
+            let left = match cell {
+                Some((argument, offset)) => match at(argument) {
+                    Some(object) => {
+                        let cell = displaced(&object, offset);
+                        (!kept.contains(&cell))
+                            .then(|| {
+                                LeftCell::of(&cell, entry, &BTreeSet::new(), state, assumptions)
+                            })
+                            .flatten()
+                    }
+                    None => Some(LeftCell::Member { offset }),
+                },
                 None => Some(LeftCell::Any),
             };
             expected.left.extend(left);

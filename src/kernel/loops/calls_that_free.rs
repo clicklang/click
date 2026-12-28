@@ -3,7 +3,7 @@
 //! The answer decides only which of two refusals applies to a pointer a pass
 //! leaves freed. A pass's end checks what the pass really left.
 
-use super::freed_cells::constant_offset;
+use super::freed_cells::{POINTER, constant_offset};
 use super::*;
 use std::sync::Arc;
 
@@ -13,6 +13,20 @@ pub(super) struct CallsThatFree<'a> {
     environment: Option<&'a ExecutionEnvironment>,
     /// What each function asked about frees.
     freed: std::cell::RefCell<BTreeMap<*const FunctionContractInterface, Arc<[GivenBlock]>>>,
+    /// The pointer cells each may write.
+    stored: std::cell::RefCell<BTreeMap<*const FunctionContractInterface, Arc<StoredCells>>>,
+}
+
+/// The pointer cells a contract lets a function write, by the argument that
+/// reaches each.
+pub(super) struct StoredCells {
+    /// The argument and the place in the object it points to.
+    pub(super) named: Vec<(usize, i64)>,
+    /// The arguments through which it may write cells with no such place, as
+    /// `a[k]` has none, and whether it may write any without an argument.
+    pub(super) unnamed: Vec<Option<usize>>,
+    /// Which of its parameters are pointers.
+    pub(super) pointers: Vec<usize>,
 }
 
 /// The locals a call may read or write through the pointers it is given.
@@ -28,7 +42,17 @@ impl<'a> CallsThatFree<'a> {
         Self {
             environment,
             freed: Default::default(),
+            stored: Default::default(),
         }
+    }
+
+    /// The pointer cells a call of `callee` may write.
+    pub(super) fn stored(&self, callee: &'a FunctionContractInterface) -> Arc<StoredCells> {
+        let mut stored = self.stored.borrow_mut();
+        let stored = stored
+            .entry(std::ptr::from_ref(callee))
+            .or_insert_with(|| cells_stored_by(callee).into());
+        stored.clone()
     }
 
     /// The blocks a call of `callee` consumes for good, sorted.
@@ -161,6 +185,81 @@ pub(super) enum GivenBlock {
     Unknown,
 }
 
+/// The parameter of `callee` called `name`. A clause names one as the source
+/// spells it.
+fn parameter_index(callee: &FunctionContractInterface, name: &BindingName) -> Option<usize> {
+    callee.parameters().iter().position(|parameter| {
+        parameter.binding_name() == name
+            || matches!(name, BindingName::Named(name) if name == parameter.name())
+    })
+}
+
+/// The variable a member's address starts from.
+fn root_of(mut place: &ProgramExpression) -> Option<&BindingName> {
+    while let ProgramExpression::Cast {
+        expression: pointer,
+        ..
+    }
+    | ProgramExpression::Subobject { pointer, .. }
+    | ProgramExpression::PointerOffsetBytes { pointer, .. } = place
+    {
+        place = pointer;
+    }
+    match place {
+        ProgramExpression::Variable(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// The most pointer cells listed for one clause of a contract.
+const MOST_STORED: i64 = 64;
+
+fn cells_stored_by(callee: &FunctionContractInterface) -> StoredCells {
+    let mut cells = StoredCells {
+        named: Vec::new(),
+        unnamed: Vec::new(),
+        pointers: Vec::new(),
+    };
+    let constant = |bound: &ProgramExpression| match bound {
+        ProgramExpression::Value(value) => {
+            let bits = value.int32_word()?.word32_constant()?;
+            Some(i64::from(bits as i32))
+        }
+        _ => None,
+    };
+    for (index, parameter) in callee.parameters().iter().enumerate() {
+        if parameter.program_type().is_pointer() {
+            cells.pointers.push(index);
+        }
+    }
+    let owned = callee.resource_requires().iter().filter_map(|clause| {
+        match (clause.access(), clause.term()) {
+            (ResourceAccessMode::Own, ResourceTerm::Memory(segment)) => Some(segment),
+            _ => None,
+        }
+    });
+    for segment in callee.contract_mutable().iter().chain(owned) {
+        crate::instrumentation::record_deterministic_work(1);
+        let width = i64::from(segment.element_width);
+        // Elements narrower than a pointer hold none.
+        if width < POINTER {
+            continue;
+        }
+        let argument = root_of(&segment.base).and_then(|name| parameter_index(callee, name));
+        let places = constant_offset(&segment.base)
+            .zip(constant(&segment.start).zip(constant(&segment.end)))
+            .map(|(offset, (start, end))| (offset + start * width, (end - start) * width / POINTER))
+            .filter(|(_, count)| *count <= MOST_STORED);
+        match (argument, places) {
+            (Some(argument), Some((first, count))) => cells
+                .named
+                .extend((0..count).map(|at| (argument, first + at * POINTER))),
+            _ => cells.unnamed.push(argument),
+        }
+    }
+    cells
+}
+
 /// The allocations `callee` consumes and does not hand back, those in the
 /// bodies of the resources it consumes included.
 pub(super) fn blocks_freed_by(callee: &FunctionContractInterface) -> Vec<GivenBlock> {
@@ -173,15 +272,7 @@ pub(super) fn blocks_freed_by(callee: &FunctionContractInterface) -> Vec<GivenBl
     let mut freed = Vec::new();
     // The resources still to look into, with the blocks their arguments name.
     let mut consumed = Vec::new();
-    let of_callee = |name: &BindingName| {
-        // A clause names a parameter as the source spells it.
-        let named = |parameter: &ProgramParameter| {
-            parameter.binding_name() == name
-                || matches!(name, BindingName::Named(name) if name == parameter.name())
-        };
-        let index = callee.parameters().iter().position(named)?;
-        Some(GivenBlock::Argument(index))
-    };
+    let of_callee = |name: &BindingName| parameter_index(callee, name).map(GivenBlock::Argument);
     for clause in callee.resource_requires() {
         if clause.role() == ResourceTransferRole::Consume && !returned.contains(clause.term()) {
             take(clause, None, &of_callee, &mut freed, &mut consumed);
@@ -298,21 +389,8 @@ fn given_block(
             let Some(offset) = constant_offset(cell) else {
                 return GivenBlock::Unknown;
             };
-            let mut root = &**cell;
-            while let ProgramExpression::Cast {
-                expression: pointer,
-                ..
-            }
-            | ProgramExpression::Subobject { pointer, .. }
-            | ProgramExpression::PointerOffsetBytes { pointer, .. } = root
-            {
-                root = pointer;
-            }
-            let argument = match root {
-                ProgramExpression::Variable(name) => match stands_for(name) {
-                    Some(GivenBlock::Argument(index)) => Some(index),
-                    _ => None,
-                },
+            let argument = match root_of(cell).and_then(stands_for) {
+                Some(GivenBlock::Argument(index)) => Some(index),
                 _ => None,
             };
             GivenBlock::Inside { argument, offset }

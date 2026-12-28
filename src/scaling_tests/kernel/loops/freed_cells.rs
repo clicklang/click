@@ -222,3 +222,31 @@ fn a_folded_resource_shows_its_pointer_live_by_the_pointer() {
     let costs = [4, 64, 1024].map(work);
     assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
 }
+
+/// The cells the facts say hold a freed pointer are looked through up to a
+/// bound, whatever the shape of the equalities, and unrelated ones cost nothing.
+#[test]
+fn the_cells_equal_to_a_freed_pointer_are_looked_through_to_a_bound() {
+    let pointer = |at: u32| Address::symbolic(Variable(8_000 + u64::from(at)));
+    let work = |related: u32, star: bool, others: u32| {
+        let pairs = (1..=related)
+            .map(|at| (if star { 0 } else { at - 1 }, at))
+            .chain((0..others).map(|at| (10_000 + 2 * at, 10_001 + 2 * at)));
+        let facts = pairs.fold(PureFactContext::new(), |facts, (left, right)| {
+            let [left, right] =
+                [left, right].map(|at| Pointer::new(pointer(at), ProgramType::Void.ptr()));
+            let equal = StoredConditionTerm::written_pointer_equal(&left, &right);
+            facts.assume_condition(equal, true)
+        });
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.few_pointer_aliases(&pointer(0), 64)
+        });
+        assert_eq!(found.map(|found| found.len()), (related <= 32).then_some(related as usize));
+        work
+    };
+    for star in [false, true] {
+        assert_eq!(work(4, star, 0), work(4, star, 64));
+        let costs = [32, 64, 128].map(|related| work(related, star, 0));
+        assert!(costs.iter().all(|cost| *cost <= 70), "{costs:?}");
+    }
+}

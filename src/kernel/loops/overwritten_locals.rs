@@ -588,7 +588,7 @@ impl LocalsLeftFreed {
         let left = super::freed_cells::cells_left_freed(head, state, assumptions);
         self.1.extend(left);
         self.1 = super::freed_cells::bounded(std::mem::take(&mut self.1));
-        let rewritten = super::freed_cells::cells_rewritten(head, state);
+        let rewritten = super::freed_cells::cells_rewritten(head, state, assumptions);
         self.2 = rewritten_on_both(self.2.take(), rewritten);
     }
 }

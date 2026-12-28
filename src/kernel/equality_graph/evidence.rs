@@ -198,6 +198,35 @@ impl EqualityGraph {
         seen.into_iter().collect()
     }
 
+    /// The first pointers of [`Self::pointer_alias_class`], or `None` when
+    /// there are more than `most`: it never visits more edges than that.
+    pub(in crate::kernel) fn few_pointer_aliases(
+        &self,
+        pointer: &Address,
+        most: usize,
+    ) -> Option<Vec<Address>> {
+        let aliases = &self.admitted.address_base_aliases;
+        let mut left = most;
+        let mut seen = vec![pointer.clone()];
+        let mut next = 0;
+        while let Some(current) = seen.get(next).cloned() {
+            next += 1;
+            for other in aliases
+                .get(&current)
+                .into_iter()
+                .flat_map(|others| others.keys())
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                left = left.checked_sub(1)?;
+                if !seen.contains(other) {
+                    seen.push(other.clone());
+                }
+            }
+        }
+        seen.remove(0);
+        Some(seen)
+    }
+
     pub(in crate::kernel) fn exact_scalar_evidence_path(
         &self,
         left: MachineOperandView<'_>,

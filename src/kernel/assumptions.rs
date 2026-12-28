@@ -4731,6 +4731,15 @@ impl PureFactContext {
         self.equality_graph.pointer_alias_class(pointer)
     }
 
+    /// The same, or `None` when their equalities are more than `most`.
+    pub(in crate::kernel) fn few_pointer_aliases(
+        &self,
+        pointer: &Address,
+        most: usize,
+    ) -> Option<Vec<Address>> {
+        self.equality_graph.few_pointer_aliases(pointer, most)
+    }
+
     pub(super) fn separated_anchor_key(
         left: AddressOffset,
         right: AddressOffset,
