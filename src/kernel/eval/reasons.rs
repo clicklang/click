@@ -11,6 +11,8 @@ thread_local! {
     static PASSES: RefCell<BTreeMap<ProgramPointId, Vec<Origin>>> = const { RefCell::new(BTreeMap::new()) };
     /// What became of a finished loop's unknown values: freed or not.
     static SETTLED: RefCell<BTreeMap<AddressBase, bool>> = const { RefCell::new(BTreeMap::new()) };
+    /// Points visited, steps read, most steps at one point, undecided stores, steps a member kept the cell past, deepest.
+    static WORK: Cell<[usize; 6]> = const { Cell::new([0; 6]) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 pub(in crate::kernel) fn on() -> bool {
@@ -237,6 +239,7 @@ impl Search<'_> {
     }
     fn reason(&mut self, pointer: &Address, contexts: &[Context], looped: bool, depth: usize) -> Result<(), &'static str> {
         self.visits += 1;
+        WORK.with(|work| { let mut all = work.get(); all[5] = all[5].max(depth); work.set(all); });
         if self.visits > 64 || depth > limit() {
             return Err("steps");
         }
@@ -254,7 +257,7 @@ impl Search<'_> {
                 return Err("freed");
             }
         }
-        if points_into_live_object(self.now, pointer, Default::default(), &contexts[0].facts) || self.named(pointer, contexts) {
+        if points_into_live_object(self.now, pointer, Default::default(), &contexts[0].facts) || std::env::var_os("TRIALNO3").is_none() && self.named(pointer, contexts) {
             return Ok(());
         }
         if !is_lost(pointer) {
@@ -310,11 +313,22 @@ impl Search<'_> {
     }
     /// What `cell` held at `point`, a place that may have changed it.
     fn cell(&mut self, point: &ProgramPoint, cell: &Address, contexts: &[Context], looped: bool, depth: usize, read: Option<&Address>) -> Result<(), &'static str> {
-        if let Some(read) = read
-            && let Some(earlier) = self.now.read_before_kept(read, &mut None, &contexts[0].facts)
-            && earlier != *read
-        {
-            return self.reason(&earlier, contexts, looped, depth + 1);
+        if let Some(read) = read {
+            // Steps past which a held member kept the cell are not choices.
+            let mut member = None;
+            let mut reached = read.clone();
+            while let Some(earlier) = self.now.read_before_kept(&reached, &mut member, &contexts[0].facts)
+                && earlier != reached
+            {
+                WORK.with(|work| { let mut all = work.get(); all[4] += 1; work.set(all); });
+                reached = earlier;
+                if !is_lost(&reached) {
+                    break;
+                }
+            }
+            if reached != *read {
+                return self.reason(&reached, contexts, looped, depth + 1);
+            }
         }
         if let Some(joined) = point.id().and_then(|id| self.now.joined_since.get(&id)).cloned() {
             for (arm, facts) in joined.arms() {
@@ -329,6 +343,13 @@ impl Search<'_> {
         let (steps, before, entry, id) = point.trial_steps().ok_or("other")?;
         let mut contexts = contexts.to_vec();
         let mut looped = looped;
+        WORK.with(|work| {
+            let mut all = work.get();
+            all[0] += 1;
+            all[1] += steps.len();
+            all[2] = all[2].max(steps.len());
+            work.set(all);
+        });
         for step in steps {
             match &*step {
                 MemoryDerivation::Store { pointer, value, .. } => {
@@ -337,6 +358,7 @@ impl Search<'_> {
                         Some(true) => return self.stored(&value, &contexts, looped, depth),
                         Some(false) => {}
                         None => {
+                            WORK.with(|work| { let mut all = work.get(); all[3] += 1; work.set(all); });
                             let hit = assume(&contexts, pointer, cell, true);
                             self.stored(&value, &hit, looped, depth).map_err(|why| if why == "freed" { "store-may-hit" } else { why })?;
                             contexts = assume(&contexts, pointer, cell, false);
@@ -404,8 +426,12 @@ pub(in crate::kernel) fn lacks_a_reason(state: &ExecutionState, pointer: &Addres
     BUSY.with(|busy| busy.set(true));
     let mut search = Search { now: state, facts, visits: 0, open: Vec::new() };
     let now = [Context { state: None, facts: search.facts.clone(), here: true, same: Vec::new() }];
+    WORK.with(|work| work.set([0; 6]));
+    let start = std::time::Instant::now();
     let result = search.reason(pointer, &now, false, 0);
     let visits = search.visits;
+    let work = WORK.with(Cell::get);
+    eprintln!("DBGW {work:?} {} {} us {}", search.now.resources().facts().iter().count(), start.elapsed().as_micros(), result.is_ok());
     BUSY.with(|busy| busy.set(false));
     match result {
         Ok(()) => {
