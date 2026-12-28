@@ -244,6 +244,28 @@ impl ResourceDescription {
         &self.0.resource_arguments
     }
 
+    /// Compare a required type with the one supplied by a permission.
+    /// This checks the captured arguments without observing model fields.
+    pub(in crate::kernel) fn matches_description(
+        &self,
+        actual: &Self,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.population_arity() == actual.population_arity()
+            && self.family() == actual.family()
+            && self.schema() == actual.schema()
+            && self.resource_arguments() == actual.resource_arguments()
+            && self.arguments().len() == actual.arguments().len()
+            && self
+                .arguments()
+                .iter()
+                .zip(actual.arguments())
+                .all(|(left, right)| {
+                    left == right
+                        || super::resource_field_values_proven_equal(left, right, assumptions)
+                })
+    }
+
     /// Check the full description without requiring an earlier occurrence or
     /// earlier observations. Argument equality uses the same checked relation
     /// as ordinary resource contracts. This supplies no ownership evidence.
