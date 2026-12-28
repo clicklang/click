@@ -4457,3 +4457,4 @@ generated in resource bodies. Speed not measured.
 - 22:54 (real, 12-28): MERGED #8159 (419, 447, item 17). OPENED item 18 (423), branch claude/soundness-loop-new-block.
 - 22:54 (real, 12-28): #8171 = item 18 testing. 425 follow-ups f7aac6d84c + 88b26caa91 on f0b41ea6d2: gate (11,454+5), Clippy ok; regain count running; NEXT LIST. Memory-comparison lead checked by lane 17 too: harmless (44 programs, 0).
 - 22:59 (real, 12-28): 410 and 411 CONFIRMED refused on master bed43e6ec3 (lane 14; 0 of 59 more). #7710 66f8363253: raise-lower 116 vs master 115 (its own test holds the known link).
+- 23:07 (real, 12-28): #8171 queued. Item 21 prepared in w-bytes (c64d5b945c + #8171's head); Clippy running; when 8171 merges: merge master, openp w-bytes pr-byte-copies byte-copies (copy text from held-texts).
