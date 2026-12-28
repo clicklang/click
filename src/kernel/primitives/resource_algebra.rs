@@ -16731,6 +16731,16 @@ impl ResourceFact {
         }
     }
 
+    /// What a view of a body shows of this child. A child held no times, or
+    /// an unknown number, shows nothing.
+    pub fn shown_in_viewed_body(&self, assumptions: &PureFactContext) -> Option<Self> {
+        match self {
+            Self::View(_) => Some(self.clone()),
+            Self::Own(resource, quantity) => stored_quantity_is_positive(quantity, assumptions)
+                .then(|| Self::View(resource.clone())),
+        }
+    }
+
     pub fn memory_own_range(&self) -> Option<&MemoryRange> {
         match self {
             Self::Own(
