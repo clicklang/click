@@ -4065,3 +4065,4 @@ generated in resource bodies. Speed not measured.
 - 05:39 (real, 12-28): 867cc76af9 (419) and 817358a7ab (#8127 repair) CONFLICT in loops.rs (soundness guard): lane 19 merges keeping both guards after 817358a7ab, lane 3 confirms. Order: #8133, #8127 repair, 419; 388 after #8133.
 - 05:40 (real, 12-28): lane 26, 6,000 random: 0 correct lost by 380, stored, 381. False closed 691 / 2 / 155; newly accepted 0 / 38 / 1 (net 14 with all three: call frees one block, stores the other, freed one used; master refuses by losing the name). Stored block must land WITH 381. 525 of 533 remaining block false = row 421. 421 fix: first build wrong, corrected one compiling.
 - 05:42 (real, 12-28): #8130 merged; row 420 fixed (365).
+- 05:43 (real, 12-28): #8131, #8132 merged; master b784c1e1c1. #8133 in CI.
