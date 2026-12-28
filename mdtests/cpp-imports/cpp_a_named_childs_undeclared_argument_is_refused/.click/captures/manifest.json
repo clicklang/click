@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "undeclared_child_argument.cpp": {
+              "compilation_database_sha256": "0044cc62aac77e531838fd20e042372187fb8fe7c04a568d16f75310c20b2f68",
+              "dependencies": {},
+              "logical_source_sha256": "3356d34dca7f2526719ebbebae4136de5772182c28e700827e92d64941f4e60b",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "undeclared_child_argument.cpp",
+                  "-o",
+                  "undeclared_child_argument.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "undeclared_child_argument.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "3356d34dca7f2526719ebbebae4136de5772182c28e700827e92d64941f4e60b"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "undeclared_child_argument.cpp": {
+            "artifact": {
+              "bytes": 3799,
+              "path": ".click/captures/fixture/undeclared_child_argument.cpp.click-cpp.json",
+              "sha256": "ffe6fe112e7e8df2e57b3fbeef01df259642e88403d7e1be64f574fb60700dae"
+            },
+            "identity": "b61641487ef0e33d035f761c8bf02bf8b4eaa48dddb52cd00849ef8e8107ced5",
+            "inputs": {
+              "$unit/undeclared_child_argument.cpp": "3356d34dca7f2526719ebbebae4136de5772182c28e700827e92d64941f4e60b"
+            }
+          }
+        },
+        "unit": "d2825836bbd359a5c59c7be4034b61454df57c92986065c40252a2a57b194414"
+      }
+    }
+  }
+}

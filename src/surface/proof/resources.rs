@@ -3060,6 +3060,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         }
         state.resources().clone()
     };
+    // The other resources held own none of what an owned one opens to.
+    let beside = (!already_unfolded && !opening_view).then(|| resources.clone());
     state = state.with_resource_context(resources);
 
     if already_unfolded && contained_clauses.is_empty() {
@@ -3129,7 +3131,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         // receives loadability and symbolic loads without modifying the
         // certified program memory by installing cached cells into it.
         if materialize_memory && opening.is_none() {
-            let memory = materialize_composite_resource_cells_from_state(
+            let memory = materialize_composite_resource_cells_beside(
+                beside.as_ref(),
                 state.memory().clone(),
                 &naming_point,
                 contained_source,
@@ -5283,6 +5286,27 @@ fn materialize_composite_resource_cells_from_state(
     name_at_entry: bool,
     assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, ClickError> {
+    materialize_composite_resource_cells_beside(
+        None,
+        memory,
+        naming_point,
+        resource_clause,
+        lowered,
+        name_at_entry,
+        assumptions,
+    )
+}
+
+/// The same for a clause of a resource owned `beside` these resources.
+fn materialize_composite_resource_cells_beside(
+    beside: Option<&ResourceContext>,
+    memory: SymbolicMemory,
+    naming_point: &crate::kernel::ProgramPoint,
+    resource_clause: &ResourceClause,
+    lowered: &ResourceFact,
+    name_at_entry: bool,
+    assumptions: &PureFactContext,
+) -> Result<SymbolicMemory, ClickError> {
     let Some((segment, range)) = (match resource_clause {
         ResourceClause::Conditional { .. } => None,
         ResourceClause::Named { .. } => None,
@@ -5300,7 +5324,7 @@ fn materialize_composite_resource_cells_from_state(
         return Ok(memory);
     };
     let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
-    Ok(layout.name_range(memory, naming_point, range, assumptions))
+    Ok(layout.name_range_beside(beside, memory, naming_point, range, assumptions))
 }
 
 #[cfg(test)]

@@ -227,13 +227,18 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
 impl KernelProposition {
     /// Whether this is kernel authority rather than a proof-state fact: a
     /// resource composition, a completed volatile access record, or a
-    /// predicate with no Click spelling. The
+    /// predicate with no Click spelling, alone or quantified. The
     /// kernel holds and checks it like any fact; no surface view presents or
     /// cites it (`docs/internals/raise-lower-principle.md`).
     pub fn is_kernel_authority(&self) -> bool {
         match self {
             Self::ResourceComposition(_) | Self::VolatileAccess(_) => true,
             Self::Predicate { name, .. } => predicate_source_name(name).is_none(),
+            // Opening a hidden pointer quantifies its block's coverage. Only
+            // a claim `defined(...)` states stays a fact under a quantifier.
+            Self::Exists { body, .. } | Self::ForAll { body, .. } => {
+                body.is_kernel_authority() && opaque_bounds_claim(body).is_none()
+            }
             _ => false,
         }
     }

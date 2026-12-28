@@ -5325,12 +5325,6 @@ fn reject_pure_bodies_reading_c_objects(
                 && (name.contains("::") || file_scope_objects.contains(name))
         })
     }
-    fn refusal(kind: &str, name: &str, object: &str) -> ClickError {
-        ClickError::new(format!(
-            "{kind} `{name}` reads the C object `{object}` by name; a {kind} body may read only its parameters, so pass the object's value as an argument"
-        ))
-        .with_kind(ClickErrorKind::Type)
-    }
     for definition in spec_definitions.functions.global_definitions() {
         let Some(body) = definition.body() else {
             continue;
@@ -5338,7 +5332,7 @@ fn reject_pure_bodies_reading_c_objects(
         let mut referenced = BTreeSet::new();
         super::lowering::collect_contract_expression_referenced_names(body, &mut referenced);
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
-            return Err(refusal(
+            return Err(pure_body_reads_c_object(
                 "pure function",
                 generic_instance_source_name(definition.name()),
                 &object,
@@ -5352,10 +5346,27 @@ fn reject_pure_bodies_reading_c_objects(
             &mut referenced,
         );
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
-            return Err(refusal("predicate", definition.name(), &object));
+            return Err(pure_body_reads_c_object(
+                "predicate",
+                definition.name(),
+                &object,
+            ));
         }
     }
     Ok(())
+}
+
+/// The refusal of a pure function or predicate body that names `object`,
+/// which its parameters do not bind.
+pub(in crate::surface) fn pure_body_reads_c_object(
+    kind: &str,
+    name: &str,
+    object: &str,
+) -> ClickError {
+    ClickError::new(format!(
+        "{kind} `{name}` reads the C object `{object}` by name; a {kind} body may read only its parameters, so pass the object's value as an argument"
+    ))
+    .with_kind(ClickErrorKind::Type)
 }
 
 /// Looks up a C definition using the spelling visible to Click. Header-local
