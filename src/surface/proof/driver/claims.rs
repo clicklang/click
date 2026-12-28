@@ -1482,9 +1482,15 @@ impl<'a, 'p>
             surface_tactics.push(ProofTactic::Finish);
             return Ok(Selection::Finish);
         }
+        // An `if` that execution already routed has no join. It shares its
+        // site with the first operation in its arms, whose join is not its own.
         let joined = if matches!(
             deferred.tactic,
-            PostExecutionTactic::Match { .. } | PostExecutionTactic::If { .. }
+            PostExecutionTactic::Match { .. }
+                | PostExecutionTactic::If {
+                    execution_route: None,
+                    ..
+                }
         ) {
             required_outcome(proof)?.checked_return_join(deferred.source_index)
         } else {

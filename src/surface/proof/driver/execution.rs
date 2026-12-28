@@ -25,6 +25,7 @@ pub(in crate::surface::proof) enum Decline {
     Shape,
     /// The structural driver reached this tactic, named with its execution
     /// index, and could not place what its arms or continuation hold there.
+    #[cfg_attr(not(test), expect(dead_code))]
     Unplaced { tactic: &'static str, index: usize },
     /// A C branch arm completed a loop-rule path instead of falling through.
     LoopArmTransfer,
@@ -3247,6 +3248,7 @@ fn interpret_live_region<'a, 'n>(
             }
             InternalProofNode::CallOutcomes {
                 index,
+                source_index,
                 ensuring,
                 payload_bindings,
                 returned_branch,
@@ -3258,26 +3260,17 @@ fn interpret_live_region<'a, 'n>(
                         "`outcomes` requires a maybe-throwing call at the execution frontier",
                     ));
                 }
-                let unplaced = if nested {
-                    Decline::Unplaced {
-                        tactic: "outcomes",
-                        index: *index,
-                    }
-                } else {
-                    Decline::Shape
-                };
-                let at_outcomes = proof.with_execution_tactic_index(*index)?;
+                let at_outcomes = proof
+                    .with_execution_tactic_index(*index)?
+                    .at_source_tactic(*source_index);
                 state = state.replace(at_outcomes.clone());
                 let start = if scoped { &at_outcomes } else { &owner };
                 let Some((split, record)) =
                     at_outcomes.split_focused_call_outcomes(payload_bindings.clone())?
                 else {
-                    if scoped {
-                        return Err(at_outcomes.step_error(
-                            "`outcomes` requires a maybe-throwing call at the execution frontier",
-                        ));
-                    }
-                    return Ok(Err(unplaced));
+                    return Err(at_outcomes.step_error(
+                        "`outcomes` requires a maybe-throwing call at the execution frontier",
+                    ));
                 };
                 let result = driven!(advance_call_outcome_arms(
                     start,

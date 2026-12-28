@@ -2245,7 +2245,7 @@ impl CheckedResourceRewrite {
                     crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                         selected,
                         function.composite_resource_definitions(),
-                        &after_state.program_point(),
+                        crate::kernel::functions::CompositeRead::State(after_state),
                         &after_state.description(),
                         assumptions,
                     )
@@ -6290,6 +6290,9 @@ pub(crate) struct EvidenceTryFrame {
     pub(crate) entry: ExceptionalEntry,
     pub(crate) handler: Arc<ProgramStatement>,
     pub(crate) tail_after_try: Option<Arc<ProgramStatement>>,
+    /// Whether an exception reached this frame, so that its handler runs
+    /// next. Without one, the statements after the `try` do.
+    pub(crate) caught: bool,
 }
 
 /// Source coordinates for a semantic phase with no separate source statement.
@@ -7168,7 +7171,7 @@ fn retain_return_context(
                 crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                     &authority,
                     definition,
-                    &published.program_point(),
+                    crate::kernel::functions::CompositeRead::State(published),
                     &published.description(),
                     executed_under,
                 )
@@ -8403,6 +8406,7 @@ impl ExecutionProofCore {
             };
             match self.evidence_try_stack.last_mut() {
                 Some(frame) if frame.entry == exceptional.entry => {
+                    frame.caught = true;
                     if frame.entry.is_unwind() {
                         frame.handler = handler;
                     }
@@ -8417,6 +8421,7 @@ impl ExecutionProofCore {
                         .filter(|continuation| continuation.exceptional.is_some())
                         .rfind(|continuation| continuation.exceptional.is_some())
                         .and_then(|continuation| continuation.remaining.clone()),
+                    caught: true,
                 }),
             }
         }
@@ -9333,6 +9338,75 @@ impl ExecutionProofCore {
         Ok(())
     }
 
+    /// Where the trace goes from the end of a `try` body: the source and the
+    /// frames still open there. That is the handler if an exception reached
+    /// it, and otherwise the statement after the `try`.
+    fn after_ended_try(&self) -> Option<(Arc<ProgramStatement>, &[EvidenceTryFrame])> {
+        if self.evidence_state.is_none()
+            || self.evidence_source.is_some()
+            || self.evidence_completed
+        {
+            return None;
+        }
+        let mut open = self.evidence_try_stack.as_slice();
+        while let Some((frame, outer)) = open.split_last() {
+            crate::instrumentation::record_deterministic_work(1);
+            open = outer;
+            if frame.caught {
+                return (!frame.entry.is_unwind()).then(|| {
+                    let tail = frame.tail_after_try.clone();
+                    (prepend_shared_source(frame.handler.clone(), tail), open)
+                });
+            }
+            if let Some(tail) = &frame.tail_after_try {
+                return Some((tail.clone(), open));
+            }
+        }
+        None
+    }
+
+    pub fn is_after_ended_try(&self) -> bool {
+        self.after_ended_try().is_some()
+    }
+
+    /// Moves the trace from the end of a `try` body onto the statement that
+    /// runs next. Leaving a `try` runs no statement. Recording a plain
+    /// statement does this itself; a branch or a loop does it first.
+    pub fn leave_ended_try(&mut self) {
+        if let Some((source, open)) = self.after_ended_try() {
+            let open = open.len();
+            self.evidence_try_stack.truncate(open);
+            self.evidence_source = Some(source);
+        }
+    }
+
+    /// Moves the trace into every `try` its source starts with. Entering a
+    /// `try` runs no statement: this keeps the handler and the statements
+    /// after the `try` in a frame, as the first statement of the body does
+    /// when it is recorded. The trace's source is read before the frontier
+    /// moves, so call this first.
+    pub fn enter_leading_tries(&mut self, function: &ProgramFunction) -> Result<(), &'static str> {
+        self.materialize_function_entry()?;
+        self.leave_ended_try();
+        let mut source = self.current_source_shared(function);
+        while let Some((next, tail)) = source.as_deref().map(split_shared_source)
+            && let Some((try_body, entry, handler)) = exceptional_region(&next)
+        {
+            self.evidence_try_stack.push(EvidenceTryFrame {
+                entry,
+                handler,
+                tail_after_try: tail,
+                caught: false,
+            });
+            source = Some(Arc::new(try_body.clone()));
+        }
+        if self.evidence_state.is_none() {
+            self.evidence_state = Some((*self.state).clone());
+        }
+        self.evidence_source = source;
+        Ok(())
+    }
+
     /// A proof at its original checked entry already owns the argument-bound
     /// state. Start its retained trace there when it opens the C frontier.
     pub fn materialize_original_entry(&mut self) {
@@ -9363,6 +9437,7 @@ impl ExecutionProofCore {
         arguments: &[ProgramExpression],
     ) -> Result<LoopControlSources, EvidenceRefusal> {
         let state = self.running_state(function, arguments)?.into_owned();
+        self.leave_ended_try();
         let Some((next, tail)) = self.next_source_statement_and_tail(function) else {
             return Err("loop entry has no source loop".into());
         };
@@ -9454,29 +9529,33 @@ impl ExecutionProofCore {
                 self.evidence_try_stack.pop();
                 return self.try_evidence_source_after(function, proved_statement, normal);
             }
-            let mut handler_source = self.evidence_try_stack.last()?.handler.clone();
-            loop {
-                let (head, tail) = split_shared_source(&handler_source);
-                if matches!(head.as_ref(), ProgramStatement::Skip) {
-                    let Some(next) = tail else { break };
-                    handler_source = next;
-                    continue;
-                }
-                if statements_have_same_source(&head, proved_statement) {
-                    if let Some(frame) = self.evidence_try_stack.last_mut() {
-                        if let Some(tail) = tail {
-                            frame.handler = tail;
-                        } else {
-                            let completed = self
-                                .evidence_try_stack
-                                .pop()
-                                .expect("handler frame just matched");
-                            return Some(completed.tail_after_try);
-                        }
+            let frame = self.evidence_try_stack.last()?;
+            let caught = frame.caught;
+            let mut handler_source = frame.handler.clone();
+            if caught {
+                loop {
+                    let (head, tail) = split_shared_source(&handler_source);
+                    if matches!(head.as_ref(), ProgramStatement::Skip) {
+                        let Some(next) = tail else { break };
+                        handler_source = next;
+                        continue;
                     }
-                    return Some(self.evidence_source.clone());
+                    if statements_have_same_source(&head, proved_statement) {
+                        if let Some(frame) = self.evidence_try_stack.last_mut() {
+                            if let Some(tail) = tail {
+                                frame.handler = tail;
+                            } else {
+                                let completed = self
+                                    .evidence_try_stack
+                                    .pop()
+                                    .expect("handler frame just matched");
+                                return Some(completed.tail_after_try);
+                            }
+                        }
+                        return Some(self.evidence_source.clone());
+                    }
+                    break;
                 }
-                break;
             }
         }
         if let Some((next, tail)) = &next_tail {
@@ -9485,19 +9564,8 @@ impl ExecutionProofCore {
             // rules accept must keep going through them (including whole-
             // `try` theorems and ordinary declares inside `try` bodies).
             if statements_have_same_source(next, proved_statement) {
-                // A body theorem can be the first statement after a nested
-                // try. Linear matching is still authoritative for the
-                // source advance, but consuming that tail also closes the
-                // nested evidence frame; otherwise the following outer
-                // handler/return sees a stale frame and reports no source.
-                if let Some(frame) = self.evidence_try_stack.last()
-                    && let Some(tail_after) = &frame.tail_after_try
-                {
-                    let (tail_head, _) = split_shared_source(tail_after);
-                    if statements_have_same_source(&tail_head, proved_statement) {
-                        self.evidence_try_stack.pop();
-                    }
-                }
+                // While a frame is open the source is the rest of its body,
+                // so an equal statement after the `try` is not this one.
                 return None;
             }
             if let Some((try_body, entry, handler)) = exceptional_region(next) {
@@ -9513,6 +9581,7 @@ impl ExecutionProofCore {
                         entry,
                         handler,
                         tail_after_try: tail.clone(),
+                        caught: false,
                     });
                     return Some(body_tail);
                 }
@@ -9570,6 +9639,7 @@ impl ExecutionProofCore {
                         entry,
                         handler,
                         tail_after_try: tail_tail,
+                        caught: false,
                     };
                     self.evidence_try_stack.pop();
                     if normal && body_tail.is_none() {
@@ -9935,6 +10005,7 @@ impl ExecutionProofCore {
         obligations: &[crate::kernel::ProofObligation],
     ) -> Result<(), EvidenceRefusal> {
         debug_assert_eq!(self.execution_evidence.len(), 1);
+        self.leave_ended_try();
         let (reached, source_after) = self.check_condition_evidence(
             function,
             arguments,
