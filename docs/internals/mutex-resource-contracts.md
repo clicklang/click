@@ -690,6 +690,30 @@ Its summary must forget earlier field and memory observations consistently
 with that mutation. Acquiring again does not recover an old value merely
 because the proof reuses a resource type or name.
 
+### Entry values of shared memory
+
+A function that owns a `mutex_use` or a `subscriber` at entry, directly or
+inside a resource, may not use the value of memory it neither owns nor views
+then. Other threads may write that memory until the function acquires it, so
+the entry value says nothing of the acquired one. The rule covers `requires`,
+`old(...)`, `at(...)` any point but `function.exit`, and what predicates, pure
+functions and clause addresses read. Naming an address reads nothing, so
+`separate(memory(c->value), memory(c->mu))` is accepted, while
+`memory(c->data[0..1])` reads the pointer `c->data`.
+
+A function that needs a protected value can own or view the memory at entry,
+take the protected resource and name its field, or state the fact in the
+resource. Proof bodies need no such rule: each release forgets the protected
+memory, so only a contract can carry an entry value out.
+
+* `mdtests/mutex_contract_states_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_requires_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_with_a_wrapped_right_states_an_entry_value_rejected.md`
+* `mdtests/publication_contract_states_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_states_a_value_it_holds.md`
+* `mdtests/mutex_loop_locks_on_every_pass.md`
+* `mdtests/mutex_loop_keeps_no_value_across_passes_rejected.md`
+
 ### Remaining boundary
 
 A helper can forward `type_of(access.payload)` once per transferred guard

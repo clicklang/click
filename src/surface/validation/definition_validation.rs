@@ -1,4 +1,6 @@
 use super::*;
+mod shared_entry_reads;
+
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::collections::HashSet;
@@ -508,6 +510,7 @@ pub(in crate::surface) fn validate_module_definitions(
             )));
         }
     }
+    let mut shared_rights = None;
     for function in local
         .contract_definitions()
         .iter()
@@ -722,6 +725,20 @@ pub(in crate::surface) fn validate_module_definitions(
 
         refuse_a_place_returned_twice(function)?;
         refuse_a_borrow_spelled_as_two_transfers(function)?;
+        shared_entry_reads::validate(
+            function,
+            shared_rights.get_or_insert_with(|| {
+                shared_entry_reads::SharedRights::new(&resource_definition_map)
+            }),
+            &resource_definition_map,
+            &predicate_definition_map,
+            &click_function_definition_map,
+            SpecDefinitions::of_file(
+                &predicate_environment,
+                &click_function_environment,
+                &file.record_sizes,
+            ),
+        )?;
 
         if function.ensures().is_empty()
             && function.exceptional_ensures().is_empty()
@@ -1836,6 +1853,12 @@ struct ResourceFactRead {
     /// and not a read. The body must hold the whole range: memory it does not
     /// hold can be freed while the resource is folded.
     claimed_range: Option<(ProgramExpression, ProgramExpression)>,
+    /// Whether a contract reads this before its function ends: under `old`,
+    /// or `at` any point but `function.exit`.
+    at_entry: bool,
+    /// Whether this is the load of an array object. As the base of an element
+    /// it gives the element's address and reads nothing itself.
+    array_object: bool,
 }
 
 /// Close the scope of `binders` around `reads`. Outside it a binder's name
@@ -2281,6 +2304,9 @@ struct ResourceReadCollector<'a> {
     resource_name: &'a str,
     visited_predicates: Vec<String>,
     visited_functions: ResourceFunctionReadEffects,
+    /// Collecting a function contract's reads, where `old` and `at` are
+    /// available and a claim that memory is live says nothing of its value.
+    contract: bool,
 }
 
 impl<'a> ResourceReadCollector<'a> {
@@ -2295,7 +2321,72 @@ impl<'a> ResourceReadCollector<'a> {
             resource_name,
             visited_predicates: Vec::new(),
             visited_functions: ResourceFunctionReadEffects::default(),
+            contract: false,
         }
+    }
+
+    /// The reads of one of `function`'s contract clauses.
+    fn for_contract(
+        predicate_definitions: &'a BTreeMap<&'a str, &'a PredicateDefinition>,
+        click_function_definitions: &'a BTreeMap<&'a str, &'a ClickFunctionDefinition>,
+        function: &'a str,
+    ) -> Self {
+        Self {
+            contract: true,
+            ..Self::new(predicate_definitions, click_function_definitions, function)
+        }
+    }
+
+    /// A read whose place no C expression names, so that no clause covers it.
+    fn unmatched(access: &SyntaxTerm, at_entry: bool, reads: &mut Vec<ResourceFactRead>) {
+        let base = ProgramExpression::Variable(SurfaceBinder::fresh().kernel_name());
+        let expression = describe_contract_expression(access);
+        reads.push(ResourceFactRead {
+            base,
+            index: crate::kernel::program_expression::int32_literal(0),
+            written_index: "0".to_owned(),
+            expression,
+            enclosing_range: None,
+            extent: None,
+            dimension: None,
+            position: "fact",
+            claimed_range: None,
+            at_entry,
+            array_object: false,
+        });
+    }
+
+    /// `base` with the state its head names removed, and whether it named one:
+    /// `old(a)[i]` reads `a[i]` in the old state.
+    fn without_recorded_state(base: &SyntaxTerm) -> (&SyntaxTerm, bool) {
+        let mut base = base;
+        let mut recorded = false;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } = base
+        {
+            base = inner;
+            recorded = true;
+        }
+        (base, recorded)
+    }
+
+    /// Read `expression` before the function ends.
+    fn recorded(
+        &mut self,
+        selector: Option<&ProgramPointSelector>,
+        reads: &mut Vec<ResourceFactRead>,
+        read: impl FnOnce(&mut Self, &mut Vec<ResourceFactRead>) -> Result<(), ClickError>,
+    ) -> Result<(), ClickError> {
+        let first = reads.len();
+        read(self, reads)?;
+        if !crate::surface::program_point_can_name_result(selector) {
+            for read in &mut reads[first..] {
+                read.at_entry = true;
+            }
+        }
+        Ok(())
     }
     fn proposition(
         &mut self,
@@ -2334,7 +2425,12 @@ impl<'a> ResourceReadCollector<'a> {
                 pointer: expression,
                 ..
             } => self.expression(expression, reads),
-            SyntaxProposition::At { proposition, .. } => self.proposition(proposition, reads),
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => self.recorded(Some(selector), reads, |collector, reads| {
+                collector.proposition(proposition, reads)
+            }),
             SyntaxProposition::And(left, right)
             | SyntaxProposition::Or(left, right)
             | SyntaxProposition::Implies(left, right) => {
@@ -2441,6 +2537,12 @@ impl<'a> ResourceReadCollector<'a> {
                     return Ok(());
                 };
                 if self.visited_predicates.contains(name) {
+                    if self.contract {
+                        let call = SyntaxTerm::Proposition(Box::new(proposition.clone()));
+                        let at_entry = arguments.iter().any(contains_state_selector);
+                        Self::unmatched(&call, at_entry, reads);
+                        return Ok(());
+                    }
                     return Err(ClickError::new(format!(
                         "resource `{resource_name}` fact cannot use recursive predicate `{name}`"
                     )));
@@ -2466,6 +2568,9 @@ impl<'a> ResourceReadCollector<'a> {
         resource: &ResourceSubject,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract {
+            return Ok(());
+        }
         match resource {
             ResourceSubject::Emp => Ok(()),
             ResourceSubject::Star(left, right) => {
@@ -2485,6 +2590,9 @@ impl<'a> ResourceReadCollector<'a> {
         segment: &ContractSegment,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract {
+            return Ok(());
+        }
         if segment.state != ContractSegmentState::Current {
             return Err(ClickError::new(format!(
                 "resource `{}` fact can claim `viewable(...)` only of memory in the current state",
@@ -2503,6 +2611,8 @@ impl<'a> ResourceReadCollector<'a> {
             dimension: None,
             position: "fact",
             claimed_range: Some((segment.start.clone(), segment.end.clone())),
+            at_entry: false,
+            array_object: false,
         });
         Ok(())
     }
@@ -2537,10 +2647,15 @@ impl<'a> ResourceReadCollector<'a> {
             let first = reads.len();
             collect_clause_base_reads(&segment.base, reads);
             placed(reads, first, "base");
-            let first = reads.len();
+            let bounds = reads.len();
             collect_resource_fact_reads_from_program_expression(&segment.start, reads);
             collect_resource_fact_reads_from_program_expression(&segment.end, reads);
-            placed(reads, first, "bound");
+            placed(reads, bounds, "bound");
+            if segment.state == ContractSegmentState::Old {
+                for read in &mut reads[first..] {
+                    read.at_entry = true;
+                }
+            }
         }
         match clause {
             ResourceClause::Conditional {
@@ -2602,8 +2717,34 @@ impl<'a> ResourceReadCollector<'a> {
         resource: &ResourceSubject,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract
+            && let ResourceSubject::At { selector, resource } = resource
+        {
+            return self.recorded(Some(selector), reads, |collector, reads| {
+                collector.subject(resource, reads)
+            });
+        }
+        if self.contract
+            && let ResourceSubject::Star(left, right) = resource
+        {
+            self.subject(left, reads)?;
+            return self.subject(right, reads);
+        }
         try_for_each_resource_input(resource, &mut |input| match input {
             ResourceInput::Expression(argument) => self.expression(argument, reads),
+            ResourceInput::Segment(segment) if self.contract => {
+                let first = reads.len();
+                collect_clause_base_reads(&segment.base, reads);
+                for bound in [&segment.start, &segment.end] {
+                    collect_resource_fact_reads_from_program_expression(bound, reads);
+                }
+                if segment.state == ContractSegmentState::Old {
+                    reads[first..]
+                        .iter_mut()
+                        .for_each(|read| read.at_entry = true);
+                }
+                Ok(())
+            }
             ResourceInput::Segment(segment) => {
                 collect_resource_fact_reads_from_contract_segment(segment, reads);
                 Ok(())
@@ -2657,8 +2798,34 @@ impl<'a> ResourceReadCollector<'a> {
                 ..
             }
             | SyntaxTerm::MemoryLoad { .. } => {
-                let load = self.matchable(expression, expression)?;
+                let load = match self.matchable(expression, expression) {
+                    Err(_) if self.contract => {
+                        // The address reads what it reads; the load itself is
+                        // of a state its own pointer may select.
+                        let (SyntaxTerm::MemoryLoad { pointer, .. }
+                        | SyntaxTerm::CUnary {
+                            operand: pointer, ..
+                        }) = expression
+                        else {
+                            unreachable!("matched as a load above");
+                        };
+                        self.expression(pointer, reads)?;
+                        Self::unmatched(expression, argument_names_recorded_state(pointer), reads);
+                        return Ok(());
+                    }
+                    load => load?,
+                };
                 collect_resource_fact_reads_from_program_expression(&load, reads);
+                Ok(())
+            }
+            // An address reads what forming it reads, not the place it names.
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
+                ..
+            } if self.contract
+                && let Some(address) = contract_expression_as_program_expression(expression) =>
+            {
+                collect_resource_fact_reads_from_program_expression(&address, reads);
                 Ok(())
             }
             SyntaxTerm::CUnary { operand: inner, .. } | SyntaxTerm::Negate(inner) => {
@@ -2721,6 +2888,18 @@ impl<'a> ResourceReadCollector<'a> {
                 }
                 Ok(())
             }
+            SyntaxTerm::Old(inner) if self.contract => {
+                self.recorded(None, reads, |collector, reads| {
+                    collector.expression(inner, reads)
+                })
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } if self.contract => self.recorded(Some(selector), reads, |collector, reads| {
+                collector.expression(expression, reads)
+            }),
+            SyntaxTerm::Exact(inner) if self.contract => self.expression(inner, reads),
             SyntaxTerm::Old(_) => Err(ClickError::new(format!(
                 "`old(...)` is not available inside resource `{resource_name}` fact"
             ))),
@@ -2749,8 +2928,23 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::Index(base, index) => {
                 self.expression(base, reads)?;
                 self.expression(index, reads)?;
-                let base = self.matchable(base, expression)?;
-                let index = self.matchable(index, expression)?;
+                let (base, at_entry) = if self.contract {
+                    Self::without_recorded_state(base)
+                } else {
+                    (base.as_ref(), false)
+                };
+                let (base, index) = match (
+                    self.matchable(base, expression),
+                    self.matchable(index, expression),
+                ) {
+                    (Ok(base), Ok(index)) => (base, index),
+                    _ if self.contract => {
+                        let at_entry = at_entry || contains_state_selector(base);
+                        Self::unmatched(expression, at_entry, reads);
+                        return Ok(());
+                    }
+                    (base, index) => (base?, index?),
+                };
                 reads.push(ResourceFactRead {
                     expression: describe_contract_expression(expression),
                     base,
@@ -2761,6 +2955,8 @@ impl<'a> ResourceReadCollector<'a> {
                     dimension: None,
                     position: "fact",
                     claimed_range: None,
+                    at_entry,
+                    array_object: false,
                 });
                 Ok(())
             }
@@ -2814,7 +3010,7 @@ impl<'a> ResourceReadCollector<'a> {
                     Some(ProgramExpression::TypedLoad { value_type, .. })
                         if value_type == *array_type && value_type.array_parts().is_some()
                 );
-                if !whole_array {
+                if !whole_array || self.contract {
                     collect_resource_fact_reads_from_program_expression(lowered, reads);
                     return Ok(());
                 }
@@ -2836,6 +3032,8 @@ impl<'a> ResourceReadCollector<'a> {
                         dimension: Some(parts.map_or(0, |(_, length)| length)),
                         position: "fact",
                         claimed_range: None,
+                        at_entry: false,
+                        array_object: false,
                     });
                 }
                 Ok(())
@@ -2861,6 +3059,10 @@ impl<'a> ResourceReadCollector<'a> {
                     return Ok(());
                 }
                 if self.visited_functions.active.contains(name) {
+                    if self.contract {
+                        Self::unmatched(expression, contains_state_selector(expression), reads);
+                        return Ok(());
+                    }
                     return Err(ClickError::new(format!(
                         "resource `{resource_name}` fact cannot use recursive function `{name}`"
                     )));
@@ -3082,6 +3284,11 @@ fn direct_memory_read(expression: &ProgramExpression) -> Option<ResourceFactRead
         dimension: None,
         position: "fact",
         claimed_range: None,
+        at_entry: false,
+        array_object: matches!(
+            expression,
+            ProgramExpression::TypedLoad { value_type, .. } if value_type.array_parts().is_some()
+        ),
     })
 }
 
@@ -4045,6 +4252,8 @@ mod read_authority_tests {
             dimension: None,
             position: "fact",
             claimed_range: None,
+            at_entry: false,
+            array_object: false,
         }
     }
 

@@ -89,3 +89,39 @@ fn predicate_cycle_check_reads_each_body_once() {
         assert!(pair[1] <= 3 * pair[0], "predicate cycle costs: {costs:?}");
     }
 }
+
+#[test]
+fn entry_reads_of_a_contract_that_can_lock_are_checked_once_each() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        // Every parameter's cell is owned and read, beside unrelated
+        // resources, half of which hold a right.
+        let parameters = (0..size).map(|i| format!(", int32* p{i}"));
+        let clauses = (0..size).map(|i| {
+            format!("owns p{i}[0..1]; requires p{i}[0] == {i}; ensures p{i}[0] == old(p{i}[0]);")
+        });
+        let resources = (0..size).map(|i| match i % 2 {
+            0 => format!("resource r{i}(m: void*) {{ owns mutex_use(m); }}"),
+            _ => format!("resource r{i}(m: void*) {{ owns r{}(m); }}", i - 1),
+        });
+        let source = format!(
+            "{} int32 f(void* m{}) {{ owns mutex_use(m); {} }}",
+            resources.collect::<String>(),
+            parameters.collect::<String>(),
+            clauses.collect::<String>(),
+        );
+        let file = parser::parse(&source).unwrap();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            validate_click_definitions(&file)
+        });
+        result.unwrap();
+        costs.push(work);
+    }
+    for pair in costs.windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}
