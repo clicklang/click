@@ -285,6 +285,24 @@ value, so nothing is looked back for. A loop counts as making a block when it
 allocates, or calls a function that returns an allocation or a resource that may
 hold one, such as an abstract one
 (`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
+Storing a new block's pointer has the same effect on reads that may be of that
+cell, such as `a[k]` after `a[0] = n`
+(`mdtests/a_stored_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointer.md`).
+Facts such as `0 < k` that place the read elsewhere allow the comparison, as
+does overwriting the cell first. Click looks back through at most 16 memory
+steps for this, and not past a loop, a join of branches or a call
+(`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
+A loop that stores a pointer or copies an object while a new block exists, and a
+call given a new block's pointer, count as storing it
+(`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
+A pointer returned by a call that was given a new block may be to that block, and
+so may one in a record it returns, unless the contract says which older pointer it
+is, as `ensures result == q` does
+(`mdtests/a_new_block_a_call_may_return_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
@@ -301,14 +319,52 @@ known; `q != n` does not say that. Knowing that the two addresses are equal
 does not allow the comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
+Integers made from two such pointers are checked where they are used together:
+`(uintptr_t)q == (uintptr_t)n`, `(uintptr_t)n - (uintptr_t)q`, and a call given
+both are refused with `use together of integers made from a new allocation and
+from a pointer that is not shown to point to a live object`
+(`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_compared.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
+A 64-bit integer read from memory counts as made from every pointer whose integer
+the last 16 memory steps may have stored there, as `u[k]` does after
+`u[0] = (uintptr_t)n`. Facts that place the read elsewhere, or overwriting the cell
+first, exclude that store
+(`mdtests/an_integer_of_a_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointers.md`,
+`mdtests/integers_apart_from_a_stored_one_of_a_new_block_are_compared.md`).
+Converting a pointer to a block a call returned, when nothing shows the block
+still live, is refused by itself
+(`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
+
+For these integers and for the pointers, a folded resource held or viewed shows its
+argument live when its body owns some byte of the object it points to or its
+allocation, always or unless the pointer is null, or passes it to a resource that
+does. Every arm of a `match` must do so or state that it is null. Owning
+`allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
+that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
+the first 8 viewed
+(`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_new_block_is_compared_with_a_pointer_any_held_resource_shows_live.md`,
+`mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
+`mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
+
 Known unsound gaps remain, where the verifier does not see that one side is a
 new allocation or does not check the comparison:
 
 - in a function given both pointers, or that reads them from memory;
 - with a pointer known to have only the same address as the new one, by
   `(uintptr_t)k == (uintptr_t)n`;
-- in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may
-  still take the pointers to differ;
+- of integers made from the two, when the verifier no longer sees which pointer
+  an integer came from: it was converted in a called function or returned by
+  one, converted in a loop and used after it, kept in memory across a call, a
+  loop or a join of branches, or stored in memory in fewer than 64 bits, or the
+  pointer is past the first 256 terms of the integer's value;
+- of integers whose bytes were copied from the pointers, as by
+  `memcpy(&b, &n, sizeof(b))`;
+- of the two integers after each is converted to floating point, as in
+  `(double)(uintptr_t)q == (double)(uintptr_t)n`;
+- of each integer with a third one, as in
+  `x == (uintptr_t)q && x == (uintptr_t)n`;
 - of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch

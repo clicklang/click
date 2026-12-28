@@ -6724,6 +6724,14 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from the start of a freed block, as the block
+    /// was named when it was freed. One keyed lookup.
+    pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
+        self.heap
+            .deallocated_allocations
+            .contains_key(&pointer.object_base())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
@@ -6732,6 +6740,27 @@ impl SymbolicMemory {
             .returned_allocations
             .contains(&pointer.object_base())
             || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether `pointer` is formed from a pointer to a new block, or from one a
+    /// call returned, itself or in a record, that may be to a new block the call
+    /// was given. Two more keyed lookups than [`Self::is_new_heap_object`].
+    pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
+        let returned = &self.heap.possibly_returned_arguments;
+        self.is_new_heap_object(pointer)
+            || returned.contains(&pointer.object_base())
+            || matches!(&pointer.base, AddressBase::Load(load) | AddressBase::SliceData(load)
+            if returned.contains(&Address::new(
+                load.cell().base.clone(),
+                AddressOffset::constant(0),
+            )))
+    }
+
+    /// Whether this function has made or received a block.
+    pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
+        !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || !self.heap.live_allocations.is_empty()
     }
 
     /// Stands in the returned allocations for new blocks that no address names:
@@ -6743,7 +6772,7 @@ impl SymbolicMemory {
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_starts(vec![Self::some_unnamed_block()])
+        self.with_returned_pointers(vec![Self::some_unnamed_block()], None)
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
@@ -6772,19 +6801,44 @@ impl SymbolicMemory {
                 && self.heap.live_allocations.contains_key(&start)
     }
 
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
+    }
+
     /// Records that each of `starts` may be the start of a block a call
-    /// returned. No byte changes.
-    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+    /// returned, and that `argument`, a pointer or record it returned, may be to
+    /// or hold a pointer to a new block it was given. No byte changes.
+    pub(in crate::kernel) fn with_returned_pointers(
+        mut self,
+        starts: Vec<Address>,
+        argument: Option<Address>,
+    ) -> Self {
         if starts
             .iter()
             .all(|start| self.heap.returned_allocations.contains(start))
+            && argument
+                .as_ref()
+                .is_none_or(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
         {
             return self;
         }
         let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .returned_allocations
-            .extend(starts);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations.extend(starts);
+        heap.possibly_returned_arguments.extend(argument);
         record_memory_derivation(
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
@@ -7873,6 +7927,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
         );
+        let possibly_returned_arguments = union_of_arm_sets(
+            &first.heap.possibly_returned_arguments,
+            others
+                .iter()
+                .map(|memory| &memory.heap.possibly_returned_arguments),
+        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -8131,6 +8191,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            possibly_returned_arguments,
             effective_types,
             sealed_allocations,
         });
@@ -9978,6 +10039,16 @@ impl SymbolicMemory {
         // reallocates the shared overlay map.
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
+        }
+        // A read at a place not known to be this one may still give the block.
+        if let Some(stored) = value.value().pointer()
+            && self.may_be_a_named_new_block(stored.address())
+            && !self.may_have_an_unnamed_new_block()
+            && !block_is_never_address_taken_local(&pointer.base)
+        {
+            Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
         }
         record_memory_derivation(
             &mut self,
@@ -13890,6 +13961,16 @@ impl ExecutionState {
         self
     }
 
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
+        self
+    }
+
     pub(in crate::kernel) fn enclosing_frame_holds_locals(&self) -> bool {
         self.enclosing_frame_holds_locals
     }
@@ -14025,9 +14106,9 @@ impl ExecutionState {
             self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"
         );
+        self.keep_held_since_over(&source, &view);
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
-        self.keep_held_since_over(&source, &view);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -14350,7 +14431,8 @@ impl ExecutionState {
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();
-        fresh.held_since = state.held_since.clone();
+        // It holds nothing itself, so a record is of what `state` holds.
+        fresh.held_since = state.held_since_or_started();
         fresh
     }
 

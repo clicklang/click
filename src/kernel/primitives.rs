@@ -406,9 +406,10 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
-mod held_since;
+pub(in crate::kernel) mod held_since;
+mod opened_extent;
 pub(in crate::kernel) use held_since::HeldSince;
-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
+pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -5500,6 +5501,8 @@ pub enum SpecResource {
     Instance {
         identity: InstanceId,
         at_entry: bool,
+        /// The definitions a description of it consults.
+        definitions: DescriptionDefinitions,
     },
     Value(Resource),
     Memory {
@@ -6639,6 +6642,15 @@ impl AggregateLayout {
         self.program_type
     }
 
+    /// Whether a field is not a number or `bool`: a pointer, or a union, array or
+    /// record, which may hold one.
+    pub(in crate::kernel) fn may_hold_a_pointer(&self) -> bool {
+        !self.unions.is_empty()
+            || self.fields.iter().any(|field| {
+                !field.program_type.is_numeric_scalar() && field.program_type != ProgramType::Bool
+            })
+    }
+
     pub fn record_type(&self) -> Option<ProgramType> {
         self.program_type.record_name().map(|_| self.program_type)
     }
@@ -7194,6 +7206,10 @@ pub struct CompositeResourceDefinition {
     /// owns, so that nothing can change it while the instance is held folded.
     /// Computed with `footprint_reads_memory`.
     pub(super) footprint_reads_only_owned_cells: bool,
+    /// By argument position, whether owning a folded instance shows that
+    /// pointer argument live or null. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) shown_arguments: Vec<bool>,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -8215,6 +8231,12 @@ pub enum UndefinedBehavior {
     /// a pointer to no object shown live. Were they equal, the pointer would be
     /// one kept from a block since freed.
     PossiblyStaleComparison,
+    /// A pointer to a block a call returned, not shown to be still live, is
+    /// converted to an integer.
+    PossiblyStaleConversion,
+    /// An operation on integers made from a new allocation and from a pointer
+    /// to no object shown live.
+    PossiblyStaleIntegers,
     /// The same for a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
@@ -8283,6 +8305,15 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
+                 that is not shown to be still live: its value is indeterminate once the block is \
+                 freed; convert it before, or own or view the block"
+                .to_string(),
+            Self::PossiblyStaleIntegers => "use together of integers made from a new allocation \
+                 and from a pointer that is not shown to point to a live object: if the pointers \
+                 are equal, it may have been kept from a freed block, and its value is then \
+                 indeterminate; own or view its object, or show it null"
                 .to_string(),
             Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
                  is not shown to point to a live object: if they are equal, it may have been kept \
@@ -10233,6 +10264,10 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// Pointers a call returned that may be to a new block it was given, and the
+    /// records it returned that may hold one. Unlike a pointer in
+    /// `returned_allocations`, such a pointer may also be an older one.
+    pub(super) possibly_returned_arguments: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10259,6 +10294,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.returned_allocations.is_empty() {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
+        }
+        if !self.possibly_returned_arguments.is_empty() {
+            "possibly_returned_arguments".hash(state);
+            self.possibly_returned_arguments.hash(state);
         }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
@@ -10308,6 +10347,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
         } = self;
@@ -10370,6 +10410,10 @@ impl HeapMemory {
             && self
                 .returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
+            && self.possibly_returned_arguments.eq_relative_to(
+                &other.possibly_returned_arguments,
+                &base.possibly_returned_arguments,
+            )
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
@@ -12078,6 +12122,9 @@ pub struct ExecutionState {
     /// something memory-independent and has never been given a memory.
     pub(super) at: Option<StateAt>,
     pub(super) resources: ResourceContext,
+    /// The definitions, sorted by name, of the function this path runs in:
+    /// what its folded resources mean. `None` tells nothing about them.
+    pub(super) resource_definitions: Option<Arc<[CompositeResourceDefinition]>>,
     /// Active stable-view authority. `None` is the canonical empty ledger so
     /// independently constructed states retain ordinary structural equality.
     pub(super) borrow_ledger: Option<super::borrows::BorrowLedger>,
@@ -12223,6 +12270,8 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // The function's own, the same on all its paths.
+            resource_definitions: _,
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
@@ -13562,6 +13611,9 @@ pub(super) struct ResourceContextIndex {
     pub(super) owned_composites_by_pointer_argument: PersistentMap<Address, ResourceEntryIds>,
     pub(super) owned_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
     pub(super) viewed_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// Viewed folded composites and instances keyed by each C pointer argument
+    /// they name.
+    pub(super) viewed_folded_by_pointer_argument: PersistentMap<Address, ResourceEntryIds>,
     /// Owned unit heads with exactly one argument, a nominal heap pointer.
     /// The count for a typed family can cover its whole shape without
     /// enumerating the occurrences the caller kept.

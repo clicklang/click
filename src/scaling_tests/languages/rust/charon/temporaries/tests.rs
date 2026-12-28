@@ -266,3 +266,105 @@ fn vector_receivers_require_an_isolated_conversion() {
         assert!(work >= n && work < 32 * n, "n={n}, work={work}");
     }
 }
+
+/// The receiver is evaluated before an inline observer argument. The
+/// conversion and its one copy must be private to this access.
+#[test]
+fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
+    use crate::languages::rust::{names, test_support::mir_function};
+    let mut len = names::qualified_name(["Vec", "len"]);
+    names::push_type_argument(&mut len, "u32");
+    let mut receiver = place("v");
+    receiver.value_type = Type::Reference {
+        mutable: false,
+        pointee: Box::new(Type::Vec {
+            element: Box::new(Type::U32),
+        }),
+    };
+    let slice = Type::Reference {
+        mutable: false,
+        pointee: Box::new(Type::Slice {
+            element: Box::new(Type::U32),
+        }),
+    };
+    let methods = [
+        ("Vec::deref", "Vec::deref"),
+        ("Vec::len", len.as_str()),
+        ("Vec::split_at", "split"),
+        ("Vec::get", "get"),
+    ]
+    .map(|(method, name)| {
+        let mut f = mir_function(name, vec![receiver.clone()], vec![], vec![]);
+        f.core_method = Some(method.into());
+        f.return_type = if method == "Vec::deref" {
+            slice.clone()
+        } else {
+            Type::Usize
+        };
+        (name.to_owned(), f)
+    })
+    .into_iter()
+    .collect();
+    let call = |name: &str, args, dest: &str, target| T::Call {
+        function: callee(name, false),
+        arguments: args,
+        destination: Some(dest.into()),
+        target,
+        result: None,
+        owned_arguments: vec![],
+    };
+    for (n, native) in [8, 64, 512]
+        .into_iter()
+        .flat_map(|n| [(n, false), (n, true)])
+    {
+        let mut blocks = vec![block(
+            vec![],
+            call("Vec::deref", vec![local("v")], "deref", 1),
+        )];
+        for i in 1..=n {
+            blocks.push(block(
+                vec![],
+                call(&len, vec![local("v")], &format!("n{i}"), i + 1),
+            ));
+        }
+        let mut locals = vec![place("deref")];
+        let (access, saved, input) = if native {
+            (
+                "get",
+                "deref",
+                E::Borrow {
+                    place: Box::new(local("deref")),
+                    value_type: slice.clone(),
+                },
+            )
+        } else {
+            blocks[1].statements.push(assign("copy", local("deref")));
+            locals.push(place("copy"));
+            ("split", "copy", local("copy"))
+        };
+        blocks.push(block(
+            vec![],
+            call(access, vec![input, local("n1")], "result", n + 2),
+        ));
+        blocks.push(block(vec![], T::Return));
+        let temps = locals.iter().map(|p| p.name.clone()).collect();
+        let mut reused = blocks.clone();
+        reused[n + 2].statements.push(assign("other", local(saved)));
+        assert!(
+            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+                .is_err()
+        );
+        let (nested, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap()
+        });
+        assert!(nested.is_empty());
+        assert_eq!(locals.len(), 1);
+        assert_eq!(locals[0].value_type, receiver.value_type);
+        let site = usize::from(!native);
+        assert!(matches!(&blocks[site].statements[0],
+            S::Assign { target: E::Local { name: dest }, value: E::Local { name } }
+            if name == "v" && dest == saved));
+        assert!(matches!(blocks[0].terminator, T::Goto { target: 1 }));
+        assert!(work >= n && work <= 8 * n + 12, "n={n}, work={work}");
+    }
+}

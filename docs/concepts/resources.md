@@ -419,8 +419,13 @@ given the token may therefore change any memory the caller does not keep.
 Abstract resources currently have exact-match behavior only. They do not split,
 rejoin, imply other resources, authorize C statements, or define custom algebra
 rules. Resource arguments currently support current-state C expressions such as
-parameters, constants, arithmetic, pointer expressions, and indexes. Arguments
-are checked against the types declared in the resource definition.
+parameters, constants, arithmetic, pointer expressions, and indexes.
+Function contracts can also use a specification function's result in
+an argument or combine it with `+`, `-`, `*`, `/` and `%`. In
+[`observed_resource_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/observed_resource_arguments.md)
+the argument `key(old(*p)) / 2u64` selects the original ticket after a
+write through `p`. Arguments are checked against the types declared in
+the resource definition.
 A matching `constructs` clause authorizes
 `create(open_fd(result))` at the function outcome. See
 [Creating abstract tokens](../reference/tactics/index.md#creating-abstract-tokens).
@@ -2100,7 +2105,14 @@ Click implements:
   a resource instance the proof just folded and a cell owned beside it;
   only a memory operand may instead lie inside a larger owned range. A
   viewed field or two references to the same owned field cannot justify
-  that separation,
+  that separation. Inside `with(R(p))` the open resource and what its body
+  exposes describe the same bytes, so neither is separate from the other;
+  `R(p)` stays separate from what was held beside it when the block began,
+  until a step writes memory: the body may then cover more. When the block
+  closes over exactly the cells and folded resources it opened, `R(p)` covers
+  what it did before the block and keeps its separations, whatever was written.
+  State a separation from a neighbour that the block folds or unfolds before
+  that change,
 - composite resources project direct `contains(parent, child)` facts for owned
   contained resources and direct `separate(child1, child2)` facts for owned
   sibling resources without exposing the hidden owned resource facts,

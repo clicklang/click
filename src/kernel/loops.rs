@@ -1112,6 +1112,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
         returns_record: _,
+        resource_definitions: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3819,6 +3820,8 @@ fn loop_exit_state_difference(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
+        // The function's own, the same on every path.
+        resource_definitions: _,
         maybe_freed: _,
         thread_ledger,
         mutex_ledger,
@@ -5901,7 +5904,9 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept,
-        may_leave_a_block,
+        may_leave_a_block
+            || entry_state.memory().has_a_new_block()
+                && statement_may_store_a_new_block(body, entry_state, &escaped),
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -9158,6 +9163,44 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().may_be_a_named_new_block(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 pub(super) fn statement_may_write_memory(

@@ -3791,6 +3791,41 @@ fn is_deferred_conditional_resource_effect_outcome(outcome: &FunctionOutcome) ->
     )
 }
 
+/// Whether a call that writes memory is given a pointer to a new block that is
+/// still there afterwards, because the caller keeps the allocation or lends it.
+/// The callee may leave the pointer in what it writes.
+fn call_may_store_a_new_argument(
+    interface: &FunctionContractInterface,
+    arguments: &VerifiedCallArguments,
+    entry_state: &ExecutionState,
+    caller_frame: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    let lends_an_allocation = || {
+        interface.resource_ensures.iter().any(|clause| {
+            clause.access() == ResourceAccessMode::Own
+                && clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                && interface
+                    .resource_requires()
+                    .iter()
+                    .any(|required| required.term() == clause.term())
+        })
+    };
+    arguments
+        .native_values()
+        .into_iter()
+        .flatten()
+        .any(|argument| {
+            matches!(argument, ProgramValue::Pointer(pointer)
+                if entry_state.memory().may_be_a_named_new_block(pointer.address())
+                    && (!entry_state.memory().is_new_heap_object(pointer.address())
+                        || caller_frame
+                        .owned_allocation_at(&pointer.address().object_base(), assumptions)
+                        .is_some()
+                        || lends_an_allocation()))
+        })
+}
+
 fn execute_verified_function_applications_with_suspension(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -4281,13 +4316,21 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             )
             .with_caller_before_transfer(caller_state.resources())
-            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
-                clause.may_hide_a_block(|name| {
-                    interface
-                        .composite_resource_definition(name)
-                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-                })
-            }));
+            .with_unnamed_block_if(
+                interface.resource_ensures.iter().any(|clause| {
+                    clause.may_hide_a_block(|name| {
+                        interface
+                            .composite_resource_definition(name)
+                            .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                    })
+                }) || call_may_store_a_new_argument(
+                    interface,
+                    &argument_values,
+                    &entry_state,
+                    &caller_frame,
+                    &effective_assumptions,
+                ),
+            );
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -5593,7 +5636,29 @@ fn execute_verified_function_applications_with_suspension(
             })
             .map(|pointer| pointer.object_base())
             .collect();
-        memory = memory.with_returned_starts(returned);
+        // The callee may return a pointer it was given or read, itself or in a
+        // record, whatever its contract says of the result.
+        let entry_memory = entry_state.memory();
+        let given_a_new_block = !application.statement_free
+            && (entry_memory.may_have_an_unnamed_new_block()
+                || argument_values
+                    .native_values()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|argument| argument.pointer())
+                    .any(|argument| entry_memory.may_be_a_named_new_block(argument.address())));
+        let argument = result
+            .pointer()
+            .map(|pointer| pointer.address())
+            .filter(|pointer| {
+                given_a_new_block
+                    && (**pointer == Address::symbolic(result_identity)
+                        || interface
+                            .return_aggregate_layout()
+                            .is_some_and(AggregateLayout::may_hold_a_pointer))
+            })
+            .cloned();
+        memory = memory.with_returned_pointers(returned, argument);
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
@@ -6978,6 +7043,20 @@ fn coerce_native_arguments(
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
+    // A callee can compare them, and does not see where they came from.
+    for (index, left) in native_arguments.iter().enumerate() {
+        for right in &native_arguments[index + 1..] {
+            if super::eval::operators::combines_possibly_stale_integers(
+                caller_state,
+                [left, right],
+                assumptions,
+            ) {
+                return Err(FunctionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleIntegers,
+                ));
+            }
+        }
+    }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,
@@ -7609,7 +7688,7 @@ fn prepare_verified_function_call<'a>(
             });
         if original_flat_partition {
             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
-                caller_state.resources().clone(),
+                caller_state.held_partition(assumptions),
             )));
         }
     }
@@ -12398,6 +12477,10 @@ fn apply_verified_heap_allocation_delta(
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
     let output_point = output_state.program_point();
+    // The caller keeps no allocation through a member whose body it opened:
+    // the call can have consumed it out of that body.
+    let preserved_caller_resources =
+        &mutex_state.without_open_members(preserved_caller_resources, assumptions);
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -13267,8 +13350,58 @@ fn candidate_planning_resources(
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    bindings: &super::borrows::BorrowBindings,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
+    if !call_supplier_selection::search_enabled() || !caller_resources.has_folded_composites() {
+        return caller_resources.clone();
+    }
+    // A closed scope can leave the caller's index a step behind its registered
+    // state. A body opened from that index would miss its symbolic ranges.
+    let mut resources = caller_resources.fork_with_equalities(assumptions);
+    let is_viewed_composite = |requirement: &CheckedResourceFact| {
+        requirement.fact.is_view()
+            && matches!(requirement.fact.resource(), Resource::Composite { .. })
+    };
+    // Heads this call takes or borrows whole. They stay folded: a lent head
+    // backs every view of its body, and a taken one leaves nothing to lend.
+    // Built only for a view that a folded resource publishes.
+    let whole_heads = std::cell::OnceCell::<BTreeSet<ResourceOccurrenceId>>::new();
+    let is_used_whole = |support: ResourceOccurrenceId| {
+        whole_heads
+            .get_or_init(|| {
+                requirements
+                    .iter()
+                    .filter(|requirement| {
+                        matches!(requirement.fact.resource(), Resource::Composite { .. })
+                    })
+                    .filter_map(|requirement| {
+                        caller_resources
+                            .directly_supporting_owned_entry(&requirement.fact, assumptions)
+                    })
+                    .map(|(support, _)| support)
+                    .collect()
+            })
+            .contains(&support)
+    };
+    // A view a folded resource publishes is readable, but its bytes are lent
+    // from the body. That one resource has to be opened, unless the call
+    // uses it whole, the view is already a borrow, or it describes no cells.
+    let publishing_head = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
+        let (support, owner) =
+            resources.directly_supporting_owned_entry(&requirement.fact, assumptions)?;
+        (requirement.fact.is_view()
+            && matches!(owner.resource(), Resource::Composite { .. })
+            && !bindings.holds(support)
+            && bindings
+                .select_bound_view(&requirement.fact, resources, assumptions)
+                .is_none()
+            && !requirement.fact.memory_range().is_some_and(|range| {
+                super::primitives::memory_range_is_proven_empty(range, assumptions)
+            })
+            && !is_used_whole(support))
+        .then(|| owner.clone())
+    };
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
         resources
             .directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -13278,10 +13411,23 @@ fn candidate_planning_resources(
                     .view_occurrences_for_fact(&requirement.fact, assumptions)
                     .is_empty())
     };
-    let mut resources = caller_resources.clone();
-    if !call_supplier_selection::search_enabled() || !resources.has_folded_composites() {
-        return resources;
-    }
+    let opens = |resources: &ResourceContext,
+                 composite: &ResourceFact,
+                 requirement: &CheckedResourceFact| {
+        crate::instrumentation::record_deterministic_work(1);
+        expand_composite_resource_fact(resources, composite, definitions, at, assumptions)
+            .filter(|expanded| {
+                supported(expanded, requirement) && publishing_head(expanded, requirement).is_none()
+            })
+            .map(|expanded| (expanded, composite.clone()))
+    };
+    let is_openable = |fact: &ResourceFact| {
+        fact.is_own()
+            && matches!(fact.resource(), Resource::Composite { name, .. }
+            if definitions.iter().any(|definition| {
+                definition.name() == name && !definition.is_recursive()
+            }))
+    };
     for requirement in requirements {
         // A viewed composite requirement is lent folded, through the checked
         // composite backing, so opening it here would destroy the head that
@@ -13289,31 +13435,25 @@ fn candidate_planning_resources(
         // transferred, not lent: a held composite that contains it one level
         // down is opened to supply it, exactly as the definitional route
         // consumes it (the caller keeps the other pieces and refolds).
-        if (requirement.fact.is_view()
-            && matches!(requirement.fact.resource(), Resource::Composite { .. }))
-            || supported(&resources, requirement)
-        {
+        if is_viewed_composite(requirement) {
             continue;
         }
         // Exactly one level, and only the composite that actually answers
         // this requirement: an expansion that does not supply it is not a
         // reason to destroy its packaging.
-        let opened = resources
-            .facts()
-            .iter()
-            .filter(|fact| {
-                fact.is_own()
-                    && matches!(fact.resource(), Resource::Composite { name, .. }
-                    if definitions.iter().any(|definition| {
-                        definition.name() == name && !definition.is_recursive()
-                    }))
-            })
-            .find_map(|composite| {
-                crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
-                    .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite.clone()))
-            });
+        let opened = if let Some(head) = publishing_head(&resources, requirement) {
+            is_openable(&head)
+                .then(|| opens(&resources, &head, requirement))
+                .flatten()
+        } else if supported(&resources, requirement) {
+            continue;
+        } else {
+            resources
+                .facts()
+                .iter()
+                .filter(|fact| is_openable(fact))
+                .find_map(|composite| opens(&resources, composite, requirement))
+        };
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
             resources = opened;
@@ -15202,6 +15342,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &stable_requirements,
             interface.composite_resource_definitions(),
             &caller_state.program_point(),
+            &caller_state.borrow_bindings(),
             assumptions,
         )
     } else {
@@ -15232,6 +15373,8 @@ fn prepare_contract_resource_transfer_unexplained(
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
         let bindings = caller_state.borrow_bindings();
+        // Built once, by the first head this call lends.
+        let held_partition = std::cell::LazyCell::new(|| caller_state.held_partition(assumptions));
         let composite_backings = {
             let mut backings = BTreeMap::new();
             for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
@@ -15371,6 +15514,13 @@ fn prepare_contract_resource_transfer_unexplained(
                     return Ok(Err(RuntimeError::FunctionContract(
                         "composite borrow frontier is not a checked expansion".to_string(),
                     )));
+                };
+                // A body read from cells the head does not own can have moved
+                // onto another owner since the head was folded.
+                let backing = if definition.footprint_reads_only_owned_cells {
+                    backing.held_in(&held_partition)
+                } else {
+                    backing
                 };
                 checked_view_frontier.extend(frontier_pieces);
                 backings.insert(support, backing);
@@ -19265,10 +19415,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // composition alone cannot express separation from the outer frame.
         // Publish only after lowering the body: temporary body assumptions
         // must not prepare indexes over the unrelated caller frame.
-        facts.extend(next.resources.observable_facts_assuming_valid(assumptions));
+        facts.extend(next.observable_facts_assuming_valid(assumptions));
     }
     let mut seen = BTreeSet::new();
-    let semantic_facts = if unfold {
+    let mut semantic_facts: Vec<Proposition> = if unfold {
         // These are consequences of the held instance, already justified by
         // this exchange. Deduplicate only the produced batch; ordinary fact
         // admission handles facts already held by the caller. Asking whether
@@ -19438,6 +19588,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             entry_assumptions,
         );
         next.keep_memory_of(&named);
+    }
+    // A member's rewrite publishes only its own checked facts.
+    if !definition.is_authorized() {
+        let children = introduced_children
+            .into_iter()
+            .map(|child| ResourceFact::own(Resource::Instance(child)))
+            .collect::<Vec<_>>();
+        let extent = evaluated
+            .iter()
+            .map(|checked| &checked.fact)
+            .chain(&children);
+        if unfold {
+            next.remember_opened_extent(state, folded.resource(), extent, definitions);
+        } else {
+            semantic_facts.extend(next.extents_kept_since_opened(
+                state,
+                folded.resource(),
+                extent,
+                definitions,
+                assumptions,
+            ));
+        }
     }
     Ok(ResourceInstanceRewriteResult {
         state: next,

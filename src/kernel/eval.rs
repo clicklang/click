@@ -9,7 +9,7 @@ pub(in crate::kernel) use memory_loads::{
     ComparisonMemo, copied_boolean_member, operand_mentions_a_memory_load,
     shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
-mod operators;
+pub(in crate::kernel) mod operators;
 pub(in crate::kernel) use operators::points_into_live_object;
 pub(in crate::kernel) mod pointer_tags;
 mod statements;
@@ -258,7 +258,7 @@ pub(crate) use memory_loads::{
     call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
 };
 pub(in crate::kernel) use memory_loads::{
-    call_kept_read_source_point, read_predates_unnamed_blocks,
+    call_kept_read_source_point, read_predates_unnamed_blocks, recent_values_possibly_read,
 };
 
 #[cfg(test)]

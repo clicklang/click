@@ -26,6 +26,10 @@ pub(super) fn propagate_footprint_reads(
     dependents: &[Vec<usize>],
 ) {
     propagate_reads_of_owned_cells(definitions, dependents);
+    let shown = find_shown_arguments(definitions, dependents);
+    for (definition, shown) in definitions.iter_mut().zip(shown) {
+        definition.shown_arguments = shown;
+    }
     for definition in definitions.iter_mut() {
         definition.footprint_reads_memory = footprint_reads_memory(definition);
     }
@@ -44,11 +48,15 @@ pub(super) fn propagate_footprint_reads(
 
 /// The bytes a body owns whenever its clauses hold, by root pointer: the end
 /// of each constant range, by its first byte offset. Empty for a
-/// term that must be the same in every state.
+/// term that must be the same in every state. An arm of a `match` also owns
+/// the `outer` cells of the clauses outside it.
 #[derive(Default)]
-struct OwnedCells<'a>(HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>);
+struct OwnedCells<'a, 'outer> {
+    cells: HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>,
+    outer: Option<&'outer OwnedCells<'a, 'outer>>,
+}
 
-impl<'a> OwnedCells<'a> {
+impl<'a> OwnedCells<'a, '_> {
     fn own(&mut self, segment: &'a super::MemorySegment) {
         let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
             return;
@@ -56,7 +64,7 @@ impl<'a> OwnedCells<'a> {
         let (root, offset) = root_and_offset(&segment.base);
         let width = u64::from(segment.element_width);
         if start < end {
-            self.0
+            self.cells
                 .entry(root)
                 .or_default()
                 .insert(offset + start * width, offset + end * width);
@@ -64,13 +72,21 @@ impl<'a> OwnedCells<'a> {
     }
 
     /// Whether one owned range holds the `width` bytes at `pointer`, such as a
-    /// field of a struct owned whole. One ordered lookup.
+    /// field of a struct owned whole. One ordered lookup in each body.
     fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
         let (root, offset) = root_and_offset(pointer);
-        self.0
+        self.holds(root, offset, offset + u64::from(width))
+            || self
+                .outer
+                .is_some_and(|outer| outer.holds(root, offset, offset + u64::from(width)))
+    }
+
+    fn holds(&self, root: &'a super::ProgramExpression, start: u64, end: u64) -> bool {
+        self.cells
             .get(root)
-            .and_then(|ranges| ranges.range(..=offset).next_back())
-            .is_some_and(|(_, owned_end)| offset + u64::from(width) <= *owned_end)
+            .and_then(|ranges| ranges.range(..=start).next_back())
+            .is_some_and(|(_, owned_end)| end <= *owned_end)
     }
 }
 
@@ -108,7 +124,7 @@ fn root_and_offset(mut pointer: &super::ProgramExpression) -> (&super::ProgramEx
 
 /// Whether a program term of a definition reads only `owned` cells. Every
 /// form not listed counts as another read.
-fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCells<'a>) -> bool {
+fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCells<'a, '_>) -> bool {
     use super::ProgramExpression as E;
     match expression {
         E::Value(_) | E::Variable(_) => true,
@@ -135,7 +151,7 @@ fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCell
 }
 
 /// The same for a specification term.
-fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a>) -> bool {
+fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a, '_>) -> bool {
     use super::SpecExpression as E;
     match expression {
         E::Value(_) => true,
@@ -159,6 +175,156 @@ fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a>)
     }
 }
 
+fn is_parameter(expression: &super::SpecExpression, name: &super::BindingName) -> bool {
+    use super::SpecExpression as E;
+    match expression {
+        E::ProgramExpression(super::ProgramExpression::Variable(variable)) => variable == name,
+        E::PointerCoercion(inner, _) => is_parameter(inner, name),
+        _ => false,
+    }
+}
+
+fn is_null(expression: &super::SpecExpression) -> bool {
+    use super::SpecExpression as E;
+    match expression {
+        E::ProgramExpression(super::ProgramExpression::Cast { expression, .. }) => {
+            constant(expression) == Some(0)
+        }
+        E::ProgramExpression(super::ProgramExpression::Value(value)) | E::Value(value) => {
+            value.pointer().is_some_and(super::Pointer::is_null)
+                || constant(&super::ProgramExpression::Value(value.clone())) == Some(0)
+        }
+        E::PointerCoercion(inner, _) | E::Cast(inner, _) => is_null(inner),
+        _ => false,
+    }
+}
+
+/// Whether `fact` says that `name` is null (`equal`) or that it is not.
+fn compares_with_null(
+    fact: &super::SpecProposition,
+    name: &super::BindingName,
+    equal: bool,
+) -> bool {
+    use super::SpecProposition as P;
+    match fact {
+        P::Not(inner) => compares_with_null(inner, name, !equal),
+        P::Comparison {
+            left,
+            operator,
+            right,
+        } => {
+            *operator
+                == if equal {
+                    super::ComparisonOperator::Equal
+                } else {
+                    super::ComparisonOperator::NotEqual
+                }
+                && (is_parameter(left, name) && is_null(right)
+                    || is_parameter(right, name) && is_null(left))
+        }
+        _ => false,
+    }
+}
+
+/// Whether owning `clauses` and `children` shows `parameter` live or null: a
+/// clause owns a byte of what it points to or its allocation, or passes it to a
+/// family that shows it.
+fn body_shows(
+    parameter: &super::BindingName,
+    clauses: &[super::ResourceSpec],
+    children: &[super::ResourceChildSpec],
+    shown: &HashMap<String, Vec<bool>>,
+) -> bool {
+    let passes = |family: &str, arguments: &[super::SpecExpression]| {
+        shown.get(family).is_some_and(|shown| {
+            arguments
+                .iter()
+                .zip(shown)
+                .any(|(argument, shown)| *shown && is_parameter(argument, parameter))
+        })
+    };
+    let variable = super::ProgramExpression::Variable(parameter.clone());
+    let mut owned = OwnedCells::default();
+    for spec in clauses {
+        if spec.access() != super::ResourceAccessMode::Own
+            || spec.guard().is_some()
+            || spec.view_iteration.is_some()
+            || !matches!(spec.quantity(), super::ResourceQuantity::One)
+        {
+            continue;
+        }
+        match spec.term() {
+            super::ResourceTerm::Memory(segment) if segment.guard.is_none() => owned.own(segment),
+            super::ResourceTerm::Composite {
+                name, arguments, ..
+            } if passes(name, arguments) => return true,
+            super::ResourceTerm::Token {
+                name, arguments, ..
+            } if name == super::ResourceFact::ALLOCATION_RESOURCE_NAME
+                && arguments
+                    .first()
+                    .is_some_and(|start| is_parameter(start, parameter)) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    owned.cells.contains_key(&variable)
+        || children
+            .iter()
+            .any(|child| passes(&child.resource, &child.arguments))
+}
+
+/// Decide, for each family and pointer parameter, whether a held instance shows
+/// the argument live or null. A family is asked again only when one it names
+/// shows a further parameter.
+fn find_shown_arguments(
+    definitions: &[CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) -> Vec<Vec<bool>> {
+    let mut shown: HashMap<String, Vec<bool>> = HashMap::new();
+    let mut pending: VecDeque<usize> = (0..definitions.len()).collect();
+    while let Some(index) = pending.pop_front() {
+        crate::instrumentation::record_deterministic_work(1);
+        let definition = &definitions[index];
+        let flags: Vec<bool> = definition
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let name = &parameter.binding_name().clone();
+                if definition.sealed || !parameter.program_type().is_pointer() {
+                    return false;
+                }
+                if definition
+                    .condition
+                    .as_ref()
+                    .is_some_and(|condition| !compares_with_null(condition, name, false))
+                {
+                    return false;
+                }
+                body_shows(name, &definition.contains, &definition.children, &shown)
+                    || definition.matched.as_ref().is_some_and(|matched| {
+                        matched.arms.iter().all(|arm| {
+                            arm.facts
+                                .iter()
+                                .any(|fact| compares_with_null(fact, name, true))
+                                || body_shows(name, &arm.contains, &arm.children, &shown)
+                        })
+                    })
+            })
+            .collect();
+        let before = shown.insert(definition.name().to_owned(), flags.clone());
+        if before.unwrap_or_default() != flags && flags.contains(&true) {
+            pending.extend(&dependents[index]);
+        }
+    }
+    definitions
+        .iter()
+        .map(|definition| shown.remove(definition.name()).unwrap_or_default())
+        .collect()
+}
+
 fn state_free_condition(condition: &super::SpecProposition) -> bool {
     use super::SpecProposition as P;
     let state_free = |term| fixed_spec(term, &OwnedCells::default());
@@ -175,7 +341,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
 
 /// Whether the clause's own terms read only `owned` cells. A contained family
 /// is judged by its own definition.
-fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a>) -> bool {
+fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a, '_>) -> bool {
     use super::{ResourceQuantity, ResourceTerm};
     (match spec.quantity() {
         ResourceQuantity::One => true,
@@ -213,11 +379,14 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
 /// Whether every clause of the body is owned outright and reads only cells an
 /// earlier clause owns. Then no write can change what the instance covers
 /// while it is held folded: the first clause that would differ is read from
-/// cells that are the instance's own. Linear in the body.
-fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool {
-    if definition.matched.is_some()
-        || !definition.witnesses.is_empty()
-        || !definition.children.is_empty()
+/// cells that are the instance's own. The arm of a `match`, and every field of
+/// a named child, is chosen by the instance's fields, which are part of what is
+/// held. Linear in the body.
+fn body_reads_only_owned_cells(
+    definition: &CompositeResourceDefinition,
+    names: &BTreeSet<String>,
+) -> bool {
+    if !definition.witnesses.is_empty()
         || definition
             .condition
             .as_ref()
@@ -226,11 +395,41 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
         return false;
     }
     let mut owned = OwnedCells::default();
-    definition.contains.iter().all(|spec| {
+    clauses_read_only_owned_cells(
+        &definition.contains,
+        &definition.children,
+        names,
+        &mut owned,
+    ) && definition.matched.iter().all(|body| {
+        body.arms.iter().all(|arm| {
+            let mut inside = OwnedCells {
+                cells: HashMap::new(),
+                outer: Some(&owned),
+            };
+            clauses_read_only_owned_cells(&arm.contains, &arm.children, names, &mut inside)
+        })
+    })
+}
+
+/// The same for the clauses of the unmatched body or of one arm, adding the
+/// cells they own to `owned`. Named children come after the other clauses. A
+/// family `names` lacks has no body to judge.
+fn clauses_read_only_owned_cells<'a>(
+    contains: &'a [super::ResourceSpec],
+    children: &'a [super::ResourceChildSpec],
+    names: &BTreeSet<String>,
+    owned: &mut OwnedCells<'a, '_>,
+) -> bool {
+    contains.iter().all(|spec| {
+        crate::instrumentation::record_deterministic_work(1);
         let plain = spec.access() == super::ResourceAccessMode::Own
             && spec.guard().is_none()
             && spec.view_iteration.is_none();
-        if !plain || !fixed_clause(spec, &owned) {
+        let defined = !matches!(spec.term(), super::ResourceTerm::Composite { .. })
+            || spec
+                .contained_definition_name()
+                .is_some_and(|name| names.contains(name));
+        if !plain || !defined || !fixed_clause(spec, owned) {
             return false;
         }
         // A counted clause may own nothing.
@@ -240,11 +439,20 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
             owned.own(segment);
         }
         true
+    }) && children.iter().all(|child| {
+        crate::instrumentation::record_deterministic_work(1);
+        names.contains(&child.resource)
+            && child
+                .arguments
+                .iter()
+                .all(|argument| fixed_spec(argument, owned))
     })
 }
 
 /// Mark each definition that owns every cell its footprint is read from,
-/// itself and through every family it contains.
+/// itself and through every family it contains or names as a child. One pass
+/// over the bodies, then each definition is unmarked at most once, so a
+/// recursive family is not unrolled.
 fn propagate_reads_of_owned_cells(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -254,19 +462,15 @@ fn propagate_reads_of_owned_cells(
         .map(|definition| definition.name().to_owned())
         .collect();
     for definition in definitions.iter_mut() {
-        definition.footprint_reads_only_owned_cells = body_reads_only_owned_cells(definition)
-            && definition.contains.iter().all(|spec| {
-                !matches!(spec.term(), super::ResourceTerm::Composite { .. })
-                    || spec
-                        .contained_definition_name()
-                        .is_some_and(|name| names.contains(name))
-            });
+        definition.footprint_reads_only_owned_cells =
+            body_reads_only_owned_cells(definition, &names);
     }
     let mut reaching: VecDeque<usize> = (0..definitions.len())
         .filter(|&index| !definitions[index].footprint_reads_only_owned_cells)
         .collect();
     while let Some(child) = reaching.pop_front() {
         for &parent in &dependents[child] {
+            crate::instrumentation::record_deterministic_work(1);
             if definitions[parent].footprint_reads_only_owned_cells {
                 definitions[parent].footprint_reads_only_owned_cells = false;
                 reaching.push_back(parent);
@@ -396,4 +600,9 @@ pub fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
         components.push(component);
     }
     components
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/kernel/owned_footprint_reach.rs");
 }

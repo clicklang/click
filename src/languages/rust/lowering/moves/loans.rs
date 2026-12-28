@@ -6,6 +6,7 @@ use crate::languages::rust::{
     LoanBacking, LoanInput, LoanOperator, LoanPath, LoanResult, ReturnedLoan,
     borrow_frontiers::MirPoint,
     charon::{expression_children, statement_expressions, terminator_expressions},
+    standard_library::LoanObserver,
 };
 
 /// One open loan, keyed by the MIR block whose terminator produced it.
@@ -15,6 +16,7 @@ struct Loan<'a> {
     order: usize,
     parents: BTreeSet<usize>,
     captures: Vec<Option<u32>>,
+    observations: BTreeMap<(usize, LoanObserver), u32>,
     snapshots: Vec<(usize, u32)>,
     slot: u32,
     /// The root receiver's saved step, inherited on a single parent edge.
@@ -53,11 +55,12 @@ fn operand(step: u32) -> ProgramExpression {
 /// and all its panic checks remain in the verified Rust body.
 fn expiry_input(
     input: &LoanInput,
-    capture: &mut impl FnMut(usize) -> ProgramExpression,
+    capture: &mut impl FnMut(usize, Option<LoanObserver>) -> ProgramExpression,
 ) -> Result<ProgramExpression, String> {
     crate::instrumentation::record_deterministic_work(1);
     match input {
-        LoanInput::Parameter(position) => Ok(capture(*position)),
+        LoanInput::Parameter(position) => Ok(capture(*position, None)),
+        LoanInput::Observed { receiver, observer } => Ok(capture(*receiver, Some(*observer))),
         LoanInput::Usize(value) => Ok(crate::kernel::program_expression::uint64_literal(*value)),
         LoanInput::Computed(expr) => {
             let right = expiry_input(&expr.right, capture)?;
@@ -83,6 +86,7 @@ impl<'a> Loan<'a> {
         mut next: impl FnMut() -> u32,
     ) -> Result<Self, String> {
         let mut captures = vec![None; callee.parameters.len()];
+        let mut observations = BTreeMap::new();
         let mut snapshots = Vec::new();
         if let LoanResult::Choice { guard, .. } = result {
             captures[*guard] = Some(next());
@@ -107,8 +111,13 @@ impl<'a> Loan<'a> {
             let mut inputs = Vec::new();
             if !loan.detached() {
                 for argument in loan.inputs().rev() {
-                    inputs.push(expiry_input(&argument, &mut |position| {
-                        read(*captures[position].get_or_insert_with(&mut next))
+                    inputs.push(expiry_input(&argument, &mut |position, observer| {
+                        read(match observer {
+                            Some(observer) => *observations
+                                .entry((position, observer))
+                                .or_insert_with(&mut next),
+                            None => *captures[position].get_or_insert_with(&mut next),
+                        })
                     })?);
                 }
                 inputs.reverse();
@@ -153,6 +162,7 @@ impl<'a> Loan<'a> {
             order,
             parents: BTreeSet::new(),
             captures,
+            observations,
             snapshots,
             slot,
             inherited: None,
@@ -648,6 +658,28 @@ impl<'a> Loans<'a> {
             inputs.push(observe_operand(operand(
                 loan.inherited.ok_or("missing Rust backing input")?,
             )));
+        }
+        // Use the observer's existing proof interface once at call entry,
+        // while the views are available. Expiry reads only the saved scalar.
+        let mut last_receiver = None;
+        for (&(receiver, observer), &step) in &loan.observations {
+            let ty = &callee.parameters[receiver].value_type;
+            let function = observer.instance(ty).ok_or("missing Rust loan observer")?;
+            if loan.captures[receiver].is_none() && last_receiver != Some(receiver) {
+                let (capture, saved) = cx.capture_operand(inputs[receiver].clone(), ty)?;
+                prefix = program_seq(prefix, capture);
+                inputs[receiver] = saved;
+            }
+            last_receiver = Some(receiver);
+            let shared = reference_view(
+                observe_operand(inputs[receiver].clone()),
+                scalar_type(ty)?.to_kernel_type(),
+                false,
+                true,
+            );
+            let (call, result) = cx.call_value(function, vec![shared]);
+            let (capture, _) = cx.capture_operand_at(step, result, &Type::Usize)?;
+            prefix = program_seq(prefix, program_seq(call, capture));
         }
         for &(receiver, step) in &loan.snapshots {
             let Type::Reference {
