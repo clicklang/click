@@ -1,13 +1,15 @@
 # One rule for using a pointer whose block may be freed
 
-Covers rows 412, 413, 414, 416, 417 and 418, and half of 407. **It changes a rule, so the user decides.** All five reasons
-are now built as a trial (0f4e14bf53, not for merging), and every number below is measured with it.
+Covers rows 412, 413, 414, 416, 417, 418 and 388, and half of 407. **It changes a rule, so the user decides.** It's built as
+a trial, not for merging. Numbers are for 293a2fb733 unless a line names another build. 9459801ea2 is that build with a
+faster lookup.
 
 **Why there are seven rows.** Today a use is allowed unless Click finds that the pointer is freed. So every place where
 Click loses track of a pointer, such as a join, a loop, a copy or a store, becomes a way past the check.
 
-**Result:** in the sets it closes every false program of these rows except lent cells, which need a second check (row
-407). It loses no everyday program tried, 8 of 338 random array deletions, and 2 of the repository's tests.
+**Result:** in my sets it closes 199 of the 214 false programs accepted without it. 12 of the other 15 lend a cell that
+holds a freed pointer, which needs a second check (row 407). It loses no everyday program tried, 6 of 338 random array
+deletions, and 1 of the repository's tests.
 
 ## The rule
 
@@ -20,9 +22,11 @@ have changed it. Any one of these is reason enough:
 3. a held resource is about it, as `list(p)` is;
 4. it's known equal to a pointer Click still tracks, and that one isn't freed;
 5. everything it may have come from passes: the stored value and the older one, each arm's value, or a loop's entry and
-   last-pass values. Click follows at most 8 steps, then **refuses**. A write that a held resource shows can't touch
+   last-pass values, and what `memcpy` copied. Click follows at most 8 steps, then **refuses**. A write that a held resource shows can't touch
    the cell isn't a step. Whether a value is freed is judged where the
    pointer is used, not where the value came from.
+
+Pointers known to be equal are judged together: if Click knows that one of them is freed, the use is refused.
 
 A pointer Click still tracks (a parameter, a cell unchanged since entry, a call's result) is checked as today.
 
@@ -32,48 +36,46 @@ A pointer Click still tracks (a parameter, a cell unchanged since entry, a call'
 
 ## Measured
 
-"412" is row 412's build, which this would replace. "Before" is the earlier trial, with reasons 1 and 2 only.
+"Without" is the build the trial sits on, with the rule off. Lost means a correct program that verifies without the rule
+and is refused with it.
 
-| Set | False programs | Accepted: 412 | Accepted: this | Correct, verify with 412 | Lost: before | Lost: **this** |
-|---|---|---|---|---|---|---|
-| Lane 17, all shapes | 408 | 125 | 7 | 672 | 65 | **0** |
-| Lane 26, loops | 64 | 36 | 0 | 68 | 22 | **0** |
-| Random array deletions | 62 | 38 | 0 | 338 | 252 | **8** |
-| Lane 26, everyday code | 70 | 12 | 12 | 126 | 14 | **0** |
-| Lane 26, C++ `try`/`catch` | 22 | 7 | 0 | 23 | – | **0** |
-| Lane 3, everyday arrays | – | – | – | 20 | – | **0** |
-| Lane 26, loops with two exits that free a list (`while (p != 0 && i < 2)`) | – | – | – | 5 | – | **0** |
-| Repository programs that mention `free` or `consumes` | – | – | – | 1,083 | at most 22 | **1** |
+| Set | False programs | Accepted without | Accepted with | Correct programs | Lost |
+|---|---|---|---|---|---|
+| My sets, all kinds | 607 | 214 | 15 | 1,222 | **6** |
+| of these: random array deletions | 62 | 38 | 0 | 338 | **6** |
+| of these: everyday code, lane 26 and mine | 73 | 12 | 12 | 141 | **0** |
+| My sets with unrelated stores before the use | 243 | 88 | 14 | 690 | **6** |
+| The same with unrelated calls before the use | 243 | 82 | 15 | 690 | **6** |
+| Lane 7, one shape after another | 258 | 64 | 4 | 1,290 | **60** |
+| Lane 7, with padding of four kinds | 688 | 177 | 8 | 688 | **48** |
+| Lane 23, random | 383 | not reported | 0 | 817 | 25 refused, some of them maybe without the rule |
+| Lane 7, on 1ea53e3157 | 639 | not reported | 0 | 851 | 20 refused, some of them maybe without the rule |
+| Lane 12, on 9459801ea2 | 1,704 | not reported | 0 | 3,258 | **88** |
 
-**A harder test.** Few programs free something and then do unrelated work, so the sets could hide losses. I ran all 9,472
-tests and examples in the repository, and the sets, **as if every function had already freed a block**. 4,924 of the
-repository's programs verify; the rule loses **2**. In the sets it loses the same 8 deletions, 4 programs that copy a
-pointer with `memcpy`, and nothing else.
+- **Lane 7's 60 and 48** are three shapes: chains of 7 and of 9 copies, and 9 optional writes. All of them run into the
+  limit of 8 steps.
+- **Lane 7's 4 and 8 still accepted** are two shapes, `pick` and `pickcell`.
+- **My 15 still accepted:** the 12 that lend a cell, and `F_callee`, `F_next_after_destroy` and `F_copy_after`.
 
-**What both tests missed.** Our programs are short, and in the harder test only 163 of the 9,472 made this rule search at
-all. The first complete trial (e4a3f4c977) counted every store that a held resource rules out as a step. So after a
-`free`, setting ten fields of an unrelated struct between `slot[i] = q` and reading `slot[0]` was refused. That's
-ordinary code, and it's fixed. I then put 1 to 12 unrelated operations between the write and the read: stores to another
-array or a struct, calls, `if`s that store or don't, and writes to a local array. All verify, and so do 160 stores.
-Loops and allocations in between are not tested.
+**The repository.** I ran 1,172 of its files **as if every function had already freed a block**, to make losses show. The
+rule loses 2 correct ones:
 
-For comparison on deletions, lane 3's two trials lose 120 of 845 with none of 117 false accepted (9153dd8e8f), or none
-with 14 accepted (3733c5c55c).
+- `a_later_read_is_compared_with_a_block_a_call_may_have_freed`, also refused in a normal run. It needs a clause saying
+  what the call leaves in the cell.
+- `rbtree_erase_color_flips_red_all`, refused only in this harder run, for the same kind of reason: a cell read after a
+  call. It verifies in a normal run.
 
-**The 7 of lane 17's still accepted:** 2 are closed by row 380, 4 are row 388 (a cell freed later in the same pass),
-and in 1 the contract doesn't say whether the block came back. **The 12 everyday ones** all lend a cell that holds a
-freed pointer.
+Lane 23 ran all 8,018 repository verdicts on 9459801ea2's parent builds and found 18 changes: 16 wrong programs
+newly refused and 2 correct ones, one of which has verified again since.
 
 ## What it still refuses that is correct
 
 | Kind | Count | Way round, leaving the C alone |
 |---|---|---|
-| Array deletion where the index must be split into cases | 6 of 338 | Split the proof on the index (`if k == 0 { … } else { … }`), on both indexes if there are two. Tried: all 6 verify |
-| Array deletion with more than 8 steps | 2 of 338 | Splitting fixes one. Both verify with a limit of 12 |
+| Array deletion | 6 of 338 | Split the proof on the index (`if k == 0 { … } else { … }`), on both indexes if there are two. On an earlier build, all 6 that needed a split verified with one |
+| More than 8 steps, such as a chain of 7 copies | 3 of lane 7's shapes | State what the last copy holds. Not tried |
 | A cell after a call whose contract doesn't say what it holds | 1 repository test | Say it: `ensures *slot == old(*slot)`. Tried: verifies |
-| A cell inside a folded resource, across a loop that doesn't list it | 1 repository test | Keep the resource open across the loop. Tried: verifies |
 | A pointer array written at 8 or more unknown indexes before the read | none in the sets; 8 refused, 4 verify | State what the cell holds, or that the indexes differ. Not tried |
-| A pointer copied by `memcpy` after a free | none in the normal runs, 4 of 35 in the harder test | **None found.** Click can't yet state that the copy equals the original. Letting reason 5 follow `memcpy` would fix it |
 | `*h = get(); free(*h)` in a loop, with `h = &x` | 12 | **None found, and it isn't this rule.** Row 377, already on master, refuses them. The fix is for 377 to see `*h = …` as overwriting `x` |
 
 **Reason 3 matters to few programs.** Without it, 14 more of the 1,083 are refused, all red-black tree rotations.
@@ -86,9 +88,12 @@ In the one repository test with the call, the contract also lets the call free t
   contract takes it `uninitialized`, and don't return one the contract doesn't mention. The second must also cover a
   helper that makes, stores and frees a block itself, since its caller never sees a free. Not built here. In lane 26's
   trial the first loses 0 of 126 everyday programs, and 65 of 1,137 where the helper says `owns *y`.
-  Until then `o->a = m; free(m); g(o);`, where `g` reads `o->a`, is still accepted, even with both bodies checked.
+  Until then, a caller may store a pointer in a struct, free it, and lend the struct to a function that reads the cell.
   **The choice:** leave row 407 open, or add the first check and refuse those 65 programs until their helper's contract
   says `uninitialized` for the cell. The second check's losses haven't been measured.
+  Two shapes for the second check, both accepted today: a helper that returns the pointer it freed, and one that frees
+  what a cell points to and leaves the cell as it was. The check belongs in the callee, so a helper that also clears the
+  cell keeps verifying under the same contract.
 - **Row 380 and row 406.** There the pointer is still tracked; what Click doesn't know is that the call freed the block.
   The trial refuses 1 of the 7 regressions row 380 fixes, and none of five shapes of row 406 that I tried. So **380 is still needed**.
 - **A block a loop replaces inside a resource (row 430).** A loop owns a box holding a block, and each pass frees the
@@ -101,22 +106,29 @@ In the one repository test with the call, the contract also lets the call free t
     through a cell (`b->p`), and ask "is it the same block?" where it now asks "could it be?".
   - **A list or other resource with several cases:** asking that stricter question would also refuse correct loops that
     keep the list's first node, because Click can't see which nodes the list holds. This half stays open, as row 406 does.
+- **A block a call may have given back, once that one is freed.** If a call may return the block it took, and the
+  caller then frees the result, the old pointer is dead whichever block came back, but a use of it is accepted. The pointer is still tracked, so this rule doesn't apply. A separate
+  follow-up to row 381 is meant to close it.
 - **A contract that says `result == a or result == b`.** The result counts as tracked, so it's usable after `free(a)`.
   Treating it as merged from both would close it.
-- **A cell freed later in the same loop pass:** row 388.
 - **Pointers that were there at entry and may be equal without the contract saying so:** two parameters, two cells
-  unchanged since entry, or one of each. With `views b->p; consumes p[0..1]; consumes allocation(p, 4);`, the body
-  `q = b->p; free(p); return b->p == q;` is accepted, on master and in the trial, though a caller may pass `b->p == p`.
+  unchanged since entry, or one of each. Freeing one and then using the other is accepted, on master and in the trial.
   With `requires b->p == p` it's refused. Left out on purpose: refusing it would refuse every function that frees one
   parameter and then uses another, unless its contract says they differ. The docs already describe this gap.
 
 ## Cost and size
 
-- **A known loss in real code:** a loop that stores a pointer, frees it and then reads the next cell,
-  `a[i] = m; free(m); u = a[i + 1] == 0; i = i + 1;`. On the build before the last fixes, lane 7 found 83 of 211 correct
-  programs refused that write a cell directly or through another name, nearly all of them writing one index and reading
-  another. None of 155 were refused where the cell is set and cleared in the same pass. To be rerun on the final build.
-- **Work:** the longest search visited 18 values, over all the sets. But the trial goes past the writes a resource rules out
+- **Known losses, by workers' own sets.** In most of them the freed pointer is in one cell and the program reads
+  another, and Click doesn't use the fact that the two differ:
+  - Lane 12, on 9459801ea2: 88 of 3,258 correct programs, with 0 of 1,704 wrong ones accepted. 80 use `a[k]` and
+    `a[1 - k]` with `k` unknown; the other 8 store
+    through `h = &x` with the `free` in an inner loop. Those 8 are nested loops getting a limit flat loops already have:
+    master refuses the same program without the inner loop, because a store through `h` isn't counted as assigning `x`.
+    Way round: assign to `x` by name.
+  - Lane 7, on the older 1ea53e3157: 99 of 410, with 0 of 700 wrong ones accepted. Its generator picks index pairs at
+    random, so this doesn't say how often real code is hit. Being rerun on 9459801ea2.
+  - One such shape does look like real code: `a[i] = m; free(m); u = a[i + 1] == 0; i = i + 1;`.
+- **Work:** the longest search in my sets visited 15 values. But the trial goes past the writes a resource rules out
   one at a time, at every use. The real one must jump past them; see the next section. **That jump is the main risk:**
   if it has to give up earlier than the trial, more code is refused.
 - **Size:** the trial is about 500 lines, debugging included, on top of row 412's 488. The real one would drop most of
@@ -146,6 +158,47 @@ last point where a step may have written it.
 A missing entry only makes Click look at more steps, so it can lose a proof but never allow a freed pointer. The jump
 would also remove master's limit of 4, which today is a way past the check. **What I can't tell without building it** is how
 often ranges are split or handed over between a write and a read. Each time costs a step.
+
+**A second design, from lane 23: ask what was freed, not what was stored.** This is the plan for the real version. It
+isn't built or tested.
+
+1. At a store of a pointer, record the cell under the block the value points into.
+2. At a free of a block, or a call that takes it, mark the cells that hold that block as suspects.
+3. At a store of a pointer Click has lost track of, the cell is a suspect at once.
+4. At a read of `a[k]`, compare it only with that object's suspects, at most 64, and refuse beyond that.
+5. Where paths meet, merge the two records by their differences. At a loop head, start empty and use the check below.
+
+Harmless stores then cost a read nothing. **One condition must be met first:** if Click learns only after the free that
+two pointers are equal, step 2 has already missed the cell. A store that may reach another object, `memcpy` and struct
+copies must carry suspects along too.
+
+## Pointers read in the next pass of a loop
+
+Lane 23's part; the results in this section are its own. A pass may end with a freed pointer still in a cell. The next
+pass then reads it, but Click checks the body only once, at a head that says nothing about that cell. Master accepts
+a loop whose pass reads a cell, stores a new block in it, and frees that block.
+
+**Rule.** Every pointer cell a pass reads as the head left it is looked up again where the pass ends, by the same search as
+any other use. If no reason is found, the loop is refused.
+
+- **Pointers that move:** after `a[1] = a[0]`, what `a[0]` held is looked up too.
+- **A cell whose index changes, such as `a[i]`:** the next pass's `a[i']` is compared with each cell this pass wrote and
+  left freed. Only facts known at every head (invariants and guard) are used about `i'`.
+- **An element visited once:** if `i` is all that changes in the loop's `decreases` measure, no later pass has the same `i`.
+- **A cell whose block may change, such as `c[0]` after `c = e`:** the pass may leave no cell freed.
+- **When Click can't tell what the pass wrote,** it refuses.
+
+**What it loses:**
+
+- a loop that reads through a changing pointer and leaves some other cell freed, even if the two never meet;
+- a loop that leaves an element freed which no later pass reads, when Click can't show that;
+- a pass whose reads and moves add up to more than 64 pointer cells.
+
+No way round is known that leaves the C alone, except perhaps stating that the two cells differ, which is untried.
+
+**Cost:** each write of the pass is visited once, and only if a cell read has a changing index or block. There is one
+search per fixed cell read, or per cell written when an index changes. The real version should compare once, at the end
+of the loop, and read what a measure depends on from the measure itself; the trial looks at its printed form.
 
 ## Compared with going row by row
 
