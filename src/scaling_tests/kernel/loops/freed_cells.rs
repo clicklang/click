@@ -241,7 +241,10 @@ fn the_cells_equal_to_a_freed_pointer_are_looked_through_to_a_bound() {
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.few_pointer_aliases(&pointer(0), 64)
         });
-        assert_eq!(found.map(|found| found.len()), (related <= 32).then_some(related as usize));
+        assert_eq!(
+            found.map(|found| found.len()),
+            (related <= 32).then_some(related as usize)
+        );
         work
     };
     for star in [false, true] {
