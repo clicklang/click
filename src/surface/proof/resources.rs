@@ -1343,9 +1343,25 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .get(name)
                 .is_some_and(|definition| definition.is_authorized())
     );
+    // A member held at least once shows its own body. Only the total needs
+    // the authority.
+    let shows_member_body = counts_population
+        && abstract_resource.is_own()
+        && abstract_resource
+            .core_with_assumptions(&assumptions)
+            .is_some()
+        && counted_resource_has_body(&counted_resource, resource_environment);
     if abstract_resource.is_own() {
         let count_authority = abstract_resource.clone();
-        if counts_population {
+        if counts_population
+            && (!shows_member_body
+                || crate::kernel::checked_owned_resource_count_lower_bound(
+                    &state,
+                    &count_authority,
+                    &assumptions,
+                )
+                .is_some())
+        {
             let count_witness = SyntaxProposition::Comparison {
                 left: observed_quantity.clone(),
                 operator: ComparisonOperator::LessEqual,
@@ -1443,9 +1459,9 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         }
     }
     let prepared = prepare(&abstract_resource)?;
-    if counts_population {
-        // A population observation names checked count/quantity facts only.
-        // Member bodies remain folded, with their custody and memory unchanged.
+    if counts_population && !shows_member_body {
+        // No member is known to be held, or it holds nothing: the observation
+        // names checked count and quantity facts only.
         return Ok(prepared);
     }
     let underlying_resource = match resource {
@@ -1630,6 +1646,20 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         }
     }
     Ok(prepared)
+}
+
+/// Whether the declared family's body holds any resource.
+fn counted_resource_has_body(
+    resource: &ResourceClause,
+    resource_environment: &ResourceEnvironment,
+) -> bool {
+    let ResourceClause::Declared { name, .. } = resource else {
+        return false;
+    };
+    resource_environment
+        .get(name)
+        .and_then(ResourceDefinition::composite_body)
+        .is_some_and(|body| !body.contains().is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
