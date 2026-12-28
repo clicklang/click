@@ -5,6 +5,7 @@ use super::*;
 #[ignore = "nightly: source-level store proofs across context sizes"]
 fn indexed_store_bounds_preparation_ignores_order_chain_length() {
     let mut samples = Vec::new();
+    let mut written_samples = Vec::new();
     let mut solver_samples = Vec::new();
     for related in [false, true] {
         for size in [16, 31, 32, 64] {
@@ -50,10 +51,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let [work] = work.as_slice() else {
-                panic!("expected one store preparation at size {size}: {work:?}");
+            // A refused step prepares the bare store, then the form a written
+            // proof would check, since that form may owe nothing.
+            let [bare, written] = work.as_slice() else {
+                panic!("expected two store preparations at size {size}: {work:?}");
             };
-            samples.push((related, size, *work));
+            samples.push((related, size, *bare));
+            written_samples.push((related, size, *written));
 
             if related {
                 let sources = [("store.c", c.as_str())];
@@ -96,11 +100,13 @@ void set(int32* data, int32 len, int32 x0{parameters}) {{
             }
         }
     }
-    eprintln!("indexed store preparation: {samples:?}");
-    assert!(
-        samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
-        "{samples:?}"
-    );
+    for samples in [samples, written_samples] {
+        eprintln!("indexed store preparation: {samples:?}");
+        assert!(
+            samples.iter().all(|(_, _, work)| *work < samples[0].2 * 2),
+            "{samples:?}"
+        );
+    }
     eprintln!("indexed store bounds solver: {solver_samples:?}");
     assert!(
         solver_samples
@@ -398,7 +404,7 @@ void pack(int32* p) {{
     );
 }
 
-/// Completing a written fold files its exchanged resources in the graph of
+/// Finishing a written fold files its exchanged resources in the graph of
 /// the obligation proofs. The work follows that exchange, not the other
 /// owners held or the other spellings of the folded address, and the read
 /// through an equal pointer still finds the owner the later unfold returns.
@@ -446,7 +452,7 @@ int32 check(int32 *p, int32 *q{parameters}) {{
                         name,
                         work,
                         ..
-                    } if name == "resource fold: file exchanged resources" => Some(*work),
+                    } if name == "resource fold: finish prepared instance" => Some(*work),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1166,17 +1172,21 @@ fn check_word_store_source_publication(
     );
 }
 
-/// Literal selection should not recheck a quantified prefix for every
-/// byte rejected by a comparison. Use a marker other than the C terminator.
-/// The second X satisfies the comparison but fails the prefix check.
+/// The first marker determines the length. Every later byte, including
+/// another marker, is irrelevant to both planning and the selected prefix.
 #[cfg(not(feature = "fast-gate"))]
 #[test]
-#[ignore = "nightly: 2.5s in the parallel gate"]
-fn literal_selection_filters_candidates_before_checking_prefixes() {
+#[ignore = "nightly: compares complete calls with and without written lengths"]
+fn literal_selection_stops_at_the_first_marker() {
     let first = "fact forall (k: uint64) { 0u64 <= k and k < n implies p[k] != 'X' };";
     let marker = "fact p[n] == 'X';";
-    let work = |literal: &str, size: usize, a: &str, b: &str| {
+    let work = |literal: &str, size: usize, a: &str, b: &str, written: bool| {
         let c = format!("uint64 measured(void) {{ return locate(\"{literal}\"); }}");
+        let call = if written {
+            format!("step(locate, {{ n: {size}u64 }})")
+        } else {
+            "step()".to_owned()
+        };
         let source = format!(
             r#"verifying "literal.c";
 resource marker(p: const uint8*, n: uint64) {{
@@ -1190,35 +1200,48 @@ extern uint64 locate(const uint8* p) {{
     views marker(p, n);
     ensures result == n;
 }}
-uint64 measured() {{ ensures result == {size}u64; }}"#
+uint64 measured() {{ ensures result == {size}u64; }} by {{ {call}; step(); close(); }}"#
         );
         let (result, events) =
             crate::instrumentation::collect(|| verify_c_sources(&source, &[("literal.c", &c)]));
         result.unwrap_or_else(|error| panic!("{}", error.report()));
-        events
+        let calls = events
             .iter()
-            .find_map(|event| match event {
+            .filter_map(|event| match event {
                 crate::instrumentation::VerificationEvent::OperationFinished {
                     name, work, ..
                 } if name == "verification statement: call" => Some(*work),
                 _ => None,
             })
-            .expect("one call")
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1, "a plan does not execute a second call");
+        calls[0]
     };
-    for size in [2, 4, 8, 16] {
-        let padding = "a".repeat(size);
-        let literal = format!("{padding}XbX");
-        let prefix_first = work(&literal, size, first, marker);
-        let marker_first = work(&literal, size, marker, first);
+    for size in [1, 8, 64, 512] {
+        // Compare with the identical written call to subtract costs such
+        // as representing the input string and checking the body once.
+        let literal = format!("X{}X", "a".repeat(size));
+        let (a, b) = if size == 1 || size == 64 {
+            (first, marker)
+        } else {
+            (marker, first)
+        };
+        let planned = work(&literal, 0, a, b, false);
+        let written = work(&literal, 0, a, b, true);
         assert!(
-            prefix_first <= marker_first + marker_first / 20,
-            "{size}: {prefix_first} versus {marker_first}"
+            planned <= written + 300,
+            "{size} trailing bytes: {planned} versus {written}"
         );
     }
-    // With a match at the very start, the prefix can reject subsequent
-    // candidates at the first byte, including the second X.
-    let early = "XaaaaaaaaaaaaaaaaX";
-    assert!(work(early, 0, first, marker) * 2 < work(early, 0, marker, first));
+    for size in [1, 4, 8, 16] {
+        let literal = format!("{}XbX", "a".repeat(size));
+        let planned = work(&literal, size, first, marker, false);
+        let written = work(&literal, size, first, marker, true);
+        assert!(
+            planned <= written + 300 + size * 2,
+            "{size} prefix bytes: {planned} versus {written}"
+        );
+    }
 }
 
 /// An inline helper can have a contract just like an out-of-line call.

@@ -1,0 +1,23 @@
+{
+  "units": {
+    "enum_drop": {
+      "language": "rust",
+      "sources": {
+        "slot.rs": {}
+      },
+      "crate": {
+        "name": "enum_drop",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "enum_drop::dispose",
+          "enum_drop::explicit",
+          "enum_drop::constructed"
+        ],
+        "files": [
+          "slot.rs"
+        ]
+      }
+    }
+  }
+}

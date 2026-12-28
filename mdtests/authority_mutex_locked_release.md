@@ -7,7 +7,8 @@ bounded below by the lent member, so the helper's count facts relate only to
 that acquisition. Its contract declares the death with `consumes`, and the
 helper's checked spend matches it. The creator applies that death to the
 population held by the mutex and, after destruction, observes zero and
-retires the authority.
+retires the authority. The unrelated `ticket()` travels through the same call
+and must be returned to the creator.
 
 ```c filename=authority_mutex_locked_release.c
 #include <pthread.h>
@@ -33,6 +34,7 @@ int run(void) {
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "authority_mutex_locked_release.c";
+abstract resource ticket();
 authorized resource reference(obj: struct object*) {}
 resource control(obj: struct object*) {
     field refs: int32;
@@ -44,6 +46,7 @@ resource control(obj: struct object*) {
 void release(struct object *obj) {
     owns access: mutex_use(&obj->mu, control(obj));
     consumes reference(obj);
+    owns ticket();
 } by {
     let { guard: guard, state: state } = step(pthread_mutex_lock, { access: access });
     unfold(state);
@@ -55,6 +58,7 @@ void release(struct object *obj) {
     close();
 }
 int32 run() {
+    owns ticket();
     ensures result == -1 or result == 0;
 } by {
     step();
