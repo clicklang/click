@@ -4025,3 +4025,4 @@ generated in resource bodies. Speed not measured.
 - 02:55 (real, 12-28): lane 17: verified waits + held locks 0 of 171 false on #8125/base/master; #8125 verifies 19 of 23 correct waits (master 0). while(!ready) wait(); with a borrowed guard can't be spelt (missing feature).
 - 03:01 (real, 12-28): 388 dd7933dc47: gate, Clippy, corpus (12 of 7,989 change, own tests), scaling, timing fine. a[1-k]: 80 of 80 verify by splitting on k == 0 (needs lane 3's 8932ddf32b). About 15 of 38 lost have NO way round (whole-struct copy with a freed unused field; cell copied after a call; *b = *c before a read). Waiting lanes 26, 12 counts.
 - 03:12 (real, 12-28): literal offset 8932ddf32b CLEARED by lane 26 (0 of 3,253 false, 434 more correct verify, 0 lost): READY for USER list.
+- 03:27 (real, 12-28): ROW 420 FIX 860ac4da73 (+133/-20 source, gate 11,401+5, Clippy; 0 lost; false 21->0): standing approval once lane 20 clears it. pr-fold-unwritten.md.
