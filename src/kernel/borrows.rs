@@ -2428,6 +2428,18 @@ pub(crate) struct StableViewRecovery {
 }
 
 impl StableViewRecovery {
+    /// The memory this recovery gave back outright. An owner restored with a
+    /// hold stays the exact occurrence the hold names.
+    pub(in crate::kernel) fn returned_memory(&self) -> Vec<ResourceFact> {
+        self.restorations
+            .iter()
+            .filter(|member| {
+                member.binding().is_none() && member.fact().memory_own_range().is_some()
+            })
+            .map(|member| member.fact().clone())
+            .collect()
+    }
+
     pub(in crate::kernel) fn restore_returned_escrows(
         &self,
         mut resources: ResourceContext,
@@ -5508,7 +5520,7 @@ impl BorrowLedger {
         if !scope.holds.is_empty() {
             return Err(BorrowRefusal::ActiveDependency);
         }
-        if resources.unique_owned_occurrence_for_fact(&fact).is_none() {
+        if !resources.holds_unique_owned_fact(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
         Ok(())
@@ -5578,7 +5590,7 @@ impl BorrowLedger {
         {
             return Err(BorrowRefusal::ActiveDependency);
         }
-        if resources.unique_owned_occurrence_for_fact(&fact).is_none() {
+        if !resources.holds_unique_owned_fact(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
         Ok(())

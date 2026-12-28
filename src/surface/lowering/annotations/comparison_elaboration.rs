@@ -6272,14 +6272,21 @@ impl Elaborator<'_> {
                     .iter()
                     .enumerate()
                     .map(|(index, argument)| {
-                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. }) {
-                            // A constructed argument has a program carrier only
-                            // at the enum type the resource actually declares.
+                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. }) {
+                            // A constructor or nested pattern binding has a program
+                            // carrier only at the resource's declared enum type.
                             let definition = self.definitions.resources?.get(name)?;
                             let parameter = definition.parameters().get(index)?;
                             let InterfaceType::Parameter(ty) = parameter.click_type().interface_type()? else {
                                 return None;
                             };
+                            if matches!(argument, SyntaxTerm::AlgebraicVariable { .. }) {
+                                let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(
+                                    argument,
+                                    InterfaceType::Parameter(ty),
+                                ).ok()?;
+                                return Some(SurfaceTerm::Program { expression });
+                            }
                             let term = self.algebraic_surface_term(argument.clone(), typing);
                             if ty.is_enum() && matches!(&term, SurfaceTerm::AlgebraicConstructor { algebraic_type, .. } if algebraic_type == &ty.algebraic_type()) {
                                 return Some(term);
