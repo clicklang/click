@@ -398,6 +398,9 @@ pub(super) struct StatedEndpoints {
 #[derive(Clone, Default)]
 struct StatedIndex {
     endpoints: PersistentMap<u64, StatedEndpoints>,
+    /// The pointers an endpoint is computed from by an index, as `q` in
+    /// `r == q + i`. No lookup from `q` alone reaches `r`.
+    indexed_from: PersistentSet<Address>,
     /// The padded objects whose starts `endpoints` files beside the pointers
     /// of equalities: a clause may name one by a load no equality mentions.
     padded: PaddedObjectMap,
@@ -1910,6 +1913,17 @@ impl TermClasses {
                 .endpoints
                 .insert(root, endpoints);
         }
+    }
+
+    pub(super) fn record_indexed_from(&mut self, root: &Address) {
+        if !self.stated.indexed_from.contains(root) {
+            let stated = Arc::make_mut(&mut self.stated);
+            stated.indexed_from = stated.indexed_from.with_value(root.clone());
+        }
+    }
+
+    pub(super) fn is_indexed_from(&self, root: &Address) -> bool {
+        self.stated.indexed_from.contains(root)
     }
 
     pub(super) fn has_stated_endpoints(&self) -> bool {

@@ -161,14 +161,12 @@ fn unwritten_overlap_ignores_objects_under_unrelated_parameters() {
 }
 
 #[test]
-fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
-    for work in [
-        [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1)),
-        [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1)),
-    ] {
-        assert!(work[1] > work[0], "{work:?}");
-        assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
-    }
+fn unwritten_overlap_is_linear_in_its_equality_chain_alone() {
+    let block = [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1));
+    assert!(block.iter().all(|work| *work == block[0]), "{block:?}");
+    let work = [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1));
+    assert!(work[1] > work[0], "{work:?}");
+    assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
 }
 
 #[derive(Clone, Copy, Debug)]

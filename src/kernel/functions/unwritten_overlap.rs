@@ -77,7 +77,7 @@ fn range_from_may_meet_unwritten_object(
             .bases
             .iter()
             .filter(|base| base.base == *block)
-            .any(|base| assumptions.states_equality_from_root(&base.object_base()));
+            .any(|base| assumptions.states_equality_by_index_from(&base.object_base()));
     if every_object {
         return memory.unwritten_objects_in_block(block).any(meets);
     }

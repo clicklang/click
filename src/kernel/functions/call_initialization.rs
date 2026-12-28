@@ -1374,8 +1374,6 @@ pub fn held_range_is_written(
     if !padding_under_clause_is_written(state, range, assumptions) {
         return false;
     }
-    let is_supplied_written =
-        |range: &MemoryRange| supplier_claims_written(state, range, assumptions);
     let is_stored = |piece: &MemoryRange| {
         longest_constant_range(piece, assumptions).is_some_and(|longest| {
             longest.constant_byte_count().is_some_and(|bytes| {
@@ -1389,6 +1387,22 @@ pub fn held_range_is_written(
                         assumptions,
                     )
             })
+        })
+    };
+    // The clause that holds the bytes claims them, or this function wrote all
+    // of it under the name it has there.
+    let is_supplied_written = |range: &MemoryRange| {
+        let asked = ResourceFact::view_memory(range.clone());
+        let supplier = state
+            .resources()
+            .directly_supporting_fact(&asked, assumptions);
+        supplier.is_some_and(|supplier| {
+            supplier.claims_written(&asked, assumptions)
+                || supplier.memory_range().is_some_and(|held| {
+                    held.base() != range.base()
+                        && held.constant_byte_count().is_some()
+                        && is_stored(held)
+                })
         })
     };
     // One element by its own address alone, whatever else equals it.
