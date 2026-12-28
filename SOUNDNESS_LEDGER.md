@@ -544,7 +544,7 @@ local libc++ copy, which is not included.
 | 438 | 1 | REGRESSION from #7886: `g(q + 1)` where g requires `defined(&q->c)` and the caller holds `views q[0..2]`: internal error "could not express the requirement for implicit proof search" (correct code refused) | missing Surface form | false refusal | lane 1 fixes |
 | 439 | 1 | a freed pointer stays usable when only an `or`/`implies` fact says it points into the freed block (UB only) | equalities under a disjunction aren't looked at | yes, older than #8080 | open, not assigned |
 | 440 | 7 | `consumes uninitialized((p + (j + 1))[0..1])` internal error "premise set this lowering was given is empty" | `mark_uninitialized_resource_memory` lowers before `requires` exist | false refusal | lane 7 takes it, small |
-| 441 | 7 | `consumes (p + j + 1)[0..1]` (also `uninitialized((p + j)[1..2])`): "could not evaluate the contract entry resources"; `p[j+1..j+2]` works | entry check says the pointer left its object | false refusal | open |
+| 441 | 7 | `consumes (p + j + 1)[0..1]` is CORRECTLY refused (p + j not shown inside the object), but reported as an internal error instead of the contract error | message only | no | open, message |
 | 442 | 12 | a call that consumes an allocation while owning only part of the block, beside a kept resource/mutex that owns the rest (no allocation of its own): the kept memory stays readable | kept instances themselves aren't checked, only published views | yes; needs an untrue `extern` contract as far as known | open, lane 12 tries a verified callee |
 
 ## Large findings
@@ -4300,3 +4300,4 @@ generated in resource bodies. Speed not measured.
 - 15:52 (real, 12-28): Charon live: master 360/360; 419+423 restarted, ~17:35 (62 of 62 finished passed before the time limit).
 - 15:57 (real, 12-28): 421 d0775df614 HELD: freed struct with field resource listing fields one by one refused beside a kept resource (112 of grid; true contracts). Lane 26 fixes. 442: no verified callee in ~20 tries (realloc, C++ dtors open). 437 narrow: 4 mdtests pass again.
 - 16:00 (real, 12-28): lock rule on master b768518bbe (local lane 14): gate 11,433+5, Clippy, 2,539 scaling, audit 0 of 1,013,996 ok. With 425 = 18d6515a34 next.
+- 16:08 (real, 12-28): USER asked 16:0x 'Is pr 7710 yours' (yes, ours) and 'what else awaits me': full list with 3 questions sent. 440 fixed locally by lane 7 (~125 lines, on 502182d6bb). 433 confirmed on d0775df614.
