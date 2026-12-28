@@ -486,6 +486,11 @@ impl RangeSupports {
         let entries = self.owned_start_edges.classes.get(&class)?.get(&distance)?;
         (entries.len() == 1).then(|| *entries.iter().next().expect("one owner"))
     }
+    /// The one owner whose symbolic end has this edge key.
+    pub(super) fn sole_end_edge(&self, class: u64, distance: i128) -> Option<ResourceEntryId> {
+        let entries = self.owned_end_edges.classes.get(&class)?.get(&distance)?;
+        (entries.len() == 1).then(|| *entries.iter().next().expect("one owner"))
+    }
     /// The one owner that can hold `range` by its symbolic edges: the last to
     /// start at or before it, unless that one's own end is seen to fall short,
     /// else the first to end at or after it. At most two ordered lookups; the

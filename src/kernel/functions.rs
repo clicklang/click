@@ -903,12 +903,14 @@ pub(super) fn transfer_population_call_facts<'a>(
     Ok(state)
 }
 
-/// Rejoins returned owned pieces with their immediate indexed neighbours on
-/// the non-stable-view route. Stable-view recovery restores each exact escrow
-/// without normalizing its block. Neither route rebuilds the caller frame.
+/// Rejoins returned owned pieces with their immediate indexed neighbours.
+/// `recovered` names the owners stable-view recovery restored, which come back
+/// the same way. A piece still under a borrow keeps its own occurrence. The
+/// caller frame is not rebuilt.
 fn rejoin_borrowed_memory(
     resources: ResourceContext,
     transfer: &FunctionResourceTransfer,
+    recovered: Vec<ResourceFact>,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
     let seeds = transfer
@@ -916,6 +918,7 @@ fn rejoin_borrowed_memory(
         .iter()
         .filter(|input| input.fact.memory_own_range().is_some())
         .map(|input| input.fact.clone())
+        .chain(recovered)
         .collect::<Vec<_>>();
     if seeds.is_empty() {
         return resources;
@@ -957,7 +960,7 @@ fn recover_candidate_stable_view_resources(
             ));
         }
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, assumptions),
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
             caller_state.borrow_ledger().cloned(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
@@ -988,7 +991,7 @@ fn recover_candidate_stable_view_resources(
         && transfer.produced_borrowing_pieces.is_empty()
     {
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, assumptions),
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
             caller_state.borrow_ledger().cloned(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
@@ -1244,6 +1247,7 @@ fn recover_candidate_stable_view_resources(
         preserved_holds,
         plan.caller_participant(),
     )?;
+    let returned_memory = recovery.returned_memory();
     let borrow_evidence = Arc::new(CheckedBorrowCallEvidence::new(
         plan.clone(),
         recovery.ledger.clone(),
@@ -1293,7 +1297,7 @@ fn recover_candidate_stable_view_resources(
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
     Ok((
-        recovered_resources,
+        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions),
         ledger,
         participant,
         recovered_bindings,

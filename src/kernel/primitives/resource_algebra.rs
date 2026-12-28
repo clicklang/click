@@ -10314,8 +10314,8 @@ impl ResourceContext {
     /// Rejoins each returned owned memory piece in `seeds` with the owned
     /// pieces that abut it, after a call returned the piece it borrowed.
     ///
-    /// Only the piece's neighbours in the constant-range index are candidates
-    /// (the same probe the composition check makes), so the work is the
+    /// Only the piece's neighbours in the constant-range index, or at its own
+    /// symbolic edges, are candidates, so the work is the
     /// rejoined chain's, not the block's: every parameter object shares the
     /// external argument block. A merged owner's supported projections and
     /// cached expansions are read through the support indexes and restored
@@ -10361,9 +10361,60 @@ impl ResourceContext {
         self
     }
 
-    /// The owned memory piece next to `entry` in the constant-range index
-    /// that the pair rule merges with it, and the merged fact.
+    /// The owned memory piece next to `entry` that joins it, and the joined
+    /// fact: a neighbour at constant bytes, else one at a symbolic edge.
     fn abutting_owned_memory(
+        &self,
+        entry: ResourceEntryId,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, ResourceFact)> {
+        self.abutting_constant_memory(entry, assumptions)
+            .or_else(|| self.abutting_symbolic_memory(entry, assumptions))
+    }
+
+    /// The piece that ends where `entry` starts, or starts where it ends, by
+    /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
+    /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
+    /// number of lookups; the join decides that the pieces meet.
+    fn abutting_symbolic_memory(
+        &self,
+        entry: ResourceEntryId,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, ResourceFact)> {
+        let fact = self.fact(entry);
+        let range = fact.memory_own_range()?;
+        if fact.owned_quantity() != Some(1) {
+            return None;
+        }
+        let candidates = self.memory_fact_candidates(range, true, assumptions);
+        let after = candidates.sole_owned_start_beside(&range.end_pointer());
+        let before = candidates.sole_owned_end_beside(&range.start_pointer());
+        [before, after]
+            .into_iter()
+            .flatten()
+            .filter(|candidate| {
+                *candidate != entry && self.storage.supported_by.get(candidate).is_none()
+            })
+            .find_map(|candidate| {
+                crate::instrumentation::record_deterministic_work(1);
+                let neighbour = self.fact(candidate);
+                if neighbour.owned_quantity() != Some(1) {
+                    return None;
+                }
+                let neighbour = neighbour.memory_own_range()?;
+                // The bytes of one whole struct count as an element beside
+                // the array it was taken from.
+                let in_elements = memory_range_in_element_width(range, neighbour.element_width());
+                merge_memory_ranges(
+                    neighbour,
+                    in_elements.as_ref().unwrap_or(range),
+                    assumptions,
+                )
+                .map(|merged| (candidate, ResourceFact::own_memory(merged)))
+            })
+    }
+
+    fn abutting_constant_memory(
         &self,
         entry: ResourceEntryId,
         assumptions: &PureFactContext,
