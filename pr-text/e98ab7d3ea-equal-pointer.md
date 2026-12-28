@@ -12,7 +12,7 @@ Design check
 
 A box that points to another box could not be used through a second name for the inner pointer. With `p == *h` known:
 
-- An access through `p` was refused although `*h` was known to cover it. Coverage facts are filed under the address of the pointer's bounds owner, and a pointer equality joins the bounds, not those addresses. That lookup is unchanged and still comes first. When it finds nothing, a new index finds the facts of equal pointers by where their ranges lie.
+- An access through `p` was refused although `*h` was known to cover it. Coverage facts are filed under the address of the pointer's bounds owner, and a pointer equality joins the bounds, not those addresses. That lookup is unchanged and still comes first. When it finds nothing, a new index finds the facts of equal pointers by where their ranges lie. A query registers its terms first, and the lookup then only reads.
 - `with (buf(p))`, opened on a held `buf(*h)`, refused to close with "population restoration scopes must close in order". The scope is opened under the held name but closed under the written one. The close now takes the name of the innermost open scope when the two are known equal.
 
 An equal address is still not enough for either: `address(p) == address(q)` says nothing about bounds.
@@ -26,7 +26,7 @@ Cost: between 1.6% fewer and 2.7% more instructions on nine examples, in a debug
 
 Tests: three mdtests (one accepted, two refused); unit tests for both orders of the facts, for symbolic indices, and against an independent model over random equalities, ranges and forks; three scaling tests in the gate and a larger one in the nightly suite, which was run by name.
 
-`scripts/check.sh` and Clippy pass on 2f63465fae. The rest of the nightly suite was not run.
+`scripts/check.sh` and Clippy pass on e98ab7d3ea. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
