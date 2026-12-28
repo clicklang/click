@@ -5874,6 +5874,7 @@ fn recent_stores_kept_new_blocks_out_of(
                 | MemoryDerivation::HeapAllocationPending { .. }
                 | MemoryDerivation::HeapAllocated { .. }
                 | MemoryDerivation::HeapFreed { .. }
+                | MemoryDerivation::ContractAllocationClaimsChanged { .. }
                 | MemoryDerivation::CellObserved { .. } => {}
                 // The arms are looked at below, each from its own end.
                 MemoryDerivation::BranchJoin { .. } => continue,
@@ -5984,7 +5985,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
 
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
 /// no new block was hidden is not.
-fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
+pub(in crate::kernel) fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
     if memory.may_be_a_named_new_block(pointer) {
         return true;
     }
