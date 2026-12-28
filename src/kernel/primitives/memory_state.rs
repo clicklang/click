@@ -5410,11 +5410,25 @@ impl SymbolicMemory {
     /// This memory's storage holding only the cells `recorded` holds.
     pub(super) fn with_cells_of(&self, recorded: &Self) -> Self {
         let mut storage = self.clone();
-        storage.construction = None;
         storage.pending_steps = None;
         storage.retains_written_cells = recorded.retains_written_cells;
         storage.cells = recorded.cells.clone();
         storage.union_cells = recorded.union_cells.clone();
+        // An entry view can combine, for example, a clause's padding
+        // with the cells present before its symbolic inputs were seeded.
+        // Retain the origin of an unchanged view. A mixed view needs
+        // both sources, without adding a program transition.
+        if !storage.same_storage_roots(self) {
+            if storage.same_storage_roots(recorded) {
+                storage.construction = recorded.construction.clone();
+            } else {
+                storage.record_diagnostic_transform(
+                    "combine entry storage with recorded cells",
+                    vec![self.clone(), recorded.clone()],
+                    Vec::new(),
+                );
+            }
+        }
         storage
     }
 
