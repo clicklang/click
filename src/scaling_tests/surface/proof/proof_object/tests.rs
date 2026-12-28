@@ -870,11 +870,11 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     .expect("test C branch should parse");
     let function = parsed_function.to_kernel_function();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let state = ExecutionState::new().with_resource_context(
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
-        )),
-    );
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
     let arguments = vec![
         ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_002)),
         ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer.clone())),
@@ -886,11 +886,12 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let prepare = |size: u32| {
+        let (state, facts) = indexed_resource_entry(size, ExecutionState::new(), [owner.clone()]);
         Proof::for_execution_frontier(
             crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
-                state.clone(),
+                state,
                 ExecutionFrontier {
                     next_statement_index: 0,
                     ..ExecutionFrontier::default()
@@ -899,7 +900,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()
