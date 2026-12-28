@@ -18052,9 +18052,9 @@ pub(super) struct AtomicConnectionFacts {
 }
 
 /// The representation and deferral choices a context reasons under, one bit
-/// each. The bits occupy the top byte of the context's content fingerprint.
+/// each. The bits occupy the top half of the context's content fingerprint.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(super) struct ReasoningPolicy(u16);
+pub(super) struct ReasoningPolicy(u32);
 
 impl ReasoningPolicy {
     pub(super) const DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS: Self = Self(1 << 0);
@@ -18085,13 +18085,16 @@ impl ReasoningPolicy {
     /// Evaluate the place of any other resource clause, such as one a call or
     /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
     pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
+    /// Lower a resource body's members: a computed argument reads a cell as a
+    /// plain one does, not only where its value is still cached.
+    pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
     }
 
     pub(super) fn fingerprint(self) -> u64 {
-        u64::from(self.0) << 48
+        u64::from(self.0) << 32
     }
 
     pub(super) fn toggle(&mut self, choice: Self) {
