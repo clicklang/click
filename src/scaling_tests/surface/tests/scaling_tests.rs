@@ -14413,7 +14413,6 @@ int32 probe(int32* p{}) {{
     );
 }
 
-
 /// The work of the steps of `f`, which gives `given` lists to one call while
 /// it holds `kept` others and as many unrelated facts. The nodes are
 /// allocations if `allocated`.
@@ -14613,5 +14612,104 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
     assert!(
         kept.iter().all(|work| *work == kept[0]),
         "the record reads what the loop does not carry: {kept:?}"
+    );
+}
+
+/// The work of the steps of `f`, which gives a list and `given` nodes to one
+/// call that gives the nodes back, while it holds `kept` other nodes.
+fn work_of_returning_nodes(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid sort(struct node *p{});\nvoid f(struct node *p{}) {{ sort(p{}); }}\n",
+        each("", given, &|index| format!(", struct node *n{index}")),
+        each("", all, &|index| format!(", struct node *n{index}")),
+        each("", given, &|index| format!(", n{index}")),
+    );
+    let taken = each("\n", given, &|index| {
+        format!("    consumes allocation(n{index}, sizeof(struct node));\n    consumes *n{index};")
+    });
+    let returned = each("\n", given, &|index| format!("    produces one(n{index});"));
+    let held = each("\n", kept, &|index| {
+        format!("    owns one(n{});", given + index)
+    });
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{
+    owns allocation(n, sizeof(struct node));
+    owns *n;
+}}
+extern void sort(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+}}
+void f(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+{held}
+}} by {{
+    step(sort, {{ x: x }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        each("", given, &|index| format!(", struct node* n{index}")),
+        each("", all, &|index| format!(", struct node* n{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
+    // A list that owns no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_returning_nodes(given, kept, true) - work_of_returning_nodes(given, kept, false)
+    };
+    let given = [4, 16].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given[1] <= 5 * given[0],
+        "the record grows faster than the nodes the call returns: {given:?}"
+    );
+    let kept = [2, 16].map(|size| added(1, size));
+    assert!(
+        kept[1] <= 2 * kept[0],
+        "the record reads the nodes the call is not given: {kept:?}"
     );
 }
