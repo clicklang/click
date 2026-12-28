@@ -10,6 +10,9 @@ pub(in crate::kernel) struct SummaryResourceTransferRule {
     /// Payloads are independent clauses, including any pieces exposed by
     /// unfolding a protected resource in the function body.
     pub(in crate::kernel) guards: GuardTransfers,
+    /// A typed use can expose population authorities on acquisition. Only
+    /// the indicated member clauses change those populations.
+    pub(super) acquired_members: AcquiredMemberTransfers,
     // Adoption on return considers only instance families with exactly
     // one output, in declaration order. All binder names remain reserved.
     pub(super) binders: BTreeSet<InstanceId>,
@@ -28,6 +31,7 @@ pub(in crate::kernel) struct SummaryResourceTransferRule {
 /// input partition supplies the selected occurrence of this use.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(in crate::kernel) struct GuardTransfers {
+    pub(super) has_inputs: bool,
     pub(in crate::kernel) by_use: BTreeMap<usize, GuardTransfer>,
     pub(in crate::kernel) output_count: usize,
     pub(in crate::kernel) refusal: Option<&'static str>,
@@ -39,85 +43,285 @@ pub(in crate::kernel) struct GuardTransfer {
     pub(in crate::kernel) produced: Option<usize>,
 }
 
-impl GuardTransfers {
-    fn compile(interface: &FunctionContractInterface) -> Self {
-        let mut result = Self::default();
-        let inputs = interface.resource_requires();
-        let outputs = interface.resource_ensures();
-        let mut guards = inputs
+/// A preserved use supplies the same permission at entry and return.
+/// The callee may use it to transfer a guard, change members, or both.
+fn preserved_mutex_uses(interface: &FunctionContractInterface) -> Vec<(usize, &ResourceSpec)> {
+    let preserved = |spec: &ResourceSpec| {
+        spec.family() == ResourceFamily::MutexUse
+            && spec.role() == ResourceTransferRole::Borrow
+            && spec.guard().is_none()
+            && !spec.is_view()
+    };
+    let returned = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| preserved(spec))
+        .map(|spec| (spec.term(), spec.authority_binding()))
+        .collect::<BTreeSet<_>>();
+    interface
+        .resource_requires()
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| {
+            preserved(spec) && returned.contains(&(spec.term(), spec.authority_binding()))
+        })
+        .collect()
+}
+
+/// Indices in the ordinary resource sections. Family membership only picks
+/// candidate clauses. The body must acquire the exact population and effect
+/// exactly the declared change, including the member's arguments.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct AcquiredMemberTransfers {
+    pub(super) families: BTreeSet<String>,
+    pub(super) consumed: BTreeSet<usize>,
+    pub(super) produced: BTreeSet<usize>,
+}
+
+impl AcquiredMemberTransfers {
+    fn compile(interface: &FunctionContractInterface, uses: &[(usize, &ResourceSpec)]) -> Self {
+        let controls = uses
             .iter()
-            .enumerate()
-            .map(|(index, spec)| (index, spec, ResourceTransferRole::Consume))
-            .chain(
-                outputs
-                    .iter()
-                    .enumerate()
-                    .map(|(index, spec)| (index, spec, ResourceTransferRole::Produce)),
-            )
-            .filter(|(_, spec, _)| {
-                spec.family() == ResourceFamily::MutexGuard
-                    && spec.role() != ResourceTransferRole::Borrow
+            .filter_map(|(_, spec)| {
+                let ResourceTerm::MutexUse {
+                    protected: Some(protected),
+                    ..
+                } = spec.term()
+                else {
+                    return None;
+                };
+                protected.resource.contained_definition_name()
             })
-            .peekable();
-        if guards.peek().is_none() {
+            .collect::<BTreeSet<_>>();
+        let mut result = Self::default();
+        for control in controls {
+            let Some(definition) = interface.composite_resource_definition(control) else {
+                continue;
+            };
+            result
+                .families
+                .extend(control_member_families(definition).map(str::to_owned));
+        }
+        if result.families.is_empty() {
             return result;
         }
-        // Associate the written mutex expressions once. The contract may
-        // mention several locks, including locks with the same payload type.
-        let returned = outputs
-            .iter()
-            .filter(|spec| {
-                spec.family() == ResourceFamily::MutexUse
-                    && spec.role() == ResourceTransferRole::Borrow
-                    && spec.guard().is_none()
-                    && !spec.is_view()
-            })
-            .map(|spec| (spec.term(), spec.authority_binding()))
-            .collect::<BTreeSet<_>>();
-        let mut uses = BTreeMap::new();
-        for (i, spec) in inputs.iter().enumerate() {
-            if let ResourceTerm::MutexUse { mutex, .. } = spec.term()
-                && spec.role() == ResourceTransferRole::Borrow
-                && spec.guard().is_none()
-                && !spec.is_view()
-                && returned.contains(&(spec.term(), spec.authority_binding()))
-            {
-                uses.entry(mutex)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(i));
-            }
-        }
-        for (index, spec, role) in guards {
-            let ResourceTerm::MutexGuard { mutex, .. } = spec.term() else {
-                unreachable!()
-            };
-            if spec.role() != role || spec.is_view() || spec.guard().is_some() {
-                result.refusal = Some(
-                    "mutex_guard must be consumed at entry or produced at return as an unconditional owned resource",
-                );
-                break;
-            }
-            let Some(&Some(access)) = uses.get(mutex) else {
-                result.refusal = Some(
-                    "a mutex_guard transfer requires a preserved mutex_use for the same mutex",
-                );
-                break;
-            };
-            let transfer = result.by_use.entry(access).or_default();
-            let slot = if role == ResourceTransferRole::Consume {
-                &mut transfer.consumed
-            } else {
-                result.output_count += 1;
-                &mut transfer.produced
-            };
-            if slot.replace(index).is_some() {
-                result.refusal =
-                    Some("a mutex_guard can only be transferred once in a resource section");
-                break;
+        for (section, role, indices) in [
+            (
+                interface.resource_requires(),
+                ResourceTransferRole::Consume,
+                &mut result.consumed,
+            ),
+            (
+                interface.resource_ensures(),
+                ResourceTransferRole::Produce,
+                &mut result.produced,
+            ),
+        ] {
+            for (index, spec) in section.iter().enumerate() {
+                crate::instrumentation::record_deterministic_work(1);
+                if spec.role() == role
+                    && let ResourceTerm::Composite { name, .. } = spec.term()
+                    && result.families.contains(name)
+                    && spec.quantity() == &ResourceQuantity::One
+                    && authority_member_quantity_admitted(interface, spec)
+                {
+                    indices.insert(index);
+                }
             }
         }
         result
     }
+}
+
+const PRESERVE_MUTEX_INPUT: &str =
+    "mutex authority contracts currently require preserving owned inputs";
+const GUARD_ROLE: &str = "mutex_guard must be consumed at entry or produced at return as an unconditional owned resource";
+const FIXED_GUARD: &str =
+    "a transferred mutex_guard must be an unconditional owned resource of the package";
+const GUARD_USE: &str = "a mutex_guard transfer requires a preserved mutex_use for the same mutex";
+
+impl GuardTransfers {
+    /// Record only lifetime dependencies. Each clause still moves once in
+    /// the ordinary resource partition, even if it owns several guards.
+    fn compile(
+        interface: &FunctionContractInterface,
+        preserved: &[(usize, &ResourceSpec)],
+        identity: &BTreeMap<BindingName, ProgramExpression>,
+        types: &BTreeMap<&BindingName, ProgramType>,
+    ) -> Self {
+        let mut result = Self::default();
+        // Body substitution resolves source spellings to parameter identities.
+        // Resolve the same spellings on the use side. Direct clauses can still
+        // match an identical expression outside the fixed projection subset.
+        let key = |mutex: &ProgramExpression| {
+            immutable_expression(mutex, identity, &BTreeMap::new()).unwrap_or_else(|| mutex.clone())
+        };
+        let uses = std::cell::LazyCell::new(|| {
+            let mut uses = BTreeMap::new();
+            for &(i, spec) in preserved {
+                if let ResourceTerm::MutexUse { mutex, .. } = spec.term() {
+                    uses.entry(key(mutex))
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(i));
+                }
+            }
+            uses
+        });
+        for (section, role) in [
+            (interface.resource_requires(), ResourceTransferRole::Consume),
+            (interface.resource_ensures(), ResourceTransferRole::Produce),
+        ] {
+            for (index, spec) in section.iter().enumerate() {
+                if !spec_contains_mutex_authority(interface, spec) {
+                    continue;
+                }
+                result.has_inputs |= role == ResourceTransferRole::Consume;
+                let package = matches!(
+                    spec.family(),
+                    ResourceFamily::Instance | ResourceFamily::Composite
+                );
+                if !owned_unit(spec)
+                    || (package && spec_reaches_population(interface, spec))
+                    || spec.family() == ResourceFamily::Token
+                {
+                    result.refusal = Some(if spec.family() == ResourceFamily::MutexGuard {
+                        GUARD_ROLE
+                    } else {
+                        PRESERVE_MUTEX_INPUT
+                    });
+                    return result;
+                }
+                if spec.role() == ResourceTransferRole::Borrow {
+                    continue;
+                }
+                let mut record = |mutex: &ProgramExpression| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let Some(&Some(access)) = uses.get(mutex) else {
+                        return Err(GUARD_USE);
+                    };
+                    let transfer = result.by_use.entry(access).or_default();
+                    let slot = match role {
+                        ResourceTransferRole::Consume => &mut transfer.consumed,
+                        ResourceTransferRole::Produce => {
+                            result.output_count += 1;
+                            &mut transfer.produced
+                        }
+                        _ => unreachable!(),
+                    };
+                    if slot.replace(index).is_some() {
+                        return Err(
+                            "a mutex_guard can only be transferred once in a resource section",
+                        );
+                    }
+                    Ok(())
+                };
+                let transfer = if spec.role() != role {
+                    Err(GUARD_ROLE)
+                } else if let ResourceTerm::MutexGuard { mutex, .. } = spec.term() {
+                    record(&key(mutex))
+                } else if package {
+                    project_guards(interface, spec, identity, types, record)
+                } else {
+                    Err(PRESERVE_MUTEX_INPUT)
+                };
+                if let Err(message) = transfer {
+                    result.refusal = Some(message);
+                    return result;
+                }
+            }
+        }
+        result
+    }
+}
+
+fn owned_unit(spec: &ResourceSpec) -> bool {
+    spec.access() == ResourceAccessMode::Own
+        && !spec.is_view()
+        && spec.guard().is_none()
+        && spec.quantity() == &ResourceQuantity::One
+}
+
+/// Follow only declared ownership paths to guards. A match, a resource
+/// condition, a model field or a load must never select a use share.
+fn project_guards(
+    interface: &FunctionContractInterface,
+    package: &ResourceSpec,
+    identity: &BTreeMap<BindingName, ProgramExpression>,
+    types: &BTreeMap<&BindingName, ProgramType>,
+    mut record: impl FnMut(&ProgramExpression) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let aliases = BTreeMap::new();
+    let bind = |body: &CompositeResourceDefinition, arguments: &[SpecExpression], bindings: &_| {
+        immutable_arguments(
+            body,
+            arguments,
+            bindings,
+            types,
+            &aliases,
+            ProgramType::pointer_types_compatible,
+        )
+    };
+    let term = package.term().instance_resource().unwrap_or(package.term());
+    let ResourceTerm::Composite {
+        name, arguments, ..
+    } = term
+    else {
+        return Err(FIXED_GUARD);
+    };
+    let body = interface
+        .composite_resource_definition(name)
+        .ok_or(FIXED_GUARD)?;
+    let mut pending = vec![(body, bind(body, arguments, identity), 0usize)];
+    let mut found = false;
+    while let Some((body, bindings, depth)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if body.has_conditional_body()
+            || body.matched.is_some()
+            || body.is_recursive()
+            || body.is_sealed()
+            || depth >= interface.composite_resource_definitions.len()
+        {
+            return Err(FIXED_GUARD);
+        }
+        let mut descend = |child, arguments: &[SpecExpression]| {
+            pending.push((child, bind(child, arguments, &bindings), depth + 1));
+        };
+        for spec in body.contains() {
+            crate::instrumentation::record_deterministic_work(1);
+            if !spec_contains_mutex_authority(interface, spec) {
+                continue;
+            }
+            if !owned_unit(spec) {
+                return Err(FIXED_GUARD);
+            }
+            match spec.term() {
+                ResourceTerm::MutexGuard { mutex, .. } => {
+                    record(&immutable_expression(mutex, &bindings, &aliases).ok_or(GUARD_USE)?)?;
+                    found = true;
+                }
+                ResourceTerm::Composite {
+                    name, arguments, ..
+                } => {
+                    descend(
+                        interface
+                            .composite_resource_definition(name)
+                            .ok_or(FIXED_GUARD)?,
+                        arguments,
+                    );
+                }
+                _ => return Err(PRESERVE_MUTEX_INPUT),
+            }
+        }
+        for child in &body.children {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(nested) = interface.composite_resource_definition(&child.resource)
+                && nested.contains_mutex_authority
+            {
+                descend(nested, &child.arguments);
+            }
+        }
+    }
+    found.then_some(()).ok_or(FIXED_GUARD)
 }
 
 impl SummaryResourceTransferRule {
@@ -130,8 +334,10 @@ impl SummaryResourceTransferRule {
             .collect::<BTreeMap<_, _>>();
         let identity = parameter_bindings(parameters.keys().copied());
         let mut inputs = BTreeMap::<_, VecDeque<usize>>::new();
+        let preserved = preserved_mutex_uses(interface);
         let mut rule = Self {
-            guards: GuardTransfers::compile(interface),
+            guards: GuardTransfers::compile(interface, &preserved, &identity, &parameters),
+            acquired_members: AcquiredMemberTransfers::compile(interface, &preserved),
             ..Self::default()
         };
         let mut raw_source = false;
@@ -460,6 +666,34 @@ fn parameter_bindings<'a>(
 
 type ImmutableMemoryKey = (ProgramExpression, ProgramExpression, ProgramExpression, u32);
 
+fn immutable_arguments(
+    definition: &CompositeResourceDefinition,
+    arguments: &[SpecExpression],
+    bindings: &BTreeMap<BindingName, ProgramExpression>,
+    types: &BTreeMap<&BindingName, ProgramType>,
+    aliases: &BTreeMap<ProgramExpression, ProgramExpression>,
+    compatible: fn(ProgramType, ProgramType) -> bool,
+) -> BTreeMap<BindingName, ProgramExpression> {
+    definition
+        .parameters()
+        .iter()
+        .zip(arguments)
+        .filter_map(|(formal, actual)| {
+            let value = immutable_expression(actual.as_program()?, bindings, aliases)?;
+            if !compatible(immutable_type(&value, types)?, formal.program_type()) {
+                return None;
+            }
+            Some((formal.binding_name().clone(), value))
+        })
+        .flat_map(|(name, value)| {
+            let named = name
+                .source_spelling()
+                .map(|spelling| (BindingName::Named(spelling.to_owned()), value.clone()));
+            std::iter::once((name, value)).chain(named)
+        })
+        .collect()
+}
+
 fn immutable_expression(
     expression: &ProgramExpression,
     bindings: &BTreeMap<BindingName, ProgramExpression>,
@@ -647,24 +881,9 @@ fn immutable_leaves(
     {
         return Vec::new();
     }
-    let bindings = definition
-        .parameters()
-        .iter()
-        .zip(arguments)
-        .filter_map(|(formal, actual)| {
-            let value = immutable_expression(actual.as_program()?, bindings, aliases)?;
-            if immutable_type(&value, types)? != formal.program_type() {
-                return None;
-            }
-            Some((formal.binding_name().clone(), value))
-        })
-        .flat_map(|(name, value)| {
-            let named = name
-                .source_spelling()
-                .map(|spelling| (BindingName::Named(spelling.to_owned()), value.clone()));
-            std::iter::once((name, value)).chain(named)
-        })
-        .collect();
+    let bindings = immutable_arguments(definition, arguments, bindings, types, aliases, |a, b| {
+        a == b
+    });
     definition
         .contains()
         .iter()

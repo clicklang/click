@@ -1,7 +1,8 @@
 # Two workers release references under the mutex
 
-Each worker borrows a typed `mutex_use` share and consumes one reference.
-Its standalone proof locks the object, opens the acquired control, spends the
+Each worker borrows a typed `mutex_use` share and a ticket, and consumes one
+reference. The creator must recover both tickets on every path, including a
+failed create. The worker locks the object, opens the acquired control, spends the
 reference, decrements the counter, and restores the control before unlocking.
 The authority stays in the mutex while both workers are outstanding, so
 neither worker borrows it from the creator at create. Each join applies that
@@ -50,6 +51,7 @@ int run(void) {
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "authority_mutex_locked_workers.c";
+abstract resource ticket();
 authorized resource reference(obj: struct object*) {}
 resource control(obj: struct object*) {
     field refs: int32;
@@ -60,6 +62,7 @@ resource control(obj: struct object*) {
 }
 void* release(void* argument) {
     owns access: mutex_use(&(argument as (struct object *))->mu, control(argument as (struct object *)));
+    owns ticket();
     consumes reference(argument as (struct object *));
 } by {
     step();
@@ -74,6 +77,7 @@ void* release(void* argument) {
     close();
 }
 int32 run() {
+    owns 2 of ticket();
     ensures result == -1 or result == 0 or result == 1;
 } by {
     step();

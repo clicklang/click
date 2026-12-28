@@ -44,6 +44,7 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
             forgotten: None,
             overwritten: Default::default(),
             settled_marks: Default::default(),
+            passes_free: false,
         };
         let facts = ExecutionFacts::new();
         let mut requirements = Vec::new();

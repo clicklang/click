@@ -89,3 +89,91 @@ fn predicate_cycle_check_reads_each_body_once() {
         assert!(pair[1] <= 3 * pair[0], "predicate cycle costs: {costs:?}");
     }
 }
+
+#[test]
+fn entry_reads_of_a_contract_that_can_lock_are_checked_once_each() {
+    let mut costs = Vec::new();
+    // The first run also pays for what every later one reuses.
+    for size in [8, 8, 16, 32] {
+        // Every cell is owned and read under a guard, beside unrelated
+        // resources, half of which hold the right themselves.
+        let resources = (0..size)
+            .map(|i| match i % 2 {
+                0 => format!("resource r{i}(m: void*) {{ owns mutex_use(m); }}\n"),
+                _ => format!("resource r{i}(m: void*) {{ owns r{}(m); }}\n", i - 1),
+            })
+            .collect::<String>();
+        let cells = (0..size)
+            .map(|i| {
+                let next = i + 1;
+                format!(
+                    "owns p[{i}..{next}]; requires n == {i} implies p[{i}] == n;
+                     ensures p[{i}] == old(p[{i}]);\n"
+                )
+            })
+            .collect::<String>();
+        let work = |right: &str| {
+            let click = format!(
+                "target \"x86_64-unknown-linux-gnu\"; runtime \"modeled-pthread\";
+                 verifying \"m.c\"; {resources}
+                 void f(pthread_mutex_t *m, int *p, int n) {{ {right} {cells} }}"
+            );
+            let c = "#include <pthread.h>\nvoid f(pthread_mutex_t *m, int *p, int n) {}";
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(&click, &[("m.c", c)])
+            });
+            result.unwrap();
+            work
+        };
+        // The check is what the right adds.
+        costs.push(work("owns mutex_use(m);") - work(""));
+    }
+    for pair in costs[1..].windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && 2 * pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}
+
+#[test]
+fn entry_reads_bounded_by_a_rearranged_comparison_cost_one_lookup_each() {
+    let mut costs = Vec::new();
+    // The first run also pays for what every later one reuses.
+    for size in [8, 8, 16, 32] {
+        // Every bound is a guard with its terms moved, beside ever more
+        // comparisons of the same name.
+        let stated = (0..size)
+            .map(|i| {
+                format!(
+                    "requires n < 1000 + {i};
+                     requires forall (k: int32) {{
+                         0 <= k and k < n - 1 implies p[k + 1] != {i}
+                     }};\n"
+                )
+            })
+            .collect::<String>();
+        let work = |right: &str| {
+            let click = format!(
+                "target \"x86_64-unknown-linux-gnu\"; runtime \"modeled-pthread\";
+                 verifying \"m.c\";
+                 void f(pthread_mutex_t *m, int *p, int n) {{
+                     {right} requires 0 <= n; owns p[0..n]; {stated}
+                 }}"
+            );
+            let c = "#include <pthread.h>\nvoid f(pthread_mutex_t *m, int *p, int n) {}";
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(&click, &[("m.c", c)])
+            });
+            result.unwrap();
+            work
+        };
+        costs.push(work("owns mutex_use(m);") - work(""));
+    }
+    for pair in costs[1..].windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && 2 * pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}
