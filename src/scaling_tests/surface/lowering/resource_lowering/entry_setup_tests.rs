@@ -23,6 +23,31 @@ fn division_in_an_argument_visits_only_its_written_operands() {
     }
 }
 
+#[test]
+fn an_observation_in_a_resource_calculation_stops_at_the_selected_call() {
+    use crate::instrumentation::measure_deterministic_work;
+    let call = || SyntaxTerm::Call {
+        name: "key".into(),
+        arguments: vec![SyntaxTerm::Binding("n".into())].into(),
+    };
+    for size in [8, 32, 64, 128] {
+        let mut argument = call();
+        for _ in 0..size {
+            argument = SyntaxTerm::Multiply(
+                Box::new(SyntaxTerm::Binding("n".into())),
+                Box::new(argument),
+            );
+        }
+        let (has, work) = measure_deterministic_work(|| resource_argument_has_call(&argument));
+        assert!(has);
+        assert_eq!(work, 2 * size + 1);
+        let early = SyntaxTerm::Subtract(Box::new(call()), Box::new(argument));
+        let (has, work) = measure_deterministic_work(|| resource_argument_has_call(&early));
+        assert!(has);
+        assert_eq!(work, 2);
+    }
+}
+
 /// Entry setup takes each by-value argument's input object as a view of the
 /// entry point (`design/point-named-reads.md`, F2): the setup operation's own
 /// work, measured at 1, 8 and 64 by-value arguments, grows linearly. (The
