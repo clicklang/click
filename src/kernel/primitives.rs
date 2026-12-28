@@ -7523,6 +7523,8 @@ pub struct ExecutionEnvironment {
     /// out is taken from the one held instance its clause selects.
     pub(crate) selected_call_value_arguments:
         Option<std::sync::Arc<(String, Vec<(String, StoredProgramValue)>)>>,
+    /// Present only while the proof driver prepares one expandable call.
+    pub(crate) call_value_plan: Option<crate::kernel::search::call_values::CallValuePlan>,
     pub(super) functions: std::sync::Arc<BTreeMap<String, ProgramFunction>>,
     pub(super) function_contracts: std::sync::Arc<BTreeMap<String, FunctionContract>>,
     pub(super) reference_binding_rules:
@@ -7586,6 +7588,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
                 "selected_call_value_arguments",
                 &self.selected_call_value_arguments,
             )
+            .field("call_value_plan", &self.call_value_plan)
             .field("functions", &self.functions)
             .field("function_contracts", &self.function_contracts)
             .field("reference_binding_rules", &self.reference_binding_rules)
@@ -7617,6 +7620,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.selected_call_resource_arguments == other.selected_call_resource_arguments
             && self.selected_call_binders == other.selected_call_binders
             && self.selected_call_value_arguments == other.selected_call_value_arguments
+            && self.call_value_plan == other.call_value_plan
             && self.functions == other.functions
             && self.function_contracts == other.function_contracts
             && self.reference_binding_rules == other.reference_binding_rules
