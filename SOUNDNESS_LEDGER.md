@@ -4354,3 +4354,4 @@ generated in resource bodies. Speed not measured.
 - 18:27 (real, 12-28): 435 on 380+381 (base a430638ab4): lane 26's 3,000 block + 1,000 list: 0 correct lost, 0 new false, 1 more refused. Lane 29's rerun on 11bbb1953e outstanding. Asked lane 26 how it got the unpushed change.
 - 18:29 (real, 12-28): lane 29 sent 435's one-line code to lane 26 as text at 15:52, BEFORE its push was refused; lane 26 ran it 17:53-18:27 locally, not pushed; stops until the user answers. Told the user.
 - 18:30 (real, 12-28): 46/95 13e667f89e: lane 21 ~150 C + ~120 C++: no new false, 0 correct lost; one unusable false claim in constructor contracts (as master). Lane 21 rebases 319 on it.
+- 18:32 (real, 12-28): 430 READY TO COUNT aa5d5a8e33 (on 6b00a2fade; gate, Clippy ok; 0 corpus changes): lane 26 counts 2,000. 445 trial: refuses 6/6 false, loses best-so-far pointers: being narrowed.
