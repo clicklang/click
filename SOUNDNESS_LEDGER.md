@@ -4422,3 +4422,4 @@ generated in resource bodies. Speed not measured.
 - 21:29 (real, 12-28): ALL 16 of ours are queued (8152 passed on its re-run, 8163 too). 445 trial cdb27bf9da: 0 of 8,049 change; lane 23 makes it PR-ready + counts losses; to the user.
 - 21:32 (real, 12-28): #8151 MERGED (cJSON log, item 11 half).
 - 21:35 (real, 12-28): #8156 MERGED (431). OPENED item 26 (branch claude/soundness-unknown-offset-cost). ALL-IN 53e61f0dd1 (master 89046a7d9c + 028ce2bd57 + 430 + rest): 11,488+5, Clippy, only shared_log lost (421); needs new 421. 430 x 423 joined by lane 3: lane 23 to review.
+- 21:35 (real, 12-28): item 26 = #8165. 435 = 4078f24289 READY (5,222 same verdicts on 89046a7d9c), text pr-lent-freed-pointer; ONLY needs the user's word in session 29 (then standing approval; drop 381's sentence on 435 if it lands first). User's other session opened #8164 (rewrite moves address with provenance; auto-merge): attack after merge.
