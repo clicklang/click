@@ -89,12 +89,12 @@ fn narrow_equation_width_reads_are_root_bounded() {
                 // Decided by the condition's truth, then by the sides'
                 // classes (`narrow_equation`).
                 let mut knows = |right| {
-                    state.terms.knows_machine_comparison(
+                    let key = state.terms.register_machine_comparison_operands(
                         Ty::Int32,
                         CompareRelation::Equal,
                         [&side, &var(format, right)].map(MachineOperandView::Shared),
-                        true,
-                    )
+                    );
+                    state.terms.lookup_comparison(key, true)
                 };
                 assert!(knows(90_000 + depth));
                 assert!(!knows(91_000 + depth));
