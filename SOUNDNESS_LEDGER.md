@@ -4084,3 +4084,4 @@ generated in resource bodies. Speed not measured.
 - 06:14 (real, 12-28): NEW hashes (lane 29) on 4c4b570bc9: 380 21b9090226; stored+381 bdbc3b18cf (138 lines, closes the put shape: a call shown to give back one block freed the others). Gates running; lane 26 then recounts. Known limit: resource not naming the block (tok(k)) refused.
 - 06:14 (real, 12-28): FAMILY TRIAL: lane 7's fresh set: 96 of 1,176 correct lost (16 repeated calls: fixable; 20 memcpy; 20 nine settings; 40 contrived), 64->4 false. User corrected. Lane 29 extends the trial.
 - 06:18 (real, 12-28): #8134 merged.
+- 06:22 (real, 12-28): #8135 merged. LOCK RULE new prototype 65141e7856 (lane 14, coverage decided by the kernel, on 4a685f8066): gate/scaling/Clippy ok; false 37+46 -> 0; ordinary contracts 59 of 61; W set 47 -> 35 of 49; 0 repo. Lane 17 attacks (extern-only contracts trusted; C++/Rust untested).
