@@ -6769,6 +6769,17 @@ impl SymbolicMemory {
         Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
     }
 
+    /// Stands there for a loop that may have put a new block's pointer in memory.
+    fn some_block_a_loop_stored() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
+    }
+
+    pub(in crate::kernel) fn a_loop_may_have_stored_a_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_block_a_loop_stored())
+    }
+
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
@@ -7678,7 +7689,7 @@ impl SymbolicMemory {
         if may_leave_a_block {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
-                .insert(Self::some_unnamed_block());
+                .extend([Self::some_unnamed_block(), Self::some_block_a_loop_stored()]);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is

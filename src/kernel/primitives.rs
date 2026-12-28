@@ -608,7 +608,8 @@ pub enum Producer {
     /// body first names it.
     ResourceWitness,
     /// The start of every new block no address names, by which a function
-    /// remembers that it may have one. Only number zero is used.
+    /// remembers that it may have one. Number one stands for one a loop may
+    /// have stored; no other is used.
     UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,

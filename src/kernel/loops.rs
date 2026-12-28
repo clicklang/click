@@ -9166,8 +9166,8 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
 }
 
 /// Whether running `statement` can put a pointer to a block of `entry_state` in
-/// memory: it stores a pointer or copies an object, or it calls a function with
-/// a new block's pointer.
+/// memory: it stores a pointer other than null or copies an object, or it calls
+/// a function with a new block's pointer, or while one may be in memory.
 fn statement_may_store_a_new_block(
     statement: &ProgramStatement,
     entry_state: &ExecutionState,
@@ -9181,25 +9181,54 @@ fn statement_may_store_a_new_block(
     };
     match statement {
         ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { value, .. } | ProgramStatement::TypedStore { value, .. }
+            if is_no_object_constant(value) =>
+        {
+            false
+        }
         ProgramStatement::Store { pointer, .. } => {
             super::eval::program_expression_pointee_type(entry_state, pointer)
                 .is_none_or(|stored| stored.is_pointer())
         }
         ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
-        ProgramStatement::Assign { name, .. } => {
-            escaped.contains(name) && entry_pointer(name).is_some()
+        ProgramStatement::Assign {
+            name, expression, ..
+        } => {
+            let reachable_pointer = match entry_state.locals.binding(name) {
+                Some(LocalBinding::GlobalObject { program_type, .. }) => program_type.is_pointer(),
+                Some(
+                    LocalBinding::Object { program_type, .. }
+                    | LocalBinding::UninitializedObject { program_type, .. },
+                ) => program_type.is_pointer() && escaped.contains(name),
+                _ => false,
+            };
+            reachable_pointer && !is_no_object_constant(expression)
         }
         ProgramStatement::CallConstruct { arguments, .. }
         | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
-            matches!(argument, ProgramExpression::Variable(name)
-            if entry_pointer(name).is_some_and(|pointer| {
-                entry_state.memory().is_new_heap_object(pointer.address())
-            }))
-        }),
+        | ProgramStatement::CallResult { arguments, .. } => {
+            entry_state.memory().may_have_an_unnamed_new_block()
+                || arguments.iter().any(|argument| {
+                    matches!(argument, ProgramExpression::Variable(name)
+                    if entry_pointer(name).is_some_and(|pointer| {
+                        entry_state.memory().is_new_heap_object(pointer.address())
+                    }))
+                })
+        }
         _ => any_statement_child(statement, |child| {
             statement_may_store_a_new_block(child, entry_state, escaped)
         }),
+    }
+}
+
+/// A constant that is no pointer to an object, as a null pointer constant is.
+fn is_no_object_constant(value: &ProgramExpression) -> bool {
+    match value {
+        ProgramExpression::Cast { expression, .. } => is_no_object_constant(expression),
+        ProgramExpression::Value(value) => value
+            .pointer()
+            .is_none_or(crate::kernel::primitives::Pointer::is_null),
+        _ => false,
     }
 }
 
