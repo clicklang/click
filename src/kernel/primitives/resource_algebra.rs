@@ -4321,6 +4321,31 @@ impl ResourceContext {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Option<&ResourceFact> {
+        self.aligned_memory_supplier(required, range, assumptions)
+            .map(|(available, _)| available)
+    }
+
+    /// [`Self::directly_supporting_fact`] for memory, and whether it claims the
+    /// bytes of `required` written. A window of the claim covers `required` as
+    /// it is spelled, or as the supplier's own base spells it.
+    pub(in crate::kernel) fn supplier_and_claim(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<(&ResourceFact, bool)> {
+        let range = required.memory_range()?;
+        let (supplier, aligned) = self.aligned_memory_supplier(required, range, assumptions)?;
+        let claimed = supplier.claims_written(required, assumptions)
+            || (aligned != *required && supplier.claims_written(&aligned, assumptions));
+        Some((supplier, claimed))
+    }
+
+    fn aligned_memory_supplier(
+        &self,
+        required: &ResourceFact,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<(&ResourceFact, ResourceFact)> {
         let candidates = self.memory_fact_candidates(range, required.is_own(), assumptions);
         let entry = candidates.entries.single_supplier()?;
         let aligned = candidates.requirement(entry, required)?;
@@ -4330,7 +4355,7 @@ impl ResourceContext {
         if available.is_own() && !available.has_proven_positive_quantity(assumptions) {
             return None;
         }
-        resource_fact_entails(available, &aligned, assumptions).then_some(available)
+        resource_fact_entails(available, &aligned, assumptions).then_some((available, aligned))
     }
 
     /// Select token/composite candidates by shape and the first pointer's
