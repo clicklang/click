@@ -36,7 +36,7 @@ Measured against the previous commit and master e4eaa9afcd:
 - 3,000 random programs with loops and joins: of 443 that should be refused, 11 were accepted before and none is now. Of 2,554 correct ones, 9 are newly refused and 910 are newly accepted, because a loop that only stores older pointers no longer counts. Three more, which the generator mislabelled as wrong, are accepted before and after.
 - 1,260 programs aimed at loops that carry a new block: of 234 that should be refused, master accepts 123 and this accepts none. Of 1,026 correct ones, 96 are newly refused and 17 newly accepted; 85 of the 96 are the first form above.
 
-Before the latest merge with master: `scripts/check.sh` (11,338 tests), Clippy and formatting. The nightly suite, `tests/rust_import.rs` and `click audit fact-stability` were not run.
+Before the latest merge with master: `scripts/check.sh` (11,338 tests), Clippy and formatting. Merged with master a430638ab4, `click audit fact-stability` had 0 failures in 1,013,853 checks. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
