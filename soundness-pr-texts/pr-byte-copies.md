@@ -34,7 +34,7 @@ Design check
 - Fact-stable: facts only show that a call or store missed the cell; they allow or refuse the comparison and do not choose its term
 - Failure: the existing refusals, unchanged
 
-Measured against the previous commit (row 423):
+Measured against #8171, before the latest merges with master:
 - 9,884 mdtests, examples and design files: only this change's own tests changed verdict.
 - 2,000 random programs with byte copies: 472 wrong ones were accepted before and 128 are now; 1 of 655 accepted correct ones is newly refused.
 - 3,000 random programs with loops, joins and calls: no verdict changed.
