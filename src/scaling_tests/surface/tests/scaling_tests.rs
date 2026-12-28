@@ -14108,6 +14108,53 @@ fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> St
     (0..count).map(item).collect::<Vec<_>>().join(separator)
 }
 
+/// Forming `p + i` asks the ranges `p`'s own base holds first. Every pointer
+/// parameter shares one block, so asking them all made opening and returning
+/// `n` resources that each read a cell quadratic, and so was C code that
+/// writes through `n` parameters.
+#[test]
+fn a_formed_pointer_does_not_ask_every_parameters_range() {
+    let samples = [4, 16, 64].map(|count| {
+        let parameters = pointers(count, "", |i| format!(", int32* u{i}"));
+        let held = pointers(count, "", |i| format!(" owns box(u{i});"));
+        let opened = format!(
+            r#"verifying "probe.c";
+abstract resource tok(k: int32);
+resource box(p: int32*) {{ owns *p; owns p[1..2]; owns tok(p[1]); }}
+int32 probe(int32* p{parameters}) {{ owns box(p);{held} }} by {{
+    unfold(box(p));
+    step();
+    fold(box(p));
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        let c_parameters = pointers(count, "", |i| format!(", int *u{i}"));
+        let c = format!("int probe(int *p{c_parameters}) {{ p[0] = 5; return 0; }}\n");
+        let unfold = verified_work_of(&c, &opened, |name| name == "unfold");
+        let close = verified_work_of(&c, &opened, |name| name == "close");
+        let writes = pointers(count, " ", |i| format!("u{i}[1] = 5;"));
+        let c = format!("int probe(int *p{c_parameters}) {{ {writes} return 0; }}\n");
+        let ranges = pointers(count, "", |i| format!(" owns u{i}[0..4];"));
+        let written = format!(
+            r#"verifying "probe.c";
+int32 probe(int32* p{parameters}) {{ owns p[0..4];{ranges} }} by {{
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        let steps = verified_work_of(&c, &written, |_| true);
+        [unfold, close / (count + 1), steps / (count + 1)]
+    });
+    eprintln!("unfold, and close and steps per parameter: {samples:?}");
+    for (kind, first) in samples[0].into_iter().enumerate() {
+        assert!(
+            first > 0 && samples[2][kind] <= 2 * first,
+            "forming a pointer asked other parameters' ranges: {samples:?}"
+        );
+    }
+}
+
 /// A separation outlives a refold whatever else is held.
 #[test]
 fn a_refolded_separation_holds_beside_unrelated_resources() {
