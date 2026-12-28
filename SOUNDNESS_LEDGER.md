@@ -4116,3 +4116,4 @@ generated in resource bodies. Speed not measured.
 - 07:44 (real, 12-28): lane 27 on a7cd1655bc: panic a0dfd79c43, 422 ef994271ed (gate, expansion, Clippy ok; LOCAL, push needs user's yes). 424 fixed: 15 misuses refused, 0 lost of 1,110, gate running.
 - 07:46 (real, 12-28): #8139 merged (equal pointer).
 - 07:47 (real, 12-28): 46/95 now 3be1846d7d (zero counts closed with a stopgap); 8 of the 11 lost (write through *h, read through equal p) being fixed: hash may move.
+- 07:49 (real, 12-28): lane 3 attacked 92461eafa9 (423): 264 programs, 0 false, 0 lost vs c390e1e729. Lane 3 now builds the simple alternative to compare.
