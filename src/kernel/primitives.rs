@@ -227,13 +227,18 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
 impl KernelProposition {
     /// Whether this is kernel authority rather than a proof-state fact: a
     /// resource composition, a completed volatile access record, or a
-    /// predicate with no Click spelling. The
+    /// predicate with no Click spelling, alone or quantified. The
     /// kernel holds and checks it like any fact; no surface view presents or
     /// cites it (`docs/internals/raise-lower-principle.md`).
     pub fn is_kernel_authority(&self) -> bool {
         match self {
             Self::ResourceComposition(_) | Self::VolatileAccess(_) => true,
             Self::Predicate { name, .. } => predicate_source_name(name).is_none(),
+            // Opening a hidden pointer quantifies its block's coverage. Only
+            // a claim `defined(...)` states stays a fact under a quantifier.
+            Self::Exists { body, .. } | Self::ForAll { body, .. } => {
+                body.is_kernel_authority() && opaque_bounds_claim(body).is_none()
+            }
             _ => false,
         }
     }
@@ -414,6 +419,7 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
+pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
@@ -608,7 +614,8 @@ pub enum Producer {
     /// body first names it.
     ResourceWitness,
     /// The start of every new block no address names, by which a function
-    /// remembers that it may have one. Only number zero is used.
+    /// remembers that it may have one. Number one stands for one a loop may
+    /// have stored; no other is used.
     UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,

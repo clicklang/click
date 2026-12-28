@@ -39,6 +39,7 @@ fn selected_lock_and_rejected_unlock_touch_only_the_requested_authority() {
                 Some(live),
                 Some(guard),
                 None,
+                &mut Vec::new(),
                 &facts,
                 &environment,
                 &mut ExecutionBudget::new(),

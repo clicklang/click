@@ -1390,6 +1390,12 @@ determines which folded state the caller receives with the guard.
     produces data: type_of(u.payload);
 ```
 
+A call can transfer several guards. Each `type_of` selects its own permission
+by name, even when two permissions protect instances of the same resource
+family. See [two projected payloads](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_two_payloads.md).
+A helper with a concrete payload type can unfold the state and expose just
+the [owned field](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md).
+
 The same call maps can name one owned memory segment. `owns bytes: *p`
 preserves the segment. `consumes` and `produces` can transfer it under a
 fresh name, as in `mdtests/named_memory.md`. In `mdtests/named_memory_entry.md`

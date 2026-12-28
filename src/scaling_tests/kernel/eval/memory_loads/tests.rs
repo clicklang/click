@@ -1126,9 +1126,10 @@ fn logical_pointer_read_queries_do_not_scan_unrelated_definitions() {
         let application = Address::loaded_value(&intern_memory_ref(&memory), &address);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let class = branch.equality_graph.address_class(&value).unwrap();
-                let other = branch.equality_graph.address_class(&application).unwrap();
-                assert_eq!(branch.equality_graph.address_class_root(class), other);
+                let graph = &branch.equality_graph;
+                let a = graph.register_address(&value);
+                let b = graph.register_address(&application);
+                assert_eq!(graph.address_class(a), graph.address_class(b));
             })
         });
         assert!(work < 100, "size={size}, work={work}");
@@ -2611,7 +2612,7 @@ fn looking_back_for_a_stored_new_block_is_bounded() {
             let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
                 recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
             });
-            let in_reach = (stores as usize) < STORES_CHECKED_FOR_A_NEW_BLOCK;
+            let in_reach = (stores as usize) < STEPS_CHECKED_FOR_A_NEW_BLOCK;
             assert_eq!(found, kept_out && in_reach, "stores={stores}");
             work
         });
@@ -2620,6 +2621,77 @@ fn looking_back_for_a_stored_new_block_is_bounded() {
             "kept out: {kept_out}: {samples:?}"
         );
     }
+}
+
+/// The same where loops and branch joins, not stores, lie between the read and
+/// the store: a loop that stored no new block takes one step, and a join takes
+/// the steps of both arms.
+#[test]
+fn looking_back_over_loops_and_joins_is_bounded() {
+    use crate::kernel::primitives::{AddressBase, Pointer};
+    let sample = |count: u64, joins: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index: u64| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let block = Address::new(
+            AddressBase::Heap(996_100),
+            crate::kernel::AddressOffset::constant(0),
+        );
+        let store = |state: &ExecutionState, index: u64, pointer: Address| {
+            let value = ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr()));
+            let next = state.memory().clone().store(cell(index), value);
+            state.clone().with_memory(next)
+        };
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+            .expect("a new allocation");
+        let state = store(
+            &ExecutionState::new().with_memory(memory),
+            0,
+            Address::null(),
+        );
+        let mut state = store(&state, 1, block);
+        for index in 0..count {
+            if joins {
+                let before = state.clone();
+                let arm = store(&before, index + 2, Address::null());
+                state = arm.clone();
+                state.join_program_points(&arm, &before, before.path_link());
+            } else {
+                let next = state
+                    .memory()
+                    .clone()
+                    .with_loop_memory_havoc_preserving_frame(
+                        Variable(996_200 + index),
+                        &std::collections::BTreeSet::new(),
+                        None,
+                        None,
+                        None,
+                    );
+                state = state.with_memory(next);
+            }
+        }
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
+        })
+    };
+    let loops = [2, 32, 128].map(|count| {
+        let (found, work) = sample(count, false);
+        assert_eq!(found, count < 16, "loops={count}");
+        work
+    });
+    assert!(loops[2] <= loops[1] + 8, "{loops:?}");
+    let joins = [32, 128].map(|count| {
+        let (found, work) = sample(count, true);
+        assert!(!found, "joins={count}");
+        work
+    });
+    assert!(joins[1] <= joins[0] + 8, "{joins:?}");
 }
 
 /// An integer read looks back through a fixed number of stores for the values
@@ -2657,7 +2729,7 @@ fn values_an_integer_read_may_give_are_looked_for_in_bounded_work() {
         });
         assert_eq!(
             found.len(),
-            (stores as usize).min(STORES_CHECKED_FOR_A_NEW_BLOCK)
+            (stores as usize).min(STEPS_CHECKED_FOR_A_NEW_BLOCK)
         );
         work
     });

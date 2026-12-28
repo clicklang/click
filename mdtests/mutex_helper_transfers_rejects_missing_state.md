@@ -28,5 +28,5 @@ void release(struct counter *p) {
 ```
 
 ```expect
-fail: unsupported typed mutex helper: requires one matching named protected state transfer
+fail: unlock requires an owned instance of `counter_state`
 ```

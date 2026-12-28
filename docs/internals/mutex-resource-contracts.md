@@ -566,22 +566,22 @@ Typed permissions also identify the protected resource with
 `mutex_use(mu, counter_state(p))`. Their runtime acquisition returns a fresh
 state, and release accepts a restored replacement instance of that same type.
 
-Unlocking forgets the memory the released instance owns, so that a thread
-caches nothing about protected memory while it does not hold it. The
-footprint is derived at release, while the thread still owns the instance and
-its memory names the footprint exactly. Inside a contract call, a helper's
-release and a typed use's forgetting derive it at the call's entry, which the
-callee's effects leave the protected footprint unchanged at, and their memory
-is a step of the call's one effect point
-(`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`); a footprint the derivation cannot name
-forgets every cell the thread does not keep owning. Acquisition then changes
-no memory: it mints the fresh instance, and its unfolding names the protected
-memory again. The protected resource may own named children, and its
-footprint may depend on memory, such as a vector reached through a pointer
-cell. Field schemas must not be matched, conditional, recursive or
-witness-bearing. `mdtests/mutex_protected_named_child.md` acquires a named
-child, and `mdtests/mutex_protected_pointer_footprint_stale_read_rejected.md`
-refuses a value read through a pointer in an earlier critical section.
+At unlock the thread forgets the memory the released instance owns. The
+runtime derives the footprint before the thread gives it up. A verified call
+uses the ordinary write effects of its consumed inputs, evaluated at entry.
+This matters when one of those inputs owns both a pointer cell and the
+memory reached through it. A later write to the pointer cannot hide the old
+footprint. If the footprint cannot be named, the call forgets everything
+outside retained ownership. See
+`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`.
+
+An opaque acquisition starts with no cached observations of protected
+memory. For a concrete mutex a call opening the escrow also invalidates the
+old escrow's footprint at the call's effect point. The verifier mints fresh
+model fields for returned instances by the ordinary output rule. Protected
+resources may have named children and memory-dependent footprints.
+Matched, conditional, recursive and witness-bearing protected definitions
+remain unsupported for typed acquisition.
 
 ### Acquiring and releasing helpers
 
@@ -618,35 +618,72 @@ must establish the real acquisition and the owned protected state. The
 releasing body must discharge the acquisition's lifetime hold by unlocking;
 dropping its visible guard resource does not establish `consumes`.
 
-Independent helper entry ties permission to one rooted input use authority.
-Return checks tie the exported guard to that exact root and initialization.
-A caller summary applies the checked acquire/release exchange in the caller's
-scope, preserving its original use or lifecycle source. This keeps an exported
-guard's lifetime dependency alive across nested synchronous calls. A preserving
-`owns guard` contract still returns the exact entry acquisition; unlock followed
-by relock cannot satisfy that promise.
+Each direct `consumes mutex_guard` or `produces mutex_guard` clause
+depends on a preserved `mutex_use` for the same mutex expression. Both
+the guard and this use must be unconditional. The contract records the
+clause indices once. It does not pair a guard with a resource family.
+Ordinary input reservation and output construction move the other resources
+just as they do for any verified call.
 
-The initial helper subset has one directly named preserved use input, one
-produced or consumed guard, and, for typed use, one matching protected-state
-transfer. Viewed or conditional resource clauses and additional mutex protocol
-transfers are outside this subset. Empty-mutex helpers can use unary
-`mutex_use(mu)` without a state clause; they cannot stand in for a typed
-transfer that must restore exposed protected state. Helper transfers accept
-only unconditional leaf resources with fixed memory footprints; runtime typed
-use also accepts named children and memory-dependent footprints. These
-transfers are synchronous and stay on the same thread. They do not permit moving pthread guard ownership to a worker.
+At independent entry a consumed guard already holds its use share. Returning
+a guard requires a live acquisition on the exact input share and initialization.
+Every other use must be recovered normally. A preserving `owns guard`
+promise requires the original acquisition. Consuming a guard and producing
+one on the same use instead requires a new acquisition. Neither operation
+can substitute a sibling share at the same address.
 
-A worker created with `pthread_create` under `runtime "modeled-pthread"`
-receives its preserved `mutex_use` the same way, as a borrow split from the
-parent's `mutex_live` or retained use share, so the parent keeps a retained
-share and may lock while the worker is pending. `pthread_join` returns only
-that borrow: it ends the worker's scope, rejoins the shares, and restores the
-parent's source, `mutex_live` once the last worker has joined. The worker's
-preserved use fact is a borrow of that source and is not composed into the
-parent's frame, so after join the parent holds exactly what it held before
-the create, and a plain lock, a further create, or destroy proceeds with no
-use fact left behind. `mdtests/modeled_pthread_lock_after_join.md` is the
-regression.
+At a synchronous call the selected owner or share backs the guard's lifetime
+hold across the call. The protocol ledger accounts for the holds and mutex
+storage effects. The ordinary call partition accounts for ownership. In
+particular the verifier never grants an extra folded instance just because a
+guard crosses the boundary. If one consumed instance has exactly the
+deposited type, the next unnamed lock or destroy can continue its binder.
+Only the name carries over. The helper may have replaced every field.
+
+For a preserved guard, permission, lifetime or completion, a caller's name
+follows the checked input occurrence even when the callee leaves that input
+unnamed. A reborrow restores the name on the caller's original authority.
+An equal resource reintroduced elsewhere cannot revive the name.
+
+* `mdtests/mutex_unlock_named_child.md` passes a folded instance with a
+  named child to an extracted unlock.
+* `mdtests/mutex_guard_open_payload.md` passes just the writable field.
+  The first helper unfolds the instance and the second folds the replacement.
+* `mdtests/mutex_guard_handoff.md` replaces one guard, then hands off to
+  another mutex alongside a view and a third use borrow.
+* `mdtests/mutex_guard_implicit_unlock.md` alternates verified and runtime
+  operations. With no explicit input name, unlock can continue the acquired
+  instance or take the single owned instance of the right family and arity.
+  It still checks the captured arguments. An independent view must be
+  separate from the released footprint.
+* `mdtests/mutex_guard_ordinary_clauses.md` transfers an unnamed guard next
+  to a conditional memory output. The caller proves that unlocking preserves
+  the value the function wrote.
+* `mdtests/mutex_guard_two_payloads.md` projects two deposits of the same
+  family from different permissions. The binder identities determine which
+  arguments to use even when the clauses are reordered. The caller also
+  releases and reacquires one guard while retaining the other.
+
+A unary `mutex_use(mu)` with no payload projection can transfer a guard for
+an empty mutex. A typed mutex requires a concrete type or the projection
+below. All these transfers stay on the same thread.
+`mdtests/mutex_guard_worker_boundary.md` rejects an attempt to return a
+worker's acquisition to the parent through `pthread_create`.
+
+Creating a worker splits a use share from the parent's `mutex_live` or
+`mutex_use`. The parent may lock with the retained share. Joining ends that
+worker's scope and merges the returned share with available siblings. The
+last join restores the original owner or input share. The worker's use
+does not leave an extra fact in the parent frame.
+See `mdtests/modeled_pthread_lock_after_join.md`.
+
+A collecting call can return a guard for that same mutex. The guard and
+the parent's proof name follow the exact share exchanged by the join.
+Partial recovery keeps the hold on the joined share. When the parent gets
+its `mutex_live` back, that owner backs the acquisition directly. The guard
+keeps its epoch throughout, and destruction still requires unlock.
+`mdtests/mutex_guard_collect_worker.md` covers both kinds of caller and
+a helper that consumes a guard alongside a completion.
 
 A releasing helper can modify the payload and deposit a replacement instance.
 Its summary must forget earlier field and memory observations consistently
@@ -655,13 +692,13 @@ because the proof reuses a resource type or name.
 
 ### Remaining boundary
 
-An acquiring or releasing helper can pair its guard with
-`type_of(access.payload)` in the same direction. Its body proof uses an
-opaque permission. Its caller instantiates the ordinary guard transfer
-from the selected authority and checks the folded instance. See
-`mdtests/type_of_abstract_forwarder.md`. A helper that creates or retires
-a lifetime still needs a broader protocol. Direct `pthread_mutex_t *`
-parameters work in `mdtests/mutex_helper_transfers_empty.md`.
+A helper can forward `type_of(access.payload)` once per transferred guard
+in the same direction. Its body uses the opaque permission and its caller
+instantiates an ordinary instance clause from the selected authority. A
+relock forwarding the type projects both the input and the output. See
+`mdtests/type_of_abstract_forwarder.md`. Lifecycle creation and retirement
+still belong to the runtime. Direct `pthread_mutex_t *` parameters work in
+`mdtests/mutex_helper_transfers_empty.md`.
 
 The acceptance boundary includes independently checked bodies and call
 certificates, missing lock/unlock rejection, stale acquisition and observation
@@ -729,12 +766,10 @@ The regressions are `authority_mutex_control_deposit.md`,
 `authority_mutex_control_stale_initialization_rejected.md`, and
 `authority_control_instance_duplicate_authority_rejected.md`.
 
-The acquiring and releasing helpers described earlier on this page also carry
-an authority-bearing control. Click admits exactly that contract shape: one preserved typed `mutex_use`, one produced or consumed guard, and
-the matching protected state, with no other clause. The caller applies the
-checked runtime exchange, so the control moves between the mutex and the
-caller without any population change. Each acquisition returns a fresh
-instance whose fields are unknown. The control's facts tie it to the current
+A guard transfer can accompany an authority-bearing control. Moving the
+control as an ordinary resource leaves the population unchanged. The other
+clauses still have to satisfy the population rules. Each acquisition returns
+a fresh instance whose fields are unknown. The control's facts tie it to the current
 population total, so a count observed before an earlier critical section
 remains historical. The regressions are `authority_mutex_control_helpers.md`,
 `authority_mutex_control_helper_stale_count_rejected.md`,

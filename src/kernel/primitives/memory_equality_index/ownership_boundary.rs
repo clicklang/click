@@ -355,9 +355,9 @@ fn checked_pair(
             StoredConditionTerm::address_equal(a.base(), b.base()).producer_view(),
         ) != Some(true)
     {
-        let a = graph.address_class(a.base())?;
-        let b = graph.address_class(b.base())?;
-        if graph.address_class_root(a) != graph.address_class_root(b) {
+        let a = graph.register_address(a.base());
+        let b = graph.register_address(b.base());
+        if graph.address_class(a) != graph.address_class(b) {
             return None;
         }
     }
