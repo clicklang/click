@@ -622,6 +622,9 @@ pub enum Producer {
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
     EndedLocalAddress,
+    /// A binder of a contract clause, by the order they are met, where the
+    /// clause's reads are checked against the memory held at entry.
+    EntryReadBinder,
 }
 
 // Hash the number before the origin, as before the fields were reordered for

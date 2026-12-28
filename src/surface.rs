@@ -11579,6 +11579,9 @@ pub(super) struct ResourceEnvironment {
         std::sync::Arc<std::sync::OnceLock<crate::kernel::PreparedCompositeResourceDefinitions>>,
     /// The defined resources whose bodies name memory, worked out once.
     naming_memory: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
+    /// The defined resources whose holder can acquire memory other threads
+    /// write, worked out once.
+    acquiring_shared_memory: std::sync::Arc<std::sync::OnceLock<BTreeSet<String>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -11612,6 +11615,7 @@ impl ResourceEnvironment {
             compiled_definitions: Default::default(),
             prepared_definitions: Default::default(),
             naming_memory: Default::default(),
+            acquiring_shared_memory: Default::default(),
             iterated_projections: std::sync::Arc::new(
                 definitions
                     .iter()
@@ -11658,6 +11662,14 @@ impl ResourceEnvironment {
                 .naming_memory
                 .get_or_init(|| resources_naming_memory(&self.definitions))
                 .contains(name)
+    }
+
+    /// Whether `name` is a defined resource whose body holds, at any depth
+    /// and in any arm, a right to acquire memory other threads write.
+    fn acquires_shared_memory(&self, name: &str) -> bool {
+        self.acquiring_shared_memory
+            .get_or_init(|| validation::resources_acquiring_shared_memory(&self.definitions))
+            .contains(name)
     }
 
     fn fold_source(&self, name: &str) -> Result<&ResourceFoldSource, ClickError> {
