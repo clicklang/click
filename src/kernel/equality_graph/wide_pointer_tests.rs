@@ -107,7 +107,9 @@ fn a_stated_address_equality_is_an_input_after_its_addresses_are_queried() {
     let mut graph = EqualityGraph::default();
     graph.add_equality(&cursor, &first);
     graph.add_uint64_equality(&count(950_062), &count(950_063));
-    assert_eq!(graph.address_class(&cursor), graph.address_class(&second));
+    let a = graph.register_address(&cursor);
+    let b = graph.register_address(&second);
+    assert_eq!(graph.address_class(a), graph.address_class(b));
     let before = graph.input_key();
     graph.add_equality(&cursor, &second);
     assert!(graph.input_key() != before);
