@@ -62,7 +62,7 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
 ) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
     for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
-        if in_every_case && std::env::var_os("TRIAL437").is_some() {
+        if std::env::var_os("TRIAL437").is_some() {
             blocks_through_cells(fact, definitions, state, assumptions, &mut blocks);
         }
         let (name, arguments, instance) = match fact.resource() {
