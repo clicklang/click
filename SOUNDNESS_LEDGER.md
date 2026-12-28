@@ -4003,3 +4003,4 @@ generated in resource bodies. Speed not measured.
 - 01:38 (real, 12-28): USER opened #8125 (mutex guards through resource contracts, overlaps lock fix 410/411 -> lane 14 reads and attacks) and #8126 (raising of member/element bytes). No text conflict with our queued PRs or item 9.
 - 01:41 (real, 12-28): lane 17 attacked today's merges together (87e69f1665): 0 of 15,391 false accepted, 27 saved programs gained, 0 lost. Quotient-argument resource + writing loop refused (correct; not a regression) -> lane 1. Lane 17 now attacks #8125.
 - 01:45 (real, 12-28): #8122 #8123 #8124 MERGED. Item 9 (row 405) opened as #8127 (e66c8cca36), auto-merge on: last of the 14.
+- 01:45 (real, 12-28): lane 21's arrays/calls speed version 60f9f0c98f: lane 7's 563 programs same verdicts; cross-checked mdtests running.
