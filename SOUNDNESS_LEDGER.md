@@ -4082,3 +4082,4 @@ generated in resource bodies. Speed not measured.
 - 06:12 (real, 12-28): #8133 merged. 419: lane 17's 8,998 old programs unchanged; only the zero-count hole holds it.
 - 06:14 (real, 12-28): label fix e66891e4b5 tested, NEXT LIST. Lane 20 attacks #8129/#8136 while waiting.
 - 06:14 (real, 12-28): NEW hashes (lane 29) on 4c4b570bc9: 380 21b9090226; stored+381 bdbc3b18cf (138 lines, closes the put shape: a call shown to give back one block freed the others). Gates running; lane 26 then recounts. Known limit: resource not naming the block (tok(k)) refused.
+- 06:14 (real, 12-28): FAMILY TRIAL: lane 7's fresh set: 96 of 1,176 correct lost (16 repeated calls: fixable; 20 memcpy; 20 nine settings; 40 contrived), 64->4 false. User corrected. Lane 29 extends the trial.

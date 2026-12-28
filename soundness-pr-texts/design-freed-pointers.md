@@ -1,5 +1,10 @@
 # One rule for using a pointer whose block may be freed
 
+> **Correction (12-28, 06:15 UTC):** a fresh set by another session (1,548 programs, built to stress this rule) lost 96 of 1,176
+> correct programs: 16 where two or more calls in a row each promise the field unchanged, 20 that `memcpy` a struct after a free,
+> 20 with nine optional settings (limit 8), 40 contrived. False: 64 accepted without the rule, 4 with it. So "loses no everyday
+> program tried" below no longer holds. The first two kinds are being added to the trial.
+
 Covers rows 412, 413, 414, 416, 417 and 418, and half of 407. **It changes a rule, so the user decides.** All five reasons
 are now built as a trial (e4a3f4c977, not for merging), and every number below is measured with it.
 
