@@ -5620,7 +5620,7 @@ fn execute_verified_function_applications_with_suspension(
                             .is_some_and(AggregateLayout::may_hold_a_pointer))
             })
             .cloned();
-        memory = memory.with_returned_pointers(returned, argument);
+        memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
