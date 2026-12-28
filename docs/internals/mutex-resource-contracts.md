@@ -782,17 +782,39 @@ below only by the members the helper already owns and carrying no creator
 right. A proof enters each population at most once, so a second acquisition
 in the same helper is refused rather than allowed to reuse the first total.
 Under that authority the helper may observe the total and use `create`
-or `destroy` to change membership. Its contract keeps one preserved typed `mutex_use` and declares at
-most one member effect, a `consumes` or `produces` of one member of the
-acquired population. At return, the checked births and deaths under the
-acquired authority must equal that declaration exactly: an undeclared change,
-a declared death that was not spent, and a member of a population the helper
-never acquired are each refused. Births and deaths are the only events that
-change the recorded total, and both need the authority, so the change stays
-authentic after unlock returns the authority to the mutex. The caller applies
-the declared member effect to the population held by the mutex. The
-regressions are `authority_mutex_control_helper_open.md`,
+or `destroy` to change membership.
+
+A contract can preserve several typed `mutex_use` permissions and move
+ordinary resources alongside them. For each protected population it can
+declare one unconditional unit `consumes` or `produces` clause. A retain can
+consume `permit(obj)` and produce `reference(obj)`. A helper that operates on
+two objects can consume one reference to each. The transfer rule records
+member clause indices using the authorities in the protected controls.
+It leaves companions such as `owns ticket()` to the ordinary resource rules.
+
+At return the body must account for every acquired population, including
+one with no declared change. The family and arguments identify the exact
+population. Its checked change must agree with the declaration, so a death
+left unspent, an undeclared birth, or a change to a different object fails.
+An assumed contract cannot authorize these changes.
+
+At a call the consumed reservation supplies the input member. The checked
+output occurrence supplies a produced member, which can depend on `result`.
+An explicit pointer equality such as `ensures result == obj` can identify
+the anchor of `produces reference(result)`, even in a wrapper that holds
+only a typed use. This also works with a direct authority in
+`authority_member_returned_anchor.md`. The binding requires a unique
+pointer alias with matching type. Numeric address equality is insufficient
+and the permission to change membership still comes from the authority.
+The call borrows the corresponding ledger authority for the exchange and
+returns it to the mutex.
+
+The regressions are `authority_mutex_control_helper_open.md`,
 `authority_mutex_locked_release.md`,
+`authority_mutex_locked_release_both.md`,
+`authority_mutex_locked_release_duplicate_rejected.md`,
+`authority_mutex_locked_member_result.md`,
+`authority_mutex_locked_member_result_mismatch.md`,
 `authority_mutex_locked_release_unspent_rejected.md`,
 `authority_mutex_locked_release_other_population_rejected.md`,
 `authority_mutex_locked_release_stale_rejected.md`,
@@ -810,10 +832,9 @@ The regressions are `authority_mutex_locked_workers.md`,
 `authority_mutex_locked_workers_stale_rejected.md`, and
 `authority_mutex_locked_workers_destroy_before_join_rejected.md`.
 
-A locked helper may declare one member effect per population whose control it
-acquires, such as a retain that consumes a `permit(obj)` and produces a
-`reference(obj)`. A proof that holds only a typed `mutex_use` share may call a
-locked helper: the call enters the escrowed populations into that proof with
-fresh totals, as a lock would, and the proof's exit check compares its own
-declared change with what the calls changed. `examples/shared-refcount` uses
-both, with a stated cap on references that bounds the retain's increment.
+A proof that holds only a typed `mutex_use` share may call a locked helper.
+The call enters each previously unknown population with a fresh total
+bounded below by the members in the checked input partition. The enclosing
+proof must account for the calls' changes at its own exit.
+`examples/shared-refcount` uses this rule for a retain with a cap on
+references that bounds the increment.

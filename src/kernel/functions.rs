@@ -5022,6 +5022,7 @@ fn execute_verified_function_applications_with_suspension(
         );
         let ContractReturnResources {
             produced_authorities,
+            produced_composites,
             output_resources,
             return_resources,
             escrow_boundary,
@@ -5270,178 +5271,24 @@ fn execute_verified_function_applications_with_suspension(
                 }
             }
         }
-        // A suspended locked worker's change is applied at its join instead.
-        let defer_locked_exchange =
-            suspended.is_some() && authority_mutex_member_helper_contract(interface);
-        let mut deferred_exchange = Vec::new();
-        // Publish the checked population delta before lowering postcondition counts.
-        let member_effects = if authority_release_retires {
-            Vec::new()
-        } else if authority_mutex_member_helper_contract(interface) {
-            locked_helper_member_effects(interface).unwrap_or_default()
-        } else if authority_consumes_member_contract(interface)
-            || authority_produces_member_contract(interface)
-            || authority_exchanges_member_contract(interface)
-        {
-            authority_checked_member_effects(interface)
-        } else {
-            Vec::new()
-        };
-        if !member_effects.is_empty() {
-            for (produce, member_spec) in member_effects {
-                let mut produced_member = if produce {
-                    match evaluate_function_resource_spec_with_entry(
-                        &entry_contract_state,
-                        &post_state,
-                        member_spec,
-                        &effective_assumptions,
-                        budget,
-                    )? {
-                        Ok(fact) => Some(fact),
-                        Err(error) => {
-                            paths.push(FunctionPath::new(
-                                FunctionOutcome::RuntimeError(error),
-                                facts,
-                                obligations,
-                            ));
-                            continue 'arguments;
-                        }
-                    }
-                } else {
-                    None
-                };
-                if let Some(output) = &mut produced_member
-                    && let Some(effects) = authority_quantity_exchange_effects(interface)
-                {
-                    let input_spec = effects[0].1;
-                    let input = interface
-                        .resource_requires()
-                        .iter()
-                        .position(|spec| std::ptr::eq(spec, input_spec))
-                        .and_then(|index| {
-                            transfer
-                                .consumed_inputs
-                                .iter()
-                                .find(|checked| checked.section_index == Some(index))
-                        });
-                    let Some(input) = input else {
-                        paths.push(resource_call_failure(
-                            "quantity exchange has no checked consumed member",
-                        ));
-                        continue 'arguments;
-                    };
-                    if !crate::kernel::resources_directly_match(
-                        input.fact.resource(),
-                        output.resource(),
-                        &effective_assumptions,
-                    ) {
-                        paths.push(resource_call_failure(
-                            "quantity exchange must return members of the same population",
-                        ));
-                        continue 'arguments;
-                    }
-                    *output = ResourceFact::own_quantity(
-                        input.fact.resource().clone(),
-                        output
-                            .owned_quantity_stored()
-                            .expect("owned output")
-                            .clone(),
-                    );
-                }
-                let consumed_member = if produce {
-                    None
-                } else {
-                    interface
-                        .resource_requires()
-                        .iter()
-                        .position(|spec| std::ptr::eq(spec, member_spec))
-                        .and_then(|index| {
-                            transfer
-                                .consumed_inputs
-                                .iter()
-                                .find(|checked| checked.section_index == Some(index))
-                        })
-                        .map(|checked| checked.fact.clone())
-                };
-                let Some(ResourceFact::Own(Resource::Composite { name, arguments }, quantity)) =
-                    produced_member.as_ref().or(consumed_member.as_ref())
-                else {
-                    paths.push(resource_call_failure(
-                        "population helper has no checked member transfer",
-                    ));
-                    continue 'arguments;
-                };
-                let description = ResourceDescription::new(
-                    name.clone(),
-                    arguments.clone(),
-                    ResourceFieldSchema::new(vec![]).expect("empty schema"),
-                );
-                let Some(pointer) = description.arguments().pointer(0) else {
-                    paths.push(resource_call_failure(
-                        "population helper needs one pointer anchor",
-                    ));
-                    continue 'arguments;
-                };
-                let Some(events) = post_state.population_effects.creation.as_ref() else {
-                    paths.push(resource_call_failure(
-                        "population helper lost its creation history",
-                    ));
-                    continue 'arguments;
-                };
-                let anchor = pointer.address();
-                if produce
-                    && !events.recognizes_imported_population(&description)
-                    && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
-                        || !(matches!(&anchor.base, AddressBase::Heap(_))
-                            && post_state.memory().live_heap_block_size(anchor).is_some()
-                            || anchor.base.is_local_block()
-                                && post_state.memory().has_block(&anchor.base)))
-                {
-                    paths.push(resource_call_failure("Requires live base storage for R(p)"));
-                    continue 'arguments;
-                }
-                let exclusive = interface
-                    .composite_resource_definition(name)
-                    .is_some_and(CompositeResourceDefinition::has_fixed_exclusive_memory);
-                if defer_locked_exchange {
-                    deferred_exchange.push(super::threads::DeferredMemberExchange {
-                        block: anchor.base.clone(),
-                        description,
-                        produce,
-                        quantity: quantity.as_ref().clone(),
-                        exclusive,
-                    });
-                    continue;
-                }
-                let exchange = if exclusive {
-                    events.checked_exclusive_member_exchange_quantity(
-                        &anchor.base,
-                        &description,
-                        produce,
-                        quantity.operand_view(),
-                        &effective_assumptions,
-                    )
-                } else {
-                    events.checked_member_exchange_quantity(
-                        &anchor.base,
-                        &description,
-                        produce,
-                        quantity.operand_view(),
-                        &effective_assumptions,
-                    )
-                };
-                let (next, _) = match exchange {
-                    Ok(exchange) => exchange,
-                    Err(refusal) => {
-                        paths.push(resource_call_failure(&format!(
-                            "population helper member transition refused: {refusal}"
-                        )));
-                        continue 'arguments;
-                    }
-                };
-                Arc::make_mut(&mut post_state.population_effects).creation = Some(next);
+        // Publish the checked population delta before lowering postcondition
+        // counts. Only changes under acquired authority wait for worker join.
+        let deferred_exchange = match apply_member_transfers(
+            interface,
+            &transfer,
+            authority_release_retires,
+            &produced_composites,
+            caller_state,
+            &mut post_state,
+            suspended.is_some(),
+            &effective_assumptions,
+        ) {
+            Ok(deferred) => deferred,
+            Err(error) => {
+                paths.push(resource_call_failure(&error));
+                continue 'arguments;
             }
-        }
+        };
         // Postconditions are lowered against the caller's own states, so
         // their reads are the caller's reads.
         let canonical_entry_contract_state = entry_contract_state.clone();
@@ -5942,7 +5789,7 @@ fn execute_verified_function_applications_with_suspension(
                     parent_after_create: after.return_to(parent),
                     worker: worker.clone(),
                     definitions: interface.composite_resource_definitions.clone(),
-                    deferred: deferred_exchange.clone(),
+                    deferred: deferred_exchange,
                 })
             };
             // The checked partition has already separated projected writes
@@ -6168,55 +6015,6 @@ fn execute_verified_function_applications_with_suspension(
                 return_assumptions,
             ) {
                 Ok(state) => state,
-                Err(error) => {
-                    paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(error),
-                        facts,
-                        obligations,
-                    ));
-                    continue;
-                }
-            };
-            let returned = match locked_helper_population(
-                interface,
-                &transfer,
-                &entry_contract_state,
-                &effective_assumptions,
-                budget,
-            )? {
-                Ok(populations) => {
-                    let mut returned = returned;
-                    let mut refused = None;
-                    for description in &populations {
-                        let back = returned
-                            .population_effects
-                            .creation
-                            .as_ref()
-                            .zip(entry_state.population_effects.creation.as_ref())
-                            .zip(caller_state.population_effects.creation.as_ref())
-                            .ok_or(crate::kernel::population_authority::storage_creation::CreationRefusal::MissingAuthority)
-                            .and_then(|((events, callee), caller)| {
-                                events.transfer_call_fact(callee, caller, description, true)
-                            });
-                        match back {
-                            Ok(events) => {
-                                Arc::make_mut(&mut returned.population_effects).creation =
-                                    Some(events)
-                            }
-                            Err(refusal) => {
-                                refused = Some(refusal);
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(refusal) = refused {
-                        paths.push(resource_call_failure(&format!(
-                            "locked helper did not return its population authority: {refusal}"
-                        )));
-                        continue;
-                    }
-                    returned
-                }
                 Err(error) => {
                     paths.push(FunctionPath::new(
                         FunctionOutcome::RuntimeError(error),
@@ -7353,79 +7151,6 @@ fn prepare_verified_function_call<'a>(
         )));
     }
     let callee_identity_state = entry_state.clone();
-    // A locked call from a proof that holds only a typed `mutex_use` share
-    // enters the escrowed population there first, as a lock would: a fresh
-    // total, the caller's own members, and no count observation. The ledger
-    // then lends it to the call like any held population, and the caller's
-    // own exit check compares the declared change with the calls' changes.
-    if !suspend_worker {
-        let populations = match locked_helper_population(
-            contract_interface,
-            &transfer,
-            &callee_identity_state,
-            &path_assumptions,
-            budget,
-        )? {
-            Ok(populations) => populations,
-            Err(error) => return Ok(Err(resource_call_failure(&format!("{error}")))),
-        };
-        for description in &populations {
-            let (Some(caller_events), Some(callee_events), Some(entry_events)) = (
-                caller_state.population_effects.creation.as_ref(),
-                callee_identity_state.population_effects.creation.as_ref(),
-                entry_state.population_effects.creation.as_ref(),
-            ) else {
-                continue;
-            };
-            if caller_events.recognizes_population_authority(description) {
-                continue;
-            }
-            let member = Resource::Composite {
-                name: description.family().to_owned(),
-                arguments: description.arguments().clone(),
-            };
-            let Some(owned) = caller_state
-                .resources
-                .exact_resource_facts(&member)
-                .into_iter()
-                .filter_map(|fact| fact.owned_quantity())
-                .try_fold(0u32, u32::checked_add)
-            else {
-                return Ok(Err(resource_call_failure(
-                    "locked helper caller holds an unbounded number of members",
-                )));
-            };
-            let entered = entry_events
-                .import_acquired_control_population(description, owned, None)
-                .and_then(|events| {
-                    events.transfer_call_fact(callee_events, caller_events, description, true)
-                })
-                .and_then(|events| {
-                    if owned == 0 {
-                        Ok(events)
-                    } else {
-                        events.transfer_call_fact_quantity(
-                            callee_events,
-                            caller_events,
-                            description,
-                            false,
-                            &KernelTerm::int32_literal(owned),
-                            &path_assumptions,
-                        )
-                    }
-                });
-            match entered {
-                Ok(events) => {
-                    Arc::make_mut(&mut entry_state.population_effects).creation = Some(events)
-                }
-                Err(refusal) => {
-                    return Ok(Err(resource_call_failure(&format!(
-                        "locked helper population cannot enter the caller's proof: {refusal}"
-                    ))));
-                }
-            }
-        }
-    }
     entry_state = callee_state_with_resource_transfer(entry_state, &transfer);
     entry_state = match transfer_population_call_facts(
         entry_state,
@@ -7450,38 +7175,6 @@ fn prepare_verified_function_call<'a>(
         }
         Err(error) => return Ok(Err(resource_call_failure(&format!("{error}")))),
     };
-    if !suspend_worker {
-        let lent = match locked_helper_population(
-            contract_interface,
-            &transfer,
-            &callee_identity_state,
-            &path_assumptions,
-            budget,
-        )? {
-            Ok(lent) => lent,
-            Err(error) => return Ok(Err(resource_call_failure(&format!("{error}")))),
-        };
-        for description in &lent {
-            let lent = entry_state
-                .population_effects
-                .creation
-                .as_ref()
-                .zip(caller_state.population_effects.creation.as_ref())
-                .zip(callee_identity_state.population_effects.creation.as_ref())
-                .ok_or("locked helper call lost its creation history")
-                .and_then(|((events, caller), callee)| {
-                    events
-                        .transfer_call_fact(caller, callee, description, true)
-                        .map_err(|_| "locked helper requires the caller's population authority")
-                });
-            match lent {
-                Ok(events) => {
-                    Arc::make_mut(&mut entry_state.population_effects).creation = Some(events)
-                }
-                Err(error) => return Ok(Err(resource_call_failure(error))),
-            }
-        }
-    }
     // The checked borrow plan identifies each selected use source and its
     // derived callee share. Move only those names, then rebind unchanged raw
     // authorities to their newly inserted occurrences.
@@ -16484,6 +16177,22 @@ fn evaluate_contract_return_resource_context(
     let mut entry_supply: Option<ReturnSupply> = None;
     let mut post_supply: Option<ReturnSupply> = None;
     type CanonicalOwners = BTreeMap<ResourceFact, VecDeque<ResourceFact>>;
+    // Resource expressions keep their written coordinates. When constructing
+    // a verified call's output, bind a returned alias to its existing ledger
+    // anchor using the callee's already established coordinate guarantees.
+    let bind_output = |spec: &ResourceSpec, fact: ResourceFact| {
+        if spec.role() == ResourceTransferRole::Produce
+            && matches!(
+                composition,
+                ReturnResourceComposition::ApplyTransfers(_)
+                    | ReturnResourceComposition::FramedTransfers { .. }
+            )
+        {
+            bind_returned_member(interface, fact, assumptions)
+        } else {
+            fact
+        }
+    };
     let mut evaluate_returned = |clause_index: usize,
                                  resource: &ResourceSpec,
                                  returned: &[ResourceFact],
@@ -16491,7 +16200,7 @@ fn evaluate_contract_return_resource_context(
                                  budget: &mut ExecutionBudget|
      -> ExecutionResult<Result<ResourceFact, RuntimeError>> {
         if let Some(Some(prepared)) = prepared_outputs.get(clause_index) {
-            return Ok(Ok(prepared.clone()));
+            return Ok(Ok(bind_output(resource, prepared.clone())));
         }
         // SymbolicMemory state selection is carried by the normalized specification.
         // A named instance uses post fields while retaining entry identity.
@@ -16593,7 +16302,7 @@ fn evaluate_contract_return_resource_context(
                     .and_then(VecDeque::pop_front)
                     .unwrap_or(evaluated)
             } else {
-                evaluated
+                bind_output(resource, evaluated)
             },
         ))
     };
@@ -16967,14 +16676,28 @@ fn evaluate_contract_return_resources(
     let mut ensured_views = Vec::new();
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
+    let mut produced_composites = BTreeMap::new();
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
             let spec = &interface.resource_ensures()[index];
-            if spec.role() == ResourceTransferRole::Produce
-                && let Some((id, _)) = spec.authority_binding()
-                && let Some(fact) = ensured_resources.owned_fact_for_occurrence(occurrence.source)
-            {
-                produced_authorities.insert(id, fact.clone());
+            if spec.role() == ResourceTransferRole::Produce {
+                if let Some((id, _)) = spec.authority_binding()
+                    && let Some(fact) =
+                        ensured_resources.owned_fact_for_occurrence(occurrence.source)
+                {
+                    produced_authorities.insert(id, fact.clone());
+                }
+                if spec.family() == ResourceFamily::Composite
+                    && matches!(
+                        composition,
+                        ReturnResourceComposition::ApplyTransfers(_)
+                            | ReturnResourceComposition::FramedTransfers { .. }
+                    )
+                    && let Some(fact) =
+                        ensured_resources.owned_fact_for_occurrence(occurrence.source)
+                {
+                    produced_composites.insert(index, fact.clone());
+                }
             }
         }
         let borrow_source = occurrence.clause.and_then(|index| {
@@ -17173,6 +16896,7 @@ fn evaluate_contract_return_resources(
     }
     Ok(Ok(ContractReturnResources {
         produced_authorities,
+        produced_composites,
         output_resources: evaluated.resources,
         return_resources,
         escrow_boundary,
@@ -17186,6 +16910,9 @@ fn evaluate_contract_return_resources(
 pub(crate) struct ContractReturnResources {
     /// A produced name selects the owned occurrence of its checked clause.
     produced_authorities: BTreeMap<AuthorityId, ResourceFact>,
+    /// These members are bound only after the ordinary output clause has
+    /// selected its occurrence in the post-state, which can mention result.
+    produced_composites: BTreeMap<usize, ResourceFact>,
     /// The explicit output delta, without the caller's unrelated frame.
     returned_entry_partition: Option<mixed_return_resources::ReturnedEntryPartition>,
     pub(crate) output_resources: ResourceContext,
@@ -20692,10 +20419,11 @@ pub(super) fn function_return_resources_definitionally_established(
         ),
         Ok(Ok(()))
     ) || !matches!(
-        check_acquired_control_member_effects(
+        check_population_changes_at_return(
             &entry.resource_view,
             &post_state,
             None,
+            &[],
             function.contract_interface(),
             &assumptions,
             &mut budget,
@@ -25544,7 +25272,7 @@ fn function_outcome_from_body_changing_quantities(
 
 struct ContractPopulationExit<'a> {
     entry: &'a ExecutionState,
-    produced_members: &'a [&'a ResourceSpec],
+    direct_outputs: &'a [usize],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -25753,46 +25481,49 @@ fn function_outcome_from_body_with_resource_transfer(
     let output_resource_state = with_contract_argument_views(&state, function, argument_values);
     let entry_resource_state =
         with_contract_argument_views(caller_state, function, argument_values);
-    if !exceptional
-        && let Some(check) = &population_exit
-        && let Err(error) = check_acquired_control_member_effects(
+    // Lower each produced member once after the result is bound. Use its
+    // exact occurrence for the ledger and for ordinary return construction.
+    let mut prepared_outputs = Vec::new();
+    if !exceptional && let Some(check) = population_exit {
+        let interface = function.contract_interface();
+        let acquired = &interface.resource_transfer_rule.acquired_members.produced;
+        if !check.direct_outputs.is_empty() || !acquired.is_empty() {
+            prepared_outputs.resize(interface.resource_ensures().len(), None);
+        }
+        for &index in check.direct_outputs.iter().chain(acquired) {
+            let member = &interface.resource_ensures()[index];
+            prepared_outputs[index] = Some(
+                match evaluate_function_resource_spec_with_entry(
+                    &entry_resource_state,
+                    &output_resource_state,
+                    member,
+                    assumptions,
+                    budget,
+                )? {
+                    Ok(fact) => bind_returned_member(interface, fact, assumptions),
+                    Err(error) => {
+                        return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+                    }
+                },
+            );
+        }
+        if let Err(error) = check_population_changes_at_return(
             check.entry,
             &output_resource_state,
             Some(&transfer.consumed_inputs),
-            function.contract_interface(),
+            &prepared_outputs,
+            interface,
             assumptions,
             budget,
-        )?
-    {
-        return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
-    }
-    let produced_members = population_exit.map_or(&[][..], |check| check.produced_members);
-    // Share the exact checked occurrence with return construction. In
-    // particular old(...) reads entry memory while result and current
-    // expressions use the published return and contract argument views.
-    let mut prepared_outputs = Vec::new();
-    if !produced_members.is_empty() {
-        prepared_outputs.resize(function.resource_ensures().len(), None);
-        for member in produced_members {
-            let index = function
-                .resource_ensures()
-                .iter()
-                .position(|spec| std::ptr::eq(spec, *member))
-                .expect("produced member is an output clause");
-            let fact = match evaluate_function_resource_spec_with_entry(
-                &entry_resource_state,
-                &output_resource_state,
-                member,
-                assumptions,
-                budget,
-            )? {
-                Ok(fact) => fact,
-                Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
-            };
+        )? {
+            return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+        }
+        for &index in check.direct_outputs {
+            let fact = prepared_outputs[index].as_ref().expect("prepared member");
             if !matches_member_exchange(
                 &entry_resource_state,
                 &state,
-                &fact,
+                fact,
                 true,
                 false,
                 assumptions,
@@ -25800,18 +25531,18 @@ fn function_outcome_from_body_with_resource_transfer(
                 return Ok((
                     FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                         "Requires produces {}",
-                        population_member_requirement(member)
+                        population_member_requirement(&interface.resource_ensures()[index])
                     ))),
                     obligations,
                     None,
                 ));
             }
-            prepared_outputs[index] = Some(fact);
         }
     }
     let mut transfer = transfer.clone();
     let ContractReturnResources {
         produced_authorities: _,
+        produced_composites: _,
         output_resources,
         return_resources,
         escrow_boundary,
@@ -26001,279 +25732,202 @@ pub(super) fn contract_exit_outcome(
     )
 }
 
-/// A caller reads a contract that names no member of a population as leaving
-/// that population unchanged. A body that created or destroyed members of a
-/// population it held at entry must therefore declare a member of it with
-/// `produces` or `consumes`. The exchange rules check the declared quantity of
-/// unnamed members; named ones are counted here against their recorded births
-/// and deaths.
-/// The exchange rules skip a contract with a guarded member clause, so its guard
-/// is decided and its quantity checked here.
+/// Account for entry authorities and newly acquired controls in one pass
+/// over the declared changes. The checked inputs already include any reads
+/// needed to select a member. Only produced clauses can mention the result.
 ///
-/// One kind of contract has no caller to mislead: it takes the control and
-/// returns only memory. A direct call or tactic application refuses it, by the
-/// same `authority_supports_resource_contract` test as here, so a contract that
-/// becomes callable is checked from then on. A call through a named contract
-/// reads that contract instead, but gets no authority back from this body, so
-/// no later count can be read. The body must still hold the authority: one
-/// deposited in a mutex can be acquired again.
-///
-/// `inputs` are the contract's requirements as the call evaluated them. A
-/// clause may read a cell that only another clause supplies, so a consumed
-/// member is taken from there rather than evaluated by itself.
-fn check_entry_population_changes(
+/// A body returning only memory after taking a control cannot be called by
+/// the authority rules. It may retain that authority. An authority deposited
+/// in a mutex can be acquired again and must still be accounted for.
+pub(crate) fn check_population_changes_at_return(
     entry: &ExecutionState,
     exit: &ExecutionState,
     inputs: Option<&[CheckedResourceFact]>,
+    prepared_outputs: &[Option<ResourceFact>],
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(), RuntimeError>> {
+    let plan = &interface.resource_transfer_rule.acquired_members;
+    let has_acquired_members = !plan.consumed.is_empty() || !plan.produced.is_empty();
     let (Some(before), Some(after)) = (
         entry.population_effects.creation.as_ref(),
         exit.population_effects.creation.as_ref(),
     ) else {
-        return Ok(Ok(()));
-    };
-    let swallows_control = contract_reaches_population(interface)
-        && !authority_supports_resource_contract(interface)
-        && interface
-            .resource_ensures()
-            .iter()
-            .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)));
-    let mut undeclared = after.imports_changed_since(before, swallows_control);
-    // Unnamed members that came and went need no clause. Named ones may still
-    // differ from a declared change that the body cancelled.
-    undeclared
-        .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
-    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
-    let consumed = interface
-        .resource_requires()
-        .iter()
-        .enumerate()
-        .filter(|(_, spec)| spec.role() == ResourceTransferRole::Consume)
-        .map(|(index, spec)| {
-            let checked = inputs
-                .into_iter()
-                .flatten()
-                .find(|checked| checked.section_index == Some(index));
-            (entry, spec, checked)
+        return Ok(if has_acquired_members {
+            Err(RuntimeError::FunctionContract(
+                "a member change requires a checked population history".into(),
+            ))
+        } else {
+            Ok(())
         });
-    let produced = interface
+    };
+    let swallows_control = interface
         .resource_ensures()
         .iter()
-        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
-        .map(|spec| (exit, spec, None));
-    for (state, spec, checked) in consumed.chain(produced) {
-        if undeclared.is_empty() {
-            break;
-        }
-        let term = match spec.term() {
-            ResourceTerm::Instance { resource, .. } => resource.as_ref(),
-            term => term,
-        };
-        let ResourceTerm::Composite { name, .. } = term else {
-            continue;
-        };
-        if !undeclared
-            .iter()
-            .any(|(population, _)| population.family() == name)
-        {
-            continue;
-        }
-        match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(error) => return Ok(Err(error)),
-        }
-        let fact = match checked {
-            Some(checked) => checked.fact.clone(),
-            None => match evaluate_function_resource_spec_with_entry(
-                entry,
-                state,
-                spec,
-                assumptions,
-                budget,
-            )? {
-                Ok(fact) => fact,
+        .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)))
+        && contract_reaches_population(interface)
+        && !authority_supports_resource_contract(interface);
+    let changes = after.imports_changed_since(before, swallows_control);
+    let mut undeclared = changes.held;
+    // Unnamed members that came and went need no clause. Named ones may
+    // differ from a declared change that the body cancelled.
+    undeclared.retain(|population, change| change.is_some() || !population.schema().is_fieldless());
+    if undeclared.is_empty() && changes.acquired.is_empty() && !has_acquired_members {
+        return Ok(Ok(()));
+    }
+    let families = undeclared
+        .keys()
+        .map(|population| population.family().to_owned())
+        .collect::<BTreeSet<_>>();
+    let checked_inputs = inputs
+        .into_iter()
+        .flatten()
+        .filter_map(|checked| Some((checked.section_index?, &checked.fact)))
+        .collect::<BTreeMap<_, _>>();
+    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
+    let mut declarations = BTreeMap::new();
+    for (section, role, selected, state) in [
+        (
+            interface.resource_requires(),
+            ResourceTransferRole::Consume,
+            &plan.consumed,
+            entry,
+        ),
+        (
+            interface.resource_ensures(),
+            ResourceTransferRole::Produce,
+            &plan.produced,
+            exit,
+        ),
+    ] {
+        let produce = role == ResourceTransferRole::Produce;
+        for (index, spec) in section.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            if spec.role() != role {
+                continue;
+            }
+            let term = match spec.term() {
+                ResourceTerm::Instance { resource, .. } => resource.as_ref(),
+                term => term,
+            };
+            let ResourceTerm::Composite { name, .. } = term else {
+                continue;
+            };
+            let acquired = selected.contains(&index);
+            if !acquired && !families.contains(name) {
+                continue;
+            }
+            match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(error) => return Ok(Err(error)),
-            },
-        };
-        let member = match fact.resource() {
-            Resource::Instance(instance) => ResourceDescription::from_instance(instance),
-            Resource::Composite { name, arguments } => ResourceDescription::new(
-                name.clone(),
-                arguments.clone(),
-                ResourceFieldSchema::new(vec![]).expect("empty schema"),
-            ),
-            _ => continue,
-        };
-        if let Some(population) = after.governing_authority(&member) {
-            if spec.guard().is_some() {
-                let produce = spec.role() == ResourceTransferRole::Produce;
-                if member.schema().is_fieldless()
-                    && !matches_member_exchange(entry, exit, &fact, produce, false, assumptions)
+            }
+            let evaluated;
+            let checked = if produce {
+                prepared_outputs.get(index).and_then(Option::as_ref)
+            } else {
+                checked_inputs.get(&index).copied()
+            };
+            let fact = if let Some(checked) = checked {
+                checked
+            } else {
+                evaluated = match evaluate_function_resource_spec_with_entry(
+                    entry,
+                    state,
+                    spec,
+                    assumptions,
+                    budget,
+                )? {
+                    Ok(fact) if produce => bind_returned_member(interface, fact, assumptions),
+                    Ok(fact) => fact,
+                    Err(error) => return Ok(Err(error)),
+                };
+                &evaluated
+            };
+            let member = match fact.resource() {
+                Resource::Instance(instance) => ResourceDescription::from_instance(instance),
+                Resource::Composite { name, arguments } => ResourceDescription::new(
+                    name.clone(),
+                    arguments.clone(),
+                    ResourceFieldSchema::new(vec![]).expect("empty schema"),
+                ),
+                _ => continue,
+            };
+            // A transfer through a typed use must match the exact acquisition.
+            // The same member family can occur at several different anchors.
+            if acquired {
+                if !changes.acquired.contains_key(&member) {
+                    let clause = if produce { "produces" } else { "consumes" };
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "Requires {clause} {} to belong to the population whose control is acquired",
+                        population_member_requirement(spec)
+                    ))));
+                }
+                if fact.owned_quantity() != Some(1)
+                    || declarations.insert(member, (produce, spec)).is_some()
                 {
-                    continue;
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "a helper that acquires the control of {name}(...) supports one produced or consumed member"
+                    ))));
+                }
+            } else if let Some(population) = after.governing_authority(&member) {
+                if member.schema().is_fieldless() {
+                    if spec.guard().is_none()
+                        || matches_member_exchange(entry, exit, fact, produce, false, assumptions)
+                    {
+                        undeclared.remove(&population);
+                    }
+                } else {
+                    let change = if produce { 1 } else { -1 };
+                    named.entry(population).or_default().push((member, change));
                 }
             }
-            if member.schema().is_fieldless() {
-                undeclared.retain(|(changed, _)| *changed != population);
-            } else {
-                let change = if spec.role() == ResourceTransferRole::Produce {
-                    1
+        }
+    }
+    for (population, created) in undeclared {
+        let created = match named.get(&population) {
+            Some(declared) => after.undeclared_named_change(&population, declared),
+            None => created,
+        };
+        let Some(created) = created else { continue };
+        let family = population.family();
+        let binder = if population.schema().is_fieldless() {
+            ""
+        } else {
+            "name: "
+        };
+        let (verb, clause) = if created {
+            ("creates", "produces")
+        } else {
+            ("destroys", "consumes")
+        };
+        return Ok(Err(RuntimeError::FunctionContract(format!(
+            "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
+        ))));
+    }
+    for (description, actual) in changes.acquired {
+        // An unreadable change is refused, never read as unchanged.
+        match (declarations.get(&description).copied(), actual) {
+            (None, Some((_, 0))) => {}
+            (Some((produce, _)), Some((actual, 1))) if actual == produce => {}
+            (Some((produce, spec)), _) => {
+                let (clause, verb) = if produce {
+                    ("produces", "created")
                 } else {
-                    -1
+                    ("consumes", "spent")
                 };
-                named.entry(population).or_default().push((member, change));
-            }
-        }
-    }
-    undeclared.retain_mut(|(population, created)| {
-        let Some(declared) = named.get(population) else {
-            return created.is_some();
-        };
-        match after.undeclared_named_change(population, declared) {
-            Some(more) => {
-                *created = Some(more);
-                true
-            }
-            None => false,
-        }
-    });
-    Ok(match undeclared.first() {
-        None => Ok(()),
-        Some((population, created)) => {
-            let family = population.family();
-            let binder = if population.schema().is_fieldless() {
-                ""
-            } else {
-                "name: "
-            };
-            let (verb, clause) = if *created == Some(true) {
-                ("creates", "produces")
-            } else {
-                ("destroys", "consumes")
-            };
-            Err(RuntimeError::FunctionContract(format!(
-                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
-            )))
-        }
-    })
-}
-
-/// A helper body that acquires an authority-bearing control changes that
-/// population only under the acquired authority. Its contract must declare
-/// exactly that change: at most one produced or consumed member of the
-/// population, matched by one checked birth or death. The caller applies the
-/// declared change to the population held by the mutex, so a declared
-/// consumption that was not spent, or an undeclared birth, is refused here.
-pub(crate) fn check_acquired_control_member_effects(
-    entry: &ExecutionState,
-    exit: &ExecutionState,
-    inputs: Option<&[CheckedResourceFact]>,
-    interface: &FunctionContractInterface,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(), RuntimeError>> {
-    let (Some(before), Some(after)) = (
-        entry.population_effects.creation.as_ref(),
-        exit.population_effects.creation.as_ref(),
-    ) else {
-        return Ok(Ok(()));
-    };
-    if let Err(error) =
-        check_entry_population_changes(entry, exit, inputs, interface, assumptions, budget)?
-    {
-        return Ok(Err(error));
-    }
-    let acquired = after.opaque_imports_since(before);
-    // Check each declared occurrence against the same contract views as
-    // ordinary return resources. In particular, only outputs can use result.
-    let locked_helper = authority_mutex_member_helper_contract(interface);
-    let mut declarations = Vec::new();
-    for spec in interface
-        .resource_requires()
-        .iter()
-        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
-        .chain(
-            interface
-                .resource_ensures()
-                .iter()
-                .filter(|spec| spec.role() == ResourceTransferRole::Produce),
-        )
-    {
-        let ResourceTerm::Composite { name, .. } = spec.term() else {
-            continue;
-        };
-        if !locked_helper
-            && !acquired
-                .iter()
-                .any(|description| description.family() == name)
-        {
-            continue;
-        }
-        let produce = spec.role() == ResourceTransferRole::Produce;
-        let fact = match evaluate_function_resource_spec_with_entry(
-            entry,
-            if produce { exit } else { entry },
-            spec,
-            assumptions,
-            budget,
-        )? {
-            Ok(fact) => fact,
-            Err(error) => return Ok(Err(error)),
-        };
-        if locked_helper
-            && !matches!(fact.resource(), Resource::Composite { name, arguments }
-            if acquired.iter().any(|description| description.family() == name && description.arguments() == arguments))
-        {
-            return Ok(Err(RuntimeError::FunctionContract(
-                "a locked helper's member must belong to the population whose control it acquires"
-                    .into(),
-            )));
-        }
-        declarations.push((produce, fact));
-    }
-    for description in acquired {
-        let mut declared = None;
-        for (produce, fact) in &declarations {
-            let Resource::Composite { name, arguments } = fact.resource() else {
-                continue;
-            };
-            if name != description.family() {
-                continue;
-            }
-            if arguments != description.arguments()
-                || fact.owned_quantity() != Some(1)
-                || declared.replace(*produce).is_some()
-            {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
-                    "a helper that acquires the control of {}(...) supports one produced or consumed member",
+                    "Requires {clause} {} to be {verb} under the acquired authority",
+                    population_member_requirement(spec)
+                ))));
+            }
+            (None, _) => {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "a change to {}(...) under the acquired authority must be declared by produces or consumes",
                     description.family()
                 ))));
             }
-        }
-        // An unreadable change is refused, never read as unchanged.
-        let actual = after.acquired_member_delta(&description);
-        let matches = match (declared, actual) {
-            (None, Some((_, 0))) => true,
-            (Some(produce), Some((actual_produce, 1))) => actual_produce == produce,
-            _ => false,
-        };
-        if !matches {
-            let family = description.family();
-            return Ok(Err(RuntimeError::FunctionContract(match declared {
-                Some(true) => format!(
-                    "Requires produces {family}(...) to be created under the acquired authority"
-                ),
-                Some(false) => format!(
-                    "Requires consumes {family}(...) to be spent under the acquired authority"
-                ),
-                None => format!(
-                    "a change to {family}(...) under the acquired authority must be declared by produces or consumes"
-                ),
-            })));
         }
     }
     Ok(Ok(()))
@@ -26424,7 +26078,7 @@ fn contract_exit_outcome_with_boundary_transfer(
         };
         callee
     };
-    let mut produced_members = Vec::new();
+    let mut direct_outputs = Vec::new();
     if authority_consumes_member_contract(function.contract_interface())
         || authority_produces_member_contract(function.contract_interface())
         || authority_final_release_contract(function.contract_interface())
@@ -26524,7 +26178,12 @@ fn contract_exit_outcome_with_boundary_transfer(
             // A produced member can mention the converted return value.
             // Check it with the ordinary return resources once that value is bound.
             if produce {
-                produced_members.push(member_spec);
+                let index = function
+                    .resource_ensures()
+                    .iter()
+                    .position(|spec| std::ptr::eq(spec, member_spec))
+                    .expect("produced member is an output clause");
+                direct_outputs.push(index);
                 continue;
             }
             let checked_member = checked_transfer.and_then(|receipt| {
@@ -26568,7 +26227,7 @@ fn contract_exit_outcome_with_boundary_transfer(
             }
         }
     }
-    let transfer_at_return = !produced_members.is_empty()
+    let transfer_at_return = !direct_outputs.is_empty()
         || function_needs_outcome_resource_transfer(function)
         || function_changes_declared_resource_quantities(function)
             && contract_reaches_population(function.contract_interface());
@@ -26576,10 +26235,11 @@ fn contract_exit_outcome_with_boundary_transfer(
     // under acquired control. There are no produced members to bind here.
     if !transfer_at_return
         && let StatementOutcome::Return { state, .. } = &outcome
-        && let Err(error) = check_acquired_control_member_effects(
+        && let Err(error) = check_population_changes_at_return(
             &callee_state,
             state,
             checked_transfer.map(|receipt| receipt.transfer.consumed_inputs.as_slice()),
+            &[],
             function.contract_interface(),
             assumptions,
             budget,
@@ -26620,7 +26280,7 @@ fn contract_exit_outcome_with_boundary_transfer(
             true,
             Some(ContractPopulationExit {
                 entry: &callee_state,
-                produced_members: &produced_members,
+                direct_outputs: &direct_outputs,
             }),
             budget,
         )
