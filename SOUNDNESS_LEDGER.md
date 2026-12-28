@@ -4066,3 +4066,4 @@ generated in resource bodies. Speed not measured.
 - 05:40 (real, 12-28): lane 26, 6,000 random: 0 correct lost by 380, stored, 381. False closed 691 / 2 / 155; newly accepted 0 / 38 / 1 (net 14 with all three: call frees one block, stores the other, freed one used; master refuses by losing the name). Stored block must land WITH 381. 525 of 533 remaining block false = row 421. 421 fix: first build wrong, corrected one compiling.
 - 05:42 (real, 12-28): #8130 merged; row 420 fixed (365).
 - 05:43 (real, 12-28): #8131, #8132 merged; master b784c1e1c1. #8133 in CI.
+- 05:48 (real, 12-28): OPENED #8134 (abstract-lend-crash), auto-merge.
