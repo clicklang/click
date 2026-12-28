@@ -90,6 +90,8 @@ disjoint permissions. Empty contributes no permissions.
 ```text
 Own(Option<T>, None)       = empty
 Own(Option<T>, Some(x))    = Own(T, x)
+Own(Result<T,E>, Ok(x))    = Own(T, x)
+Own(Result<T,E>, Err(e))   = Own(E, e)
 Own(Pair<A,B>, (a,b))      = Own(A, a) × Own(B, b)
 ```
 
@@ -229,10 +231,20 @@ still need their own selection rules.
    [`Option::take<T>` contract](../library/rust/core.interface.click).
    The same fixture checks that `unwrap` returns the original payload,
    `unwrap_or` takes both arguments and explicit drop behaves like scope
-   exit. The current derivation supports one owning variant per enum.
+   exit. [Owning variants](charon-trial/owned-variants/slot.click) check
+   `Result<Box<T>, Box<E>>`, a crate's `Either<A, B>` and a three-way
+   enum with an empty arm and a two-owner arm. The declaration indexes
+   each arm's clauses by constructor. A folded enum can move before
+   the constructor is known. Opening it only exposes the chosen arm,
+   and closing it spends those resources once.
+   [Nested fields](charon-trial/enum-composition/slot.click) compose a crate
+   enum, a vector, library enums, boxes and a record at their declared types.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
-   enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
-   for layouts where the compiler's alignment differs from the model width.
+   enum beside a length. [Stored enum proofs](charon-trial/enum-layouts/slot.click)
+   check distinct compiler sizes and alignments and preserve neighboring fields.
+   [Enum destructors](charon-trial/enum-drop/slot.click) verify a generic
+   `Drop` method once and apply its contract before selecting the fields
+   to drop, including at a concrete instance.
 4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
    between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
    return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)

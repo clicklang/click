@@ -481,10 +481,11 @@ Unlocking and relocking cannot satisfy that promise. A helper that replaces an
 acquisition must consume an input guard and produce a new output guard, just
 as it would replace any other resource occurrence.
 
-User-defined wrappers may package a guard and protected state together. They
-may also package lifecycle or use authority subject to the ordinary lifetime
-rules. Folding a wrapper changes the presentation of owned resources; it does
-not initialize a mutex, acquire it, grant access, or discharge a borrow.
+A wrapper can own both a guard and protected state. A verified helper can
+produce or consume that wrapper with the same lifetime requirements as a
+direct guard. Lifecycle and use inputs still have to be preserved. Folding
+only packages resources the thread already owns. All acquisition, release
+and lifetime effects come from the protocol operations.
 
 The selected runtime supplies the default contracts. User-defined helpers can
 use the same clauses and binding machinery. Trusted code remains responsible
@@ -618,12 +619,35 @@ must establish the real acquisition and the owned protected state. The
 releasing body must discharge the acquisition's lifetime hold by unlocking;
 dropping its visible guard resource does not establish `consumes`.
 
-Each direct `consumes mutex_guard` or `produces mutex_guard` clause
-depends on a preserved `mutex_use` for the same mutex expression. Both
-the guard and this use must be unconditional. The contract records the
-clause indices once. It does not pair a guard with a resource family.
-Ordinary input reservation and output construction move the other resources
-just as they do for any verified call.
+Each consumed or produced guard depends on one preserved `mutex_use` for
+the same mutex expression. Both must be unconditional. The guard may be
+an ingredient of a larger resource. For example, `take` can return the
+following resource to a caller that needs to update the counter.
+
+<!-- verified-example: mdtests/mutex_guard_package.md -->
+```click
+resource holding(obj: struct counter*) {
+    field value: uint32;
+    owns mutex_guard(&obj->mu);
+    owns obj->value;
+    fact obj->value == value;
+}
+```
+
+In `mdtests/mutex_guard_package.md`, `take` declares
+`produces packed: holding(c);` and `give` declares `consumes h: holding(c);`.
+Both preserve `mutex_use(&c->mu, contents(c))`. Opening the returned
+instance exposes the acquisition, writable field and value fact. The
+caller can fold a replacement around the same acquisition after the write.
+
+At contract construction the verifier substitutes each resource's
+parameters along the ownership path, including named children. It records
+the outer clause index against each selected use. A match, conditional
+body, recursive definition, model field or memory read cannot select a
+guard for transfer. A guard cannot occur twice in one section, even if one
+copy is direct. The ordinary call partition moves each outer occurrence
+once. It also checks all other ownership, independent of how the helper
+packages the protected state.
 
 At independent entry a consumed guard already holds its use share. Returning
 a guard requires a live acquisition on the exact input share and initialization.
@@ -647,6 +671,18 @@ An equal resource reintroduced elsewhere cannot revive the name.
 
 * `mdtests/mutex_unlock_named_child.md` passes a folded instance with a
   named child to an extracted unlock.
+* `mdtests/mutex_guard_package_fieldless.md` returns a fieldless package
+  from its open ingredients. As for other resources, a call that consumes
+  the package requires the folded input. See
+  `mdtests/mutex_guard_package_open_input.md`. The package's value facts
+  also have to hold, as `mdtests/mutex_guard_package_output_fact.md` checks.
+* `mdtests/mutex_guard_package_preserved.md` opens and restores a guard
+  without permission to release it.
+* `mdtests/mutex_guard_package_pair.md` moves two guards in one instance.
+  Its named children use the same definition with different arguments.
+  Each guard holds its own use share.
+* `mdtests/mutex_guard_package_requires_relock.md` rejects a new instance
+  around the input guard when the contract promises a new acquisition.
 * `mdtests/mutex_guard_open_payload.md` passes just the writable field.
   The first helper unfolds the instance and the second folds the replacement.
 * `mdtests/mutex_guard_handoff.md` replaces one guard, then hands off to
@@ -667,7 +703,8 @@ An equal resource reintroduced elsewhere cannot revive the name.
 A unary `mutex_use(mu)` with no payload projection can transfer a guard for
 an empty mutex. A typed mutex requires a concrete type or the projection
 below. All these transfers stay on the same thread.
-`mdtests/mutex_guard_worker_boundary.md` rejects an attempt to return a
+`mdtests/mutex_guard_worker_boundary.md` and
+`mdtests/mutex_guard_package_worker_boundary.md` reject attempts to return a
 worker's acquisition to the parent through `pthread_create`.
 
 Creating a worker splits a use share from the parent's `mutex_live` or
@@ -822,17 +859,39 @@ below only by the members the helper already owns and carrying no creator
 right. A proof enters each population at most once, so a second acquisition
 in the same helper is refused rather than allowed to reuse the first total.
 Under that authority the helper may observe the total and use `create`
-or `destroy` to change membership. Its contract keeps one preserved typed `mutex_use` and declares at
-most one member effect, a `consumes` or `produces` of one member of the
-acquired population. At return, the checked births and deaths under the
-acquired authority must equal that declaration exactly: an undeclared change,
-a declared death that was not spent, and a member of a population the helper
-never acquired are each refused. Births and deaths are the only events that
-change the recorded total, and both need the authority, so the change stays
-authentic after unlock returns the authority to the mutex. The caller applies
-the declared member effect to the population held by the mutex. The
-regressions are `authority_mutex_control_helper_open.md`,
+or `destroy` to change membership.
+
+A contract can preserve several typed `mutex_use` permissions and move
+ordinary resources alongside them. For each protected population it can
+declare one unconditional unit `consumes` or `produces` clause. A retain can
+consume `permit(obj)` and produce `reference(obj)`. A helper that operates on
+two objects can consume one reference to each. The transfer rule records
+member clause indices using the authorities in the protected controls.
+It leaves companions such as `owns ticket()` to the ordinary resource rules.
+
+At return the body must account for every acquired population, including
+one with no declared change. The family and arguments identify the exact
+population. Its checked change must agree with the declaration, so a death
+left unspent, an undeclared birth, or a change to a different object fails.
+An assumed contract cannot authorize these changes.
+
+At a call the consumed reservation supplies the input member. The checked
+output occurrence supplies a produced member, which can depend on `result`.
+An explicit pointer equality such as `ensures result == obj` can identify
+the anchor of `produces reference(result)`, even in a wrapper that holds
+only a typed use. This also works with a direct authority in
+`authority_member_returned_anchor.md`. The binding requires a unique
+pointer alias with matching type. Numeric address equality is insufficient
+and the permission to change membership still comes from the authority.
+The call borrows the corresponding ledger authority for the exchange and
+returns it to the mutex.
+
+The regressions are `authority_mutex_control_helper_open.md`,
 `authority_mutex_locked_release.md`,
+`authority_mutex_locked_release_both.md`,
+`authority_mutex_locked_release_duplicate_rejected.md`,
+`authority_mutex_locked_member_result.md`,
+`authority_mutex_locked_member_result_mismatch.md`,
 `authority_mutex_locked_release_unspent_rejected.md`,
 `authority_mutex_locked_release_other_population_rejected.md`,
 `authority_mutex_locked_release_stale_rejected.md`,
@@ -850,10 +909,9 @@ The regressions are `authority_mutex_locked_workers.md`,
 `authority_mutex_locked_workers_stale_rejected.md`, and
 `authority_mutex_locked_workers_destroy_before_join_rejected.md`.
 
-A locked helper may declare one member effect per population whose control it
-acquires, such as a retain that consumes a `permit(obj)` and produces a
-`reference(obj)`. A proof that holds only a typed `mutex_use` share may call a
-locked helper: the call enters the escrowed populations into that proof with
-fresh totals, as a lock would, and the proof's exit check compares its own
-declared change with what the calls changed. `examples/shared-refcount` uses
-both, with a stated cap on references that bounds the retain's increment.
+A proof that holds only a typed `mutex_use` share may call a locked helper.
+The call enters each previously unknown population with a fresh total
+bounded below by the members in the checked input partition. The enclosing
+proof must account for the calls' changes at its own exit.
+`examples/shared-refcount` uses this rule for a retain with a cap on
+references that bounds the increment.

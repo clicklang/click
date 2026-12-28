@@ -7649,12 +7649,16 @@ pub(super) fn is_shown_live_or_null(
         || object_is_live(state, pointer, assumptions)
         || object_is_live(state, &pointer.object_base(), assumptions)
         || is_known_null(pointer, assumptions)
-        || is_named_by_held_resource(state, pointer)
+        || is_named_by_held_resource(state, pointer, assumptions)
 }
 
 /// Whether the sole folded resource held about `pointer` shows it live or null,
 /// by its definition.
-fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
+fn is_named_by_held_resource(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
     let resources = state.resources();
     let Some(definitions) = &state.resource_definitions else {
         return false;
@@ -7669,7 +7673,8 @@ fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool 
         .is_some_and(|(_, fact)| shows(fact))
         || resources
             .unique_owned_composite_with_pointer_argument(pointer)
-            .is_some_and(shows)
+            // Held no times, it shows nothing.
+            .is_some_and(|fact| fact.has_proven_positive_quantity(assumptions) && shows(fact))
 }
 
 /// The most terms of an integer's value looked at for addresses in it.
@@ -7716,7 +7721,7 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     values: [&ProgramValue; 2],
     assumptions: &PureFactContext,
 ) -> bool {
-    if SpecificationAccessScope::is_active() || !state.memory().heap_may_have_reused_a_block() {
+    if SpecificationAccessScope::is_active() || !state.heap_may_have_reused_a_block() {
         return false;
     }
     let mut integer = false;
@@ -7803,7 +7808,7 @@ fn compares_with_possibly_stale_pointer(
     let is_shown = |pointer: &Address| {
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
-            || is_named_by_held_resource(state, pointer)
+            || is_named_by_held_resource(state, pointer, assumptions)
     };
     let may_be_stale = |new: Option<Address>, other: &Address| {
         new.is_some_and(|new| {

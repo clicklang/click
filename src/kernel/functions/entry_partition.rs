@@ -224,7 +224,11 @@ pub fn admit_declared_entry_resources(
             }
             &arm.contains
         } else {
-            definition.contains()
+            let Some((_, members)) = definition.selected_members(&evaluation, &body_assumptions)
+            else {
+                continue;
+            };
+            members
         };
         let mut budget = ExecutionBudget::beside_live_state();
         if evaluate_composite_resource_body_condition(

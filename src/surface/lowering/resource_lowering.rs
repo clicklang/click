@@ -536,11 +536,9 @@ pub(in crate::surface) fn initial_call_state(
         },
     )?;
     let state = state.with_clause_padding(&opened_padding, &entry_assumptions);
-    let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
-        state
-            .with_resource_context(resources)
-            .recording_unwritten_holdings(),
-    );
+    let mut state = state
+        .with_resource_context(resources)
+        .recording_unwritten_holdings();
     if !aggregate_parameters.is_empty() {
         state = crate::kernel::with_resource_keyed_aggregate_proof_inputs(state, function);
     }
@@ -1782,7 +1780,7 @@ fn resource_context_visiting_clauses(
                 entry_state: &lowering_state,
                 state: &lowering_state,
                 result: None,
-                allow_symbolic_resource_arguments: true,
+                site: ClauseSite::Entry,
                 base_assumptions,
             }
             .facts(resource)?;
@@ -1956,20 +1954,31 @@ fn lower_single_proof_clause(
         entry_state,
         state,
         result,
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions: assumptions,
     };
-    if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lowering.facts(resource)?;
-        if facts.len() != 1 {
-            return Err(ClickError::new(format!(
-                "resource clause expands to {} typed memory facts where one fact is required",
-                facts.len()
-            )));
-        }
-        return Ok(facts.pop().expect("resource clause fact count was checked"));
+    lowering.one(resource)
+}
+
+/// Lower the clauses that supply the memory for checking a definition's
+/// declared facts. No ownership from this provisional body reaches a proof.
+pub(in crate::surface) fn lower_resource_definition_clause(
+    resource: &ResourceClause,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<ResourceFact, ClickError> {
+    let values = resource_clause_parameter_values(resource, parameter_binding)?;
+    ClauseLowering {
+        parameters: &ClauseParameters::new(parameter_binding.parameters, &values, state)
+            .with_index(parameter_binding.index),
+        entry_state: state,
+        state,
+        result: None,
+        site: ClauseSite::Definition,
+        base_assumptions: assumptions,
     }
-    lowering.single(resource)
+    .one(resource)
 }
 
 pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_entry(
@@ -1989,7 +1998,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
         entry_state,
         state,
         result: Some(FixedStateResult::Retained(result)),
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions,
     }
     .facts(resource)
@@ -2052,18 +2061,42 @@ impl<'a> ClauseParameters<'a> {
     }
 }
 
+/// An entry or a resource definition can describe a mutex authority
+/// before there is an acquisition. Only the entry defers argument loads.
+/// A proof operation always needs the actual protocol identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClauseSite {
+    Entry,
+    Definition,
+    Proof,
+}
+
 struct ClauseLowering<'a> {
     parameters: &'a ClauseParameters<'a>,
     entry_state: &'a ExecutionState,
     state: &'a ExecutionState,
     result: Option<FixedStateResult<'a>>,
-    allow_symbolic_resource_arguments: bool,
+    site: ClauseSite,
     base_assumptions: &'a PureFactContext,
 }
 
 impl ClauseLowering<'_> {
+    fn one(&self, resource: &ResourceClause) -> Result<ResourceFact, ClickError> {
+        if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
+            let mut facts = self.facts(resource)?;
+            if facts.len() != 1 {
+                return Err(ClickError::new(format!(
+                    "resource clause expands to {} typed memory facts where one fact is required",
+                    facts.len()
+                )));
+            }
+            return Ok(facts.pop().expect("resource clause fact count was checked"));
+        }
+        self.single(resource)
+    }
+
     fn argument_assumptions(&self) -> PureFactContext {
-        if self.allow_symbolic_resource_arguments {
+        if self.site == ClauseSite::Entry {
             self.base_assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
@@ -2413,7 +2446,7 @@ impl ClauseLowering<'_> {
                     let Some(mutex) = only_pointer() else {
                         return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                     };
-                    let symbolic = self.allow_symbolic_resource_arguments;
+                    let symbolic = self.site != ClauseSite::Proof;
                     let resource = if name == "mutex_guard" {
                         crate::kernel::program_mutex_guard_resource(
                             state,
@@ -2627,7 +2660,7 @@ fn lower_resource_clause_facts_with_values(
         entry_state: state,
         state,
         result: None,
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions: &base_assumptions,
     }
     .facts(resource)
@@ -2665,6 +2698,26 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
             parameter_type.to_kernel_type(),
         ));
     }
+    // A nested enum payload is a logical value in a match pattern. Its
+    // resource takes the same binder as a program value of that exact type.
+    if let SyntaxTerm::AlgebraicVariable {
+        algebraic_type,
+        binder_index,
+        ..
+    } = argument
+        && let InterfaceType::Parameter(carrier) = parameter_type
+        && crate::surface::AlgebraicTypeApplication::of_enum_interface_type(parameter_type).as_ref()
+            == Some(algebraic_type)
+    {
+        let variable = super::algebraic_binder_variable(*binder_index).map_err(ClickError::new)?;
+        let term = crate::kernel::AlgebraicTerm {
+            algebraic_type: carrier.algebraic_type(),
+            node: crate::kernel::AlgebraicTermNode::Variable(variable),
+        };
+        return Ok(ProgramExpression::value(ProgramValue::Parameter(Box::new(
+            term,
+        ))));
+    }
     if let SyntaxTerm::AlgebraicConstructor {
         algebraic_type,
         variant,
@@ -2683,12 +2736,31 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
                 "constructor does not match the resource's enum type",
             ));
         }
+        let ty = enum_type.algebraic_type();
+        let fields = ty
+            .variant(variant)
+            .ok_or_else(|| ClickError::new("unknown resource enum variant"))?;
+        if fields.fields.len() != arguments.len() {
+            return Err(ClickError::new(
+                "wrong number of fields in resource enum constructor",
+            ));
+        }
         return Ok(ProgramExpression::EnumConstruct {
             enum_type,
             variant: variant.clone(),
             fields: arguments
                 .iter()
-                .map(resource_argument_to_program_expression)
+                .zip(&fields.fields)
+                .map(|(argument, field)| {
+                    if let Some(nested) = ty.resolve_nested_type(field) {
+                        let carrier = crate::kernel::TypeParameterName::of(&nested);
+                        return resource_argument_to_typed_program_expression(
+                            argument,
+                            InterfaceType::Parameter(carrier),
+                        );
+                    }
+                    resource_argument_to_program_expression(argument)
+                })
                 .collect::<Result<_, _>>()?,
         });
     }

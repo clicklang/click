@@ -223,6 +223,34 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A list or other resource defined by a `match` or an `if` has no definite block,
+since it may be empty. When a call takes one, or a loop that frees
+something declares one, the block it could own at the resource's own parameter
+counts as freed afterwards, unless something the call or loop gives back could
+own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+allocation the caller held beside the resource cannot own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+A resource handed over with `moves_in` is not freed
+(`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
+Any other list given back could, and the block is not looked at again if that
+list is freed later. Later nodes, and blocks the resource reaches through
+memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
+inside the loop, where the list still held could own the first node. After a
+loop with several ways out, a block that any of them may have freed counts as
+freed
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
+
+A list given back need not hold the first node, so this accepts wrong programs,
+a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
+back another, or after a loop that frees some nodes and links the others into
+`r`, a use of `p` is accepted although the first node may have been freed.
+
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
@@ -290,8 +318,15 @@ cell, such as `a[k]` after `a[0] = n`
 (`mdtests/a_stored_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointer.md`).
 Facts such as `0 < k` that place the read elsewhere allow the comparison, as
 does overwriting the cell first. Click looks back through at most 16 memory
-steps for this, and not past a loop, a join of branches or a call
+steps for this, those in the arms of an `if` included, and not past a call
 (`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
+It looks past a loop only if no loop so far may have stored any pointer but null,
+whole or by bytes, or called a function
+(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`,
+`mdtests/a_new_block_a_loop_copied_by_bytes_is_not_compared_with_a_stale_pointer.md`).
+Past a loop or an `if`, a pointer stored in the cell has to be null, passed in, or
+read as it was at entry
+(`mdtests/a_pointer_an_if_may_have_made_new_is_not_compared_after_a_loop.md`).
 A loop that stores a pointer or copies an object while a new block exists, and a
 call given a new block's pointer, count as storing it
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
