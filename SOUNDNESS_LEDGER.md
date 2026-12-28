@@ -4171,3 +4171,4 @@ generated in resource bodies. Speed not measured.
 - 10:21 (real, 12-28): lock rule = 29ee273e93 (wrap fixed; ranges ending in an unsigned sum must state it doesn't wrap); gate running; lanes 17, 21 rerun.
 - 10:21 (real, 12-28): lane 17: 425 follow-ups promising (most of loss A may go; authorized observe reads without authority = design question for the USER); ~9,850 false contracts vs the previous lock rule: none.
 - 10:27 (real, 12-28): ALL-IN tree gate 11,440+5 ok, no combined loss or new false (lane 3); one needless & in lane 19's scaling test (Clippy) to fix. Lane 3 now attacks 425 through threads/mutex.
+- 10:28 (real, 12-28): lane 19: 423 own-set results VOID (wrong binary), redoing; 423/425 conflict resolution confirmed; CHECKING whether rbtree_size_insert_mirrored_double_rotation.click fails on master e4eaa9afcd.
