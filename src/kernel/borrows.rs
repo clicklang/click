@@ -606,7 +606,7 @@ impl BorrowBindings {
         (self.state.map.len() == 1).then(|| *self.state.map.iter().next().unwrap().0)
     }
 
-    fn select_bound_view(
+    pub(crate) fn select_bound_view(
         &self,
         required: &ResourceFact,
         resources: &ResourceContext,
