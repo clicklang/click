@@ -4273,3 +4273,4 @@ generated in resource bodies. Speed not measured.
 - 14:37 (real, 12-28): lane 27 had ALREADY sent lane 1 parts of ec644722d as text before my stop; asked to set aside; nothing on GitHub. Tell user.
 - 14:37 (real, 12-28): 330 local version UNSOUND (block position used as within-pointer-bounds; master refuses that program): numbers withdrawn; needs ec644722d's separate predicate; lane 1 paused on that part until the user answers; arithmetic file 437->241 lines, total ~510+50 before the predicate.
 - 14:38 (real, 12-28): 330: 3 of 7 programs show the gap (UB only), 2 correct ones lost; block claim removed from lane 1's tree, draft kept as a scratch patch (retyped ideas from lane 27); if user says no to ec644722d, ask who writes it.
+- 14:54 (real, 12-28): #7710 dfdb564544 on current master: gate 11,438+5, Clippy, 2,547 scaling, audit 0 of 1,015,808 ok; integrations+attacks next, then push to draft. Lock rule merged b768518bbe in full run (~16:05), then with 425.
