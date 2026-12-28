@@ -6492,6 +6492,18 @@ impl ResourceContext {
         };
         for held in beside {
             for window in held.claimed_windows() {
+                // `memset` claims bytes; the lent clause may hold elements.
+                let respelled = (window.base == range.base
+                    && (window.element_width != range.element_width || window.kind != range.kind))
+                    .then(|| window.constant_window_as(range))
+                    .flatten();
+                let window = match respelled {
+                    Some((window, every_byte)) => {
+                        every &= every_byte;
+                        window
+                    }
+                    None => window,
+                };
                 if range.window_misses(&window, assumptions) {
                     continue;
                 }
@@ -14372,6 +14384,45 @@ fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<Memo
     Some(with_constant_windows_of(respelled, range))
 }
 
+impl MemoryRange {
+    /// This written window with constant bounds in the element width and index
+    /// type of `like`, a range over the same base, and whether that is every
+    /// byte of it: a window that cuts an element keeps the whole elements
+    /// inside it.
+    fn constant_window_as(&self, like: &MemoryRange) -> Option<(MemoryRange, bool)> {
+        let (start, end) = match self.wide_bound_operands() {
+            Some((start, end)) => (
+                start.written_unsigned64_constant()?,
+                end.written_unsigned64_constant()?,
+            ),
+            None => (
+                u64::try_from(self.signed_constant_start()?).ok()?,
+                u64::try_from(self.signed_constant_end()?).ok()?,
+            ),
+        };
+        let (from, to) = (
+            u64::from(self.element_width()),
+            u64::from(like.element_width()),
+        );
+        let (start, end) = (start.checked_mul(from)?, end.checked_mul(from)?);
+        let every_byte = start.is_multiple_of(to) && end.is_multiple_of(to);
+        // Small enough to be the same number in either index width.
+        let low = i32::try_from(start.div_ceil(to)).ok()?;
+        let high = i32::try_from(end / to).ok()?;
+        if low >= high {
+            return None;
+        }
+        let bound = |index: i32| match like.kind() {
+            RangeIndexKind::Int32 => (index as u32).into(),
+            RangeIndexKind::UInt64 => uint64_bound(index as u64),
+        };
+        let window = like
+            .with_stored_bounds(like.base().clone(), bound(low), bound(high))
+            .claimed_written(true);
+        Some((window, every_byte))
+    }
+}
+
 /// `respelled`, the bytes of `source` over one base in another element width or
 /// index width, with each written window of `source` that has constant bounds.
 /// A window that cuts an element keeps the whole elements inside it. Visits at
@@ -14383,40 +14434,12 @@ fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) ->
     {
         return respelled;
     }
-    let width = u64::from(respelled.element_width());
     for window in source.claimed_windows() {
-        let bounds = match window.wide_bound_operands() {
-            Some((start, end)) => start
-                .written_unsigned64_constant()
-                .zip(end.written_unsigned64_constant()),
-            None => window
-                .signed_constant_start()
-                .and_then(|start| u64::try_from(start).ok())
-                .zip(
-                    window
-                        .signed_constant_end()
-                        .and_then(|end| u64::try_from(end).ok()),
-                ),
-        };
-        let from = u64::from(window.element_width());
-        let Some((start, end)) =
-            bounds.and_then(|(start, end)| start.checked_mul(from).zip(end.checked_mul(from)))
-        else {
-            continue;
-        };
-        let (start, end) = (start.div_ceil(width), end / width);
-        // Small enough to be the same number in either index width.
-        let (Ok(low), Ok(high)) = (i32::try_from(start), i32::try_from(end)) else {
-            continue;
-        };
-        if low >= high {
-            continue;
+        if let Some((window, _)) = window.constant_window_as(&respelled) {
+            respelled.written = respelled
+                .written
+                .with_window(&window.start_bound, &window.end_bound);
         }
-        let bound = |index: i32| match respelled.kind() {
-            RangeIndexKind::Int32 => (index as u32).into(),
-            RangeIndexKind::UInt64 => uint64_bound(index as u64),
-        };
-        respelled.written = respelled.written.with_window(&bound(low), &bound(high));
     }
     respelled
 }
