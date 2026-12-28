@@ -2224,15 +2224,17 @@ impl LocalEnvironment {
         );
     }
 
-    /// Bind a resource definition's parameters to its argument fields as
-    /// they are stored: a retained field by its retained value, a native
-    /// input as written. Each argument must be a program value of its
-    /// parameter's type.
+    /// Open a resource body's scope: bind the definition's parameters to its
+    /// argument fields as they are stored, a retained field by its retained
+    /// value, a native input as written, and nothing else. A body never reads
+    /// the locals of the function that opens it. Each argument must be a
+    /// program value of its parameter's type.
     pub(in crate::kernel) fn bind_resource_parameters(
         &mut self,
         parameters: &[ProgramParameter],
         arguments: &ResourceArguments,
     ) -> Result<(), ResourceParameterRefusal> {
+        *self = Self::default();
         for (index, parameter) in parameters.iter().enumerate() {
             let argument = arguments
                 .program_value(index)
@@ -5852,8 +5854,16 @@ impl SymbolicMemory {
         self
     }
 
-    /// Forget the unwritten object recorded at `pointer`, whose bytes this
-    /// memory's holder gave up.
+    /// Whether the unwritten object recorded at `pointer`, if any, is at most
+    /// `bytes` long.
+    pub(in crate::kernel) fn unwritten_object_fits(&self, pointer: &Address, bytes: u32) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let recorded = self.heap.uninitialized_objects.get(pointer);
+        recorded.is_none_or(|size| *size <= bytes)
+    }
+
+    /// Forget the unwritten object recorded at `pointer`, all of whose bytes
+    /// this memory's holder gave up.
     fn forget_uninitialized_object(&mut self, pointer: &Address) {
         if self.heap.uninitialized_objects.get(pointer).is_some() {
             std::sync::Arc::make_mut(&mut self.heap)
@@ -6617,6 +6627,17 @@ impl SymbolicMemory {
         pointer: &Address,
     ) -> Option<&AllocationSize> {
         self.heap.live_allocations.get(pointer)
+    }
+
+    /// The size of the block at `pointer` if a release may end it. A join of
+    /// one arm that freed the block with one that kept it holds the block both
+    /// live and freed, and such a block can't be released.
+    pub(in crate::kernel) fn releasable_heap_block_size(
+        &self,
+        pointer: &Address,
+    ) -> Option<&AllocationSize> {
+        self.live_heap_block_size(pointer)
+            .filter(|_| !self.heap.deallocated_allocations.contains_key(pointer))
     }
 
     pub(crate) fn is_live_heap_address(
@@ -10575,9 +10596,15 @@ impl SymbolicMemory {
 
     /// Whether every byte and bit `earlier` records as initialized still is.
     /// Execution mostly adds initialization, but a byte copy carries its
-    /// source's unwritten bytes over the destination. The work is the
+    /// source's unwritten bytes over the destination, and a call that takes
+    /// bytes ends their record. `held_written` answers for bytes this record
+    /// lost that a held clause says were written again. The work is the
     /// entries the two records do not share.
-    pub(in crate::kernel) fn keeps_initialization_of(&self, earlier: &Self) -> bool {
+    pub(in crate::kernel) fn keeps_initialization_of(
+        &self,
+        earlier: &Self,
+        held_written: impl Fn(&Address, u32) -> bool,
+    ) -> bool {
         let (before, after) = (&earlier.heap.initialized, &self.heap.initialized);
         before.as_map().diff(after.as_map()).all(|change| {
             crate::instrumentation::record_deterministic_work(1);
@@ -10589,6 +10616,7 @@ impl SymbolicMemory {
                 || pointer.offset.as_const().is_some_and(|start| {
                     self.written_interval(&pointer.base, start, start + i64::from(*length))
                 })
+                || held_written(pointer, *length)
         }) && before
             .partial_map()
             .diff(after.partial_map())
@@ -10633,7 +10661,7 @@ impl SymbolicMemory {
                 })
     }
 
-    fn has_initialized_bytes_at_spelling_under(
+    pub(in crate::kernel) fn has_initialized_bytes_at_spelling_under(
         &self,
         pointer: &Address,
         byte_width: u32,
@@ -14534,6 +14562,7 @@ impl ExecutionState {
         // made.
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -14579,6 +14608,7 @@ impl ExecutionState {
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -14641,6 +14671,24 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Take the blocks that `other`, joined with this state, may hold freed.
+    /// Visits only what the two do not share.
+    pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
+        use crate::kernel::loops::FreedMark;
+        let own = self.maybe_freed.clone();
+        for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
+            if let Some(theirs) = theirs {
+                let mark = FreedMark::either(ours.cloned(), theirs.clone());
+                self.maybe_freed.insert(block.clone(), mark);
+            }
+        }
+    }
+
+    /// Whether no pointer value held here can be stale.
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
     }
 
     /// `pointer`, read from a cell that the step its read is named after

@@ -131,7 +131,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     held.resource(),
                     context.function.composite_resource_definitions(),
                     state,
-                    &assumptions.clone().assume_entry_clause_spans(),
+                    &assumptions
+                        .clone()
+                        .assume_entry_clause_spans()
+                        .assume_held_resource_domains(),
                 ) else {
                     continue;
                 };

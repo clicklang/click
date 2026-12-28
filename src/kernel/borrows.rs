@@ -3622,10 +3622,11 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             } else {
                 required.clone()
             };
-            Some(ResourceFact::Own(
-                Resource::Memory(slice.with_carrier_of(caller)),
-                quantity.clone(),
-            ))
+            // What comes back is what the callee's clause says of it, whether
+            // or not the caller's own clause was `uninitialized(...)`.
+            let uninitialized = required.promises_no_value;
+            let slice = Resource::Memory(slice.with_carrier_of(caller));
+            Some(ResourceFact::Own(slice, quantity.clone()).promising_no_value(uninitialized))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)
@@ -4145,10 +4146,11 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
+                    let no_value = range.promises_no_value && source.promises_no_value;
                     let mut range = range.with_carrier_of(source);
                     // A callee that views the bytes as `uninitialized(...)`
                     // takes nothing from what the source says of them.
-                    range.promises_no_value &= source.promises_no_value;
+                    range.promises_no_value = no_value;
                     // A window the source claims does not carry to a slice
                     // named from another pointer. Where it holds the whole
                     // slice, the slice claims all of its bytes instead.
