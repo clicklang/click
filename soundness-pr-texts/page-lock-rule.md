@@ -1,0 +1,81 @@
+# Contracts that remember a shared value from before the lock
+
+**Decision:** land a rule that refuses such contracts, or keep the older fix that forgets the value at the lock.
+
+## The hole
+
+```c
+int f(struct counter *c) {
+    pthread_mutex_lock(&c->mu);
+    int r = c->value;
+    pthread_mutex_unlock(&c->mu);
+    return r;
+}
+```
+```
+owns access: mutex_use(&c->mu, cs(c));
+requires c->value == 5;
+ensures result == 5;
+```
+
+Click accepts this today. It is false: another thread may change `c->value` before `f` gets the lock.
+
+## The rule
+
+A function that can lock a mutex, or receive a one-time publication, may only mention entry values of memory it owns or views at entry. Anything else is refused, and the message names the value and says to own it, view it, or state it in the protected resource.
+
+## What it costs
+
+| | Before | With the rule |
+|---|---|---|
+| False lock programs accepted | 37 of 59 | 0 |
+| Correct everyday lock programs verified | 110 of 124 | 110 of 124 |
+| Correct programs that only borrow the mutex, verified | 47 of 49 | 35 of 49 |
+| Contracts about memory the function does hold, verified | 61 of 61 | 59 of 61 |
+| Repository programs broken | - | 0 |
+
+**The 12 lost programs** all state a protected value in `requires`, before locking. The result they prove is weaker than that and stays true. Dropping the line is enough for 11 of them. The twelfth, "flag", then needs a longer proof on master too. Moving the value into the resource verifies 11, and they then prove the stronger result.
+
+| Program | Refused line | Way round, checked |
+|---|---|---|
+| Fixed value | `c->value == 5` | `fact c->value == 5` in the resource |
+| Value from an argument | `c->value == n` | Resource takes `n`, with `fact c->value == n` |
+| Not zero | `c->value != 0` | Same fact in the resource |
+| Range | `0 <= c->value and c->value <= 10` | Same fact in the resource |
+| Flag, then `if` | `c->value == 0` | Same fact in the resource |
+| Empty ring | `c->len == 0` | Same fact in the resource |
+| Second of two locks | `d->value == 9` | A resource for `d` with that fact |
+| Whole array is zero | `forall k ... c->v[k] == 0` | Same fact in the resource, plus one `instantiate` in the proof |
+| Same pointer | `c->data == p` | Resource takes `p`, with `fact c->data == p` |
+| Value behind a pointer | `c->data == p`, `*p == n` | A small resource for the pointed-to cell, with `fact *p == n` |
+| Published value | `ch->payload == 5` | Same fact in the published resource |
+| Calls a locking function in a loop | `c->value == 5` | Drop the line; nothing used it |
+
+The fact only works when it is true every time the mutex is unlocked. If it isn't, the original contract had no right to rely on it.
+
+**The 2 lost contracts** use `k <= n - 1`, and `k < n - 1` with `q[k + 1]`. Click can't do that arithmetic in resource facts today either. `1 <= k and k < n implies q[k - 1] <= q[k]` works.
+
+Also refused: a function that borrows the mutex, never locks it, and promises `c->value` is unchanged; and values at a point inside the body, such as `at(statement(0).entry, ...)`, in a contract that can lock.
+
+## C++ and Rust
+
+Click has no mutexes in C++ or Rust, so no C++ or Rust function can really lock yet. A contract can still name the right, so I checked that the rule applies there:
+
+```
+int32 increment(int32& value, int32& other) {       // C++
+    owns mutex_use(&value);  owns value;  views other;
+    requires value < 2147483647;  requires other == 5;
+    ensures value == old(value) + 1;  ensures other == old(other);
+}
+fn bump(p: &mut Pair) -> i32 {                      // Rust
+    owns mutex_use(p);  owns p.left;  views p.right;
+    ensures p.left == 7;  ensures p.right == old(p.right);
+}
+```
+
+Both verify. Each is refused if it states the other value without the `views` line.
+
+## What it doesn't cover
+
+- A contract that is declared but not verified is trusted, as today.
+- A proof body can still state a stale value. No false result has come from that.
