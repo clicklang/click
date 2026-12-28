@@ -269,6 +269,7 @@ impl SummaryResourceTransferRule {
             };
             if definition.is_recursive()
                 || definition.matched.is_some()
+                || definition.payloads.is_some()
                 || !definition.children.is_empty()
                 || !definition.witnesses.is_empty()
                 || definition.contains().iter().any(|child| {
@@ -640,7 +641,7 @@ fn immutable_leaves(
     };
     if definition.is_recursive()
         || definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.children.is_empty()
         || !definition.witnesses.is_empty()
     {

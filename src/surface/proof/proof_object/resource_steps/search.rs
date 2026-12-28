@@ -28,7 +28,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             || definition.is_sealed()
             || !definition.is_fieldless()
             || !definition.resource_parameters().is_empty()
-            || body.condition().is_some()
+            || body.has_conditional_body()
             || !body.facts().is_empty()
             || !body.witnesses().is_empty()
             || body.matched.is_some()

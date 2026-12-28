@@ -1045,11 +1045,7 @@ impl ExecutionState {
                 Err("the selected completion does not belong to this thread handle")
             };
         }
-        if self
-            .resources
-            .unique_owned_occurrence_for_fact(&fact)
-            .is_none()
-        {
+        if !self.resources.holds_unique_owned_fact(&fact) {
             return Err("no live completion right for this handle");
         }
         if selected.is_some() {

@@ -13295,7 +13295,7 @@ impl ExecutionState {
                     .is_some_and(|schema| !schema.fields().is_empty()))
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.resource_parameters.is_empty()
         {
@@ -13568,7 +13568,7 @@ impl ExecutionState {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || definition.facts_claim_liveness
             || !definition.children.is_empty()
             || definition
