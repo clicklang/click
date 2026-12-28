@@ -4012,3 +4012,4 @@ generated in resource bodies. Speed not measured.
 - 02:10 (real, 12-28): READY for USER list: equal pointer 2f63465fae on master (gate+Clippy), +2.7% max instructions on nine examples, -1.6% owned-vector; 0 false; pr-equal-pointer.md.
 - 02:12 (real, 12-28): #8127 MERGED: row 405 fixed; ALL 14 of the 00:02 approvals are on master. 364 of 415 fixed.
 - 02:19 (real, 12-28): a[k]=0 with k==0 then new block: fixed 8932ddf32b (lane 3, gate+Clippy; pr-literal-offset.md); lane 26 attacks before USER list.
+- 02:22 (real, 12-28): 410/411: lane 14 recommends REFUSING entry values of protected memory not owned/viewed at entry (contract check) over forgetting (9aef9f7507 superseded, fallback 7bc4d4a750 local). Prototype on #8125+master; USER decides landing. #8125 alone: same 37 of 59 false as master + take(c).
