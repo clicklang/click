@@ -4337,3 +4337,4 @@ generated in resource bodies. Speed not measured.
 - 17:39 (real, 12-28): ej4 9->93 = #8139 (72) + #8133 (12), not lane 13; all 84 run clean under sanitizers, 52 of 52 false controls caught. d0775df614 gate stopped (superseded).
 - 17:41 (real, 12-28): 438 FIX READY 0b39c3176d (lane 1, on 11bbb1953e; gate 11,339+5, Clippy ok; one function in smart_closures.rs; corpus no change): user's yes. 502182d6bb refuses all 15 of lane 1's false. Lane 1 takes the merged-change audit from lane 23.
 - 17:41 (real, 12-28): 438 commit not pushed (lane 1 may push only its own branch; asked the user); pr-member-requirement.md written.
+- 17:49 (real, 12-28): 421 FINAL 6b00a2fade (on 11bbb1953e + 380 + 381; gate 11,437, Clippy, 251 scaling ok). Random sets unchanged. Page + PR text updated. After lanes 12/21/3 recheck -> next list; lands after lane 29's follow-ups (push permission!).
