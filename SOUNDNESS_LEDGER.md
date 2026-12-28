@@ -4114,3 +4114,4 @@ generated in resource bodies. Speed not measured.
 - 07:39 (real, 12-28): REPAIR attack by lane 7: 770 programs, 0 new false, 0 lost, 26 gained; waiting on lane 23. 423 has two more routes on master (loop assigns only a global / only an address-taken local; 17 programs). 46/95 2f0967deef: 0 of 2,106 false (master 413), 11 correct lost of ~820.
 - 07:40 (real, 12-28): 419 = 4880f6f5b1 (on dc3b496950), 423 = 92461eafa9 (469-line loop analysis + ~60; closes loops and joins; newly loses swap): tests running, lane 7 attacks; USER decides 423, page wanted with the simple alternative. 2f0967deef on the 420: 0 false (master 25), 175 correct vs 157.
 - 07:44 (real, 12-28): lane 27 on a7cd1655bc: panic a0dfd79c43, 422 ef994271ed (gate, expansion, Clippy ok; LOCAL, push needs user's yes). 424 fixed: 15 misuses refused, 0 lost of 1,110, gate running.
+- 07:46 (real, 12-28): #8139 merged (equal pointer).
