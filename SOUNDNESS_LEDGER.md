@@ -543,6 +543,8 @@ local libc++ copy, which is not included.
 | 437 | 12 | a call lent `holder(b)` frees the block in `b->cell` and stores a new one; the caller's saved `p` can still be compared with null/copied; no loop | `blocks_left_unowned`: could own vs shown to own | yes | open, lane 12 measures the stricter rule |
 | 438 | 1 | REGRESSION from #7886: `g(q + 1)` where g requires `defined(&q->c)` and the caller holds `views q[0..2]`: internal error "could not express the requirement for implicit proof search" (correct code refused) | missing Surface form | false refusal | lane 1 fixes |
 | 439 | 1 | a freed pointer stays usable when only an `or`/`implies` fact says it points into the freed block (UB only) | equalities under a disjunction aren't looked at | yes, older than #8080 | open, not assigned |
+| 440 | 7 | `consumes uninitialized((p + (j + 1))[0..1])` internal error "premise set this lowering was given is empty" | `mark_uninitialized_resource_memory` lowers before `requires` exist | false refusal | lane 7 takes it, small |
+| 441 | 7 | `consumes (p + j + 1)[0..1]` (also `uninitialized((p + j)[1..2])`): "could not evaluate the contract entry resources"; `p[j+1..j+2]` works | entry check says the pointer left its object | false refusal | open |
 
 ## Large findings
 
