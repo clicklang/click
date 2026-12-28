@@ -5436,68 +5436,88 @@ fn held_range_membership(
     let object = pointer.object_base();
     // The stated compositions with owned memory in the pointer's block
     // (`CompositionMemberIndex`), not every composition the path stated.
-    for resources in std::iter::once(state.resources()).chain(
-        assumptions
-            .composition_members
-            .listed_under([], [&pointer.base]),
-    ) {
-        #[cfg(any(test, feature = "test-support"))]
-        HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(visits.get() + 1));
-        for fact in resources.memory_facts_in_block(&pointer.base) {
-            let Some(range) = fact.memory_range() else {
-                continue;
-            };
-            if range.element_width() != byte_width {
-                continue;
-            }
-            if let Some((start, end)) = range.wide_bound_operands() {
-                let Some(index) =
-                    pointer.shared_wide_element_index_from_base(range.base(), byte_width)
-                else {
-                    continue;
-                };
-                if survey.consider(
-                    assumptions,
-                    facts,
-                    start,
-                    index.operand_view(),
-                    end,
-                    range.base().object_base() == object,
-                    range.base() == operand,
-                    true,
-                    true,
-                ) {
-                    return HeldRangeMembership::Inside;
-                }
-                continue;
-            }
-            // A 64-bit index keeps its own form in the pointer. Against a
-            // range of 32-bit indices it is read as one where it is proved
-            // to fit.
-            let Some(index) =
-                pointer_index_from_base(pointer, range.base(), byte_width).or_else(|| {
-                    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
-                        &pointer.offset_from_base(range.base())?,
-                        byte_width,
-                        assumptions,
-                    )
-                })
+    let sources = || {
+        std::iter::once(state.resources())
+            .chain(
+                assumptions
+                    .composition_members
+                    .listed_under([], [&pointer.base]),
+            )
+            .inspect(|_| {
+                #[cfg(any(test, feature = "test-support"))]
+                HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(visits.get() + 1));
+            })
+    };
+    // One range that contains the pointer answers whatever the others say, so
+    // the ranges at the operand's own base and at its object's are asked
+    // first, by index. Only a pointer none of them contains asks the rest of
+    // the block, which for `ExternalArgument` is every parameter's ranges.
+    let own_bases = [Some(operand), (object != *operand).then_some(&object)];
+    let at_own_base = sources().flat_map(|resources| {
+        own_bases
+            .into_iter()
+            .flatten()
+            .flat_map(|base| resources.memory_facts_with_base(base))
+    });
+    let elsewhere = sources()
+        .flat_map(|resources| resources.memory_facts_in_block(&pointer.base))
+        .filter(|fact| {
+            fact.memory_range()
+                .is_some_and(|range| !own_bases.contains(&Some(range.base())))
+        });
+    for fact in at_own_base.chain(elsewhere) {
+        let Some(range) = fact.memory_range() else {
+            continue;
+        };
+        if range.element_width() != byte_width {
+            continue;
+        }
+        if let Some((start, end)) = range.wide_bound_operands() {
+            let Some(index) = pointer.shared_wide_element_index_from_base(range.base(), byte_width)
             else {
                 continue;
             };
             if survey.consider(
                 assumptions,
                 facts,
-                range.start_operand(),
+                start,
                 index.operand_view(),
-                range.end_operand(),
+                end,
                 range.base().object_base() == object,
                 range.base() == operand,
                 true,
-                false,
+                true,
             ) {
                 return HeldRangeMembership::Inside;
             }
+            continue;
+        }
+        // A 64-bit index keeps its own form in the pointer. Against a
+        // range of 32-bit indices it is read as one where it is proved
+        // to fit.
+        let Some(index) =
+            pointer_index_from_base(pointer, range.base(), byte_width).or_else(|| {
+                crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
+                    &pointer.offset_from_base(range.base())?,
+                    byte_width,
+                    assumptions,
+                )
+            })
+        else {
+            continue;
+        };
+        if survey.consider(
+            assumptions,
+            facts,
+            range.start_operand(),
+            index.operand_view(),
+            range.end_operand(),
+            range.base().object_base() == object,
+            range.base() == operand,
+            true,
+            false,
+        ) {
+            return HeldRangeMembership::Inside;
         }
     }
     for proposition in assumptions.memory_loadable_candidates_for_object(pointer) {
@@ -7649,43 +7669,57 @@ pub(super) fn is_shown_live_or_null(
         || object_is_live(state, pointer, assumptions)
         || object_is_live(state, &pointer.object_base(), assumptions)
         || is_known_null(pointer, assumptions)
-        || is_named_by_held_resource(state, pointer)
+        || is_shown_by_held_resource(state, pointer, assumptions)
 }
 
-/// Whether the sole folded resource held about `pointer` shows it live or null,
-/// by its definition.
-fn is_named_by_held_resource(state: &ExecutionState, pointer: &Address) -> bool {
+/// The most folded resources of each kind asked whether they show a pointer live.
+const FOLDED_RESOURCES_ASKED: usize = 8;
+
+/// Whether the function holds the allocation that starts at `pointer`, or a
+/// folded resource held or viewed about `pointer` shows it live or null by its
+/// definition. One held zero times shows nothing. Asks a fixed number of the
+/// resources that name it.
+fn is_shown_by_held_resource(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
     let resources = state.resources();
-    let Some(definitions) = &state.resource_definitions else {
-        return false;
-    };
-    let shows = |fact: &ResourceFact| {
-        fact.resource()
-            .shows_pointer_live_or_null(pointer, definitions)
-    };
-    resources
-        .owned_instances_with_pointer_argument(pointer)
-        .next()
-        .is_some_and(|(_, fact)| shows(fact))
+    state
+        .resource_definitions
+        .as_ref()
+        .is_some_and(|definitions| {
+            resources
+                .first_folded_with_pointer_argument(pointer, FOLDED_RESOURCES_ASKED)
+                .any(|fact| {
+                    (fact.is_view() || fact.has_proven_positive_quantity(assumptions))
+                        && fact
+                            .resource()
+                            .shows_pointer_live_or_null(pointer, definitions)
+                })
+        })
         || resources
-            .unique_owned_composite_with_pointer_argument(pointer)
-            .is_some_and(shows)
+            .owned_allocation_at(pointer, assumptions)
+            .is_some()
 }
 
 /// The most terms of an integer's value looked at for addresses in it.
 const INTEGER_TERMS_CHECKED: usize = 256;
 
+/// The most reads of an integer followed to the stores they may read.
+const INTEGER_READS_FOLLOWED: usize = 16;
+
 /// Adds the addresses an integer value is computed from, as far as the first
-/// [`INTEGER_TERMS_CHECKED`] terms of it show them.
-fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
-    let value = value.numeric_value();
-    let Some(width) = scalar_width(value, value) else {
-        return;
+/// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
+/// resolve to one store may give what any of the last ones left there.
+fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
+    let term_of = |value: &ProgramValue| {
+        let value = value.numeric_value();
+        let width = scalar_width(value, value)?;
+        promote_program_path_root(value, width.format())
     };
-    let Some(root) = promote_program_path_root(value, width.format()) else {
-        return;
-    };
-    let mut pending = vec![root];
+    let mut pending: Vec<_> = term_of(value).into_iter().collect();
+    let mut reads = 0;
     let mut steps = 0;
     while let Some(term) = pending.pop() {
         steps += 1;
@@ -7700,8 +7734,22 @@ fn addresses_in(value: &ProgramValue, into: &mut Vec<Address>) {
             }
             continue;
         }
-        if term.owned_integer_read().is_none() {
+        let Some(read) = term.owned_integer_read() else {
             pending.extend(term.children().iter().cloned());
+            continue;
+        };
+        if matches!(
+            term.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        ) && reads < INTEGER_READS_FOLLOWED
+        {
+            reads += 1;
+            for stored in recent_values_possibly_read(&read, assumptions) {
+                match stored {
+                    ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
+                    stored => pending.extend(term_of(&stored)),
+                }
+            }
         }
     }
 }
@@ -7725,7 +7773,7 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
         if let ProgramValue::Pointer(pointer) = value {
             addresses.push(pointer.address().clone());
         } else {
-            addresses_in(value, &mut addresses);
+            addresses_in(value, assumptions, &mut addresses);
             integer |= !addresses.is_empty();
         }
         addresses
@@ -7783,8 +7831,9 @@ fn compares_with_possibly_stale_pointer(
     let as_new = |pointer: &Address| {
         let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
         if is_new(pointer)
-            || state.memory().may_be_an_unnamed_new_block(pointer)
-                && !read_predates_unnamed_blocks(pointer, assumptions)
+            || (state.memory().may_be_a_named_new_block(pointer)
+                || state.memory().may_be_an_unnamed_new_block(pointer)
+                    && !read_predates_unnamed_blocks(pointer, assumptions))
                 // Stated to be one pointer with one passed in, as by a loop's
                 // `invariant z == p`.
                 && assumptions
@@ -7803,7 +7852,7 @@ fn compares_with_possibly_stale_pointer(
     let is_shown = |pointer: &Address| {
         state.memory().is_unfreed_own_allocation(pointer)
             || object_is_live(state, pointer, assumptions)
-            || is_named_by_held_resource(state, pointer)
+            || is_shown_by_held_resource(state, pointer, assumptions)
     };
     let may_be_stale = |new: Option<Address>, other: &Address| {
         new.is_some_and(|new| {
