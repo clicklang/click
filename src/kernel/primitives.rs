@@ -10436,6 +10436,9 @@ pub(super) struct HeapMemory {
     /// records it returned that may hold one. Unlike a pointer in
     /// `returned_allocations`, such a pointer may also be an older one.
     pub(super) possibly_returned_arguments: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10466,6 +10469,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.possibly_returned_arguments.is_empty() {
             "possibly_returned_arguments".hash(state);
             self.possibly_returned_arguments.hash(state);
+        }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
         }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
@@ -10516,6 +10523,7 @@ impl HeapMemory {
             reallocating_blocks: _,
             returned_allocations: _,
             possibly_returned_arguments: _,
+            made_by_calls: _,
             effective_types: _,
             sealed_allocations,
             holds_copied_unwritten: _,
@@ -10583,6 +10591,9 @@ impl HeapMemory {
                 &other.possibly_returned_arguments,
                 &base.possibly_returned_arguments,
             )
+            && self
+                .made_by_calls
+                .eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && self
                 .effective_types
                 .eq_relative_to(&other.effective_types, &base.effective_types)
