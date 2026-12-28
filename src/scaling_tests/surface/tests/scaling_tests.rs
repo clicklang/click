@@ -14281,36 +14281,49 @@ void f(struct node* p, int32* q, {}) {{
     }
 }
 
-/// A loop's head keeps the cells its writes miss, one question per cell. Each
-/// must read the owners of that cell and of the write, not every other owned
-/// cell the loop leaves alone.
-#[test]
-fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
-    use crate::instrumentation::measure_deterministic_work;
-    let measure = |kind: &str, size: usize| {
-        let (c_type, click_type) = if kind == "cells" {
-            ("int *", "int32*")
-        } else {
-            ("struct node *", "struct node*")
+/// Work to verify `program` over one owned int beside `size` resources of
+/// `kind` that it does not name.
+fn work_beside_unrelated_resources(program: &str, kind: &str, size: usize) -> usize {
+    let (c_type, click_type) = match kind {
+        "cells" => ("int *", "int32*"),
+        "arrays" => ("int **", "int32**"),
+        _ => ("struct node *", "struct node*"),
+    };
+    let mut c_parameters = String::new();
+    let mut parameters = String::new();
+    let mut owned = String::new();
+    for index in 0..size {
+        c_parameters += &format!(", {c_type}p{index}");
+        parameters += &format!(", {click_type} p{index}");
+        owned += &match kind {
+            "cells" => format!("owns *p{index};\n"),
+            "arrays" => format!("owns arr(p{index});\n"),
+            _ => format!("owns x{index}: list_at(p{index});\n"),
         };
-        let mut c_parameters = String::new();
-        let mut parameters = String::new();
-        let mut owned = String::new();
-        for index in 0..size {
-            c_parameters += &format!(", {c_type}p{index}");
-            parameters += &format!(", {click_type} p{index}");
-            owned += &match kind {
-                "cells" => format!("owns *p{index};\n"),
-                _ => format!("owns x{index}: list_at(p{index});\n"),
-            };
-        }
-        let c_source = format!(
-            "struct node {{ struct node *next; int v; }};\n\
-             void f(int *a{c_parameters}) {{\n\
-             int i = 0;\n while (i < 3) {{ *a = i; i = i + 1; }}\n *a = 4;\n}}\n"
-        );
-        let source = format!(
-            r#"verifying "loop.c";
+    }
+    let (body, proof) = match program {
+        "call" => ("touch(a);\n touch(a);", "step(touch);\n    step(touch);"),
+        _ => (
+            "int i = 0;\n while (i < 3) { *a = i; i = i + 1; }\n *a = 4;",
+            "step();
+    step();
+    loop {
+        invariant 0 <= i;
+        invariant i <= 3;
+        owns *a;
+        decreases 3 - i;
+        initialize by close();
+        maintain by { step(); step(); close(); }
+    }
+    step();",
+        ),
+    };
+    let c_source = format!(
+        "struct node {{ struct node *next; int v; }};\nvoid touch(int *a);\n\
+         void f(int *a{c_parameters}) {{\n{body}\n}}\n"
+    );
+    let source = format!(
+        r#"verifying "unrelated.c";
 spec enum Links {{ Nil, Cons(Links) }}
 resource list_at(p: struct node*) {{
     field model: Links;
@@ -14324,42 +14337,95 @@ resource list_at(p: struct node*) {{
         }},
     }}
 }}
+resource arr(q: int32**) {{ owns *q; owns (*q)[0..2]; }}
+extern void touch(int32* a) {{ owns *a; }}
 void f(int32* a{parameters}) {{
     owns *a;
     {owned}
 }} by {{
-    step();
-    step();
-    loop {{
-        invariant 0 <= i;
-        invariant i <= 3;
-        owns *a;
-        decreases 3 - i;
-        initialize by close();
-        maintain by {{ step(); step(); close(); }}
-    }}
-    step();
+    {proof}
     step_until(function.exit);
     close();
 }}
 "#
-        );
-        let (result, work) =
-            measure_deterministic_work(|| verify_c_sources(&source, &[("loop.c", &c_source)]));
-        result.unwrap_or_else(|error| panic!("{kind} {size}: {}", error.message()));
-        work
-    };
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("unrelated.c", &c_source)])
+    });
+    result.unwrap_or_else(|error| panic!("{program}, {kind} {size}: {}", error.message()));
+    work
+}
+
+/// Adding twice as many resources of `kind` beside `program` adds about twice
+/// as much work.
+fn assert_linear_beside_unrelated_resources(program: &str, kind: &str, sizes: [usize; 4]) {
+    // The first size only warms what the session keeps.
+    let samples = sizes.map(|size| work_beside_unrelated_resources(program, kind, size));
+    let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
+    assert!(
+        first > 0 && second * 10 <= first * 22,
+        "{program}, {kind}: {samples:?}"
+    );
+}
+
+/// A loop's head keeps the cells its writes miss, one question per cell. Each
+/// must read the owners of that cell and of the write, not every other owned
+/// cell the loop leaves alone.
+#[test]
+fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
     for kind in ["cells", "lists"] {
-        // The first size only warms what the session keeps.
-        let samples = [4, 16, 32, 64].map(|size| measure(kind, size));
-        // Twice as many more resources cost about twice as much more work.
-        let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
-        assert!(
-            first > 0 && second * 10 <= first * 22,
-            "{kind}: {samples:?}"
-        );
+        assert_linear_beside_unrelated_resources("loop", kind, [4, 16, 32, 64]);
     }
 }
+
+/// Each folded `arr` states a partition of its own. A call or a loop asks
+/// about every cell it leaves alone, and each question must read the
+/// partitions of that cell and of the write, not every array's.
+#[test]
+fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
+    for program in ["call", "loop"] {
+        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
+    }
+}
+
+/// A call that writes at a symbolic place in one buffer keeps the cells of
+/// another. No fact places the two buffers, so each kept cell asks what is
+/// known to be separate and never starts an order search.
+#[test]
+fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |size: usize| {
+        let c_source = "void g(unsigned char *p);\n\
+             int f(unsigned char *p, unsigned char *q, int k) { g(p + (k + 14)); return 0; }\n";
+        let source = format!(
+            r#"verifying "call.c";
+extern void g(uint8* p) {{ consumes p[0..1]; produces uninitialized(p[0..1]); }}
+int32 f(uint8* p, uint8* q, int32 k) {{
+    consumes p[0..24];
+    views q[0..{size}];
+    requires 0 <= k and k <= 3;
+    ensures 0 == 0;
+}} by {{ step(); step_until(function.exit); close(); }}
+"#
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("call.c", c_source)]));
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        work
+    };
+    // The first size only warms what the session keeps.
+    let samples = [4, 8, 16, 32, 64].map(measure);
+    eprintln!("call beside viewed cells: {samples:?}");
+    let grown = |from: usize| samples[from + 1] - samples[from];
+    for from in [1, 2] {
+        // Twice as many more cells cost about twice as much more work.
+        assert!(grown(from + 1) * 10 <= grown(from) * 22, "{samples:?}");
+    }
+    // Asking the separation facts about a cell costs under 5,000 units over
+    // the step's two preparations. An order search for each cost 25,000.
+    assert!(grown(3) <= 32 * 8_000, "{samples:?}");
+}
+
 
 /// The work of the steps of `f`, which gives `given` lists to one call while
 /// it holds `kept` others and as many unrelated facts. The nodes are
