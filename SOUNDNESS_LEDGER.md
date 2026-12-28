@@ -4139,3 +4139,4 @@ generated in resource bodies. Speed not measured.
 - 08:43 (real, 12-28): 425 attack by lane 20 final on 4e2581064b: 5,724 false: master 230, fix 0; 0 of 401 lost; only the views-wrapper arithmetic hole left (also C++). Extra lost shape: k + j == 1 over two counts. Not tested: mutex/thread hand-over.
 - 08:47 (real, 12-28): 423 recommendation now the SIMPLE rule (218 lines; page423.md): same verdicts as the 469-line one on lane 19's sets, 3 of 40 everyday loops lost. Needs final hash, attack, scaling test, gate; then USER.
 - 08:53 (real, 12-28): tree 9c5b76cb2e (380+381 on e4eaa9afcd) gating at lane 7; 380 conflicts in scaling_tests.rs (keep both). 388 as built accepts 14 of 128 sampled false: 9 to cover in the small version.
+- 08:54 (real, 12-28): LOCK RULE f809e943d9: planners replaced by one-lookup direct rule; 61 of 61 ordinary contracts; 0 of 159 false; gate running; lane 21 attacks.
