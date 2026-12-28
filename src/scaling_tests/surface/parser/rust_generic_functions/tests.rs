@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
-    use crate::languages::rust::{LoanInput, LoanInterface, names};
+    use crate::languages::rust::{
+        LoanBacking, LoanExpiry, LoanInput, LoanResult, ReturnedLoan, names,
+    };
     use std::fmt::Write;
     let mut operation = names::path_name(&["Vec", "index"]);
     names::push_type_argument(&mut operation, "T");
@@ -13,12 +15,14 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             let function = format!("f{i}");
             loans.insert(
                 function.clone(),
-                LoanInterface {
-                    second: None,
+                LoanResult::Whole(ReturnedLoan {
                     operation: operation.clone(),
-                    inputs: vec![LoanInput::Parameter(0), LoanInput::Usize(i as u64)],
+                    receiver: 0,
+                    arguments: vec![LoanInput::Usize(i as u64)],
+                    backing: LoanBacking::Shared,
+                    expiry: LoanExpiry::WithResult("release".into()),
                     transparent: true,
-                },
+                }),
             );
             // The parameter shares the library's private view label.
             writeln!(input, "fn {function}<T>(backing: &Vec<T>) -> &T {{}}").unwrap();
