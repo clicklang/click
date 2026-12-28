@@ -4011,3 +4011,4 @@ generated in resource bodies. Speed not measured.
 - 02:10 (real, 12-28): #8126 MERGED (user). READY for USER list: nightly expectations 2868a99ca2 (pr-nightly-expectations.md). Arrays+viewed-buffer 60f9f0c98f gate+Clippy ok, table pending. Thread join: 4 lookups -> 1, passes without raising (114 of 115), gate running.
 - 02:10 (real, 12-28): READY for USER list: equal pointer 2f63465fae on master (gate+Clippy), +2.7% max instructions on nine examples, -1.6% owned-vector; 0 false; pr-equal-pointer.md.
 - 02:12 (real, 12-28): #8127 MERGED: row 405 fixed; ALL 14 of the 00:02 approvals are on master. 364 of 415 fixed.
+- 02:19 (real, 12-28): a[k]=0 with k==0 then new block: fixed 8932ddf32b (lane 3, gate+Clippy; pr-literal-offset.md); lane 26 attacks before USER list.
