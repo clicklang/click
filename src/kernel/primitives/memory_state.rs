@@ -9937,6 +9937,57 @@ impl SymbolicMemory {
         self.store_with_effective_type(pointer, value.into(), context, None, true, None)
     }
 
+    /// A write some paths to this memory made and others may not have:
+    /// `value` where the bytes are initialized anyway. Bytes not known to be
+    /// initialized may still be unwritten, so nothing is cached or recorded
+    /// initialized for them, and a later read has a value of its own.
+    ///
+    /// Costs one store and the initialization lookups of `pointer`.
+    pub(in crate::kernel) fn with_possible_write(
+        mut self,
+        pointer: Address,
+        value: ProgramValue,
+        context: &PureFactContext,
+    ) -> Self {
+        let bytes = value.byte_width();
+        // Which kind of write this is depends on the memory alone. A later
+        // read still uses its facts to find the bytes initialized.
+        let no_facts = PureFactContext::new();
+        let may_be_unwritten = pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || self.is_uninitialized_heap_address(&pointer, bytes, &no_facts);
+        let written = self
+            .cells
+            .get(&pointer)
+            .is_some_and(|held| held.byte_width() >= bytes)
+            || self.has_initialized_bytes_under(&pointer, bytes, &no_facts);
+        if written || !may_be_unwritten {
+            return self.store_invalidating_with_context(pointer, value, context);
+        }
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(&pointer, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        if !self.union_cells.is_empty() {
+            self.remove_union_views_at(&pointer);
+        }
+        self.forget_zero_readings_under(std::iter::once(&pointer.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer,
+                bytes,
+            },
+        );
+        self
+    }
+
     pub(in crate::kernel) fn store_retained(self, pointer: Address, value: ExecutionValue) -> Self {
         self.store_with_effective_type(
             pointer,

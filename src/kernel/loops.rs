@@ -1874,6 +1874,9 @@ fn join_loop_exits(
 /// each exit's own facts and ownership separate it from the cells that exit
 /// holds, by the evidence a C store keeps a cell on.
 ///
+/// A cell not known to be initialized at every exit is not after the write
+/// either: only one exit may have written it.
+///
 /// Costs the invariants' terms, and one store per exit and differing cell.
 fn with_differing_exit_cells_written(
     state: ExecutionState,
@@ -1919,12 +1922,11 @@ fn with_differing_exit_cells_written(
             });
         observed.retain(|pointer, value| written.cells.get(pointer).as_ref() == Some(value));
     }
-    let mut memory =
-        differing_cells
-            .into_iter()
-            .fold(state.memory().clone(), |memory, (pointer, value)| {
-                memory.store_invalidating_with_context(pointer, value, assumptions)
-            });
+    let mut memory = differing_cells
+        .into_iter()
+        .fold(state.memory().clone(), |memory, (pointer, value)| {
+            memory.with_possible_write(pointer, value, assumptions)
+        });
     for (pointer, value) in observed {
         memory = memory.materialize_named_cell(pointer, value);
     }
