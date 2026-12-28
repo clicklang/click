@@ -15,3 +15,4 @@ TOGETHER WITH 380+381 (ca28f209df, gate running), 1,000 random: false refused 21
 Lists with all three: 114 of 139 false refused, 0 of 241 correct lost; gate ok on ca28f209df.
 HOLD 13:23: loses f(p,q){drop(q)} holding blk(p) whose body owns the block in parts; new hash coming.
 3,000 random: all three refuse 644 of 665 false (380+381: 139); lost 63 of 704 (39 refused without a field too, 24 view-a-cell-while-taking-a-block); 380+381 lose 0, gain 88.
+Also breaks design/concurrency-composition/shared_log.click (nightly only).

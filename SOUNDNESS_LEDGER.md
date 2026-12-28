@@ -4249,3 +4249,4 @@ generated in resource bodies. Speed not measured.
 - 13:25 (real, 12-28): 435 reproduced (lane 29), trial closes it; named in pr381.md.
 - 13:25 (real, 12-28): 381 variants: != forms closed; dead-either-way forms -> lane 29's follow-up; kill/field forms = 407: lane 21 measures a check at the callee's exit.
 - 13:27 (real, 12-28): 55222b5850 doesn't bring back the struct program; lane 26 writes one combined 421 (with 433/434 and owned-in-parts blocks); lane 12 attacks it then; risk: the unowned part of the freed block must stay refused.
+- 13:27 (real, 12-28): 421 also breaks nightly-only design/concurrency-composition/shared_log.click (vector push under a mutex) -> lane 26. Otherwise all-in df93004fc2: 1,800 files, only that one differs. 380's test already corrected (64745dcb44).
