@@ -9358,10 +9358,16 @@ impl Parser {
         // An unbound named-contract step uses the ordinary contract checker,
         // which can give a combined input-map and output-pattern hint.
         let plain_contract_step = named_contract && output.is_none() && bound.is_empty();
-        // Direct named steps and tactic calls with no input entries use
-        // the same unique-instance binding as a bare step.
-        let infer_inputs =
-            (tactic || named_function) && binding_contract.is_none() && bound.is_empty();
+        // Writing the values of a bare direct call (including during
+        // expansion) leaves its resource transport implicit. A resource
+        // or type entry still selects an explicit, complete input map.
+        let values_only = named_function
+            && binding_contract.is_none()
+            && !value_arguments.is_empty()
+            && binders.is_empty()
+            && type_arguments.is_empty();
+        let infer_inputs = values_only
+            || (tactic || named_function) && binding_contract.is_none() && bound.is_empty();
         if !plain_contract_step
             && let Some((missing, _)) = declared.iter().find(|(name, entry)| {
                 (entry.kind == CalleeResourceBinderKind::Type
@@ -9381,7 +9387,7 @@ impl Parser {
         let mut produced = Vec::new();
         match (output, produced_declarations.as_slice()) {
             (None, []) => {}
-            (None, _) if plain_contract_step => {}
+            (None, _) if plain_contract_step || values_only => {}
             (None, _) => {
                 let names = produced_declarations
                     .iter()
@@ -9456,7 +9462,12 @@ impl Parser {
                         call_arguments,
                     )?);
                 }
-                if bound.len() != produced_declarations.len() + usize::from(result.is_some()) {
+                // A bare call can also name just its C result. Once the
+                // proof names a produced instance, it must name them all.
+                let implicit_outputs = values_only && produced.is_empty();
+                if !implicit_outputs
+                    && bound.len() != produced_declarations.len() + usize::from(result.is_some())
+                {
                     let missing = produced_declarations
                         .iter()
                         .filter(|(name, _)| !bound.contains(*name))

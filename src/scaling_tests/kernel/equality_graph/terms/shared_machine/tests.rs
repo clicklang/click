@@ -69,30 +69,20 @@ fn comparison_nodes_reuse_shared_prefixes() {
                 let second =
                     classes.machine_comparison_node(format, CompareRelation::LessEqual, operands);
                 assert_eq!(classes.root(first), classes.root(second));
-                assert!(!classes.knows_machine_comparison(
+                let key = classes.register_machine_comparison_operands(
                     format,
                     CompareRelation::LessEqual,
                     operands,
-                    true
-                ));
+                );
+                assert!(!classes.lookup_comparison(key, true));
                 assert!(classes.admit_machine_comparison(
                     format,
                     CompareRelation::LessEqual,
                     operands,
                     true
                 ));
-                assert!(classes.knows_machine_comparison(
-                    format,
-                    CompareRelation::LessEqual,
-                    operands,
-                    true
-                ));
-                assert!(!classes.knows_machine_comparison(
-                    format,
-                    CompareRelation::LessEqual,
-                    operands,
-                    false
-                ));
+                assert!(classes.lookup_comparison(key, true));
+                assert!(!classes.lookup_comparison(key, false));
                 assert!(!observation.has_boxed_operand());
             }
         });

@@ -8,6 +8,99 @@ use crate::kernel::test_terms::{
 };
 
 #[test]
+fn comparison_probes_do_not_intern_missing_predicates() {
+    use crate::kernel::{
+        CompareRelation, IntegerComparisonOperator, IntegerTerm, SharedIntegerTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let op = IntegerComparisonOperator::LessThan;
+    let x: SharedIntegerTerm = IntegerTerm::Variable(Variable(1)).into();
+    let y: SharedIntegerTerm = IntegerTerm::Variable(Variable(2)).into();
+    let z: SharedIntegerTerm = IntegerTerm::Variable(Variable(3)).into();
+    let words = [int32_var(Variable(4)), int32_var(Variable(5))];
+    let mut graph = TermClasses::default();
+    graph.admit_integer_comparison(op, [&x, &z], true);
+    let probe = graph.register_integer_comparison_operands(op, [&y, &z]);
+    let word = graph.register_machine_comparison_operands(
+        MachineIntegerType::Int32,
+        CompareRelation::GreaterThan,
+        words.each_ref().map(Shared),
+    );
+    // Distinct misses can introduce new operands. Neither preparing the
+    // operands nor checking them should publish comparison applications.
+    let before = (graph.applications.len(), graph.signatures.len());
+    for size in [1u64, 8, 64, 512] {
+        let mut fork = graph.clone();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for i in 0..size {
+                let missing: SharedIntegerTerm = IntegerTerm::Variable(Variable(10 + i)).into();
+                let key = fork.register_integer_comparison_operands(op, [&missing, &z]);
+                for truth in [true, false] {
+                    assert!(!fork.lookup_comparison(key, truth));
+                    assert!(!fork.lookup_comparison(word, truth));
+                }
+            }
+        });
+        assert!(work < 100 * size as usize, "size={size}, work={work}");
+        assert_eq!(before, (fork.applications.len(), fork.signatures.len()));
+    }
+    let mut fork = graph.clone();
+    fork.add_integer_equality(&x, &y);
+    assert!(fork.lookup_comparison(probe, true));
+    assert!(!fork.lookup_comparison(probe, false));
+    assert!(!graph.lookup_comparison(probe, true));
+    assert_eq!(fork.signatures.len(), before.1);
+}
+
+#[test]
+fn registration_keeps_only_live_signatures_in_each_fork() {
+    for size in [1u64, 8, 64, 512] {
+        let mut parent = TermClasses::default();
+        let x = parent.intern(&var(0));
+        let y = parent.intern(&var(1));
+        let mut pairs = Vec::new();
+        for i in 0..size {
+            let z = parent.intern(&var(i + 2));
+            let pair =
+                [x, y].map(|operand| parent.intern_application(Application::Add(operand, z)));
+            pairs.push((z, pair));
+        }
+        let original = parent.signatures.len();
+        assert_eq!(original, 2 * size as usize);
+        for (kept, moved) in [(x, y), (y, x)] {
+            let mut fork = parent.clone();
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                fork.join(MergeRule::OffsetEquality, (kept, moved))
+            });
+            assert!(work <= 80 * size as usize, "{size}: {work}");
+            assert_eq!(fork.applications.len(), original);
+            assert_eq!(fork.signatures.len(), size as usize);
+            for &(z, [a, b]) in &pairs {
+                assert_eq!(fork.root(a), fork.root(b));
+                assert_ne!(parent.root(a), parent.root(b));
+                assert!(!fork.signatures.contains_key(&Application::Add(moved, z)));
+                for (operand, id) in [(x, a), (y, b)] {
+                    let record = fork.applications.get(&id).unwrap();
+                    assert_eq!(record.written, Application::Add(operand, z));
+                    assert_eq!(record.signature, Application::Add(kept, z));
+                    assert_eq!(parent.signatures.get(&record.written), Some(&id));
+                }
+            }
+            // The heavy root stays put when it learns zero. Its additions
+            // still have to fold, including a non-witness for a shared key.
+            let zero = fork.intern(&AddressOffset::constant(0));
+            fork.join(MergeRule::OffsetEquality, (kept, zero));
+            assert_eq!(fork.root(kept), kept);
+            for &(z, [a, b]) in &pairs {
+                assert_eq!(fork.root(a), fork.root(z));
+                assert_eq!(fork.root(b), fork.root(z));
+            }
+            assert_eq!(fork.signatures.len(), size as usize);
+        }
+    }
+}
+
+#[test]
 fn addition_congruence_late_merge_work_scales_with_affected_parents() {
     for size in [16u64, 64, 256, 1024] {
         let mut graph = EqualityGraph::default();
