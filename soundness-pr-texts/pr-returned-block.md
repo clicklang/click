@@ -1,7 +1,5 @@
 # Treat a pointer a call returns as possibly the new block it was given
 
-# Treat a pointer a call returns as possibly the new block it was given
-
 Click refuses to compare a new allocation with a pointer that may have been kept from a freed one (#8122, #8127). It missed the new block in three cases:
 
 - **A call returned it.** With `m = pick(n, c)`, where the contract says `result == n or result == 0` or nothing at all, `m == q` was accepted. So was `a[k] == q` after `a[0] = same(n)`. A call given a new block now has its result, or a record it returns, treated as possibly that block. A contract that names the older pointer, as `ensures result == q` does, still allows the comparison.
