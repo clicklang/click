@@ -905,12 +905,35 @@ pub(super) fn transfer_population_call_facts<'a>(
 /// the same way. A piece still under a borrow keeps its own occurrence. The
 /// caller frame is not rebuilt. The second result is the partition held before
 /// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
+///
+/// An owner the call set aside comes back in place of its returned pieces.
+/// The caller's frame did not show it during the call, so the ownership the
+/// call produced is checked against it here.
 fn rejoin_borrowed_memory(
-    resources: ResourceContext,
+    mut resources: ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
+    boundary: &EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
-) -> (ResourceContext, Option<ResourceContext>) {
+) -> Result<(ResourceContext, Option<ResourceContext>), RuntimeError> {
+    let set_aside = transfer
+        .stable_view_plan
+        .as_ref()
+        .map_or(&[][..], |plan| &plan.set_aside_owners);
+    if !set_aside.is_empty() && !boundary.is_framed() {
+        let protected = ResourceContext::new_with_equalities(assumptions)
+            .unchecked_with_facts(set_aside.iter().map(|owner| owner.fact().clone()));
+        boundary.admit(&protected, false, &resources, assumptions)?;
+    }
+    let mut separate = None;
+    for owner in set_aside {
+        if let Some(restored) = owner
+            .restore(resources.clone(), assumptions)
+            .map_err(resource_context_runtime_error)?
+        {
+            separate.get_or_insert(std::mem::replace(&mut resources, restored));
+        }
+    }
     let seeds = transfer
         .borrowed_inputs
         .iter()
@@ -919,9 +942,10 @@ fn rejoin_borrowed_memory(
         .chain(recovered)
         .collect::<Vec<_>>();
     if seeds.is_empty() {
-        return (resources, None);
+        return Ok((resources, separate));
     }
-    resources.rejoined_memory_around(&seeds, assumptions)
+    let (resources, joined) = resources.rejoined_memory_around(&seeds, assumptions);
+    Ok((resources, separate.or(joined)))
 }
 
 /// `output_assumptions` carries the call's certified output facts (the
@@ -969,8 +993,13 @@ fn recover_candidate_stable_view_resources(
                 ReturnedBorrowReason::InactiveSource,
             ));
         }
-        let (return_resources, separate) =
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
+        let (return_resources, separate) = rejoin_borrowed_memory(
+            return_resources,
+            transfer,
+            Vec::new(),
+            &escrow_boundary,
+            assumptions,
+        )?;
         return Ok((
             return_resources,
             caller_borrows(),
@@ -1003,8 +1032,13 @@ fn recover_candidate_stable_view_resources(
         && plan.transferred_holds.is_empty()
         && transfer.produced_borrowing_pieces.is_empty()
     {
-        let (return_resources, separate) =
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
+        let (return_resources, separate) = rejoin_borrowed_memory(
+            return_resources,
+            transfer,
+            Vec::new(),
+            &escrow_boundary,
+            assumptions,
+        )?;
         return Ok((
             return_resources,
             caller_borrows(),
@@ -1309,8 +1343,13 @@ fn recover_candidate_stable_view_resources(
     } else {
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
-    let (recovered_resources, separate) =
-        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions);
+    let (recovered_resources, separate) = rejoin_borrowed_memory(
+        recovered_resources,
+        transfer,
+        returned_memory,
+        &escrow_boundary,
+        assumptions,
+    )?;
     Ok((
         recovered_resources,
         ledger,
@@ -3872,8 +3911,9 @@ fn call_may_store_a_new_argument(
         .flatten()
         .any(|argument| {
             matches!(argument, ProgramValue::Pointer(pointer)
-                if entry_state.memory().is_new_heap_object(pointer.address())
-                    && (caller_frame
+                if entry_state.memory().may_be_a_named_new_block(pointer.address())
+                    && (!entry_state.memory().is_new_heap_object(pointer.address())
+                        || caller_frame
                         .owned_allocation_at(&pointer.address().object_base(), assumptions)
                         .is_some()
                         || lends_an_allocation()))
@@ -5472,7 +5512,29 @@ fn execute_verified_function_applications_with_suspension(
             })
             .map(|pointer| pointer.object_base())
             .collect();
-        memory = memory.with_returned_starts(returned);
+        // The callee may return a pointer it was given or read, itself or in a
+        // record, whatever its contract says of the result.
+        let entry_memory = entry_state.memory();
+        let given_a_new_block = !application.statement_free
+            && (entry_memory.may_have_an_unnamed_new_block()
+                || argument_values
+                    .native_values()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|argument| argument.pointer())
+                    .any(|argument| entry_memory.may_be_a_named_new_block(argument.address())));
+        let argument = result
+            .pointer()
+            .map(|pointer| pointer.address())
+            .filter(|pointer| {
+                given_a_new_block
+                    && (**pointer == Address::symbolic(result_identity)
+                        || interface
+                            .return_aggregate_layout()
+                            .is_some_and(AggregateLayout::may_hold_a_pointer))
+            })
+            .cloned();
+        memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
@@ -12096,6 +12158,23 @@ fn allocation_continuity(
     }
 }
 
+/// Whether the call says that these two allocations are different ones, as
+/// `ensures result != p` does. A question of exact facts, in either order.
+fn allocations_stated_apart(
+    consumed: &Pointer,
+    returned: &Pointer,
+    assumptions: &PureFactContext,
+) -> bool {
+    [(returned, consumed), (consumed, returned)]
+        .into_iter()
+        .any(|(left, right)| {
+            required_obligation_is_exactly_discharged(
+                assumptions,
+                &Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false),
+            )
+        })
+}
+
 #[cfg(test)]
 mod allocation_continuity_tests;
 
@@ -12171,6 +12250,35 @@ fn apply_verified_heap_allocation_delta(
     // the call can have consumed it out of that body.
     let preserved_caller_resources =
         &mutex_state.without_open_members(preserved_caller_resources, assumptions);
+    // A resource the call gives back that names a block it took, such as an
+    // abstract `held(p)`, may hold that block. Only what the call gives back is
+    // read, and only for a block it says it did not return.
+    let may_be_kept_inside = |block: &Pointer| {
+        output_resources.facts().iter().any(|fact| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (arguments, may_hold) = match fact.resource() {
+                Resource::Composite { name, arguments } => (
+                    arguments,
+                    interface
+                        .composite_resource_definition(name)
+                        .is_none_or(CompositeResourceDefinition::may_hide_a_block),
+                ),
+                Resource::Instance(instance) => (
+                    instance.arguments(),
+                    interface
+                        .composite_resource_definition(instance.name())
+                        .is_none_or(CompositeResourceDefinition::may_hide_a_block),
+                ),
+                Resource::Token { name, arguments } => (arguments, token_may_hold_memory(name)),
+                _ => return false,
+            };
+            fact.is_own()
+                && may_hold
+                && (0..arguments.len())
+                    .filter_map(|index| arguments.pointer(index))
+                    .any(|argument| argument.address() == block.address())
+        })
+    };
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -12357,18 +12465,36 @@ fn apply_verified_heap_allocation_delta(
         .filter_map(|(fact, kept)| {
             fact.allocation_size().map(|(base, bytes)| {
                 (
-                    base.address().clone(),
+                    base.clone(),
                     bytes,
                     output_resources
                         .contains_exact_representation(fact)
                         .then_some(fact),
                     kept,
+                    std::cell::OnceCell::new(),
                 )
             })
         })
         .collect::<Vec<_>>();
+    // The consumed allocation each of these is shown to be, asked only of one
+    // that may be another: the call took them as separate blocks.
+    let continues = |output: &Pointer, size: &AllocationSize| {
+        input_allocations.iter().position(|(_, pointer, bytes)| {
+            crate::instrumentation::record_deterministic_work(1);
+            matches!(
+                allocation_continuity(
+                    pointer.address(),
+                    bytes,
+                    output.address(),
+                    size,
+                    &allocation_assumptions,
+                ),
+                AllocationContinuity::Same
+            )
+        })
+    };
 
-    for (fact, pointer, bytes) in input_allocations {
+    for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
             .cached_support_exposing_fact(fact, &allocation_assumptions)
@@ -12390,13 +12516,14 @@ fn apply_verified_heap_allocation_delta(
             // `p`), that token continues the consumed one, and its creation
             // anchor returns under the consumed block's name. Only the
             // call's own returned tokens are compared.
-            for (output_base, output_bytes, returned, _) in &output_allocations {
+            for (output_pointer, output_bytes, returned, ..) in &output_allocations {
+                let output_base = output_pointer.address();
                 if let Some(returned) = returned
                     && output_base.base != base.base
                     && matches!(
                         allocation_continuity(
                             &base,
-                            &bytes,
+                            bytes,
                             output_base,
                             output_bytes,
                             &allocation_assumptions,
@@ -12414,15 +12541,16 @@ fn apply_verified_heap_allocation_delta(
         }
         let candidates = output_allocations
             .iter()
-            .filter(|(output_base, ..)| !base.blocks_proven_distinct(output_base))
+            .filter(|(output, ..)| !base.blocks_proven_distinct(output.address()))
             .collect::<Vec<_>>();
         let mut continuity_is_undecided = false;
         if !candidates.is_empty() {
             let mut retained = false;
-            for (output_base, output_bytes, returned, kept) in candidates {
+            for (output_pointer, output_bytes, returned, kept, continued) in candidates {
+                let output_base = output_pointer.address();
                 match allocation_continuity(
                     &base,
-                    &bytes,
+                    bytes,
                     output_base,
                     output_bytes,
                     &allocation_assumptions,
@@ -12437,7 +12565,19 @@ fn apply_verified_heap_allocation_delta(
                         }
                     }
                     AllocationContinuity::Distinct => {}
-                    AllocationContinuity::Undecided(_) => continuity_is_undecided |= !kept,
+                    AllocationContinuity::Undecided(_) => {
+                        let is_another = || {
+                            allocations_stated_apart(
+                                pointer,
+                                output_pointer,
+                                &allocation_assumptions,
+                            ) || continued
+                                .get_or_init(|| continues(output_pointer, output_bytes))
+                                .is_some()
+                        };
+                        continuity_is_undecided |=
+                            !kept && (!is_another() || may_be_kept_inside(pointer));
+                    }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
                     }
@@ -12464,7 +12604,7 @@ fn apply_verified_heap_allocation_delta(
             &input,
             &preserved,
             &base,
-            &bytes,
+            bytes,
             &allocation_assumptions,
         ) {
             return Err(VerifiedAllocationDeltaError::Runtime(
@@ -12495,7 +12635,7 @@ fn apply_verified_heap_allocation_delta(
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
             memory = memory
-                .retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions)
+                .retire_contract_heap_allocation_claim(&base, bytes, &allocation_assumptions)
                 .with_unmatched_sealed_allocations_ended(
                     &base,
                     &allocation_assumptions,
@@ -15169,6 +15309,17 @@ fn prepare_contract_resource_transfer_unexplained(
                 {
                     return Ok(Err(resource_context_runtime_error(
                         ResourceContextValidityError::UnestablishedOwnedBoundary(required.clone()),
+                    )));
+                }
+                if let super::borrows::StableViewPlanError::UnestablishedLentSeparation(goal) =
+                    &error
+                {
+                    return Ok(Err(RuntimeError::PendingCallObligations(
+                        vec![
+                            ProofObligation::verification_condition((**goal).clone())
+                                .with_context("memory borrowed by two arguments must be separate"),
+                        ]
+                        .into(),
                     )));
                 }
                 if let Some(diagnostic) = error.borrow_diagnostic(BorrowRefusalOperation::Plan) {

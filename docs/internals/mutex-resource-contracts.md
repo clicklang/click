@@ -727,6 +727,46 @@ Its summary must forget earlier field and memory observations consistently
 with that mutation. Acquiring again does not recover an old value merely
 because the proof reuses a resource type or name.
 
+### Entry values of shared memory
+
+A function that owns a `mutex_use` or a `subscriber` at entry, directly or
+inside a resource, may not use the value of memory it neither owns nor views
+then. Other threads may write that memory until the function acquires it, so
+the entry value says nothing of the acquired one. The rule covers `requires`,
+`old(...)`, `at(...)` any point but `function.exit`, and what predicates, pure
+functions and clause addresses read. Naming an address reads nothing, so
+`separate(memory(c->value), memory(c->mu))` is accepted, while
+`memory(c->data[0..1])` reads the pointer `c->data`. Constants of static storage
+need no cover.
+
+The check runs on the function's entry state, so any spelling of a held cell
+is covered, under the guards and quantifier bounds the read is made under. In
+an `ensures`, a guard or bound counts only if everything in it has its entry
+value or is the integer `result`: `k < old(*n)` counts and `k < *n` does not.
+Nothing is searched. An index bound holds if it is known as written, or if one
+guard or required comparison says it with its terms moved, or says more:
+`k < n - 1` and `k + 1 < n` each bound `p[k + 1]` in `p[0..n]`. State any other
+bound as a guard, with `defined(...)` if the index may overflow:
+`0 <= i and i < n and defined(n - 1 - i) and 0 <= n - 1 - i and n - 1 - i < n
+implies p[n - 1 - i] == 0`. A comparison is exact but a range's
+unsigned end may wrap, so `p[0u32..u + 1u32]` covers `p[u]` only beside
+`u + 1u32 <= 4294967295u32`. An index through an equal pointer (`q == p + 3`,
+`q[-1]`) and a guard inside a predicate are not followed. A value at a program
+point inside the body is always refused.
+
+A function that needs a protected value can own or view the memory at entry,
+take the protected resource and name its field, or state the fact in the
+resource. Proof bodies need no such rule: each release forgets the protected
+memory, so only a contract can carry an entry value out.
+
+* `mdtests/mutex_contract_states_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_requires_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_with_a_wrapped_right_states_an_entry_value_rejected.md`
+* `mdtests/publication_contract_states_an_entry_value_rejected.md`
+* `mdtests/mutex_contract_states_a_value_it_holds.md`
+* `mdtests/mutex_loop_locks_on_every_pass.md`
+* `mdtests/mutex_loop_keeps_no_value_across_passes_rejected.md`
+
 ### Remaining boundary
 
 A helper can forward `type_of(access.payload)` once per transferred guard

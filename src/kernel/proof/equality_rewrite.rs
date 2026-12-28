@@ -261,6 +261,42 @@ impl CheckedEqualityRewrite {
         &self.proposition
     }
 
+    /// Describe the resources of a rewritten `separate` or `contains` goal as
+    /// a goal written in `state` does. The rewrite replaces their arguments,
+    /// and since when a resource has been held depends on those.
+    pub fn restate_resources_in(&mut self, state: &crate::kernel::StateDescription) {
+        fn restate(
+            proposition: &Proposition,
+            state: &crate::kernel::StateDescription,
+        ) -> Option<Proposition> {
+            let resource = |resource: &Resource| Box::new(resource.restated_in(state));
+            Some(match proposition {
+                Proposition::ResourceSeparate { left, right } => Proposition::ResourceSeparate {
+                    left: resource(left),
+                    right: resource(right),
+                },
+                Proposition::ResourceContains { parent, child } => Proposition::ResourceContains {
+                    parent: resource(parent),
+                    child: resource(child),
+                },
+                Proposition::And(left, right) => {
+                    let (new_left, new_right) = (restate(left, state), restate(right, state));
+                    if new_left.is_none() && new_right.is_none() {
+                        return None;
+                    }
+                    Proposition::And(
+                        new_left.map_or_else(|| left.clone(), Into::into),
+                        new_right.map_or_else(|| right.clone(), Into::into),
+                    )
+                }
+                _ => return None,
+            })
+        }
+        if let Some(restated) = restate(&self.proposition, state) {
+            self.proposition = restated;
+        }
+    }
+
     /// A presentation must round-trip to the checked result, including
     /// each read's version and type. Exact Integer simplification only
     /// compares the two written terms.

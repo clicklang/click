@@ -207,6 +207,20 @@ A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
 whose contract does not say which block it points into.
 
+When a call takes the allocation at `x` and returns one, `ensures result != x`
+says that the block at `x` did not come back, so it counts as freed
+(`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
+unless the call also gives back a resource that names `x` and may hold the block
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+A call that takes the blocks at `x` and `y` and says that the one it gives back
+is `y` has not given back the one at `x`
+(`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
+`mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+If the contract does not say whether `result` is `x`, pointers into the block at
+`x` are not refused, which is a known unsound gap. Write `ensures result == x`
+or `ensures result != x` where one of them holds.
+
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
 `requires b->p == p`, `b->p` is refused after `free(p)`
@@ -331,6 +345,13 @@ A loop that stores a pointer or copies an object while a new block exists, and a
 call given a new block's pointer, count as storing it
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
+A pointer returned by a call that was given a new block may be to that block, and
+so may one in a record it returns, unless the contract says which older pointer it
+is, as `ensures result == q` does
+(`mdtests/a_new_block_a_call_may_return_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
@@ -354,15 +375,27 @@ from a pointer that is not shown to point to a live object`
 (`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_compared.md`,
 `mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`,
 `mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
+A 64-bit integer read from memory counts as made from every pointer whose integer
+the last 16 memory steps may have stored there, as `u[k]` does after
+`u[0] = (uintptr_t)n`. Facts that place the read elsewhere, or overwriting the cell
+first, exclude that store
+(`mdtests/an_integer_of_a_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointers.md`,
+`mdtests/integers_apart_from_a_stored_one_of_a_new_block_are_compared.md`).
 Converting a pointer to a block a call returned, when nothing shows the block
 still live, is refused by itself
 (`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
 
-For these integers and for the pointers, a folded resource shows its argument
-live when its body owns some byte of the object it points to, always or unless
-the pointer is null, or passes it to a resource that does. Every arm of a `match`
-must do so or state that it is null
+For these integers and for the pointers, a folded resource held or viewed shows its
+argument live when its body owns some byte of the object it points to or its
+allocation, always or unless the pointer is null, or passes it to a resource that
+does. Every arm of a `match` must do so or state that it is null. A resource held
+`k` times shows it only when `k` is known to be positive
+(`mdtests/a_resource_held_zero_times_does_not_show_its_pointer_live.md`). Owning
+`allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
+that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
+the first 8 viewed
 (`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_new_block_is_compared_with_a_pointer_any_held_resource_shows_live.md`,
 `mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
 `mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
 
@@ -374,8 +407,19 @@ new allocation or does not check the comparison:
   `(uintptr_t)k == (uintptr_t)n`;
 - of integers made from the two, when the verifier no longer sees which pointer
   an integer came from: it was converted in a called function or returned by
-  one, converted in a loop and used after it, or kept in memory across a call,
-  or the pointer is past the first 256 terms of the integer's value;
+  one, converted in a loop and used after it, kept in memory across a call, a
+  loop or a join of branches, or stored in memory in fewer than 64 bits, or the
+  pointer is past the first 256 terms of the integer's value;
+- of a pointer converted back from such an integer, as in
+  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
+- of a pointer read after a loop or a call from a cell that such an integer was
+  written to, as through a union with a pointer and an integer member;
+- of integers whose bytes were copied from the pointers, as by
+  `memcpy(&b, &n, sizeof(b))`;
+- of the two integers after each is converted to floating point, as in
+  `(double)(uintptr_t)q == (double)(uintptr_t)n`;
+- of each integer with a third one, as in
+  `x == (uintptr_t)q && x == (uintptr_t)n`;
 - of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch
