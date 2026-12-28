@@ -39,7 +39,7 @@ frees a list node by node had the same gap: at its exit nothing said what became
 3. **After a loop.** If a pass, or the way out, frees anything, the same is recorded for each resource
    the loop declares, unless something the loop leaves could own the block.
 
-It is 420 net source lines on top of row 377. At a loop's exit both this rule and row 377's
+It is 421 net source lines on top of row 377. At a loop's exit both this rule and row 377's
 apply: `mdtests/pointers_to_the_first_and_last_nodes_are_not_usable_after_a_loop_frees_a_list.md`.
 
 ## What is lost
