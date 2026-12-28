@@ -4,6 +4,11 @@
 > correct programs: 16 where two or more calls in a row each promise the field unchanged, 20 that `memcpy` a struct after a free,
 > 20 with nine optional settings (limit 8), 40 contrived. False: 64 accepted without the rule, 4 with it. So "loses no everyday
 > program tried" below no longer holds. The first two kinds are being added to the trial.
+>
+> **Second correction (06:25 UTC, from the author):** after a `free`, a pointer stored in an array cell and read back after eight or more
+> unrelated struct-field stores is refused, because the trial counts stores that can't touch the cell towards its limit of 8 steps. That's a
+> counting fault, being fixed. The sets and the repository's programs were too short to show it (only 163 of 9,472 made the rule search),
+> so "2 of 4,924 lost" is weak evidence. New numbers with long programs will follow.
 
 Covers rows 412, 413, 414, 416, 417 and 418, and half of 407. **It changes a rule, so the user decides.** All five reasons
 are now built as a trial (e4a3f4c977, not for merging), and every number below is measured with it.
