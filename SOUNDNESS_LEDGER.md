@@ -547,6 +547,7 @@ local libc++ copy, which is not included.
 | 441 | 7 | `consumes (p + j + 1)[0..1]` is CORRECTLY refused (p + j not shown inside the object), but reported as an internal error instead of the contract error | message only | no | open, message |
 | 442 | 12 | a call that consumes an allocation while owning only part of the block, beside a kept resource/mutex that owns the rest (no allocation of its own): the kept memory stays readable | kept instances themselves aren't checked, only published views | yes; needs an untrue `extern` contract as far as known | open, lane 12 tries a verified callee |
 | 443 | 21, 26 | a `fact` inside a kept folded resource (`fact q->next == t`, t freed) isn't used when `q->next` is read: the freed pointer's value stays usable (UB; value not checked) | hidden body facts | yes; 421 closes 2 forms and OPENS one (plain free, b stays folded; master refused it only by the 433/434 side effect) | open, own row; lane 26 design after 421 |
+| 444 | 26, 23 | after a loop that writes only an unrelated cell, a memory cell holding a freed pointer reads as an ordinary value (`free(a[0])`, loop writes `*q`, read `a[0]`); on master 998cf1ed44 (lane 26) | loop head replaces cell values and, it seems, carries the may-be-freed mark for locals only (from reading, not tested) | yes; UB, value not checked | open; lane 23 after 436 and 430 |
 
 ## Large findings
 
@@ -4307,3 +4308,4 @@ generated in resource bodies. Speed not measured.
 - 16:24 (real, 12-28): 380 merged with master in w-380 (31d2206756), Clippy running; ready to open on yes (pr380.md).
 - 16:26 (real, 12-28): 443: no wrong value in 12 tries (new-block comparison refused by existing rule), UB only; 421 lands without option 1.
 - 16:27 (real, 12-28): 419+423 lane 7 ALL sets done, clean (2,338 identical). ORDER: 380 -> 381 -> lane 29 follow-ups -> 421+433+434 (433 alone lets >=12 known-false loop programs through). 46/95 0 of 450 false.
+- 16:30 (real, 12-28): 436 fix: gate + Clippy ok, before/after comparison running. 430 rebased on d0775df614, being extended, not built. Row 444 split off.
