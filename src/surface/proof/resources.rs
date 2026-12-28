@@ -1694,7 +1694,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         &available_pure_facts
             .assumptions()
             .clone()
-            .assume_entry_clause_spans(),
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains(),
     )?;
     for (contained, lowered) in composite_body.contains().iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
@@ -2451,8 +2452,12 @@ fn instantiate_composite_resource_body_from_definition(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<(ExecutionState, ResourceContext), String> {
-    // The body was checked where it was folded, as `unfold` assumes.
-    let held = assumptions.clone().assume_entry_clause_spans();
+    // The composite is held, so its fold showed the body's clauses and read
+    // the cells their arguments name.
+    let held = assumptions
+        .clone()
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     let children =
         crate::kernel::lower_composite_resource_contained(composite, compiled, state, &held)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;

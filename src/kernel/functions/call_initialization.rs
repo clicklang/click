@@ -1392,6 +1392,20 @@ pub fn held_range_is_written(
             })
         })
     };
+    // One element by its own address alone, whatever else equals it.
+    let is_stored_as_named = |element: &MemoryRange| {
+        element.constant_byte_count().is_some_and(|bytes| {
+            let start = element.start_pointer();
+            let cell = state.memory().known_value(&start);
+            bytes != 0
+                && (cell.is_some_and(|value| value.byte_width() >= bytes)
+                    || state.memory().has_initialized_bytes_at_spelling_under(
+                        &start,
+                        bytes,
+                        assumptions,
+                    ))
+        })
+    };
     let reached_from = |range: &MemoryRange| {
         let mut rest = range.clone();
         for _ in 0..WRITTEN_PIECE_LIMIT {
@@ -1432,7 +1446,9 @@ pub fn held_range_is_written(
                     .memory_ranges_beside(&first)
                     .flat_map(|held| held.written_parts(assumptions))
                     .find_map(|piece| rest_after_piece(&piece, &first, &rest, assumptions))
-                    .or_else(|| (is_supplied_written(&first) || is_stored(&first)).then_some(after))
+                    .or_else(|| {
+                        (is_supplied_written(&first) || is_stored_as_named(&first)).then_some(after)
+                    })
             });
             let Some(after) = after else {
                 return false;

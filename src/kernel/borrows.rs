@@ -3622,10 +3622,11 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             } else {
                 required.clone()
             };
-            Some(ResourceFact::Own(
-                Resource::Memory(slice.with_carrier_of(caller)),
-                quantity.clone(),
-            ))
+            // What comes back is what the callee's clause says of it, whether
+            // or not the caller's own clause was `uninitialized(...)`.
+            let uninitialized = required.promises_no_value;
+            let slice = Resource::Memory(slice.with_carrier_of(caller));
+            Some(ResourceFact::Own(slice, quantity.clone()).promising_no_value(uninitialized))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)
