@@ -4049,3 +4049,4 @@ generated in resource bodies. Speed not measured.
 - 04:54 (real, 12-28): row 421 opened (418 found). && loop loss is 380's alone; the two parked-block losses 381's alone.
 - 04:54 (real, 12-28): lock rule 806f98cfe2 (lane 14): false 408+46 -> 0; gate/Clippy ok; loses 16 of 57 contracts that DO hold the memory (compares spelling, not coverage; being fixed) + 74 intended (entry values not held). Repo contracts: none break. #7710 private merge: 35 old sets same as before.
 - 04:56 (real, 12-28): row 421 WRONG RESULT (lane 26); program private, never push.
+- 04:57 (real, 12-28): lane 20: 420 fix 0 false (100 on master), 0 of 455 correct lost further; #8128 0 of ~8,600, #8126 0 of ~10,500 false. CRASH regression from #8122: panic 'a state at no state has no memory or point' when a call is lent an abstract resource beside a range with computed bounds -> ~10-line fix, lane 20; item 12 on the user's list. 630 of its known accepts match no row -> to be sorted after 421.
