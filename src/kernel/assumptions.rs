@@ -4673,9 +4673,12 @@ impl PureFactContext {
         if !self.equality_graph.has_stated_pointers() {
             return Vec::new();
         }
-        match self.equality_graph.address_class(pointer) {
-            Some(class) if classes.insert(class) => self.equality_graph.stated_pointers(class),
-            _ => Vec::new(),
+        let address = self.equality_graph.register_address(pointer);
+        let class = self.equality_graph.address_class(address);
+        if classes.insert(class) {
+            self.equality_graph.stated_pointers(class)
+        } else {
+            Vec::new()
         }
     }
 

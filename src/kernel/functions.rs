@@ -10157,29 +10157,25 @@ fn produced_places_by_contract(
     // roots are read after all of them are registered.
     if !at_passed_pointers.is_empty() {
         let graph = &stated.equality_graph;
-        let class = |address: &Address| {
+        let register = |address: &Address| {
             crate::instrumentation::record_deterministic_work(1);
-            graph.address_class(address)
+            graph.register_address(address)
         };
         let wanted = at_passed_pointers
             .iter()
-            .map(|range| class(range.base()))
+            .map(|range| register(range.base()))
             .collect::<Vec<_>>();
         let passed = passed_pointers
             .iter()
-            .map(|pointer| class(pointer))
+            .map(|pointer| register(pointer))
             .collect::<Vec<_>>();
         let mut by_class = BTreeMap::new();
         for (id, pointer) in passed.into_iter().zip(passed_pointers) {
-            if let Some(id) = id {
-                by_class
-                    .entry(graph.address_class_root(id))
-                    .or_insert(*pointer);
-            }
+            by_class.entry(graph.address_class(id)).or_insert(*pointer);
         }
         for (id, range) in wanted.into_iter().zip(at_passed_pointers) {
-            let Some(pointer) = id
-                .and_then(|id| by_class.get(&graph.address_class_root(id)))
+            let Some(pointer) = by_class
+                .get(&graph.address_class(id))
                 .filter(|pointer| stated.pointers_known_equal(pointer, range.base()))
             else {
                 return Ok(None);
