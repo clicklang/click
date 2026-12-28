@@ -76,7 +76,10 @@ impl<'a> CallFootprints<'a> {
         };
         let Some(views) = written
             .iter()
-            .map(|child| Some(ResourceFact::view_memory(child.memory_own_range()?.clone())))
+            .map(|child| {
+                child.memory_own_range()?;
+                child.shown_in_viewed_body(assumptions)
+            })
             .collect::<Option<Vec<_>>>()
         else {
             return;
