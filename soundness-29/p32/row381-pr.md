@@ -24,18 +24,27 @@ decided what the call freed. The question stayed undecided, and `q` stayed usabl
 ## Change
 
 When the call can't tell whether a returned allocation is the consumed one, it now looks for the fact
-that the two pointers differ, in either order. If the fact is there, the consumed block is freed. It is
-26 net source lines, in `src/kernel/functions.rs`.
+that the two pointers differ, in either order. If the fact is there, the consumed block is freed.
+
+It also asks whether the returned allocation is shown to be another one that the call took. The call took them as separate
+blocks, so this one didn't come back. That covers `put(o, x, y)`, which takes two blocks and says `ensures *o == y`.
+
+It is 78 net source lines, in `src/kernel/functions.rs`.
 
 ## What is lost
 
-Nothing known. None of the 17 correct programs first written for this is lost, none of 66 in a second worker's
-set, none of 532 loops in a third's, and no mdtest. (Four correct programs in that third set are lost on the version with
-all these rows. All four come from row 380.) An earlier version lost calls that store the new block in memory
-(`produces blk(o[0]); ensures o[0] != p`). The change to stored blocks that goes in with this one fixes that.
+Nothing known. An early build refused 2 of 107 correct programs in a second worker's set: a call takes `blk(p)`, returns
+another block, and gives back an abstract `held(k, p)` that a later call turns back into `blk(p)`. A resource the call gives
+back that names the block and may hold it now keeps the block usable
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`). If the resource doesn't name the block, as
+`tok(k)` doesn't, the pointer is still refused. The way round is to name it in the resource.
+
+An earlier version also lost calls that store the new block in memory (`produces blk(o[0]); ensures o[0] != p`). The change
+to stored blocks that goes in with this one fixes that.
 
 ## Still accepted
 
+- A resource with a `field` that owns the block: the block isn't noticed as freed (row 421, in master too).
 - The difference stated between addresses instead of pointers: `ensures address(result) != address(x)`, or
   `address(x) < address(result)`. Only `result != x`, in either order, is looked up.
 - A contract that takes the block at `x` and returns one, without saying whether `result` is `x`. Click can't
@@ -51,15 +60,14 @@ allocation would be refused as well.
 
 ## Checked
 
-On dc4ed1a1b9, which holds row 380, the stored-block fix and row 381, over master e3089d3975 (with #8122, #8123, #8124 and
-#8127):
+On 420c5ddcfc, which holds the stored-block fix and row 381, over master 1fab3c4cb3 (#8137):
 
-- `scripts/check.sh`: 11,404 tests passed, then the 5 that run apart.
+- `scripts/check.sh`: 11,416 tests passed, then the 5 that run apart.
 - Clippy, all targets, warnings refused: clean.
-- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,556 differ.
-- `raise-lower` audit over the same proofs: 11 of 11,969 facts fail, the same 11 as on the previous base. None is in a test this changes.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,303 differ.
+- `raise-lower` audit over the same proofs: 8 of 11,907 facts fail, in 4 tests this doesn't change.
 
-This change's own commit was not gated apart from the others. Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
+The two changes were checked together, not apart, and without row 380. Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
