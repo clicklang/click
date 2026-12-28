@@ -4466,3 +4466,4 @@ generated in resource bodies. Speed not measured.
 - 23:27 (real, 12-28): 445 = 28ff64391c (lane 23, local, on 430): 42 of 238 random correct lost without an invariant (one line fixes), 41 of 42 wrong refused, UB only, 0 corpus lost: LATER LIST. Lane 23 -> 444 (losses first). #8171's queue run failed as expected (built on 8165's old head).
 - 23:28 (real, 12-28): 446 499a73acc8 (local) still not ready: two soundness mdtests refuse with another message + a real loss via 451. 451 cause: joined range stored as (a+1)[0..4], ~10 lines: SEPARATE commit first (lane 19), after 436's count.
 - 23:30 (real, 12-28): 452 = 4a0646c183 (claude/soundness-21-generic-array-field, on fbeebec3fc): gate, 643 nightly, Clippy ok; audit running; USER ASKED (with string fix, Rust enum). Lane 21 attacks master from C++. #8169 re-run: prepare passed.
+- 23:31 (real, 12-28): MERGED #8169 (6c).
