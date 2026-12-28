@@ -4400,3 +4400,4 @@ generated in resource bodies. Speed not measured.
 - 20:23 (real, 12-28): 430 READY 284640439d (gate, Clippy ok; Charon not run); must move onto 421's new hash and regate. Page text coming next from lane 23.
 - 20:24 (real, 12-28): 430's page text saved in scratchpad held-texts/page-430 (not on this public branch: has a complete false program).
 - 20:25 (real, 12-28): 421 REPAIR: split at len works (109/-28 kernel lines), full reruns going, no hash yet. Still refused: split whose bounds are only inside the resource: asked whether master accepts it (= loss) and for a vector-shaped count. Freed block named through v->data vs kept memory: old, only via extern: row 442.
+- 20:29 (real, 12-28): 421: bounds-inside-resource WAS a loss (9 of 12 vector programs with a field); change written (check also takes the facts a plain body states; +181/-52 kernel total for the repair), building, then all sets + gate + hash.
