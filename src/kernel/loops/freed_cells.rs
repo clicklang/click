@@ -151,8 +151,11 @@ fn shifted_element_apart(left: &AddressOffset, right: &AddressOffset, by: i64) -
     use crate::kernel::MachineOperandView;
     let shift = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
         let ((left, more), (right, less)) = (index_and_constant(left), index_and_constant(right));
-        let (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) = (left, right);
-        (left == right).then(|| more.wrapping_sub(less))
+        // An unsigned index is kept as the signed word of the same bits.
+        let same_variable = left
+            .variable()
+            .is_some_and(|variable| right.variable() == Some(variable));
+        (same_variable || left.root() == right.root()).then(|| more.wrapping_sub(less))
     };
     match (left.view(), right.view()) {
         (
