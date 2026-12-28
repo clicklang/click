@@ -4231,3 +4231,4 @@ generated in resource bodies. Speed not measured.
 - 12:39 (real, 12-28): 380+381+421 together: false 220 -> 6, correct lost 18 of 224, +30; gate running; lists + 3,000-sets to come. 430 also covers: freed BEFORE a loop, forgotten when the pointer sits in a cell the loop owns.
 - 12:40 (real, 12-28): lock rule speed: 0.5-2 ms per guarded read optimised.
 - 12:41 (real, 12-28): repair 863f9079ae: 13 pinned linux-rbtree files, 150 proofs hold. All-in gate running.
+- 12:56 (real, 12-28): 419 = 50e8208f48332ee3d16a504c415b3b371c595805 (gate to rerun), 423 = b232aae854792b1ca899246302c30aab1818ef00 (same files as 92562c346d; checks stand).
