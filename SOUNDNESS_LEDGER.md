@@ -4030,3 +4030,4 @@ generated in resource bodies. Speed not measured.
 - 03:31 (real, 12-28): READY for USER: four nightly test corrections 0e163d138b (pr-nightly-expectations.md; replaces 2868a99ca2).
 - 03:32 (real, 12-28): 8932ddf32b: lane 3 would HOLD it until row 413 (2 more simple false programs); 388's 80 a[1-k] need it. USER gets both options.
 - 03:33 (real, 12-28): lane 3 withdraws the hold: row 413 passes on master in equally simple forms. Recommend landing 8932ddf32b.
+- 03:35 (real, 12-28): 388 dd7933dc47 LOSES a[k+1] read after freeing a[k] in a loop, no way round (81 of 626 lost of 1,235 hard index programs) -> lane 23 unfrozen: same variable + different constants are apart; then merge master + 8932ddf32b, gate, reruns 26, 12. 388 not on the first list.
