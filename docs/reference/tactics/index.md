@@ -1056,9 +1056,10 @@ contract inputs, and the `let` pattern names outputs such as
 **Accepts** a frontier whose next lowered statement calls `callee`, when:
 
 - Each instance entry, `{ first: c }`, names an instance the caller holds, of
-  the binder's resource. A nonempty map supplies every input resource
-  binder. With an omitted or empty map, a direct named call uses the same
-  unique-instance inference as a bare `step()`
+  the binder's resource. A map with a resource or type entry supplies every
+  required input resource binder. With an omitted, empty or value-only map,
+  a direct named call uses the same unique-instance inference as a bare
+  `step()`
   ([`c_call_binder_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport.md)).
 - A resource type binder, such as `atomic_init`'s `payload`, takes a resource
   term, `{ payload: ready_payload(channel) }`.
@@ -1066,16 +1067,22 @@ contract inputs, and the `let` pattern names outputs such as
   `{ n: 0u64 }`, evaluated at the call's state
   ([`step_value_map_gives_a_let_parameter_its_value.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_gives_a_let_parameter_its_value.md)).
   A parameter the map leaves out takes its value from the one held instance
-  that agrees with its clause, and the call still requires each clause at
-  the chosen values. A string over a local array is assembled from its bytes
+  that agrees with its clause. When no instance matches, the proof planner
+  can infer a literal's length if the resource requires a particular byte at
+  that index and excludes it at every earlier index. For example, a call on
+  `"abc" + 1` that views `cstr_at(p, n)` gets `n: 2u64`. Expansion writes
+  this choice in the call map. Checked-only replay requires it explicitly.
+  The call still requires every clause at the chosen values. A string over
+  a local array is assembled from its bytes
   as one over owned bytes is
   ([`a_local_char_array_lends_its_c_string_view.md`](https://github.com/clicklang/click/blob/master/mdtests/a_local_char_array_lends_its_c_string_view.md)).
   The call step takes its C arguments from the call at the frontier, including
   conditional arguments a proof cannot spell directly
   ([`step_value_map_takes_the_frontier_call.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_takes_the_frontier_call.md)).
-- The `let` pattern names every `produces` binder. A produced instance's
-  resource arguments are the values the frontier call took, which the held
-  instance records
+- A `let` pattern names every `produces` binder. A direct call with only
+  values in its input map can also leave all resource outputs implicit, as
+  `step()` does, even if it names the C result. A produced instance records
+  the resource arguments the frontier call took
   ([`c_call_binder_transport_multiple_produces.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport_multiple_produces.md)).
   The proof names that instance only by its binder: no name is bound for its
   arguments, and a selector by call syntax, `links(p, q).field`, does not
@@ -1102,9 +1109,9 @@ produced instances.
 
 - A frontier that does not call `callee` fails with `requires a call to
   callee at the current frontier`.
-- A missing entry in a nonempty map (`call map omits ... binder`), a
-  duplicate entry, an unknown binder or instance, an instance of another resource, or one instance for
-  two binders fails where it is written.
+- A missing entry in an explicit resource map (`call map omits ... binder`),
+  a duplicate entry, an unknown binder or instance, an instance of another
+  resource, or one instance for two binders fails where it is written.
 - A name the callee does not declare as a value parameter fails with
   `declares no value parameter`, naming the call
   ([`step_value_map_names_a_parameter_the_callee_lacks.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_names_a_parameter_the_callee_lacks.md)).
@@ -1120,8 +1127,9 @@ produced instances.
 
 **Failure, checking, and tools:**
 
-The input map selects explicitly supplied instances. When it is omitted,
-the call uses the existing unique-instance lookup for input resources.
+The input map selects explicitly supplied instances. When it is omitted or
+contains only values, the call uses the existing unique-instance lookup for
+input resources.
 The output pattern names produced instances. Expansion retains written
 bindings and omits empty maps.
 
