@@ -48,6 +48,18 @@ pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
+    blocks_of_folds(given_up, false, definitions, state, assumptions)
+}
+
+/// [`blocks_of_given_up_folds`], with the allocations owned `in_every_case`
+/// too: a loop retires no block it was given, so those need a record as well.
+pub(in crate::kernel) fn blocks_of_folds<'a>(
+    given_up: impl IntoIterator<Item = &'a ResourceFact>,
+    in_every_case: bool,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
     for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
         let (name, arguments, instance) = match fact.resource() {
@@ -62,7 +74,7 @@ pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
         let arms = instance
             .and_then(|instance| matched_fold(instance, definitions, assumptions))
             .map(|(_, arms)| arms);
-        let mut pending = vec![(name, arguments, arms, true)];
+        let mut pending = vec![(name, arguments, arms, !in_every_case)];
         let mut read = BTreeSet::new();
         while let Some((name, arguments, arms, certain)) = pending.pop() {
             let Some(definition) = composite_definition(definitions, name).filter(|definition| {
@@ -246,6 +258,45 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
                 AllocationContinuity::Distinct
             )
         })
+    });
+    blocks
+}
+
+/// Those of `blocks` that `held` does not show to be owned still: no allocation
+/// and no fold owns a block at a pointer the path proves equal. One lookup for
+/// each block and each clause of the folds read.
+pub(in crate::kernel) fn blocks_not_shown_held<'a>(
+    mut blocks: Vec<(Address, AllocationSize)>,
+    held: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let (tokens, folds): (Vec<_>, Vec<_>) = held
+        .into_iter()
+        .filter(|fact| fact.is_own())
+        .partition(|fact| fact.allocation_size().is_some());
+    let mut owned = blocks_of_folds(folds, true, definitions, state, assumptions);
+    owned.extend(tokens.iter().filter_map(|fact| {
+        let (pointer, bytes) = fact.allocation_size()?;
+        Some((pointer.address().clone(), bytes))
+    }));
+    // Registering an address may join classes, so every class is read after.
+    let graph = &assumptions.equality_graph;
+    let register = |(pointer, _): &(Address, AllocationSize)| {
+        crate::instrumentation::record_deterministic_work(1);
+        graph.register_address(pointer)
+    };
+    let owned: Vec<_> = owned.iter().map(register).collect();
+    let mut asked = blocks.iter().map(register).collect::<Vec<_>>().into_iter();
+    let owned: BTreeSet<_> = owned
+        .into_iter()
+        .map(|address| graph.address_class(address))
+        .collect();
+    blocks.retain(|_| {
+        asked
+            .next()
+            .is_some_and(|address| !owned.contains(&graph.address_class(address)))
     });
     blocks
 }

@@ -12558,7 +12558,9 @@ fn allocations_stated_apart(
 mod allocation_continuity_tests;
 
 mod given_up_folds;
-pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
+pub(in crate::kernel) use given_up_folds::{
+    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, blocks_of_given_up_folds,
+};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
