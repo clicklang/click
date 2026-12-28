@@ -1859,6 +1859,8 @@ pub(in crate::kernel) struct ReadAuthority<'a> {
     /// The whole symbolic object that permits a field's read is an
     /// `uninitialized(...)` clause.
     object_has_no_value: bool,
+    /// The clause for the whole object of unknown size claims it written.
+    object_claims_written: bool,
 }
 
 impl From<bool> for ReadAuthority<'_> {
@@ -1868,6 +1870,7 @@ impl From<bool> for ReadAuthority<'_> {
             supplier: None,
             is_contract_text: false,
             object_has_no_value: false,
+            object_claims_written: false,
         }
     }
 }
@@ -1875,14 +1878,17 @@ impl From<bool> for ReadAuthority<'_> {
 impl ReadAuthority<'_> {
     /// Whether the permitting entry claims any of its bytes are written.
     pub(in crate::kernel) fn claims_written_bytes(self, memory: &SymbolicMemory) -> bool {
-        self.held
-            && !memory.holds_copied_unwritten()
-            && self.supplier.is_some_and(|(resources, entry)| {
-                resources
-                    .fact(entry)
-                    .memory_range()
-                    .is_some_and(|range| !matches!(range.written, WrittenPart::Unknown))
-            })
+        if memory.holds_copied_unwritten() {
+            return false;
+        }
+        self.object_claims_written
+            || self.held
+                && self.supplier.is_some_and(|(resources, entry)| {
+                    resources
+                        .fact(entry)
+                        .memory_range()
+                        .is_some_and(|range| !matches!(range.written, WrittenPart::Unknown))
+                })
     }
 
     /// Whether the permitting entry claims the bytes at `pointer` are
@@ -1894,6 +1900,9 @@ impl ReadAuthority<'_> {
         width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
+        if self.object_claims_written {
+            return !memory.holds_copied_unwritten();
+        }
         self.held
             && !memory.holds_copied_unwritten()
             && self.supplier.is_some_and(|(resources, entry)| {
@@ -1933,6 +1942,14 @@ impl ReadAuthority<'_> {
                         .memory_range()
                         .is_some_and(|range| range.promises_no_value)
                 }))
+    }
+
+    /// What the clause says of the object, for storage read without its leave.
+    pub(in crate::kernel) fn without_permission(self) -> Self {
+        Self {
+            held: false,
+            ..self
+        }
     }
 
     pub(in crate::kernel) fn contract_text() -> Self {
@@ -9218,6 +9235,7 @@ impl ResourceContext {
         {
             return ReadAuthority {
                 object_has_no_value: object.promises_no_value,
+                object_claims_written: object.claims_all_written(),
                 ..true.into()
             };
         }
@@ -9242,7 +9260,30 @@ impl ResourceContext {
             supplier: Some((self, entry)),
             is_contract_text: false,
             object_has_no_value: false,
+            object_claims_written: false,
         }
+    }
+
+    /// Whether the read of a whole object of unknown size is permitted, and
+    /// what the clause that holds it says of its value.
+    pub(in crate::kernel) fn object_read(
+        &self,
+        required: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
+        let Some(held) = self.object_access_range(required, false, assumptions) else {
+            return self.holds_exactly(required).into();
+        };
+        ReadAuthority {
+            object_has_no_value: held.promises_no_value,
+            object_claims_written: held.claims_all_written(),
+            ..true.into()
+        }
+    }
+
+    fn holds_exactly(&self, required: &MemoryRange) -> bool {
+        self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
+            || self.contains_exact_representation(&ResourceFact::own_memory(required.clone()))
     }
 
     /// The held entry that covers all of a range lent to a call, whatever its
@@ -10098,23 +10139,29 @@ impl ResourceContext {
         write: bool,
         assumptions: &PureFactContext,
     ) -> bool {
-        let pointer = required.base();
         // A contract's evaluation frame can hold several views at p
         // alongside the returned owner while reading T(*p). For a read,
         // exact membership suffices. No occurrence is transferred.
-        if !write
-            && (self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
-                || self.contains_exact_representation(&ResourceFact::own_memory(required.clone())))
-        {
-            return true;
-        }
+        (!write && self.holds_exactly(required))
+            || self
+                .object_access_range(required, write, assumptions)
+                .is_some()
+    }
+
+    /// The range of the entry that grants it, found by the object's place.
+    fn object_access_range(
+        &self,
+        required: &MemoryRange,
+        write: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<&MemoryRange> {
+        let pointer = required.base();
         // A field of abstract type inside an object of symbolic layout is
         // held by the whole object, found at the object's own base.
-        if self
-            .symbolic_object_holding_access(required, None, write, assumptions)
-            .is_some()
+        if let Some(object) =
+            self.symbolic_object_holding_access(required, None, write, assumptions)
         {
-            return true;
+            return Some(object);
         }
         let entries = if write {
             self.write_access(pointer, 1, assumptions)
@@ -10124,12 +10171,10 @@ impl ResourceContext {
         // An object of abstract size has no byte span for the interval
         // index; the one member at the object's own base, an owner or, for a
         // read, a view, holds it.
-        let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
+        let entry = entries.map(|entries| entries.entry()).or_else(|| {
             self.memory_entry_with_base(pointer, None)
                 .map(|(entry, _)| entry)
-        }) else {
-            return false;
-        };
+        })?;
         crate::instrumentation::record_deterministic_work(1);
         let resource = self.fact(entry);
         let held = if write {
@@ -10143,7 +10188,7 @@ impl ResourceContext {
             matches!(resource, ResourceFact::View(_))
                 || resource.has_proven_positive_quantity(assumptions)
         };
-        positive && held.is_some_and(|held| memory_range_covers(held, required, assumptions))
+        held.filter(|held| positive && memory_range_covers(held, required, assumptions))
     }
 
     pub(in crate::kernel) fn memory_write_range(

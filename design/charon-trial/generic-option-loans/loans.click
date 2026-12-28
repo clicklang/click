@@ -18,6 +18,16 @@ fn generic_option_loans::constructed<T>(x: T) -> bool {
     ensures result == result;
 }
 
+fn generic_option_loans::repeated<T>(x: T, n: u32) -> bool {
+    ensures result == result;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        decreases i;
+    }
+    step_until(function.exit);
+}
+
 fn generic_option_loans::at_u32(x: u32) -> bool {
     ensures result == result;
 }

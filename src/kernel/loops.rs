@@ -6482,6 +6482,9 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
+    let [top_state, body_state] = [top_state, body_state].map(|state| {
+        super::functions::with_opaque_objects_claimed_written(state, &entry_state, assumptions)
+    });
     let top_state =
         with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
     let body_state =

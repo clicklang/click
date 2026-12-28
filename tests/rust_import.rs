@@ -4383,7 +4383,7 @@ fn rust_result_refuses_error_conversion_and_unsupported_payloads() {
 
 // A generic function lends an `Option<T>` local whose size it does not know. The
 // callee's `owns *o` hands the whole value back written, so the next callee may
-// read it.
+// read it, also in the next pass of a loop.
 #[test]
 fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
     let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
@@ -4392,6 +4392,22 @@ fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(source, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+
+    // A callee that may leave the value unwritten ends what the loop head knows.
+    let written = "    owns *o;\n    ensures *o == Option<T>::None;";
+    let unwritten = "    consumes *o;\n    produces uninitialized(*o);";
+    assert!(source.contains(written));
+    let error = verify_rust_proof_after(
+        &source.replace(written, unwritten),
+        &prepared,
+        "fn generic_option_loans::repeated<",
+    )
+    .expect_err("the next pass reads a value that may be unwritten");
+    let report = error.report();
+    assert!(
+        report.contains("does not reach the loop-head state"),
+        "{report}"
+    );
 }
 
 const OPTION_REF_SIDECAR: &str = include_str!("../design/charon-trial/option-refs/refs.click");
