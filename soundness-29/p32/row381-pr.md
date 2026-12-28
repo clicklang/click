@@ -44,6 +44,10 @@ to stored blocks that goes in with this one fixes that.
 
 ## Still accepted
 
+- A pointer read again from a cell the call only viewed, when the contract writes the freed block out (row 435, in
+  master too). After `tidy(a, p)` with `views o[0..1]; consumes p[0..4]; consumes allocation(p, 16);` and
+  `a[0] == p`, a use of `a[0]` is accepted. With `consumes block(p)`, where a resource names the block, it is refused
+  (`mdtests/a_viewed_cell_that_holds_a_block_a_call_frees_is_not_usable.md`).
 - A resource with a `field` that owns the block: the block isn't noticed as freed (row 421, in master too).
 - The difference stated between addresses instead of pointers: `ensures address(result) != address(x)`, or
   `address(x) < address(result)`. Only `result != x`, in either order, is looked up.

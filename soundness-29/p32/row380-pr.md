@@ -96,7 +96,7 @@ in a row cost the same as before, at 16 and 64.
 
 ## Checked
 
-On 311d341cff, over master 1fab3c4cb3 (#8137):
+On 64745dcb44, over master 1fab3c4cb3 (#8137):
 
 - `scripts/check.sh`: 11,417 tests passed, then the 5 that run apart.
 - Clippy, all targets, warnings refused: clean.

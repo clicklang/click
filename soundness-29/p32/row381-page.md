@@ -25,6 +25,9 @@ earlier version, 4bcd7e0a38). In its saved set, 2 more do:
 - `T_s_in`: a helper frees a block and only reads `b[0]`, and `b[0]` is still what it was.
 
 **Still accepted after it, though false:**
+- A call that only views `a[0]` and takes the block `a[0]` points to, when the contract writes the block out as
+  `consumes p[0..4]; consumes allocation(p, 16);` (row 435, on master too). Using `a[0]` afterwards is accepted. With
+  the block named by a resource, as in `consumes block(p)`, it's refused.
 - The block sits in a resource that has a `field` (row 421).
 - The contract states the difference between addresses: `address(result) != address(x)`.
 - The contract doesn't say whether the returned block is the old one. The old pointer then stays usable while the
