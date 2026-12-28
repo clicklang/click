@@ -4161,3 +4161,4 @@ generated in resource bodies. Speed not measured.
 - 09:45 (real, 12-28): #8143 merged (nested-case expansion). ALL ELEVEN approved items are in (8 = 381 pending).
 - 09:47 (real, 12-28): 425 merged with master (w-425 df43caab57): Clippy ok.
 - 09:47 (real, 12-28): 425 eb96e7da88: lane 21 CLEAN (130 + 740 new false refused; losses unchanged). Only lane 20 + user left.
+- 09:51 (real, 12-28): held-range speed 6721f5a5bb (lane 1; pr-formed-pointer.md) READY -> NEXT LIST; LAND AFTER lane 21's speed 6ee9c65243 (alone it costs +2.6% on ordinary files).
