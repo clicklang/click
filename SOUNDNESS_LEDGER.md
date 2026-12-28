@@ -4127,3 +4127,4 @@ generated in resource bodies. Speed not measured.
 - 08:06 (real, 12-28): #8142 open (quotient). 423 options (lane 19): loop analysis 876 of 1,006 random correct accepted (419 alone 521), simple rules 399/444; 0 repo proofs depend; waiting for lane 3's narrower simple rule measured on the same sets, then USER page. Ints across loop stay a documented gap.
 - 08:10 (real, 12-28): #8141 queued. 46/95: one more hash coming (memset partial + write through *h fixed).
 - 08:11 (real, 12-28): 425 fix: gate ok, 3,942 programs 0 false; text pr-held-at-least-once.md (fact-stability line pending). Lane 17 prototypes a follow-up that would restore the k > 0 losses.
+- 08:20 (real, 12-28): LOCK RULE 6741c27c97 (lane 14): lane 21's losses mostly fixed via arithmetic planners at entry (45-70 ms per read): design worry raised (fast part may not search). Lane 21 reruns after 425.
