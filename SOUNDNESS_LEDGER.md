@@ -4124,3 +4124,4 @@ generated in resource bodies. Speed not measured.
 - 08:02 (real, 12-28): QUOTIENT b0de849e13 cleared by lane 20 (5,427 programs, 0 false, 0 lost); opening after Clippy. #8129 clean (2,480 programs).
 - 08:06 (real, 12-28): OPENED #8142 (quotient-argument), auto-merge.
 - 08:06 (real, 12-28): 380 = 311d341cff PUSHED, all checks ok (441 lines); lane 26 recounts, then NEXT LIST. stored+381 420c5ddcfc gate running. Trial: joins with a call-set pointer lose 99 of 1,123; same-shape FALSE program accepted on master (v = same(d) in one arm).
+- 08:06 (real, 12-28): #8142 open (quotient). 423 options (lane 19): loop analysis 876 of 1,006 random correct accepted (419 alone 521), simple rules 399/444; 0 repo proofs depend; waiting for lane 3's narrower simple rule measured on the same sets, then USER page. Ints across loop stay a documented gap.
