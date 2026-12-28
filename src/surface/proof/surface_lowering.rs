@@ -1190,13 +1190,19 @@ impl<'a> Proof<'a> {
                     // A derived body projects out of its program parameter.
                     // Substitute a typed constructor for that parameter, so
                     // opening and closing use the same expression as a move.
-                    if let SyntaxTerm::AlgebraicConstructor {
-                        arguments: fields, ..
-                    } = argument
-                        && let Some(ty) = parameter_types.get(index)
+                    if matches!(
+                        argument,
+                        SyntaxTerm::AlgebraicConstructor { .. }
+                            | SyntaxTerm::AlgebraicVariable { .. }
+                    ) && let Some(ty) = parameter_types.get(index)
                     {
-                        for field in fields {
-                            call_result(field, recorded)?;
+                        if let SyntaxTerm::AlgebraicConstructor {
+                            arguments: fields, ..
+                        } = argument
+                        {
+                            for field in fields {
+                                call_result(field, recorded)?;
+                            }
                         }
                         let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, *ty)
                             .map_err(|error| error.message().to_string())?;

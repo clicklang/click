@@ -7144,6 +7144,10 @@ pub struct CompositeResourceDefinition {
     pub(super) resource_parameters: Vec<ResourceSpec>,
     pub(super) instance_schema: Option<ResourceFieldSchema>,
     pub(super) matched: Option<ResourceMatchBody>,
+    /// An exhaustive match on a program argument. Both the source and
+    /// compiled clauses keep the same order. Only the selected range is
+    /// a conjunction. The full list is for definition-wide analyses.
+    pub(super) payloads: Option<ProgramResourceArms>,
     pub(super) name: String,
     pub(super) parameters: Vec<ProgramParameter>,
     /// Existential witnesses bound inside the body (`let next: T where P`).
@@ -7226,6 +7230,14 @@ pub struct CompositeResourceDefinition {
     /// body is empty and no proof step folds, unfolds, or observes one. Only
     /// a trusted contract produces or consumes an instance.
     pub(super) sealed: bool,
+}
+
+/// An enum passed as a program argument already identifies the payload.
+/// Unlike a hidden model field it needs no instance or fresh witnesses.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ProgramResourceArms {
+    parameter: usize,
+    ranges: Arc<BTreeMap<String, (usize, usize)>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
