@@ -4056,8 +4056,7 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
     ))
 }
 
-/// The longest run for which a write at a constant distance is decided slot by
-/// slot. The per-slot rule also records
+/// The longest run a call asks slot by slot. The per-slot rule also records
 /// each dropped cell as still initialized, and knows more separations than
 /// constant bounds do, so runs this short keep its answer. A longer run lacks
 /// both, which can only lose a proof: that record is looked up by the exact
@@ -4155,8 +4154,10 @@ const CALL_HAVOC_REACH_SLOT_BY_SLOT: u32 = 8;
 /// [`CALL_HAVOC_REACH_SLOT_BY_SLOT`] left in reach are dropped together, which
 /// only forgets their cached values.
 ///
-/// Each question is the per-slot rule asked of all the bytes of an access, so
-/// the call writes no slot outside the reach.
+/// Each question is the per-slot rule's own separation of the write set from
+/// all the bytes of an access, so every slot outside the reach is separate. A
+/// run the caller still holds whole follows [`CallHavocCellRule::KeptByCaller`]
+/// at once.
 fn call_havoc_run_reach(
     mutable_ranges: &[MemoryRange],
     run: &CellRun,
@@ -4181,20 +4182,36 @@ fn call_havoc_run_reach(
     if end - first < 2 {
         return None;
     }
-    let misses = |low: u32, high: u32| {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(bytes) = (high - low - 1)
+    let extent = |low: u32, high: u32| {
+        (high - low - 1)
             .checked_mul(run.element_width())
             .and_then(|bytes| bytes.checked_add(run.value_width()))
             .filter(|bytes| i32::try_from(*bytes).is_ok())
-        else {
-            return false;
-        };
-        let start = run.slot_pointer(low);
-        call_misses_access(mutable_ranges, &start, bytes.into(), assumptions, kept)
+            .map(crate::kernel::AccessExtent::from)
+    };
+    let misses = |low: u32, high: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        extent(low, high).is_some_and(|extent| {
+            let start = run.slot_pointer(low);
+            call_misses_access(mutable_ranges, &start, extent, assumptions, kept)
+        })
     };
     if misses(first, end) {
         return Some(SlotSet::All);
+    }
+    // One member holds all of the run, so it holds each slot, and no slot
+    // needs its own search for a separation.
+    if let Some(kept) = kept
+        && extent(first, end).is_some_and(|extent| {
+            kept.member_holding(&run.slot_pointer(first), extent, assumptions)
+                .is_some()
+        })
+    {
+        return Some(if kept.keeps_cells {
+            SlotSet::All
+        } else {
+            SlotSet::Nothing
+        });
     }
     // Asking a short run slot by slot costs no more than halving it.
     if end - first <= CALL_HAVOC_REACH_SLOT_BY_SLOT {
@@ -5008,11 +5025,23 @@ impl CallKeptOwnership {
     }
 }
 
-/// Whether a value of a type of abstract size stays cached because the caller
-/// keeps owning its whole object. A read of such a type is not named across a
-/// call's edge, so a dropped cell would lose the value the caller still holds.
-/// The type has no byte count for [`call_havoc_keeps_cell`] to place.
-fn caller_keeps_abstract_value(
+/// How the call havoc rule treats one cell.
+enum CallHavocCellRule {
+    /// Kept by separation or the checked flat caller frame.
+    Separate,
+    /// Kept because a surviving caller owner or view holds it.
+    KeptByCaller,
+    Dropped,
+}
+
+/// Whether a cell of a type Click names but does not define, a type parameter
+/// or a library type such as `Vec<T>`, stays cached because the caller keeps
+/// owning it. A read of such a type is not named across a call's edge, so a
+/// dropped cell would lose the value the caller still holds. A type of
+/// abstract size has no byte count for [`call_havoc_keeps_cell`] to place, so
+/// its whole object is looked up.
+fn caller_keeps_opaque_value(
+    rule: &CallHavocCellRule,
     kept: Option<&CallKeptOwnership>,
     pointer: &Address,
     program_type: ProgramType,
@@ -5021,10 +5050,11 @@ fn caller_keeps_abstract_value(
     let ProgramType::Parameter(parameter) = program_type else {
         return false;
     };
-    parameter.has_abstract_size()
-        && kept.is_some_and(|kept| {
-            assumptions.kept_ranges_hold_whole_object(&kept.residual, pointer, parameter, false)
-        })
+    matches!(rule, CallHavocCellRule::KeptByCaller)
+        || parameter.has_abstract_size()
+            && kept.is_some_and(|kept| {
+                assumptions.kept_ranges_hold_whole_object(&kept.residual, pointer, parameter, false)
+            })
 }
 
 /// Whether a call havoc keeps the cell at this address: the one rule, asked
@@ -5051,7 +5081,7 @@ fn call_havoc_keeps_cell(
     kept: Option<&CallKeptOwnership>,
     preserve_local_slots: bool,
     blocks: &MemoryBlocks,
-) -> bool {
+) -> CallHavocCellRule {
     // A string literal's storage cannot be modified by any C function
     // (C11 6.4.5p7), nor a constant of static storage (6.7.3p6), so no call
     // writes it, whoever holds it.
@@ -5061,7 +5091,7 @@ fn call_havoc_keeps_cell(
                 .get(&pointer.base)
                 .is_some_and(MemoryBlock::is_read_only))
     {
-        return true;
+        return CallHavocCellRule::Separate;
     }
     if preserve_local_slots
         && pointer.base.is_local_block()
@@ -5076,17 +5106,25 @@ fn call_havoc_keeps_cell(
                     .is_some()
         })
     {
-        return mutable_ranges.iter().all(|range| {
+        return if mutable_ranges.iter().all(|range| {
             range.base().base == pointer.base
                 || !pointers_proven_equal_for_memory_resolution(range.base(), pointer, assumptions)
-        });
+        }) {
+            CallHavocCellRule::Separate
+        } else {
+            CallHavocCellRule::Dropped
+        };
     }
-    call_misses_access(mutable_ranges, pointer, cell, assumptions, kept)
+    if call_misses_access(mutable_ranges, pointer, cell, assumptions, kept) {
+        return CallHavocCellRule::Separate;
+    }
+    match kept.and_then(|kept| kept.member_holding(pointer, cell, assumptions)) {
+        Some(_) => CallHavocCellRule::KeptByCaller,
+        None => CallHavocCellRule::Dropped,
+    }
 }
 
-/// Whether a call is shown to write no byte of an access: the caller still
-/// holds all of it ([`CallKeptOwnership`]), or the write set misses it. What the
-/// caller holds is one index lookup, so it is asked before any separation.
+/// Whether a call's write set is shown to miss every byte of an access.
 fn call_misses_access(
     mutable_ranges: &[MemoryRange],
     pointer: &Address,
@@ -5101,7 +5139,6 @@ fn call_misses_access(
         assumptions
             .parameter_partition_cell_base(&kept.residual, pointer, extent)
             .is_some()
-            || kept.member_holding(pointer, extent, assumptions).is_some()
     }) || extent.bytes().is_some_and(|bytes| {
         assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
     }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
@@ -8441,22 +8478,29 @@ impl SymbolicMemory {
         let blocks = self.blocks.clone();
         self.forget_cached_values(
             scope,
-            |pointer, value| {
-                if call_havoc_keeps_cell(
-                    pointer,
-                    value.cell_extent(),
-                    mutable_ranges,
-                    assumptions,
-                    kept,
-                    preserve_local_slots,
-                    &blocks,
-                ) || matches!(value, CachedValue::Cell(value)
-                    if caller_keeps_abstract_value(kept, pointer, value.program_type(), assumptions))
+            |pointer, value| match call_havoc_keeps_cell(
+                pointer,
+                value.cell_extent(),
+                mutable_ranges,
+                assumptions,
+                kept,
+                preserve_local_slots,
+                &blocks,
+            ) {
+                CallHavocCellRule::Separate => CachedValueFate::Kept,
+                rule if matches!(value, CachedValue::Cell(value)
+                    if caller_keeps_opaque_value(&rule, kept, pointer, value.program_type(), assumptions)) =>
                 {
                     CachedValueFate::Kept
-                } else {
-                    CachedValueFate::Forgotten
                 }
+                // The cached value is dropped as before; the edge records
+                // the member that holds it, and a load after the call is
+                // named across the edge at its pre-call value.
+                CallHavocCellRule::KeptByCaller if kept.is_some_and(|kept| kept.keeps_cells) => {
+                    CachedValueFate::Kept
+                }
+                CallHavocCellRule::KeptByCaller => CachedValueFate::Forgotten,
+                CallHavocCellRule::Dropped => CachedValueFate::Forgotten,
             },
             |run| {
                 if let Some(slots) = call_havoc_run_slots(mutable_ranges, run) {
@@ -8906,7 +8950,7 @@ impl SymbolicMemory {
         );
         for (pointer, (width, extent)) in entries {
             visited += 1;
-            let stays = call_havoc_keeps_cell(
+            match call_havoc_keeps_cell(
                 &pointer,
                 extent,
                 mutable_ranges,
@@ -8914,22 +8958,32 @@ impl SymbolicMemory {
                 kept,
                 true,
                 &before.blocks,
-            ) || before
-                .cells
-                .exact_stored_value(&pointer)
-                .is_some_and(|value| {
-                    caller_keeps_abstract_value(kept, &pointer, value.program_type(), assumptions)
-                });
-            if !stays {
-                dropped_initialized.push((pointer.clone(), width));
-                dropped_cells.push(pointer);
+            ) {
+                CallHavocCellRule::Separate => {}
+                rule if before
+                    .cells
+                    .exact_stored_value(&pointer)
+                    .is_some_and(|value| {
+                        caller_keeps_opaque_value(
+                            &rule,
+                            kept,
+                            &pointer,
+                            value.program_type(),
+                            assumptions,
+                        )
+                    }) => {}
+                CallHavocCellRule::KeptByCaller if kept.is_some_and(|kept| kept.keeps_cells) => {}
+                CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
+                    dropped_initialized.push((pointer.clone(), width));
+                    dropped_cells.push(pointer);
+                }
             }
         }
         let dropped_cells = dropped_cells.iter().collect::<Vec<_>>();
         let mut dropped_union_cells = Vec::new();
         for (key, value) in candidates.entries(&before.union_cells) {
             visited += 1;
-            if !call_havoc_keeps_cell(
+            match call_havoc_keeps_cell(
                 &key.0,
                 value.cell_extent(),
                 mutable_ranges,
@@ -8938,8 +8992,15 @@ impl SymbolicMemory {
                 true,
                 &before.blocks,
             ) {
-                dropped_initialized.push((key.0.clone(), key.1.byte_width()));
-                dropped_union_cells.push(key);
+                CallHavocCellRule::Separate => {}
+                CallHavocCellRule::KeptByCaller => {
+                    dropped_initialized.push((key.0.clone(), key.1.byte_width()));
+                    dropped_union_cells.push(key);
+                }
+                CallHavocCellRule::Dropped => {
+                    dropped_initialized.push((key.0.clone(), key.1.byte_width()));
+                    dropped_union_cells.push(key);
+                }
             }
         }
         crate::instrumentation::record_deterministic_work(visited);
@@ -8952,15 +9013,20 @@ impl SymbolicMemory {
             Arc::make_mut(&mut expected.heap)
                 .initialized
                 .forget_partial_values(Some((&candidates, &[])), |address, value| {
-                    call_havoc_keeps_cell(
-                        address,
-                        crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width())
+                    matches!(
+                        call_havoc_keeps_cell(
+                            address,
+                            crate::kernel::reasoning::nonzero_cell_access_width(
+                                value.byte_width(),
+                            )
                             .into(),
-                        mutable_ranges,
-                        assumptions,
-                        kept,
-                        true,
-                        &before.blocks,
+                            mutable_ranges,
+                            assumptions,
+                            kept,
+                            true,
+                            &before.blocks,
+                        ),
+                        CallHavocCellRule::Separate
                     )
                 });
         }
