@@ -187,22 +187,12 @@ impl PureFactContext {
             .lock()
             .expect("separation index");
         let index = cache.get_or_insert_with(Box::default);
-        let (Some(left_class), Some(right_class)) =
-            (graph.address_class(&left), graph.address_class(&right))
-        else {
-            return;
-        };
+        let left = graph.register_address(&left);
+        let right = graph.register_address(&right);
         index.advance(graph);
-        let key = pair(
-            graph.address_class_root(left_class),
-            graph.address_class_root(right_class),
-        );
-        index.attach(key, fact.clone());
-        index.attach_exact_fact(
-            fact,
-            graph.address_class_root(left_class),
-            graph.address_class_root(right_class),
-        );
+        let (left, right) = (graph.address_class(left), graph.address_class(right));
+        index.attach(pair(left, right), fact.clone());
+        index.attach_exact_fact(fact, left, right);
     }
 
     /// One stated authority for exactly these two physical byte intervals.
@@ -238,16 +228,16 @@ impl PureFactContext {
             .expect("separation index");
         let index = cache.as_deref_mut()?;
         let (left, right) = (
-            graph.address_class(&left.start_pointer())?,
-            graph.address_class(&right.start_pointer())?,
+            graph.register_address(&left.start_pointer()),
+            graph.register_address(&right.start_pointer()),
         );
         if synchronize {
             index.advance(graph);
         }
         let current_key = |left, right, left_bytes, right_bytes| {
             span_key(
-                graph.address_class_root(left),
-                graph.address_class_root(right),
+                graph.address_class(left),
+                graph.address_class(right),
                 left_bytes,
                 right_bytes,
             )
@@ -272,8 +262,8 @@ impl PureFactContext {
                 return None;
             };
             let (a_class, b_class) = (
-                graph.address_class(&a.start_pointer())?,
-                graph.address_class(&b.start_pointer())?,
+                graph.register_address(&a.start_pointer()),
+                graph.register_address(&b.start_pointer()),
             );
             let source = current_key(a_class, b_class, fixed_span_bytes(a)?, fixed_span_bytes(b)?);
             let target = current_key(left, right, left_bytes, right_bytes);
@@ -298,15 +288,10 @@ impl PureFactContext {
         let Some(index) = cache.as_deref_mut() else {
             return Vec::new();
         };
-        let (Some(left), Some(right)) = (graph.address_class(left), graph.address_class(right))
-        else {
-            return Vec::new();
-        };
+        let left = graph.register_address(left);
+        let right = graph.register_address(right);
         index.advance(graph);
-        let key = pair(
-            graph.address_class_root(left),
-            graph.address_class_root(right),
-        );
+        let key = pair(graph.address_class(left), graph.address_class(right));
         index
             .pairs
             .get(&key)

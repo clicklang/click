@@ -35,7 +35,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// followed by reads in its continuation. The final reader ends the result. A slot read
 /// through its address, written by another operation, or live across a
 /// control-flow edge where other paths can enter still needs storage.
-/// A box or an enum can also be retained for an assignment or a field drop.
+/// A thin reference can be a direct call's saved receiver. A box or an
+/// enum can also be retained for an assignment or a field drop.
 /// A scalar no one reads, as `let _ = a / b` writes, has no final reader: its
 /// producers evaluate it for its checks.
 pub(in crate::languages::rust) fn scalar_expression_operands(
@@ -186,13 +187,22 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
             }
             if !local.value_type.is_scalar() {
                 let [producer] = producers else { return None };
-                if !owner {
-                    return None;
-                }
                 let S::Assign { value, .. } = &mir.blocks[producer.block].statements[producer.statement]
                 else { return None };
                 let reader = &mir.blocks[last.block];
                 let supported = match reader.statements.get(last.statement) {
+                    // Receiver evaluation precedes the other arguments,
+                    // which can themselves contain observer calls.
+                    None if matches!(local.value_type, Type::Reference { .. })
+                        && !local.value_type.is_wide_reference()
+                        && first == last
+                        && matches!(&reader.terminator,
+                            T::Call { function: MirCallee::Direct(_), arguments, .. }
+                            if matches!(arguments.first(), Some(E::Local { name: arg }) if arg == name)) =>
+                    {
+                        matches!(value, E::Local { .. } | E::Borrow { .. })
+                    }
+                    _ if !owner => false,
                     Some(S::Assign { value: E::Local { name: source }, .. }) if first == last && source == name => {
                         matches!(value, E::Local { .. } | E::Field { .. } | E::CallResult { .. } | E::EnumConstruct { .. })
                     }
@@ -4148,14 +4158,14 @@ fn tested_then_read(
 }
 
 /// Recover the written Vec receiver of a compiler-selected slice call.
-/// Only eliminate a single-use anonymous conversion immediately preceding
-/// the call. Never reorder a receiver across evaluation of an argument.
+/// Keep receiver evaluation before argument evaluation, including when
+/// an argument calls an observer. Return the splits of existing handles.
 pub(super) fn vector_receivers(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
     methods: &BTreeMap<String, super::out::Function>,
-) -> Result<(), String> {
+) -> Result<Vec<usize>, String> {
     let core = |term: &T| {
         let T::Call {
             function: MirCallee::Direct(name),
@@ -4168,6 +4178,7 @@ pub(super) fn vector_receivers(
     };
     let mut calls = BTreeMap::new();
     let mut native = BTreeSet::new();
+    let mut conversions = BTreeSet::new();
     for (id, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         match core(&block.terminator) {
@@ -4178,6 +4189,9 @@ pub(super) fn vector_receivers(
                 calls.insert(id, "Vec::deref_mut");
             }
             Some("Vec::deref" | "Vec::deref_mut") => {
+                if let Some(dest) = call_destination(&block.terminator) {
+                    conversions.insert(dest.clone());
+                }
                 if let T::Call {
                     function: MirCallee::Direct(name),
                     ..
@@ -4191,7 +4205,7 @@ pub(super) fn vector_receivers(
         }
     }
     if calls.is_empty() && native.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // Native slice reborrows retain the wide reference's metadata.
     // Count this receiver as a read of the underlying temporary. The
@@ -4208,6 +4222,7 @@ pub(super) fn vector_receivers(
     }
     let mut reads = BTreeMap::new();
     let mut named = BTreeSet::new();
+    let mut mentions = BTreeMap::<MirLocalId, usize>::new();
     let mut incoming = vec![0; blocks.len()];
     let mut producers = BTreeMap::new();
     let mut assigned = BTreeSet::new();
@@ -4216,7 +4231,9 @@ pub(super) fn vector_receivers(
         count_incoming_edges(&block.terminator, &mut incoming);
         for statement in &block.statements {
             if !is_storage_or_site(statement) {
-                named.extend(mentioned_locals(statement));
+                for local in mentioned_locals(statement) {
+                    *mentions.entry(local).or_default() += 1;
+                }
             }
         }
         terminator_uses(&block.terminator, &mut reads, &mut named);
@@ -4226,43 +4243,135 @@ pub(super) fn vector_receivers(
             ..
         } = &block.terminator
         {
-            if !assigned.insert(local) {
+            if !assigned.insert(local.clone()) {
                 named.insert(local.clone());
             }
             producers.insert(*target, (id, local.clone()));
         }
     }
     let mut removed = BTreeSet::new();
+    let mut nested = Vec::new();
+    let mut captured = BTreeMap::new();
     for (id, expected) in calls {
         let refused = || super::unsupported("optional access without an immediate vector receiver");
-        let (prior, local) = producers.remove(&id).ok_or_else(refused)?;
-        if incoming[id] != 1
-            || prior == id
+        let T::Call { arguments, .. } = &blocks[id].terminator else {
+            unreachable!()
+        };
+        let receiver = match arguments.first() {
+            Some(E::Local { name }) => Some(name),
+            _ => None,
+        };
+        // A straight-line argument can call an observer between the
+        // receiver conversion and the access. Each such call has one
+        // successor, so a walk for another access cannot revisit it.
+        let mut first = id;
+        while let Some(&(prior, _)) = producers.get(&first)
+            && incoming[first] == 1
+            && let T::Call {
+                function: MirCallee::Direct(name),
+                ..
+            } = &blocks[prior].terminator
+            && methods
+                .get(name)
+                .and_then(super::super::standard_library::LoanObserver::resolve)
+                .is_some()
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            first = prior;
+        }
+        // Generic slice handles can have one private copy at the start
+        // of argument evaluation. Native slices reborrow the conversion
+        // directly. An unrelated slice refers to an existing split.
+        let copied = if first != id
+            && let Some((prior, local)) = producers.get(&first)
+            && core(&blocks[*prior].terminator) == Some(expected)
+        {
+            result_copy(&blocks[first], local).filter(|(copy, _)| receiver == Some(copy))
+        } else {
+            None
+        };
+        if copied.is_none()
+            && !receiver.is_some_and(|r| conversions.contains(r))
+            && matches!(
+                core(&blocks[id].terminator),
+                Some("Vec::split_at" | "Vec::split_at_mut")
+            )
+        {
+            nested.push(id);
+            continue;
+        }
+        let (prior, local) = producers.remove(&first).ok_or_else(refused)?;
+        if incoming[first] != 1
+            || prior == first
             || !temporaries.contains(&local)
             || named.contains(&local)
-            || reads.get(&local) != Some(&1)
             || core(&blocks[prior].terminator) != Some(expected)
-            || !blocks[id].statements.iter().all(is_storage_or_site)
         {
             return Err(refused());
         }
-        let T::Call { arguments, .. } = &blocks[prior].terminator else {
+        let T::Call {
+            function: MirCallee::Direct(name),
+            arguments,
+            ..
+        } = &blocks[prior].terminator
+        else {
             unreachable!()
         };
-        let [receiver] = arguments.as_slice() else {
+        let [value] = arguments.as_slice() else {
             return Err(refused());
         };
-        let receiver = receiver.clone();
-        let T::Call { arguments, .. } = &mut blocks[id].terminator else {
-            unreachable!()
-        };
-        if !matches!(arguments.first(),Some(E::Local{name}) if name==&local) {
-            return Err(refused());
+        let value = value.clone();
+        if let Some((copy, pos)) = copied {
+            if !temporaries.contains(&copy)
+                || named.contains(&copy)
+                || assigned.contains(&copy)
+                || mentions.get(&local) != Some(&1)
+                || mentions.get(&copy) != Some(&1)
+                || reads.contains_key(&local)
+                || reads.get(&copy) != Some(&1)
+            {
+                return Err(refused());
+            }
+            let [parameter] = methods[name].parameters.as_slice() else {
+                return Err(refused());
+            };
+            captured.insert(copy, parameter.value_type.clone());
+            let S::Assign { value: dest, .. } = &mut blocks[first].statements[pos] else {
+                unreachable!()
+            };
+            *dest = value;
+            removed.insert(local);
+        } else {
+            if receiver != Some(&local)
+                || mentions.contains_key(&local)
+                || reads.get(&local) != Some(&1)
+            {
+                return Err(refused());
+            }
+            if first == id {
+                if !blocks[id].statements.iter().all(is_storage_or_site) {
+                    return Err(refused());
+                }
+                let T::Call { arguments, .. } = &mut blocks[id].terminator else {
+                    unreachable!()
+                };
+                arguments[0] = value;
+                removed.insert(local);
+            } else {
+                // Save the vector pointer where the conversion ran. A
+                // later argument must never cause it to be re-evaluated.
+                let [parameter] = methods[name].parameters.as_slice() else {
+                    return Err(refused());
+                };
+                captured.insert(local.clone(), parameter.value_type.clone());
+                blocks[prior].statements.push(S::Assign {
+                    target: E::Local { name: local },
+                    value,
+                });
+            }
         }
-        arguments[0] = receiver;
-        blocks[prior].terminator = T::Goto { target: id };
+        blocks[prior].terminator = T::Goto { target: first };
         native.remove(&prior);
-        removed.insert(local);
     }
     if !native.is_empty() {
         return Err(super::unsupported(
@@ -4270,7 +4379,12 @@ pub(super) fn vector_receivers(
         ));
     }
     remove_local_storage(locals, blocks, &removed);
-    Ok(())
+    for local in locals {
+        if let Some(ty) = captured.remove(&local.name) {
+            local.value_type = ty;
+        }
+    }
+    Ok(nested)
 }
 
 fn count_incoming_edges(terminator: &T, counts: &mut [usize]) {

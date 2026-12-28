@@ -3261,7 +3261,8 @@ carried across a loop header is unsupported.
 ### Computed indices and midpoints
 
 An element loan or split can return through a helper that computes its
-index or midpoint from `usize` parameters and literals. For example,
+index or midpoint from `usize` parameters, literals and the entry lengths
+of vector parameters. For example,
 
 ```rust
 pub fn next_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
@@ -3293,11 +3294,38 @@ Click follows single definitions and copies and preserves the grouping of
 `+`, `-`, `*`, `/` and `%` on `usize`. Rust's overflow and zero-divisor
 checks remain in the function performing the arithmetic. After composing
 helpers, one calculation can contain at most 16 nested operations and 512
-operations in total. Reassigned or mutably borrowed inputs, multiple
-definitions, loads through references and call results cannot supply an
-escaping index. For a computed input such as the vector length,
-`take_stride` reads `v.len()` once in the caller and passes that value
-to `stride_mut`.
+operations in total.
+
+An index or midpoint may use `Vec::len` in the callee. For example,
+
+```rust
+pub fn middle<T>(v: &Vec<T>) -> &T {
+    &v[v.len() / 2]
+}
+
+pub fn tail_mut<T>(v: &mut Vec<T>) -> &mut [T] {
+    let mid = v.len() / 2;
+    v.split_at_mut(mid).1
+}
+```
+
+The [shared and mutable proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/observed-origins/ranges.click)
+use `0u64 < v.len()` when selecting an element. The split itself allows an
+empty vector. The callee proves the loan's resource clauses using the
+entry length. A caller saves that length at the call, even when the
+observation and the borrow use different parameters. In `take_saved`,
+the callee grows `other` before returning a reference to the selected
+`Option<Box<T>>` in `v`. The writeback index is still `old(other.len())`.
+
+The entry read appears in the caller's proof as a `Vec::len` call before
+the helper call. To select the helper by name, `take_middle` uses
+`call(ranges::middle_mut<core::option::Option<Box<T>>>, 0).entry`.
+Its proof binds the returned slot with `let { result: slot } = step();`.
+
+Reassigned or mutably borrowed scalar inputs, multiple definitions,
+arbitrary loads and unregistered calls cannot supply an escaping index.
+For other calculations the caller can pass a computed `usize` to the
+helper, as in `take_stride`.
 
 ## Tuples
 
