@@ -468,22 +468,20 @@ pub(super) fn derive_reference_authority(
         output.push(source[at].clone());
     };
     let mut index = 0;
-    // The type an inherent `impl` block's receivers refer to, until the
-    // block's closing brace.
-    let mut receiver: Option<(Vec<Token>, usize)> = None;
+    // Keep the receiver type until the end of its implementation.
+    let mut receiver: Option<(&[Spanned], usize)> = None;
     while index < source.len() {
         if receiver.as_ref().is_some_and(|(_, close)| index > *close) {
             receiver = None;
         }
-        if inherent_impl_at(&source, index)
-            && let Some(open) = (index..source.len()).find(|&at| source[at].0 == Token::LBrace)
+        if let Some(start) = receiver_start(&source, index)
+            && let Some(open) = (start..source.len()).find(|&at| source[at].0 == Token::LBrace)
             && let Some(close) = matching(&source, open)
+            && (start == index + 1
+                || super::rust_type_resources::signature_type(&source[start..open])
+                    .is_some_and(|name| enum_types.contains_key(&name)))
         {
-            let path = source[index + 1..open]
-                .iter()
-                .map(|(token, _)| token.clone())
-                .collect();
-            receiver = Some((path, close));
+            receiver = Some((&source[start..open], close));
             for at in index..=open {
                 copy(&mut output, &mut moved, at);
             }
@@ -521,7 +519,7 @@ pub(super) fn derive_reference_authority(
                 Types {
                     structs: struct_layouts,
                     enums: enum_types,
-                    receiver: receiver.as_ref().map(|(path, _)| path.as_slice()),
+                    receiver: receiver.map(|(path, _)| path),
                 },
                 &mut output,
             )?
@@ -545,6 +543,22 @@ pub(super) fn derive_reference_authority(
         })
         .unzip();
     Ok((tokens, positions, moved))
+}
+
+/// A Drop implementation borrows its enum in just the same way as a
+/// function taking an explicit mutable reference to that enum.
+fn receiver_start(source: &[Spanned], index: usize) -> Option<usize> {
+    if inherent_impl_at(source, index) {
+        return Some(index + 1);
+    }
+    if !is_ident(source.get(index), "impl") {
+        return None;
+    }
+    let mut at = index + 1;
+    if matches!(source.get(at), Some((Token::LessThan, _))) {
+        at = matching(source, at)? + 1;
+    }
+    (is_ident(source.get(at), "Drop") && is_ident(source.get(at + 1), "for")).then_some(at + 2)
 }
 
 /// `impl Type {`: an inherent `impl` block, which names no trait and no
@@ -688,8 +702,8 @@ fn rewrite_function(
 struct Types<'a> {
     structs: &'a BTreeMap<String, RecordLayout>,
     enums: &'a BTreeMap<String, crate::kernel::TypeParameterName>,
-    /// The type of `self` in an inherent `impl` block.
-    receiver: Option<&'a [Token]>,
+    /// The type of a receiver in an inherent or Drop implementation.
+    receiver: Option<&'a [Spanned]>,
 }
 
 /// Collects type parameters bounded by `Fn`, `FnMut`, or `FnOnce` in a generic
@@ -788,7 +802,15 @@ fn reference_parameter(
             _ => return None,
         };
         let receiver = types.receiver?;
-        let referent = record_referent(receiver, types)?;
+        let tokens = receiver
+            .iter()
+            .map(|(token, _)| token.clone())
+            .collect::<Vec<_>>();
+        let referent = if imported_value(receiver, types) {
+            Referent::Enum(tokens)
+        } else {
+            record_referent(&tokens, types)?
+        };
         return Some(ReferenceParameter {
             name: "self".into(),
             grant: Grant::Reference { mutable, referent },
