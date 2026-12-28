@@ -4329,3 +4329,4 @@ generated in resource bodies. Speed not measured.
 - 17:26 (real, 12-28): ITEM 19 READY: a949d057d5 (w-entry, pr-entry-restrictions-test).
 - 17:27 (real, 12-28): w-423 8e07400afe (419+423 on 11bbb1953e) Clippy ok; w-419 770eb3b7cc fmt ok.
 - 17:32 (real, 12-28): 445 no wrong value (UB only). 436 cheaper design ok'd to write locally after 445's measurement (150-250 lines; est. >=150 of 187 return). 430 gate running.
+- 17:35 (real, 12-28): 437 narrow 4c35355d31 (trial): 0 of 999 correct lost; 4 mdtests lost in the wide run, fixed; rbtree + corpus + lane 7's sets running; cJSON/json-c/Bitcoin NOT covered (nor in lane 12's earlier corpus run). Size net of 430 unknown.
