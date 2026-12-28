@@ -1005,7 +1005,8 @@ pub fn lower_composite_resource_contained(
     let assumptions = &assumptions
         .clone()
         .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads();
+        .prefer_symbolic_external_loads()
+        .read_body_cells_from_storage();
     let mut budget = ExecutionBudget::beside_live_state();
     let (_, members) = definition
         .selected_members(&state, assumptions)
