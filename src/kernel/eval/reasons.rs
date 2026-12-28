@@ -18,6 +18,10 @@ thread_local! {
     static COPIES: RefCell<BTreeMap<Variable, Rc<(Address, Address, i64, ExecutionState)>>> = const { RefCell::new(BTreeMap::new()) };
     /// The cells a pass read at each head still being checked.
     static PENDING: RefCell<BTreeMap<ProgramPointId, BTreeSet<Address>>> = const { RefCell::new(BTreeMap::new()) };
+    /// What a loop's measure reads at its head.
+    static MEASURED: RefCell<BTreeMap<ProgramPointId, BTreeSet<Variable>>> = const { RefCell::new(BTreeMap::new()) };
+    /// What every pass knows at each head.
+    static HEAD_FACTS: RefCell<BTreeMap<ProgramPointId, Rc<Vec<Proposition>>>> = const { RefCell::new(BTreeMap::new()) };
     static ENTERED: RefCell<BTreeMap<ProgramPointId, u64>> = const { RefCell::new(BTreeMap::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
@@ -119,6 +123,28 @@ pub(in crate::kernel) fn entered(head: &ExecutionState, first_variable: u64) {
         ENTERED.with(|all| { all.borrow_mut().insert(id, first_variable); });
     }
 }
+/// `measure` mentions what the loop's `decreases` reads at `head`. Every pass
+/// owes a smaller one, so no later pass has the same value of its variable.
+pub(in crate::kernel) fn measured(head: &ExecutionState, measure: &Proposition) {
+    if !on() { return; }
+    let Some(id) = head.program_point_id() else { return };
+    let mut variables = BTreeSet::new();
+    crate::kernel::reasoning::collect_proposition_bitvector_variables(measure, &mut variables);
+    let text = format!("{measure:?}");
+    if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGM {variables:?} {text}"); }
+    if !["Application", "Algebraic", "Load", "Model", "Field"].iter().any(|part| text.contains(part)) {
+        MEASURED.with(|all| { all.borrow_mut().insert(id, variables); });
+    }
+}
+pub(in crate::kernel) fn head_facts(heads: [&ExecutionState; 3], facts: &[Proposition]) {
+    if !on() { return; }
+    let facts = Rc::new(facts.to_vec());
+    for head in heads {
+        if let Some(id) = head.program_point_id() {
+            HEAD_FACTS.with(|all| { all.borrow_mut().insert(id, facts.clone()); });
+        }
+    }
+}
 fn varies(first: u64, variable: Variable) -> bool {
     (first..ExecutionBudget::KERNEL_VARIABLE_CEILING).contains(&variable.0) || LOAD_VARIABLE_RANGE.contains(&variable.0)
 }
@@ -132,7 +158,8 @@ fn base_varies(first: u64, base: &AddressBase) -> bool {
     }
 }
 /// `cell` as another pass names it, and whether that differs.
-fn in_another_pass(first: u64, cell: &Address) -> (Address, bool) {
+fn in_another_pass(first: u64, cell: &Address) -> (Address, bool, Vec<(Variable, KernelTerm)>) {
+    let mut renamed = Vec::new();
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::collect_pointer_offset_bitvector_variables(&cell.offset, &mut variables);
     let mut other = cell.clone();
@@ -140,13 +167,54 @@ fn in_another_pass(first: u64, cell: &Address) -> (Address, bool) {
     // The next pass may hold any pointer there, this pass's other ones too.
     if differs {
         other = Address::new(AddressBase::Symbolic(Variable(5_899_999_999)), AddressOffset::constant(0));
-        return (other, true);
+        return (other, true, renamed);
     }
     for (at, variable) in variables.into_iter().filter(|variable| varies(first, *variable)).enumerate() {
         differs = true;
-        other = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(&other, variable, &KernelTerm::variable(crate::kernel::KernelType::Program(crate::kernel::MachineIntegerType::Int32.program_type()), Variable(5_900_000_000 + at as u64)));
+        let name = KernelTerm::variable(crate::kernel::KernelType::Program(crate::kernel::MachineIntegerType::Int32.program_type()), Variable(5_900_000_000 + at as u64));
+        other = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(&other, variable, &name);
+        renamed.push((variable, name));
     }
-    (other, differs)
+    (other, differs, renamed)
+}
+/// `facts` with what every pass knows at the head, said of another pass.
+fn with_head_facts(first: u64, ids: &BTreeSet<ProgramPointId>, renamed: &[(Variable, KernelTerm)], facts: &PureFactContext) -> PureFactContext {
+    let known = HEAD_FACTS.with(|all| ids.iter().find_map(|id| all.borrow().get(id).cloned()));
+    let mut facts = facts.clone();
+    for fact in known.iter().flat_map(|known| known.iter()) {
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_proposition_bitvector_variables(fact, &mut variables);
+        variables.retain(|variable| varies(first, *variable));
+        // What it says of memory was read in this pass.
+        if variables.is_empty() || !variables.iter().all(|variable| renamed.iter().any(|(from, _)| from == variable)) || format!("{fact:?}").contains("Load") {
+            continue;
+        }
+        let said = renamed.iter().fold(fact.clone(), |fact, (from, to)| crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(&fact, *from, to));
+        if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGH {said:?}"); }
+        facts = facts.assume_proposition(said);
+    }
+    facts
+}
+/// Whether `cell` is another cell in every later pass: its index is one value
+/// plus a constant, and that value is all that changes in the loop's measure.
+fn visited_once(first: u64, ids: &BTreeSet<ProgramPointId>, cell: &Address) -> bool {
+    let measured = MEASURED.with(|all| ids.iter().find_map(|id| all.borrow().get(id).cloned())).unwrap_or_default();
+    let mut measured = measured.into_iter().filter(|variable| varies(first, *variable));
+    let (Some(measured), None) = (measured.next(), measured.next()) else { return false };
+    let mut open = vec![cell.offset.clone()];
+    let mut found = 0;
+    while let Some(part) = open.pop() {
+        let index = match part.view() {
+            OffsetView::Add(left, right) => { open.extend([left.clone(), right.clone()]); continue }
+            OffsetView::Int32Scaled { index, byte_width } if byte_width.abs() >= 8 => index_and_constant(index.operand_view()).0.variable() == Some(&measured),
+            OffsetView::Int64Scaled { index, byte_width, .. } if byte_width.abs() >= 8 => index_and_constant(index.operand_view()).0.variable() == Some(&measured),
+            _ => false,
+        };
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_pointer_offset_bitvector_variables(&part, &mut variables);
+        if index { found += 1 } else if variables.iter().any(|variable| varies(first, *variable)) { return false }
+    }
+    found == 1
 }
 fn cells_apart(left: &Address, other: &Address, facts: &PureFactContext) -> bool {
     let constant = |cell: &Address| match cell.offset.view() { OffsetView::Constant(at) => Some(at), _ => None };
@@ -208,7 +276,7 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         if seen.len() > 64 {
             return true;
         }
-        let (other, differs) = in_another_pass(first, cell);
+        let (other, differs, renamed) = in_another_pass(first, cell);
         if !differs {
             if left_freed(cell) {
                 return true;
@@ -225,7 +293,9 @@ pub(in crate::kernel) fn next_pass_uses_freed(heads: [&ExecutionState; 3], end: 
         let Some((left, ranges)) = left else { return true };
         crate::instrumentation::record_deterministic_work(left.len() + ranges.len());
         let anywhere = base_varies(first, &cell.base);
-        if left.iter().any(|left| anywhere || !cells_apart(left, &other, facts))
+        let facts = &with_head_facts(first, &ids, &renamed, facts);
+        let once = !anywhere && visited_once(first, &ids, cell);
+        if left.iter().any(|left| anywhere || !(once && left == cell) && !cells_apart(left, &other, facts))
             || ranges.iter().any(|range| anywhere || crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(range, &other, 8, facts).is_none())
         {
             return true;

@@ -1239,6 +1239,7 @@ impl LoopPreservationContext {
         definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) -> Option<String> {
+        crate::kernel::eval::reasons::head_facts([&self.head.top, &self.head.body, &self.head.guard], &self.pure_facts);
         super::loops::unabstracted_loop_write(&self.head, function, state, definitions, assumptions)
     }
 

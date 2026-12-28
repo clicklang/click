@@ -4988,6 +4988,9 @@ pub(super) fn collect_loop_ranking_obligations(
         &pre,
         ranking_measures,
     )?;
+    if let [measure] = &*pre {
+        super::eval::reasons::measured(iteration_entry_state, &crate::kernel::termination::ranking_nonnegative_proposition(measure));
+    }
     obligations.push(
         ProofObligation::verification_condition(decrease)
             .with_introductions(LoweringIntroductions::new())
