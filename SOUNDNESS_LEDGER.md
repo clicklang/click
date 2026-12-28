@@ -4081,3 +4081,4 @@ generated in resource bodies. Speed not measured.
 - 06:04 (real, 12-28): 419 ON HOLD (lane 17): zero-count resource (owns k of R(q), k == 0) counts as showing q live (partly on master already); lane 19 fixes. First commit held: 400 -> 13 of ~650 false (13 also on master: (int *)u[k] == q).
 - 06:12 (real, 12-28): #8133 merged. 419: lane 17's 8,998 old programs unchanged; only the zero-count hole holds it.
 - 06:14 (real, 12-28): label fix e66891e4b5 tested, NEXT LIST. Lane 20 attacks #8129/#8136 while waiting.
+- 06:14 (real, 12-28): NEW hashes (lane 29) on 4c4b570bc9: 380 21b9090226; stored+381 bdbc3b18cf (138 lines, closes the put shape: a call shown to give back one block freed the others). Gates running; lane 26 then recounts. Known limit: resource not naming the block (tok(k)) refused.
