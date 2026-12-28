@@ -4092,3 +4092,4 @@ generated in resource bodies. Speed not measured.
 - 06:36 (real, 12-28): LOCK RULE 65141e7856 HELD (lane 17): 2 false programs (guard on a resource field read at entry though it means exit, wrong value; zero-count resource counts as held) + a hang on owns p[n..n]. Page waits. Lane 17 then sweeps master for zero-count 'held' checks.
 - 06:40 (real, 12-28): panic fix 0f8ec9713 and row 422 c3df6e36c7 (63 lines, 0 lost of 834) done LOCALLY in lane 27; push needs USER yes. Row 424 opened (421 found). ASKED USER: A cJSON access, C log change PR, D session 27 may push its branches + panic fix PR, E label fix PR (lane 20 e66891e4b5).
 - 06:41 (real, 12-28): OPENED #8137 (thread-join), auto-merge.
+- 06:42 (real, 12-28): 422 PR text saved (pr-stale-copy-before-null-check). 422 needs the push yes, then lane 20's attack; it's a small soundness fix (standing approval once pushed and attacked).
