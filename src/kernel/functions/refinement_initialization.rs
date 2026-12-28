@@ -191,6 +191,7 @@ pub(super) fn refinement_preserves_initialization(
         function_post,
         function,
         &[],
+        &ResourceContext::new(),
         &mut returned,
         assumptions,
         budget,

@@ -4679,6 +4679,20 @@ impl PureFactContext {
         self.equality_graph.states_equality_by_index_from(root)
     }
 
+    /// Whether a stated pointer equality names any address computed by an
+    /// index.
+    pub(in crate::kernel) fn states_equality_by_index(&self) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.has_pointers_stated_by_index()
+    }
+
+    /// The addresses computed from `root` by an index that stated pointer
+    /// equalities name. Visits those alone.
+    pub(in crate::kernel) fn pointers_stated_by_index_from(&self, root: &Address) -> Vec<Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.pointers_stated_by_index_from(root)
+    }
+
     /// The pointers that stated equalities name in `pointer`'s class, or none
     /// when `classes` already holds the class.
     pub(in crate::kernel) fn stated_pointers_in_new_class(

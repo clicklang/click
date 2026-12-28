@@ -509,11 +509,22 @@ impl InitializedBytes {
         &mut self,
         pointer: &Address,
         size: u32,
+        keep: impl FnMut(&Address, u32) -> bool,
+    ) -> bool {
+        self.forget_around_unless(pointer, (0, i64::from(size)), keep)
+    }
+
+    /// The same for the bytes from `first` to `last` counted from `pointer`.
+    pub(crate) fn forget_around_unless(
+        &mut self,
+        pointer: &Address,
+        (first, last): (i64, i64),
         mut keep: impl FnMut(&Address, u32) -> bool,
     ) -> bool {
         let object = pointer.object_base();
         let (stem, start) = offset_stem_and_constant(&pointer.offset);
-        let end = start.saturating_add(i64::from(size));
+        let end = start.saturating_add(last);
+        let start = start.saturating_add(first);
         let mut kept = Vec::new();
         let mut forgotten = Vec::new();
         for (at, length) in object_entries(&self.entries, &object) {

@@ -5336,6 +5336,20 @@ pub(in crate::kernel) fn indexed_byte_bounds(
     Some((start, end))
 }
 
+/// The least and greatest values of `offset`, a sum of scaled indices and a
+/// constant, as the facts bound them.
+pub(in crate::kernel) fn byte_offset_bounds(
+    offset: &AddressOffset,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let (atoms, shift) =
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(offset);
+    atoms.iter().try_fold((shift, shift), |(low, high), atom| {
+        let (first, last) = scaled_index_bounds(atom, assumptions)?;
+        Some((low.checked_add(first)?, high.checked_add(last)?))
+    })
+}
+
 /// The least and greatest byte offsets one scaled index gives.
 pub(super) fn scaled_index_bounds(
     atom: &AddressOffset,
@@ -6051,6 +6065,29 @@ impl SymbolicMemory {
         changed
     }
 
+    /// [`Self::forget_written_record`] under the names equalities give the
+    /// bytes by an index, as `x == p + j` does for those at `p + 4`. Where the
+    /// facts leave the index open, evidence goes for every byte it may put
+    /// there, but what `keep` says is held elsewhere stays.
+    pub(in crate::kernel) fn forget_written_records_by_index(
+        &mut self,
+        start: &Address,
+        size: u32,
+        keep: impl Fn(&Address, u32) -> bool,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let mut changed = false;
+        for (name, low, high) in crate::kernel::functions::spellings_by_index(start, assumptions) {
+            let mut record = self.heap.initialized.clone();
+            let bytes = (low, high.saturating_add(i64::from(size)));
+            if record.forget_around_unless(&name, bytes, &keep) {
+                std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// [`Self::forget_written_record`] for whole ranges, each under every
     /// address the facts state equal to its own. A footprint no clause names
     /// may be anywhere but in what `kept` still holds, so it drops all other
@@ -6133,6 +6170,7 @@ impl SymbolicMemory {
                     changed = true;
                 }
             }
+            changed |= self.forget_written_records_by_index(&start, span, is_kept, assumptions);
         }
         changed
     }
@@ -10744,6 +10782,23 @@ impl SymbolicMemory {
         }
         if let Some(offset) = pointer.offset.as_const() {
             return self.written_interval(&pointer.base, offset, offset + i64::from(byte_width));
+        }
+        // Bytes under another pointer are recorded from it, so an index the
+        // facts bound is looked up from there.
+        let object = pointer.object_base();
+        if object.offset.as_const().is_none() {
+            let place = pointer
+                .offset_from_base(&object)
+                .filter(|place| place.as_const().is_none())
+                .and_then(|place| byte_offset_bounds(&place, assumptions));
+            return place.is_some_and(|(first, last)| {
+                let bytes = (last.checked_sub(first))
+                    .and_then(|span| span.checked_add(i64::from(byte_width)))
+                    .and_then(|bytes| u32::try_from(bytes).ok());
+                let first = AddressOffset::constant(first);
+                let start = object.with_offset(AddressOffset::add(object.offset.clone(), first));
+                bytes.is_some_and(|bytes| self.has_initialized_bytes_at(&start, bytes))
+            });
         }
         indexed_byte_bounds(pointer, byte_width, assumptions).is_some_and(|(start, end)| {
             start < end && self.written_interval(&pointer.base, start, end)

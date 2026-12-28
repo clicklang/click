@@ -5649,6 +5649,7 @@ fn execute_verified_function_applications_with_suspension(
                 &output_resource_state,
                 interface,
                 &transfer.consumed_footprint,
+                &transfer.caller_resources_after_requirements,
                 &mut post_state,
                 &effective_assumptions,
                 budget,
@@ -16100,6 +16101,7 @@ fn initialize_produced_memory(
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
     consumed_footprint: &[MemoryRange],
+    kept: &ResourceContext,
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -16108,6 +16110,13 @@ fn initialize_produced_memory(
     // The body, or the implementation of a refinement, showed the clauses it
     // produces.
     let established = reading_returned_clauses(assumptions).assume_entry_clause_spans();
+    // What the caller went on holding through the call.
+    let is_kept = |at: &Address, bytes: u32| {
+        let extent = crate::kernel::AccessExtent::Bytes(bytes);
+        assumptions
+            .readable_member_holding_access(kept, at, extent)
+            .is_some()
+    };
     let mut memory = post_state.memory().clone();
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
@@ -16197,6 +16206,7 @@ fn initialize_produced_memory(
                     let span = range
                         .constant_byte_count()
                         .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+                    memory.forget_written_records_by_index(&taken, span, is_kept, assumptions);
                     for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
                         memory = memory.without_written_record(&spelling, span);
                         // The record of a value of unknown size covers only its
@@ -16210,6 +16220,7 @@ fn initialize_produced_memory(
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
+            memory.forget_written_records_by_index(&start, span, is_kept, assumptions);
             // Bytes of the clause that left the object unwritten change nothing
             // of what its record says.
             if byte_span.is_none()
@@ -27457,6 +27468,7 @@ pub(in crate::kernel) use unwritten_overlap::{
     cell_is_unwritten_through_an_alias, constant_range_holds_access,
     loop_body_loses_written_padding, padded_object_spellings, read_may_meet_unwritten_object,
     read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
+    spellings_by_index,
 };
 
 #[cfg(test)]
