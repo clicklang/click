@@ -7853,6 +7853,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                 contains,
                 facts,
             )
+            .with_program_resource_arms(body.payloads.clone())
             .with_facts_read_counts(facts_read_counts)
             .with_authorized(definition.is_authorized())
             // A field-bearing abstract resource's body is empty, and no proof
