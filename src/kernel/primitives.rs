@@ -8911,12 +8911,14 @@ impl RuntimeError {
     }
 
     /// Whether evaluating or admitting the declared entry resources identified a
-    /// violation of a contract rule.
+    /// violation of a contract rule, or a value the contract does not state
+    /// enough to evaluate.
     pub fn is_contract_entry_resource_error(&self) -> bool {
         self.missing_contract_read().is_some()
             || matches!(
                 self,
                 Self::InvalidContractResource(_)
+                    | Self::UnsuppliedResourceValue(_)
                     | Self::OverlappingOwnedMemoryResources { .. }
                     | Self::OverlappingContractInputView { .. }
             )
