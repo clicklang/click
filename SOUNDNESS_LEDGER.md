@@ -4021,3 +4021,4 @@ generated in resource bodies. Speed not measured.
 - 02:41 (real, 12-28): #8125 (user) attacked by lane 17: only take(c) (410) newly accepted, 0 of ~7,000 others; nothing newly refused. 46/95 hole is wider: consumed resource giving back uninitialized(...), in loops/ifs (14 of 1,098) -> lane 13 has it. 410: stale entry value in a loop invariant accepted (no false result) -> lane 14.
 - 02:43 (real, 12-28): lane 19 on #8122-#8124+#8127: 0 of 1,165 false, 218 more correct verify, 0 lost at random; row 419 added (six undefined comparisons). #8122 also newly refuses 3 correct shapes (q viewed in folded resource, in two resources, only allocation(q,4)). 416 holes, 364 fixed.
 - 02:45 (real, 12-28): row 420 added (fold launders an unwritten cell at a variable index) -> lane 3. 417 holes, 364 fixed.
+- 02:49 (real, 12-28): 46/95 new head 5d95217301 closes lane 26's hole (suite 11,426, Clippy); lanes 26, 20, 17 attack. Page held until cleared.
