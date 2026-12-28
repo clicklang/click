@@ -11,6 +11,8 @@ use super::*;
 pub(super) struct NewBlocksMoved {
     /// In memory, through a store, a copy or a call.
     pub(super) stored: bool,
+    /// Only in these cells, as integers that may be parts of one.
+    pub(super) parts: Vec<MemoryRange>,
     /// In these pointer locals, which the body changes.
     pub(super) assigned: BTreeSet<BindingName>,
 }
@@ -21,9 +23,11 @@ pub(super) fn new_blocks_moved(
     body: &ProgramStatement,
     entry: &ExecutionState,
     escaped: &BTreeSet<BindingName>,
-) -> NewBlocksMoved {
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<NewBlocksMoved> {
     if !entry.memory().has_a_new_block() {
-        return NewBlocksMoved::default();
+        return Ok(NewBlocksMoved::default());
     }
     let mut search = Search {
         entry,
@@ -39,6 +43,7 @@ pub(super) fn new_blocks_moved(
     if statement_may_write_memory(entry, body) {
         assigned.extend(escaped.iter().cloned());
     }
+    let changed = assigned.clone();
     // One that no statement moved may still be where it was at entry.
     assigned.retain(|name| {
         !entry.locals.is_global_object(name)
@@ -53,9 +58,21 @@ pub(super) fn new_blocks_moved(
     // An integer may be part of one, and storing its parts stores it. No
     // pointer local is written in parts.
     search.in_parts = true;
-    let stored = moves && statement_may_store_a_pointer(body, entry, escaped, false)
-        || statement_may_store_a_pointer(body, entry, escaped, true) && search.moves_one(body);
-    NewBlocksMoved { stored, assigned }
+    let mut stored = moves && statement_may_store_a_pointer(body, entry, escaped, false);
+    let mut parts = Vec::new();
+    if !stored
+        && statement_may_store_a_pointer(body, entry, escaped, true)
+        && search.moves_one(body)
+        && !search.collect_part_cells(body, &changed, assumptions, budget, &mut parts)?
+    {
+        stored = true;
+        parts.clear();
+    }
+    Ok(NewBlocksMoved {
+        stored,
+        parts,
+        assigned,
+    })
 }
 
 fn holds_one_at_entry(name: &BindingName, entry: &ExecutionState) -> bool {
@@ -227,6 +244,100 @@ impl Search<'_> {
         }
     }
 
+    /// The cells where `statement` stores integers that are no constants, each
+    /// the same in every pass. False when one of them is not such a cell.
+    fn collect_part_cells(
+        &self,
+        statement: &ProgramStatement,
+        changed: &BTreeSet<BindingName>,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+        cells: &mut Vec<MemoryRange>,
+    ) -> ExecutionResult<bool> {
+        crate::instrumentation::record_deterministic_work(1);
+        let has_children = any_statement_child(statement, |_| true);
+        if !has_children
+            && !statement_may_store_a_pointer(statement, self.entry, self.escaped, true)
+        {
+            return Ok(true);
+        }
+        let entry = self.entry;
+        let pointee =
+            |pointer| crate::kernel::eval::program_expression_pointee_type(entry, pointer);
+        let (pointer, stored) = match statement {
+            ProgramStatement::Store { pointer, .. } => (pointer, pointee(pointer)),
+            ProgramStatement::TypedStore {
+                pointer,
+                value_type,
+                ..
+            } => (pointer, Some(*value_type)),
+            ProgramStatement::Update { target, .. } => match target {
+                ProgramExpression::Load(pointer) => (&**pointer, pointee(pointer)),
+                ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type,
+                    ..
+                } => (&**pointer, Some(*value_type)),
+                _ => return Ok(false),
+            },
+            ProgramStatement::Assign { name, .. } => {
+                return Ok(match entry.locals.binding(name) {
+                    Some(
+                        LocalBinding::GlobalObject {
+                            program_type, slot, ..
+                        }
+                        | LocalBinding::Object {
+                            program_type, slot, ..
+                        }
+                        | LocalBinding::UninitializedObject {
+                            program_type, slot, ..
+                        },
+                    ) => {
+                        cells.push(MemoryRange::access(slot.clone(), *program_type));
+                        true
+                    }
+                    _ => false,
+                });
+            }
+            ProgramStatement::CopyAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::CreateClosure { .. }
+            | ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. } => return Ok(false),
+            _ => {
+                let mut placed = Ok(true);
+                for_each_statement_child(statement, |child| {
+                    if let Ok(true) = placed {
+                        placed =
+                            self.collect_part_cells(child, changed, assumptions, budget, cells);
+                    }
+                });
+                return placed;
+            }
+        };
+        let Some(stored) = stored.filter(|_| same_in_every_pass(pointer, changed)) else {
+            return Ok(false);
+        };
+        let paths = crate::kernel::eval::evaluate_program_expression_paths(
+            entry,
+            pointer,
+            assumptions,
+            budget,
+        )?;
+        let [path] = &paths[..] else {
+            return Ok(false);
+        };
+        let ExpressionOutcome::Value(value) = &path.outcome else {
+            return Ok(false);
+        };
+        let Some(pointer) = value.pointer() else {
+            return Ok(false);
+        };
+        cells.push(MemoryRange::access(pointer.address().clone(), stored));
+        Ok(true)
+    }
+
     /// Whether a value cast to a pointer is a constant, or a pointer as its form
     /// says.
     fn is_pointer(&self, value: &ProgramExpression) -> bool {
@@ -260,6 +371,43 @@ impl Search<'_> {
                 | SliceData(_) => true,
                 _ => false,
             }
+    }
+}
+
+/// Whether `pointer` names one address in every pass of a loop that changes the
+/// locals `changed`: it reads no memory and none of them.
+///
+/// A store at a changing index has no such address, and the range owned at its
+/// base does not bound it: beside `a[0..4]` a fold may own `a[4..8]`, which the
+/// body can open.
+fn same_in_every_pass(pointer: &ProgramExpression, changed: &BTreeSet<BindingName>) -> bool {
+    use ProgramExpression::*;
+    crate::instrumentation::record_deterministic_work(1);
+    match pointer {
+        Value(_) => true,
+        Variable(name) => !changed.contains(name) && name.static_id().is_none(),
+        AddressOf(target) | CheckedObjectAddress(_, target) => match &**target {
+            Variable(_) => true,
+            Load(pointer) | TypedLoad { pointer, .. } => same_in_every_pass(pointer, changed),
+            Index(pointer, index) => {
+                same_in_every_pass(pointer, changed) && same_in_every_pass(index, changed)
+            }
+            _ => false,
+        },
+        PointerOffsetBytes { pointer, .. } | Subobject { pointer, .. } => {
+            same_in_every_pass(pointer, changed)
+        }
+        Cast { expression, .. } => same_in_every_pass(expression, changed),
+        // The address of an array member, which reads nothing.
+        TypedLoad {
+            pointer,
+            value_type: ProgramType::Array(..),
+            ..
+        } => same_in_every_pass(pointer, changed),
+        Add(left, right) | Subtract(left, right) => {
+            same_in_every_pass(left, changed) && same_in_every_pass(right, changed)
+        }
+        _ => false,
     }
 }
 
