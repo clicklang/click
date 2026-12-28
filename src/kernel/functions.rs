@@ -10815,6 +10815,51 @@ fn instance_body_with_children(
     owned
 }
 
+/// TRIAL ONLY: the named folds with cases that the plain bodies under `fact`
+/// own, read at the pointers their cells hold.
+fn matched_children_of_plain_bodies(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<ResourceFact> {
+    let mut matched = Vec::new();
+    let mut pending = vec![(fact.clone(), BTreeSet::new())];
+    while let Some((fact, mut inside)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let Resource::Instance(instance) = fact.resource() else {
+            continue;
+        };
+        let Some(definition) = resource_definition(definitions, instance.name()) else {
+            continue;
+        };
+        if definition.matched.is_some() {
+            matched.push(fact);
+            continue;
+        }
+        if !definition.witnesses.is_empty()
+            || definition.children.is_empty()
+            || !inside.insert(definition.name())
+        {
+            continue;
+        }
+        let body = open_plain_instance_body(instance, definition, definitions, state, assumptions);
+        let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition) else {
+            continue;
+        };
+        evaluation.resources = body.unwrap_or_default();
+        for child in &definition.children {
+            if let Some(child) =
+                unmatched_body_child(instance, child, definitions, &evaluation, assumptions)
+            {
+                let child = ResourceFact::own(Resource::Instance(child));
+                pending.push((child, inside.clone()));
+            }
+        }
+    }
+    matched
+}
+
 /// A named child of the unmatched body of `parent`, for reading what it owns.
 /// It takes its parent's identity, so it is never a resource to hold.
 fn unmatched_body_child(

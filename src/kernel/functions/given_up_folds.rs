@@ -61,10 +61,23 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
-    for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
-        if std::env::var_os("TRIAL437").is_some() {
-            blocks_through_cells(fact, definitions, state, assumptions, &mut blocks);
+    let given_up: Vec<_> = given_up.into_iter().filter(|fact| fact.is_own()).collect();
+    // TRIAL ONLY: a named fold owned at a pointer a cell holds is read as if it
+    // had been given up itself.
+    let mut through_cells = Vec::new();
+    if std::env::var_os("TRIAL437").is_some() {
+        for fact in &given_up {
+            blocks_through_cells(
+                fact,
+                definitions,
+                state,
+                assumptions,
+                &mut blocks,
+                &mut through_cells,
+            );
         }
+    }
+    for fact in given_up.into_iter().chain(&through_cells) {
         let (name, arguments, instance) = match fact.resource() {
             Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
             Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
@@ -113,6 +126,7 @@ fn blocks_through_cells(
     state: &ExecutionState,
     assumptions: &PureFactContext,
     blocks: &mut Vec<(Address, AllocationSize)>,
+    named: &mut Vec<ResourceFact>,
 ) {
     let mut pending = vec![(fact.clone(), BTreeSet::new())];
     while let Some((fact, mut inside)) = pending.pop() {
@@ -123,7 +137,17 @@ fn blocks_through_cells(
         }
         let (name, arguments) = match fact.resource() {
             Resource::Composite { name, arguments } => (name, arguments),
-            Resource::Instance(_) => {
+            Resource::Instance(instance) => {
+                if composite_definition(definitions, instance.name())
+                    .is_some_and(|definition| definition.matched.is_none())
+                {
+                    named.extend(matched_children_of_plain_bodies(
+                        &fact,
+                        definitions,
+                        state,
+                        assumptions,
+                    ));
+                }
                 for owned in instance_body_with_children(&fact, definitions, state, assumptions) {
                     if owned.is_own() && !matches!(owned.resource(), Resource::Instance(_)) {
                         pending.push((owned, inside.clone()));
