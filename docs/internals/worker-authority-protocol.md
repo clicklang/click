@@ -208,10 +208,10 @@ resources and their checked ledger history rather than continuing from the
 unresolved pre-condition state. `modeled_pthread_counted_join.md` covers the
 failed-create authority and count; the counted and shared-worker fixtures
 cover expansion across joins and subsequent creates. Join performs
-the sequential return: the worker's outputs move back to the parent through
-the same ledger transfer, and the call must retain nothing. Join itself makes
-no population transition, and every count observed afterward is read from the
-ledger. A count whose authority is lent reports `count(...) requires owning
+the sequential return. The worker's outputs move back to the parent through
+the same ledger transfer, and the call must retain nothing. For authority
+lent at create, the change is already recorded. Every count observed after
+join is read from the ledger. A count whose authority is lent reports `count(...) requires owning
 authority for that population, which an outstanding worker holds until its
 pthread_join`. The contract-claims recheck executes both transitions again, and
 `click audit` expands and reverifies the worker fixtures.
@@ -222,21 +222,21 @@ spend, is refused at create or in its own proof.
 
 ### Workers that lock the population's control
 
-A worker can instead reach the authority through a mutex: its contract
-borrows a typed `mutex_use` share of an authority-bearing control and declares
-one consumed or produced member, as a locked helper does
-([mutex resource contracts](mutex-resource-contracts.md)). Its standalone proof
-opens the control under a fresh total and must make exactly the declared
-change. While the control is in the mutex, no thread holds the authority, so
-several such workers may be outstanding at once. Create therefore lends no
-authority and records no change; the worker may lock at any time before it
-finishes. Join is the first point at which the change is known to have
-happened: it lends the escrowed authority to the worker's call identity,
-applies the declared change, and takes the authority back, as a sequential
-locked call returns. Until every such worker has joined, a count of that
-population is refused with `count(...) is unknown until pthread_join returns
-the workers that change this population under its mutex`; the parent may
-still lock and unlock the mutex without opening the control. Destroying the
+A worker can reach population authorities by borrowing typed `mutex_use`
+permissions. Each protected population admits one consumed or produced
+member alongside ordinary task resources, under the same rules as a
+[sequential call](mutex-resource-contracts.md). Its standalone proof must
+make exactly the declared changes.
+
+Several workers may be outstanding at once. Create transfers the worker's
+inputs and saves the checked member exchanges. The authority stays in the
+mutex until the worker acquires it. Join is the first point at which the
+changes are known to have happened. It applies each exchange using the same
+authority loan and return as a sequential call, then returns the worker's
+outputs. Until every worker changing a population has joined, counting that
+population fails with `count(...) is unknown until pthread_join returns the
+workers that change this population under its mutex`. The parent may still
+lock and unlock the mutex without opening the control. Destroying the
 mutex needs every use share back, so it follows the joins.
 
 ## Misuse regressions

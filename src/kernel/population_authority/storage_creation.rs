@@ -547,6 +547,15 @@ impl CheckedPopulationAuthorityExchange {
 #[derive(Clone)]
 pub(in crate::kernel) struct CreationEvents(Arc<Root>);
 
+/// Only imports touched by this invocation. Entry authorities have their own
+/// quantity and named-member checks. For an acquisition the exact net change
+/// remains available even after its authority is returned to the mutex.
+#[derive(Default)]
+pub(in crate::kernel) struct ChangedImports {
+    pub(in crate::kernel) held: BTreeMap<ResourceDescription, Option<bool>>,
+    pub(in crate::kernel) acquired: BTreeMap<ResourceDescription, Option<(bool, u32)>>,
+}
+
 impl std::fmt::Debug for CreationEvents {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CreationEvents")
@@ -1428,54 +1437,55 @@ impl CreationEvents {
             .collect()
     }
 
-    /// Populations imported after `entry`, such as one entered by a typed
-    /// mutex acquisition in a standalone helper body. Work is linear in the
-    /// imports this proof holds, which its contract and acquisitions bound.
-    pub(in crate::kernel) fn opaque_imports_since(&self, entry: &Self) -> Vec<ResourceDescription> {
-        self.0
-            .opaque_imports
-            .keys()
-            .filter(|description| !entry.0.opaque_imports.contains_key(description))
-            .cloned()
-            .collect()
+    pub(in crate::kernel) fn imported_since(
+        &self,
+        entry: &Self,
+        description: &ResourceDescription,
+    ) -> bool {
+        self.0.opaque_imports.contains_key(description)
+            && !entry.0.opaque_imports.contains_key(description)
     }
 
-    /// Populations held at `entry` that this proof has touched since. Each says
-    /// whether its membership changed, in total or for one exact member, with
-    /// `Some(true)` when members were created; `None` is no net change. Only
-    /// touched populations are visited. When the contract `swallows_control`, a
-    /// population whose authority this proof still holds is left out.
+    /// Partition the ledger delta once. A held population can be omitted
+    /// when an uncallable contract swallows its control. Every acquisition
+    /// must be accounted for, including an unchanged or unreadable one.
     pub(in crate::kernel) fn imports_changed_since(
         &self,
         entry: &Self,
         swallows_control: bool,
-    ) -> Vec<(ResourceDescription, Option<bool>)> {
-        entry
+    ) -> ChangedImports {
+        let mut result = ChangedImports::default();
+        for (description, held, current) in entry
             .0
             .opaque_imports
             .changed_entries(&self.0.opaque_imports)
-            .filter_map(|(description, held, import)| {
-                held?;
-                let import = import?;
-                if import.retired_authority
-                    || (swallows_control && import.authority_holder == self.0.opaque_actor)
-                {
-                    return None;
-                }
-                let created = if import.owned_members != import.entry_owned_members {
-                    Some(import.owned_members > import.entry_owned_members)
-                } else if let Some((created, _)) = &import.symbolic_delta {
-                    Some(*created)
-                } else {
-                    import
-                        .named_counts
-                        .values()
-                        .find(|change| change.delta != 0)
-                        .map(|change| change.delta > 0)
-                };
-                Some((description.clone(), created))
-            })
-            .collect()
+        {
+            let Some(import) = current else { continue };
+            if held.is_none() {
+                result
+                    .acquired
+                    .insert(description.clone(), Self::acquired_member_delta(import));
+                continue;
+            }
+            if import.retired_authority
+                || (swallows_control && import.authority_holder == self.0.opaque_actor)
+            {
+                continue;
+            }
+            let created = if import.owned_members != import.entry_owned_members {
+                Some(import.owned_members > import.entry_owned_members)
+            } else if let Some((created, _)) = &import.symbolic_delta {
+                Some(*created)
+            } else {
+                import
+                    .named_counts
+                    .values()
+                    .find(|change| change.delta != 0)
+                    .map(|change| change.delta > 0)
+            };
+            result.held.insert(description.clone(), created);
+        }
+        result
     }
 
     /// Whether the named births and deaths recorded for `population` differ
@@ -1524,13 +1534,8 @@ impl CreationEvents {
     /// authority changes the owned total, so a later deposit of that authority
     /// into a mutex escrow keeps the recorded change authentic. Symbolic,
     /// private, or named accounting has no such summary and reports `None`.
-    pub(in crate::kernel) fn acquired_member_delta(
-        &self,
-        description: &ResourceDescription,
-    ) -> Option<(bool, u32)> {
-        let import = self.0.opaque_imports.get(description)?;
+    fn acquired_member_delta(import: &OpaqueImport) -> Option<(bool, u32)> {
         if import.retired_authority
-            || import.description != *description
             || import.symbolic_delta.is_some()
             || import.entry_symbolic_members.is_some()
             || !import.private_members.is_empty()
