@@ -4095,3 +4095,4 @@ generated in resource bodies. Speed not measured.
 - 06:41 (real, 12-28): OPENED #8137 (thread-join), auto-merge.
 - 06:42 (real, 12-28): 422 PR text saved (pr-stale-copy-before-null-check). 422 needs the push yes, then lane 20's attack; it's a small soundness fix (standing approval once pushed and attacked).
 - 06:44 (real, 12-28): ROW 425 SEVERE (zero counts) opened, lane 17 fixes, lane 20 attacks. Clippy on #8137's merge passes. ASKED USER: A, C, D (27 pushes + panic PR), E (label PR).
+- 06:47 (real, 12-28): 46/95 new hash 2f0967deef (lane 13): suite 11,443, Clippy, includes #8130; lanes 7, 20, 26 attack. Fact-stability audit on 65141e7856: 0 of 1,013,087 failing (still held).
