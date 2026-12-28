@@ -390,8 +390,9 @@ new allocation or does not check the comparison:
   `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
 - of a pointer read after a loop or a call from a cell that such an integer was
   written to, as through a union with a pointer and an integer member;
-- of integers whose bytes were copied from the pointers, as by
-  `memcpy(&b, &n, sizeof(b))`;
+- of integers whose bytes were copied from the pointers one part at a time by
+  the program, or by a called function whose contract does not say so. Copies by
+  `memcpy` and `memmove` are checked, back through the last 16 writes;
 - of the two integers after each is converted to floating point, as in
   `(double)(uintptr_t)q == (double)(uintptr_t)n`;
 - of each integer with a third one, as in
