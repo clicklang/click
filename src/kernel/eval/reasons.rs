@@ -9,11 +9,24 @@ type Origin = Rc<(ExecutionState, PureFactContext)>;
 thread_local! {
     static MERGED: RefCell<BTreeMap<AddressBase, Vec<(Address, Option<Origin>, bool)>>> = const { RefCell::new(BTreeMap::new()) };
     static PASSES: RefCell<BTreeMap<ProgramPointId, Vec<Origin>>> = const { RefCell::new(BTreeMap::new()) };
+    /// What became of a finished loop's unknown values: freed or not.
+    static SETTLED: RefCell<BTreeMap<AddressBase, bool>> = const { RefCell::new(BTreeMap::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 pub(in crate::kernel) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("TRIAL").is_some())
+}
+pub(in crate::kernel) fn settled(blocks: impl Iterator<Item = (AddressBase, bool)>) {
+    if on() {
+        SETTLED.with(|all| all.borrow_mut().extend(blocks));
+    }
+}
+/// Whether an earlier state's mark of `pointer` was lifted when its loop ended.
+fn lifted(state: &ExecutionState, pointer: &Address) -> bool {
+    use crate::kernel::loops::FreedMark;
+    let Some(FreedMark::OnlyIf(heads)) = state.maybe_freed.get(&pointer.base) else { return false };
+    SETTLED.with(|all| heads.iter().all(|head| all.borrow().get(head) == Some(&false)))
 }
 pub(in crate::kernel) fn busy() -> bool {
     BUSY.with(Cell::get)
@@ -237,7 +250,7 @@ impl Search<'_> {
                 None if index == 0 => self.now,
                 None => continue,
             };
-            if expression::freed_pointer_use(state, &value, &context.facts).is_some() {
+            if !(index > 0 && lifted(state, pointer)) && expression::freed_pointer_use(state, &value, &context.facts).is_some() {
                 return Err("freed");
             }
         }

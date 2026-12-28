@@ -824,6 +824,7 @@ pub(super) fn settle_marks<'a>(
             };
         }
     }
+    crate::kernel::eval::reasons::settled(settled.0.iter().map(|(block, mark)| (block.clone(), mark.is_some())));
     head.settled_marks = settled;
 }
 
