@@ -4256,3 +4256,4 @@ generated in resource bodies. Speed not measured.
 - 13:45 (real, 12-28): #7710 397e3d0b32 clean (rbtree 13, json-c 6; attack: 25 refused = 19 false + 6 correct lost, 24 newly accepted all true). dfdb564544 (+a430638ab4) in full run ~15:30; then lock rule merged. Never merge #7710 without asking.
 - 13:49 (real, 12-28): 419 50e8208f48 (pr-returned-block.md, loses 17 of 737, closes 57) + 423 SEVERE b232aae854 (pr-loop-new-block.md, 11->0, loses 9 gains 910 of 2,554) READY = items 17, 18. Pending: fact-stability audit, rust_import, merged gate (lane 19), lane 7's 1,260.
 - 13:49 (real, 12-28): lane 19 runs merged gate/Clippy/rust_import (non-charon)/audit for 419+423; charon Rust tests left to GitHub's PR shards.
+- 13:50 (real, 12-28): correction: live Charon tests are NIGHTLY only, PR shards don't run them; asked lane 27 to run --charon-live on 423 merged, if it has Charon.
