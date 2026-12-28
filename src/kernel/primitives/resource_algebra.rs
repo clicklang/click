@@ -6470,24 +6470,26 @@ impl ResourceContext {
                 if range.window_misses(&window, assumptions) {
                     continue;
                 }
+                // The window goes over as it stands. It may reach past the
+                // range, where it says nothing of what the range holds.
+                self = self.with_claimed_written(&window);
+                let bounds = window.stored_bounds();
                 let same_places = window.base == range.base
                     && window.element_width == range.element_width
                     && window.kind == range.kind;
-                let part = same_places
-                    .then(|| range.written_part(window, assumptions))
-                    .flatten();
-                let Some(part) = part else {
-                    every = false;
-                    continue;
-                };
-                self = self.with_claimed_written(&part);
-                let claimed = ResourceFact::view_memory(part);
-                every &= self
-                    .memory_ranges_beside(range)
-                    .filter(|lent| *lent == range)
-                    .any(|lent| {
-                        ResourceFact::own_memory(lent.clone()).claims_written(&claimed, assumptions)
-                    });
+                let claimed = ResourceFact::view_memory(window.clone());
+                every &= same_places
+                    && self
+                        .memory_ranges_beside(range)
+                        .filter(|lent| *lent == range)
+                        .any(|lent| {
+                            lent.claims_all_written()
+                                || lent
+                                    .claimed_windows()
+                                    .any(|own| own.stored_bounds() == bounds)
+                                || ResourceFact::own_memory(lent.clone())
+                                    .claims_written(&claimed, assumptions)
+                        });
             }
         }
         (self, every)
@@ -9262,32 +9264,31 @@ impl ResourceContext {
             })
     }
 
-    /// Whether `range` is all they left unwritten: one clause, held apart or
-    /// merged with the bytes before it.
-    pub(in crate::kernel) fn is_unwritten_clause(
+    /// `object`, when `range` is all they left unwritten there: one clause,
+    /// held apart or merged with the bytes before it.
+    pub(in crate::kernel) fn whole_unwritten_clause(
         &self,
         object: &Address,
         range: &MemoryRange,
-    ) -> bool {
-        let Some((_, clauses)) = self.unwritten_clauses(object) else {
-            return false;
-        };
+    ) -> Option<WholeUnwrittenObject> {
+        let (_, clauses) = self.unwritten_clauses(object)?;
         // One that ends where the object starts has none of its bytes.
         let mut clauses = clauses
             .iter()
             .filter(|(_, clause)| clause.end_pointer() != *object);
         let (Some((_, clause)), None) = (clauses.next(), clauses.next()) else {
-            return false;
+            return None;
         };
         // From two equal pointers, both have to start at them.
         let same_line = clause.base() == range.base()
             || (clause.starts_at_base() && range.starts_at_base() && clause.base() == object);
-        *clause == range
+        let whole = *clause == range
             || (same_line
                 && clause.kind() == range.kind()
                 && clause.element_width() == range.element_width()
                 && clause.retained_bounds().1 == range.retained_bounds().1
-                && (range.start_pointer() == *object || range.starts_at_base()))
+                && (range.start_pointer() == *object || range.starts_at_base()));
+        whole.then(|| WholeUnwrittenObject(object.clone()))
     }
 
     /// Records, for each object a call left unwritten, what its caller holds as

@@ -990,11 +990,10 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
             folded_unwritten_ranges(caller, owners, definitions, assumptions)
                 .iter()
                 .map(|range| (range.start_pointer(), range))
-                .filter(|(object, range)| match range.constant_byte_count() {
-                    Some(bytes) => caller.memory().unwritten_object_fits(object, bytes),
-                    None => caller.resources().is_unwritten_clause(object, range),
+                .filter_map(|(object, range)| match range.constant_byte_count() {
+                    Some(bytes) => caller.memory().unwritten_object_within(object, bytes),
+                    None => caller.resources().whole_unwritten_clause(&object, range),
                 })
-                .map(|(object, _)| object)
                 .collect()
         } else {
             Vec::new()

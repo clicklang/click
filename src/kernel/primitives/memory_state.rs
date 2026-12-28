@@ -1640,7 +1640,9 @@ mod forget_cached_values_tests {
     fn interface_join_keeps_an_object_one_arm_left_unwritten() {
         let object = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let unwritten = SymbolicMemory::new().with_uninitialized_object(object.clone(), 8);
-        let wrote = unwritten.clone().without_uninitialized_object(&object);
+        let wrote = unwritten
+            .clone()
+            .without_uninitialized_object(&WholeUnwrittenObject(object.clone()));
         assert_eq!(wrote.heap.uninitialized_objects.get(&object), Some(&0));
         for arms in [[&wrote, &unwritten], [&unwritten, &wrote]] {
             let joined = union_of_unwritten_objects(
@@ -4928,8 +4930,13 @@ pub(in crate::kernel) struct HandedOverBytes {
     /// `written` is unnamed, and empty otherwise.
     pub(in crate::kernel) lent: ResourceContext,
     /// Objects it recorded as unwritten.
-    pub(in crate::kernel) unwritten: Vec<Address>,
+    pub(in crate::kernel) unwritten: Vec<WholeUnwrittenObject>,
 }
+
+/// An unwritten object, all of whose bytes one range or value is known to
+/// cover. A record stands for every byte of its object, so only this removes
+/// one, and only the checks of that coverage make it.
+pub(in crate::kernel) struct WholeUnwrittenObject(pub(super) Address);
 
 /// How the call havoc rule treats one cell.
 enum CallHavocCellRule {
@@ -5854,17 +5861,22 @@ impl SymbolicMemory {
         self
     }
 
-    /// Whether the unwritten object recorded at `pointer`, if any, is at most
+    /// The unwritten object recorded at `pointer`, if there is one at most
     /// `bytes` long.
-    pub(in crate::kernel) fn unwritten_object_fits(&self, pointer: &Address, bytes: u32) -> bool {
+    pub(in crate::kernel) fn unwritten_object_within(
+        &self,
+        pointer: Address,
+        bytes: u32,
+    ) -> Option<WholeUnwrittenObject> {
         crate::instrumentation::record_deterministic_work(1);
-        let recorded = self.heap.uninitialized_objects.get(pointer);
-        recorded.is_none_or(|size| *size <= bytes)
+        let recorded = self.heap.uninitialized_objects.get(&pointer)?;
+        (*recorded <= bytes).then_some(WholeUnwrittenObject(pointer))
     }
 
     /// Forget the unwritten object recorded at `pointer`, all of whose bytes
     /// this memory's holder gave up.
-    fn forget_uninitialized_object(&mut self, pointer: &Address) {
+    fn forget_uninitialized_object(&mut self, object: &WholeUnwrittenObject) {
+        let WholeUnwrittenObject(pointer) = object;
         if self.heap.uninitialized_objects.get(pointer).is_some() {
             std::sync::Arc::make_mut(&mut self.heap)
                 .uninitialized_objects
@@ -5876,7 +5888,11 @@ impl SymbolicMemory {
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
     /// recorded for a later unwritten object to be told apart from them.
-    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+    pub(in crate::kernel) fn without_uninitialized_object(
+        mut self,
+        object: &WholeUnwrittenObject,
+    ) -> Self {
+        let WholeUnwrittenObject(pointer) = object;
         let marked = self.heap.uninitialized_objects.get(pointer);
         if marked.is_some_and(|size| *size != 0) {
             let base = intern_derivation_base(&mut self);
@@ -11869,7 +11885,7 @@ impl SymbolicMemory {
     fn without_unwritten_objects_in_block(mut self, block: &AddressBase) -> Self {
         let written: Vec<_> = self
             .unwritten_objects_in_block(block)
-            .map(|(object, _)| object.clone())
+            .map(|(object, _)| WholeUnwrittenObject(object.clone()))
             .collect();
         for object in &written {
             self = self.without_uninitialized_object(object);

@@ -16303,7 +16303,9 @@ fn initialize_produced_memory(
             for object in spelled.into_iter().chain([storage_address(range.base())]) {
                 if segment.value_runs().is_none()
                     && !unwritten_starts.contains(&object)
-                    && post_state.resources().is_unwritten_clause(&object, range)
+                    && let Some(object) = post_state
+                        .resources()
+                        .whole_unwritten_clause(&object, range)
                 {
                     memory = memory.without_uninitialized_object(&object);
                 }

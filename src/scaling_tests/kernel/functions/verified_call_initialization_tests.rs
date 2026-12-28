@@ -902,9 +902,9 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
     let four = KernelTerm::int32_literal(4);
     let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
     let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
-        held.is_unwritten_clause(&start, &rest)
+        held.whole_unwritten_clause(&start, &rest).is_some()
             && held.unwritten_clause_supplies(&start, &buffer, &assumptions)
-            && !held.is_unwritten_clause(&start, &cell)
+            && held.whole_unwritten_clause(&start, &cell).is_none()
             && !held.unwritten_clause_supplies(&start, &cell, &assumptions)
     });
     assert!(holds, "{unrelated} unrelated");
@@ -1559,6 +1559,46 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
     assert!(
         values[3] - values[2] <= (values[1] - values[0]) * 6,
         "{values:?}"
+    );
+}
+
+/// A loop's clause takes the claims the head makes of its bytes, from the
+/// clauses beside it and no others.
+#[test]
+fn a_loop_clause_takes_its_claims_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let lent = range(980_000, 0, 4);
+        let others = (1..=count).map(|index| {
+            ResourceFact::own_memory(range(980_000 + index, 0, 4).claimed_written(true))
+        });
+        let head = ResourceContext::new()
+            .unchecked_with_facts(others.chain([ResourceFact::own_memory(lent.clone())]))
+            .with_claimed_written(&range(980_000, 1, 4).claimed_written(true));
+        let body =
+            ResourceContext::new().unchecked_with_facts([ResourceFact::own_memory(lent.clone())]);
+        let ((body, every), work) = crate::instrumentation::measure_deterministic_work(|| {
+            body.with_every_claim_of(&head, &lent, &assumptions)
+        });
+        assert!(every);
+        let claims = |start, end| {
+            let written = ResourceFact::view_memory(range(980_000, start, end));
+            body.memory_ranges_beside(&lent).any(|held| {
+                ResourceFact::own_memory(held.clone()).claims_written(&written, &assumptions)
+            })
+        };
+        assert_eq!([claims(1, 4), claims(0, 1)], [true, false]);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+        "{samples:?}"
     );
 }
 
