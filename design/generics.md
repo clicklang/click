@@ -237,9 +237,14 @@ still need their own selection rules.
    each arm's clauses by constructor. A folded enum can move before
    the constructor is known. Opening it only exposes the chosen arm,
    and closing it spends those resources once.
+   [Nested fields](charon-trial/enum-composition/slot.click) compose a crate
+   enum, a vector, library enums, boxes and a record at their declared types.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
-   enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
-   for layouts where the compiler's alignment differs from the model width.
+   enum beside a length. [Stored enum proofs](charon-trial/enum-layouts/slot.click)
+   check distinct compiler sizes and alignments and preserve neighboring fields.
+   [Enum destructors](charon-trial/enum-drop/slot.click) verify a generic
+   `Drop` method once and apply its contract before selecting the fields
+   to drop, including at a concrete instance.
 4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
    between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
    return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)

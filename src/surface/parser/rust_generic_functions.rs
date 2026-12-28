@@ -16,6 +16,7 @@ use super::generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
 use super::*;
+use crate::languages::rust::names::RustDestructor;
 use crate::languages::rust::standard_library::LoanObserver;
 use std::borrow::Cow;
 
@@ -360,7 +361,7 @@ pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ImplKey {
     Inherent(String),
-    Destruct(String),
+    Destructor(RustDestructor),
     /// A generic crate trait implementation, by its methods' names before
     /// the method, `<Echo as Keep<T>>`.
     Trait(String),
@@ -609,11 +610,16 @@ fn impl_block_at(
     // `for`, as a crate trait's implementation names its type.
     let destruct =
         is_ident(source.get(close + 1), "Destruct") && is_ident(source.get(close + 2), "for");
-    let first = if destruct { close + 3 } else { close + 1 };
+    let drop = is_ident(source.get(close + 1), "Drop") && is_ident(source.get(close + 2), "for");
+    let first = if destruct || drop {
+        close + 3
+    } else {
+        close + 1
+    };
     let Some((mut name, arguments, mut body_open)) = instance_path(source, first) else {
         return Ok(None);
     };
-    let implements = !destruct && is_ident(source.get(body_open), "for");
+    let implements = !destruct && !drop && is_ident(source.get(body_open), "for");
     if implements {
         let Some((type_name, _, end)) = instance_path(source, body_open + 1) else {
             return Ok(None);
@@ -668,7 +674,9 @@ fn impl_block_at(
         }
     }
     let key = if destruct {
-        ImplKey::Destruct(name)
+        ImplKey::Destructor(RustDestructor::Glue(name))
+    } else if drop {
+        ImplKey::Destructor(RustDestructor::Drop(name))
     } else if implements {
         ImplKey::Trait(name)
     } else {

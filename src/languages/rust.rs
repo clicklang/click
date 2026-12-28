@@ -132,7 +132,7 @@ fn enum_declarations(export: &schema::RustExport) -> Result<String, String> {
                         let ty = field
                             .resource_type_name()
                             .ok_or("unnamed Rust enum field")?;
-                        Ok::<_, String>(names::display_rust_names(&ty).into_owned())
+                        Ok::<_, String>(names::contract_type_argument(&ty).into_owned())
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .join(", ");
