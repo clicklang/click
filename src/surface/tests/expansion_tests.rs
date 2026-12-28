@@ -31663,12 +31663,21 @@ uint64 measured() { ensures result == 2u64; } by { step(); step(); close(); }"#;
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expansion and strict replay take over 3s in parallel"]
 fn literal_call_length_expands_into_a_replayable_call_map() {
-    let c = r#"uint64 measured(void) { return locate("XabXcX" + 1); }"#;
-    let inputs = [("literal.c", c)];
-    let source = LITERAL_CALL_PROOF;
-    let expanded = expand_function_proof_source(source, &inputs, "measured")
+    // The old per-byte proposition evaluator exhausted the simple step
+    // budget on a 548-byte prefix. Start past a marker and leave a later
+    // marker to catch a checker that validates only the final byte.
+    let c = format!(
+        r#"uint64 measured(void) {{ return locate("X{}XcX" + 1); }}"#,
+        "a".repeat(548)
+    );
+    let inputs = [("literal.c", c.as_str())];
+    let source = LITERAL_CALL_PROOF.replace("result == 2u64", "result == 548u64");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    assert!(expanded.contains("step(locate, { n: 2u64 })"), "{expanded}");
+    assert!(
+        expanded.contains("step(locate, { n: 548u64 })"),
+        "{expanded}"
+    );
     let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
     let strict = |proof: &str| {
         crate::surface::without_proof_search_for_claim(&selected, || {
@@ -31676,13 +31685,38 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
         })
     };
     strict(&expanded).unwrap_or_else(|error| panic!("{error}\n{expanded}"));
-    let missing = strict(&expanded.replace("step(locate, { n: 2u64 })", "step()"))
+    let missing = strict(&expanded.replace("step(locate, { n: 548u64 })", "step()"))
         .expect_err("replay cannot discover a missing literal length");
     assert!(missing.contains("step(locate, { n: value })"), "{missing}");
     // An incorrect written length must not be silently corrected by the planner.
-    let wrong = source.replace("step(); step();", "step(locate, { n: 4u64 }); step();");
+    let wrong = source.replace("step(); step();", "step(locate, { n: 550u64 }); step();");
     let error = verify_c_sources(&wrong, &inputs).expect_err("the earlier X violates the prefix");
     assert!(error.report().contains("missing pure fact"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks two calls through a displaced literal alias"]
+fn literal_call_length_checks_the_alias_but_reports_the_written_arguments() {
+    let inputs = [(
+        "literal.c",
+        r#"uint64 measured(const uint8 *arg) { return locate(arg, "XabXcX" + 1); }"#,
+    )];
+    let source = LITERAL_CALL_PROOF
+        .replace("locate(const uint8* p)", "locate(const uint8* p, const uint8* tag)")
+        .replace(
+            "measured() {",
+            "measured(const uint8* arg) { requires arg == (measured.string_literal(0) as (const uint8 *)) + 1;",
+        )
+        .replace("step(); step();", "step(locate, { n: 2u64 }); step();");
+    // The caller states only an equality. The bytes must supply both facts.
+    verify_c_sources(&source, &inputs).unwrap_or_else(|error| panic!("{}", error.report()));
+    let wrong = source.replace("n: 2u64", "n: 4u64");
+    let failure = verify_c_sources(&wrong, &inputs)
+        .expect_err("a second marker cannot discharge the prefix")
+        .report();
+    assert!(failure.contains("missing pure fact"), "{failure}");
+    assert!(failure.contains("with p = arg, n = 4u64"), "{failure}");
 }
 
 #[test]

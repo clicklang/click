@@ -28,10 +28,25 @@ pub(super) fn expand_composite_resource_context(
     at: CompositeRead<'_>,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<ResourceFact>), ContractEntryRefusal> {
+    expand_composite_resource_context_with_footprints(context, definitions, at, assumptions, None)
+}
+
+pub(super) fn expand_composite_resource_context_with_footprints(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    at: CompositeRead<'_>,
+    assumptions: &PureFactContext,
+    footprints: Option<&CallFootprints<'_>>,
+) -> Result<(ResourceContext, Vec<ResourceFact>), ContractEntryRefusal> {
     let mut expanded = context.clone();
     let mut composites = Vec::new();
     let roots = context.composite_facts().cloned().collect::<Vec<_>>();
     for root in roots {
+        if let Some(next) = footprints.and_then(|bodies| bodies.open(&expanded, &root)) {
+            expanded = next;
+            composites.push(root);
+            continue;
+        }
         expanded = expand_composite_resource_tree(
             &expanded,
             &root,
