@@ -2188,6 +2188,16 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
+    /// Register the opaque bounds `origin` names.
+    pub(in crate::kernel::equality_graph) fn register_bounds_owner(
+        &mut self,
+        origin: &crate::kernel::Address,
+    ) -> u64 {
+        let node = self.bounds_owner_node(origin);
+        self.register_pending_loads();
+        node
+    }
+
     fn provenance_node(&mut self, origin: &crate::kernel::Address) -> u64 {
         let node = self.provenance_node_without_calls(origin);
         self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallProvenance);
