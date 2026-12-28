@@ -5886,20 +5886,21 @@ const STEPS_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
 /// Whether storing pointers is all that may have hidden a new block, and none
 /// of those stores left one's pointer in `cell`, on every path to the read.
 /// Looks at a fixed number of the last steps; a call, or a write of any other
-/// kind, ends the search. A loop is passed when no loop so far can have put
-/// such a pointer in memory.
+/// kind, ends the search. A loop is passed when no loop up to it can have
+/// put such a pointer in memory, or when it is shown to miss the cell.
 ///
 /// Past a loop or a join, a stored pointer has to be shown to be older than
 /// every new block: an unknown one, such as a local an `if` may have assigned,
-/// ends the search, and so does a byte written to the cell.
+/// ends the search, and so does a byte written to the cell, or an integer that
+/// is no constant or parameter: it may be part of a pointer.
 fn recent_stores_kept_new_blocks_out_of(
     cell: &Address,
     point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
     let seen = point.seen_memory();
-    let passes_loops = !crate::kernel::primitives::block_is_never_address_taken_local(&cell.base)
-        && !seen.memory().a_loop_may_have_stored_a_new_block();
+    let in_shared_memory =
+        !crate::kernel::primitives::block_is_never_address_taken_local(&cell.base);
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
     // Whether the cell holds an older pointer in a memory reached past a loop
     // or a join, whatever earlier steps did.
@@ -5927,11 +5928,14 @@ fn recent_stores_kept_new_blocks_out_of(
         let mut steps = path
             .end
             .steps_back_from(&path.memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        // The memory `step` left.
+        let mut left_by_step = path.memory.clone();
         for step in steps.by_ref() {
             if left == 0 {
                 return false;
             }
             left -= 1;
+            let after = std::mem::replace(&mut left_by_step, step.base().clone());
             let memory = step.base().memory();
             // Every new block was made by this step, which left none unnamed.
             if path.went_back_far && !hidden && !memory.has_a_new_block() {
@@ -5963,10 +5967,11 @@ fn recent_stores_kept_new_blocks_out_of(
                             path.unknown_stored = true;
                         }
                         path.overwritten.push(written.clone());
-                    } else if value.value().byte_width() == 1
+                    } else if let width = value.value().byte_width()
+                        && (width == 1 || !value.value().is_a_constant_or_parameter())
                         && !path.unknown_stored
                         && !assumptions.ranges_proven_disjoint_from_access(
-                            &[MemoryRange::of_access(written, AccessExtent::Bytes(1))],
+                            &[MemoryRange::of_access(written, AccessExtent::Bytes(width))],
                             cell,
                             bytes,
                         )
@@ -5974,7 +5979,15 @@ fn recent_stores_kept_new_blocks_out_of(
                         path.unknown_stored = true;
                     }
                 }
-                MemoryDerivation::LoopHavoc { .. } if passes_loops => path.went_back_far = true,
+                MemoryDerivation::LoopHavoc { mutable_ranges, .. }
+                    if in_shared_memory
+                        && (!after.memory().a_loop_may_have_stored_a_new_block()
+                            || mutable_ranges.as_ref().is_some_and(|ranges| {
+                                assumptions.ranges_proven_disjoint_from_access(ranges, cell, bytes)
+                            })) =>
+                {
+                    path.went_back_far = true
+                }
                 MemoryDerivation::BlockDeclared { .. }
                 | MemoryDerivation::HeapAllocationPending { .. }
                 | MemoryDerivation::HeapAllocated { .. }
@@ -6021,7 +6034,7 @@ struct SearchedPath {
     memory: SharedMemory,
     /// What later stores of pointers wrote over.
     overwritten: Vec<Address>,
-    /// A later store may have put an unknown pointer, or a byte, in the cell.
+    /// A later store may have put an unknown pointer, or part of one, in the cell.
     unknown_stored: bool,
     /// A loop or a join lies between here and the read.
     went_back_far: bool,
