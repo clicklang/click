@@ -4344,3 +4344,4 @@ generated in resource bodies. Speed not measured.
 - 17:53 (real, 12-28): item 14: padding program refused before #8017 too; 9 of lane 17's 10 left to check. 430 moving onto 6b00a2fade.
 - 17:53 (real, 12-28): 435 random counts WITHDRAWN (compared with a 27-Dec build, not a430638ab4). Fix now e13401b92d on 11bbb1953e: gate 11,433+5, Clippy, audits ok; 3,000 random + corpus rerunning. Lane 29 also checks rule-B 'lost' counts' base.
 - 17:58 (real, 12-28): 421 6b00a2fade: lane 12: all 112 verify again, no new false (144+14+28), mutex ok; 706 rerunning. 437 on rbtree: 16 of 16 same, 8 fail either way (asked why).
+- 17:59 (real, 12-28): 15 A CLEAN with 13 on 11bbb1953e (dfd214d720): scaling 2,541/2,541 alone. Not run: integrations, nightly, lane 17's false-contract sets on this commit.
