@@ -4005,3 +4005,4 @@ generated in resource bodies. Speed not measured.
 - 01:45 (real, 12-28): #8122 #8123 #8124 MERGED. Item 9 (row 405) opened as #8127 (e66c8cca36), auto-merge on: last of the 14.
 - 01:45 (real, 12-28): lane 21's arrays/calls speed version 60f9f0c98f: lane 7's 563 programs same verdicts; cross-checked mdtests running.
 - 01:52 (real, 12-28): F follow-up READY for USER list: a43b8b2efd (on claude/soundness-19-floating-point, take the commit), text pr-undeclared-names.md; gate+Clippy pass on d8d828e413; loses only unused predicates/param types naming something undeclared. Lane 19 attacks #8122-#8124+405.
+- 01:55 (real, 12-28): lane 17 rediscovered row 410 (also on #8125, which adds one contract form take(c)); lane 14 weighs forgetting vs refusing old(...) of protected memory not owned at entry. Complete programs stay off branches.
