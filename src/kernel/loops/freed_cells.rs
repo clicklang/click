@@ -144,6 +144,74 @@ fn index_range(
     (low >= i64::from(i32::MIN) && high <= i64::from(i32::MAX)).then_some((low, high))
 }
 
+/// Whether two pointers lie apart at `left` and `right` from one place, the
+/// first `by` bytes further, because their indexes are one term plus different
+/// constants, as in `a[k]` and `a[k + 1]`. It holds even where an index wraps.
+fn shifted_element_apart(left: &AddressOffset, right: &AddressOffset, by: i64) -> bool {
+    use crate::kernel::MachineOperandView;
+    let shift = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+        let ((left, more), (right, less)) = (index_and_constant(left), index_and_constant(right));
+        let (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) = (left, right);
+        (left == right).then(|| more.wrapping_sub(less))
+    };
+    match (left.view(), right.view()) {
+        (
+            OffsetView::Int32Scaled { index, byte_width },
+            OffsetView::Int32Scaled {
+                index: other,
+                byte_width: width,
+            },
+        ) if byte_width == width => {
+            // The indexes differ by some number that is not 0.
+            shift(index.operand_view(), other.operand_view()).is_some_and(|by| by as u32 != 0)
+                && width.saturating_abs().saturating_sub(by.saturating_abs()) >= POINTER
+        }
+        (
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned,
+            },
+            OffsetView::Int64Scaled {
+                index: other,
+                byte_width: width,
+                unsigned: sign,
+            },
+        ) if (byte_width, unsigned) == (width, sign) => {
+            shift(index.operand_view(), other.operand_view()).is_some_and(|shift| {
+                let apart = shift.wrapping_mul(width).wrapping_add(by);
+                apart.unsigned_abs() >= POINTER as u64
+            })
+        }
+        _ => false,
+    }
+}
+
+/// `index` without the literals it adds or subtracts, and their sum.
+fn index_and_constant(
+    mut index: crate::kernel::MachineOperandView<'_>,
+) -> (crate::kernel::MachineOperandView<'_>, i64) {
+    let mut sum = 0i64;
+    while let Some((format, op, [left, right])) = index.binary() {
+        crate::instrumentation::record_deterministic_work(1);
+        let literal = |term: crate::kernel::MachineOperandView<'_>| {
+            let (_, bits) = term.written_literal_bits()?;
+            match format.bits() {
+                32 => Some(i64::from(bits as u32 as i32)),
+                64 => Some(bits as u64 as i64),
+                _ => None,
+            }
+        };
+        (index, sum) = match (op, literal(left), literal(right)) {
+            (MachineBinaryOp::Add, _, Some(by)) => (left, sum.wrapping_add(by)),
+            (MachineBinaryOp::Add, Some(by), _) => (right, sum.wrapping_add(by)),
+            (MachineBinaryOp::Subtract, _, Some(by)) => (left, sum.wrapping_sub(by)),
+            _ => break,
+        };
+    }
+    (index, sum)
+}
+
 impl LeftCell {
     fn of(
         cell: &Address,
@@ -267,6 +335,17 @@ impl LeftCell {
                         let shared = indexes.iter().position(|other| other == part);
                         shared.map(|shared| indexes.remove(shared)).is_none()
                     });
+                    if let ([index], [own]) = (&*indexes, &*own)
+                        && let Some((low, high)) = *span
+                        && low == high
+                        && shifted_element_apart(
+                            index,
+                            own,
+                            constant_part(cell) - constant_part(root) - low,
+                        )
+                    {
+                        return Some(true);
+                    }
                     let (from, to) = bytes_from(constant_part(cell), &indexes, assumptions)?;
                     let (start, end) = bytes_from(constant_part(root), &own, assumptions)?;
                     let (low, high) = (*span)?;
