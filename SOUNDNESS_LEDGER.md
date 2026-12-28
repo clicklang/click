@@ -3990,3 +3990,4 @@ generated in resource bodies. Speed not measured.
 - 00:31 (real, 12-28): #8118 MERGED (Clippy+setup). #8121 = item 4 opened. #8111 push refused while queued (locked); push 0cf43046b1 when dropped. Lane 1: a61932e2cd passes cJSON/json-c, no edit needed; conflicts sent to lane 13.
 - 00:33 (real, 12-28): #8119 MERGED (F, row 415). Lane 19 resumes the follow-up gate.
 - 00:42 (real, 12-28): #8111 dropped (conflict), pushed 0cf43046b1, auto-merge on. User's #8120 merged.
+- 00:42 (real, 12-28): #8117 MERGED (E). 46/95 a61932e2cd HAS A HOLE (lane 26: memset + call borrowing resource with uninitialized -> unwritten cells count written; branch only) -> lane 13 fixes; NOT cleared. 388: a[j] losses 70 of 155 in an aimed set at a38d7eb003; f4dfa80278's rule should win back some.
