@@ -2224,15 +2224,17 @@ impl LocalEnvironment {
         );
     }
 
-    /// Bind a resource definition's parameters to its argument fields as
-    /// they are stored: a retained field by its retained value, a native
-    /// input as written. Each argument must be a program value of its
-    /// parameter's type.
+    /// Open a resource body's scope: bind the definition's parameters to its
+    /// argument fields as they are stored, a retained field by its retained
+    /// value, a native input as written, and nothing else. A body never reads
+    /// the locals of the function that opens it. Each argument must be a
+    /// program value of its parameter's type.
     pub(in crate::kernel) fn bind_resource_parameters(
         &mut self,
         parameters: &[ProgramParameter],
         arguments: &ResourceArguments,
     ) -> Result<(), ResourceParameterRefusal> {
+        *self = Self::default();
         for (index, parameter) in parameters.iter().enumerate() {
             let argument = arguments
                 .program_value(index)
@@ -6388,6 +6390,17 @@ impl SymbolicMemory {
         pointer: &Address,
     ) -> Option<&AllocationSize> {
         self.heap.live_allocations.get(pointer)
+    }
+
+    /// The size of the block at `pointer` if a release may end it. A join of
+    /// one arm that freed the block with one that kept it holds the block both
+    /// live and freed, and such a block can't be released.
+    pub(in crate::kernel) fn releasable_heap_block_size(
+        &self,
+        pointer: &Address,
+    ) -> Option<&AllocationSize> {
+        self.live_heap_block_size(pointer)
+            .filter(|_| !self.heap.deallocated_allocations.contains_key(pointer))
     }
 
     pub(crate) fn is_live_heap_address(
