@@ -7053,6 +7053,31 @@ mod shallow_composition_separation_tests {
             t::int32_literal(0),
         );
         assert_eq!(relates(hidden, false), [true, true]);
+        // `pick(p, q)` may be `if p == q { p } else { 0 }`.
+        let chosen = Address::new(
+            AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+                "pick".into(),
+                [&left, &right]
+                    .map(|pointer| {
+                        PureFunctionArgument::from(ProgramValue::typed_pointer(
+                            pointer.clone(),
+                            ProgramType::Int32.ptr(),
+                        ))
+                    })
+                    .to_vec(),
+            )),
+            AddressOffset::constant(0),
+        );
+        let picked = StoredConditionTerm::address_equal(&chosen, &Address::null());
+        assert_eq!(relates(picked, false), [true, true]);
+        // Two ranges that share no byte say nothing about which is which.
+        let apart = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(int32_at(left))),
+            right: Box::new(Resource::Memory(int32_at(right))),
+        });
+        for variable in [9_300, 9_301] {
+            assert!(!apart.may_relate_scalar_address(Variable(variable)));
+        }
     }
 
     /// A write misses a cell when one stated composition owns both apart.
