@@ -133,6 +133,12 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A call that takes a resource and does not return its block frees the block,
+whether the resource owns it directly, beside a `field`
+(`mdtests/a_block_owned_through_a_field_is_not_usable_after_a_call_frees_it.md`),
+or through a named child
+(`mdtests/a_block_owned_through_a_named_child_is_not_usable_after_a_call_frees_it.md`).
+
 A block may also be named from a pointer that lies in it. After
 `consumes allocation(x - 1, 8)`, `x` counts as freed
 (`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
@@ -207,6 +213,20 @@ A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
 whose contract does not say which block it points into.
 
+When a call takes the allocation at `x` and returns one, `ensures result != x`
+says that the block at `x` did not come back, so it counts as freed
+(`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
+unless the call also gives back a resource that names `x` and may hold the block
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+A call that takes the blocks at `x` and `y` and says that the one it gives back
+is `y` has not given back the one at `x`
+(`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
+`mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+If the contract does not say whether `result` is `x`, pointers into the block at
+`x` are not refused, which is a known unsound gap. Write `ensures result == x`
+or `ensures result != x` where one of them holds.
+
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
 `requires b->p == p`, `b->p` is refused after `free(p)`
@@ -222,6 +242,29 @@ four frees, calls and stores that may have changed the cell are followed between
 the read and the block. A store counts as leaving the cell alone when the function
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
+
+A list or other resource defined by a `match` or an `if` has no definite block,
+since it may be empty. When a call takes one, or a loop that frees
+something declares one, the block it could own at the resource's own parameter
+counts as freed afterwards, unless something the call or loop gives back could
+own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+allocation the caller held beside the resource cannot own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+A resource handed over with `moves_in` is not freed
+(`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
+Any other list given back could, and the block is not looked at again if that
+list is freed later. Later nodes, and blocks the resource reaches through
+memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
+inside the loop, where the list still held could own the first node. After a
+loop with several ways out, a block that any of them may have freed counts as
+freed
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
 This does not yet cover:
 

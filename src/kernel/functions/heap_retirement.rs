@@ -8,6 +8,7 @@ enum Retirement<'a> {
     },
     Call {
         lent: &'a ResourceContext,
+        body_of: &'a dyn Fn(&ResourceFact) -> ResourceContext,
     },
 }
 
@@ -51,7 +52,9 @@ pub(in crate::kernel) fn heap_retirement_refusal(
 /// the free. A kept view over exactly the bytes of a kept owned memory fact
 /// (the view a caller holds of an object it also owns, such as a descriptor
 /// whose cells a callee published as read authority) names only those owned
-/// bytes, so it is disjoint from the allocation for the same reason. That is
+/// bytes, so it is disjoint from the allocation for the same reason. So is a
+/// view of exactly the bytes the body of a kept, folded owner owns, which
+/// `body_of` reads for the one owner that supplies the view. That is
 /// all the partition speaks for: any other kept view, a kept composite, or any
 /// kept fact when the lent owners do not cover the whole allocation, still
 /// needs a separation the path facts prove (a stated `separate(memory(..),
@@ -68,9 +71,11 @@ pub(in crate::kernel) fn caller_resource_left_stale_by_retirement<'a>(
     kept: &'a ResourceContext,
     base: &Address,
     bytes: &AllocationSize,
+    body_of: &dyn Fn(&ResourceFact) -> ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<&'a ResourceFact> {
-    first_stale_resource(kept, base, bytes, assumptions, Retirement::Call { lent })
+    let retirement = Retirement::Call { lent, body_of };
+    first_stale_resource(kept, base, bytes, assumptions, retirement)
 }
 
 fn first_stale_resource<'a>(
@@ -101,18 +106,29 @@ fn first_stale_resource<'a>(
             (&projected, element_width, None)
         }
         // Contract separation facts use the default int32 range.
-        Retirement::Call { lent } => (assumptions, ProgramType::Int32.byte_width(), Some(lent)),
+        Retirement::Call { lent, body_of } => (
+            assumptions,
+            ProgramType::Int32.byte_width(),
+            Some((lent, body_of)),
+        ),
     };
     let mut lent_owners_cover_allocation = None;
+    let mut opened_owners = BTreeMap::new();
     for resource in std::iter::once(first).chain(candidates) {
-        if let Some(lent) = lent {
+        if let Some((lent, body_of)) = lent {
             let owned_by_the_caller = resource.memory_own_range().is_some()
                 && resource.has_proven_positive_quantity(assumptions)
                 || resource.memory_view_range().is_some_and(|range| {
                     crate::instrumentation::record_deterministic_work(1);
-                    kept.contains_exact_representation(&ResourceFact::own(Resource::Memory(
-                        range.clone(),
-                    )))
+                    let owned = ResourceFact::own(Resource::Memory(range.clone()));
+                    kept.contains_exact_representation(&owned)
+                        || kept.owner_projecting_view(resource).is_some_and(|owner| {
+                            owner.has_proven_positive_quantity(assumptions)
+                                && opened_owners
+                                    .entry(owner.resource())
+                                    .or_insert_with(|| body_of(owner))
+                                    .is_independent_member(&owned)
+                        })
                 });
             if owned_by_the_caller
                 && *lent_owners_cover_allocation.get_or_insert_with(|| {

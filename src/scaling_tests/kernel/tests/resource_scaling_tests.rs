@@ -1008,6 +1008,7 @@ fn retirement_stale_check_ignores_unrelated_kept_resources() {
                 &kept,
                 &allocation,
                 &int32_allocation_size(bytes.clone()),
+                &|_| ResourceContext::new(),
                 &assumptions,
             )
             .cloned()
@@ -1029,6 +1030,7 @@ fn retirement_stale_check_ignores_unrelated_kept_resources() {
                 &overlapping,
                 &allocation,
                 &int32_allocation_size(bytes.clone()),
+                &|_| ResourceContext::new(),
                 &assumptions,
             ),
             Some(&owned_range(allocation.clone(), 2, 3)),

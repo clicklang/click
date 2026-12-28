@@ -217,7 +217,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
 fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definitions() {
     let pointer = Address::new("payload".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("payload", 4);
-    let at = ProgramPoint::starting_at(&memory);
+    let at = ExecutionState::at_point(&ProgramPoint::starting_at(&memory));
     let assumptions = PureFactContext::new();
     let root = ResourceFact::own_composite(
         "wrapper-0000".into(),
