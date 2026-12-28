@@ -25,42 +25,30 @@ fn shared_index_addresses_follow_early_and_late_aliases() {
                         graph.add_equality(&p, &q);
                     }
                     let exports = KernelTermExport::machine_export_count();
-                    let before = graph
-                        .indexed_address_class(&p, V::Shared(&root), successor, width)
-                        .unwrap();
-                    let repeated = graph
-                        .indexed_address_class(&p, V::Shared(&root), successor, width)
-                        .unwrap();
+                    let before =
+                        graph.register_indexed_address(&p, V::Shared(&root), successor, width);
+                    let repeated =
+                        graph.register_indexed_address(&p, V::Shared(&root), successor, width);
                     assert_eq!(
-                        graph.address_class_root(before),
-                        graph.address_class_root(repeated),
+                        graph.address_class(before),
+                        graph.address_class(repeated),
                         "{root:?} {width} {successor}"
                     );
                     if !alias_first {
                         graph.add_equality(&p, &q);
                     }
-                    let aliased = graph
-                        .indexed_address_class(&q, V::Shared(&root), successor, width)
-                        .unwrap();
-                    let shared = graph
-                        .indexed_address_class(&p, V::Shared(&root), successor, width)
-                        .unwrap();
-                    assert_eq!(
-                        graph.address_class_root(aliased),
-                        graph.address_class_root(shared)
+                    let aliased =
+                        graph.register_indexed_address(&q, V::Shared(&root), successor, width);
+                    let shared =
+                        graph.register_indexed_address(&p, V::Shared(&root), successor, width);
+                    assert_eq!(graph.address_class(aliased), graph.address_class(shared));
+                    let distinct = graph.register_indexed_address(
+                        &p.offset_by_bytes(1),
+                        V::Shared(&root),
+                        successor,
+                        width,
                     );
-                    let distinct = graph
-                        .indexed_address_class(
-                            &p.offset_by_bytes(1),
-                            V::Shared(&root),
-                            successor,
-                            width,
-                        )
-                        .unwrap();
-                    assert_ne!(
-                        graph.address_class_root(distinct),
-                        graph.address_class_root(shared)
-                    );
+                    assert_ne!(graph.address_class(distinct), graph.address_class(shared));
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
             }

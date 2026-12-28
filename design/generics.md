@@ -315,10 +315,21 @@ the returned byte must come back as a Boolean claim about `result`.
   that premise in the incoming context. Passing a source expression
   through unchanged can accidentally apply the execution rules twice.
 
-The next boundary is an observation computed inside the callee, such
-as `let n = v.len(); v.split_at_mut(n / 2).1`. Today `take_stride`
-reads the length once in the caller. Supporting a callee-local observation
-would require a way to relate a saved value to the entry state through
-the verified contract. Replaying a method call at expiry could observe a
-different state or repeat an effect. That decision belongs at the
-interface boundary and should also work for a user-defined collection.
+**Observe a parameter at entry.** In
+[`tail_mut`](charon-trial/observed-origins/ranges.rs) the callee computes
+`v.len() / 2` and returns the second half. A loan input can name a
+read-only observer and the parameter it observes. A forwarding wrapper
+remaps the parameter just as it remaps the loan's backing. The
+[`Vec::len` interface](../library/rust/core.interface.click) relates the
+result to `click::rust::vec::len(old(*v))`. The callee executes the
+source call and proves the resulting resource at that entry expression.
+
+The caller uses the same interface to save one scalar per observer and
+parameter at the call boundary. Expiry uses the saved scalar. The
+[`take_saved` proof](charon-trial/observed-origins/ranges.click) makes the
+timing observable. The callee grows the vector that supplied the index
+before returning a different vector's slot through a forwarding helper.
+
+The next boundary is registering an observer for a user-defined collection.
+A shared receiver and a `usize` result alone cannot promise a total,
+read-only projection of the entry value.

@@ -75,15 +75,19 @@ fn pointer_call_queries_share_registered_operands() {
         let (p, q) = (address(0), address(size));
         let (left, right) = (lookup(p.clone()), lookup(q.clone()));
         let graph = EqualityGraph::default();
-        let id = graph.address_class(&left).unwrap();
-        assert_ne!(graph.address_class(&right), Some(id));
+        let a = graph.register_address(&left);
+        let b = graph.register_address(&right);
+        let id = graph.address_class(a);
+        assert_ne!(graph.address_class(b), id);
         let mut branch = graph.clone();
-        let (again, work) =
-            crate::instrumentation::measure_deterministic_work(|| branch.address_class(&left));
-        assert_eq!(again, Some(id));
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let address = branch.register_address(&left);
+            branch.address_class(address)
+        });
+        assert_eq!(again, id);
         equal_pointer_arguments(&mut branch, &p, &q);
-        assert_eq!(branch.address_class(&left), branch.address_class(&right));
-        assert_ne!(graph.address_class(&left), graph.address_class(&right));
+        assert_eq!(branch.address_class(a), branch.address_class(b));
+        assert_ne!(graph.address_class(a), graph.address_class(b));
         work
     });
     assert!(

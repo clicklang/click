@@ -711,20 +711,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = insert_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer.clone(),
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = insert_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
             }
         }
         if let Resource::Iterated(iterated) = fact.resource() {
@@ -1112,20 +1112,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = remove_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer,
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = remove_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer,
+                    entry,
+                );
             }
         }
         for block in prepared_argument_resource_blocks(fact) {
@@ -1982,6 +1982,31 @@ impl ResourceContext {
             .get(&identity)
             .is_some_and(|entries| entries.len() == 1);
         (!valid).then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(fact.clone()))
+    }
+
+    /// Implicit call bindings require exactly one owned occurrence. Read
+    /// the cardinality of that shape's index before inspecting any fact.
+    pub(crate) fn unique_owned_instance_of_shape(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> Option<&ResourceInstance> {
+        let entries = self
+            .storage
+            .index
+            .instance_shapes
+            .get(&(name.to_string(), arity))?;
+        if entries.len() != 1 {
+            return None;
+        }
+        match self.fact(*entries.iter().next()?) {
+            ResourceFact::Own(Resource::Instance(instance), quantity)
+                if quantity.as_const() == Some(1) =>
+            {
+                Some(instance)
+            }
+            _ => None,
+        }
     }
 
     /// The owned instances of one resource family and arity.
@@ -4569,6 +4594,56 @@ impl ResourceContext {
         self
     }
 
+    /// Drops everything published from the owner that supplies `member`,
+    /// keeping the owner. Opening a member moves its body beside it, and a
+    /// view left on the head would outlive the body when a call takes it. One
+    /// indexed lookup; the work is that owner's own projections.
+    pub fn without_projections_of_opened_member(
+        mut self,
+        member: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let projections = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .and_then(|(owner, _)| self.storage.projections_by_support_occurrence.get(&owner))
+            .cloned()
+            .unwrap_or_default();
+        for entry in projections.iter().copied() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.storage.facts.contains_key(&entry) {
+                self.remove_entry(entry);
+            }
+        }
+        self
+    }
+
+    /// Publishes on the owner of `member` a view of the memory `body` owns
+    /// directly. Closing a member's scope gives back what
+    /// [`Self::without_projections_of_opened_member`] withdrew.
+    pub fn with_projections_of_closed_member(
+        self,
+        member: &ResourceFact,
+        body: &[ResourceFact],
+        memory: &SymbolicMemory,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let Some((owner, support)) = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .map(|(owner, support)| (owner, support.clone()))
+        else {
+            return self;
+        };
+        let views = body
+            .iter()
+            .filter_map(ResourceFact::memory_own_range)
+            .map(|range| ResourceFact::view_memory(range.clone()))
+            .filter(|view| !self.contains_exact_representation(view))
+            .collect::<Vec<_>>();
+        self.unchecked_with_supported_facts_from_occurrence_with_memory(
+            owner, &support, views, memory,
+        )
+    }
+
     pub fn owned_occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
@@ -5556,51 +5631,55 @@ impl ResourceContext {
             let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
-            // A seeded run is the stores it stands for, each judged as one.
-            let seeded = derivation.seeded_stores();
-            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
-                (MemoryDerivation::Store { pointer, value, .. }, _) => {
-                    vec![(pointer, value.native())]
-                }
-                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
-                    .iter()
-                    .map(|(pointer, value)| (pointer, value))
-                    .collect(),
-                _ => Vec::new(),
+            // Whether a store that did not pass the store rule keeps the fact:
+            // only when it provably misses the guard cells.
+            let keeps = |fact: &ResourceFact, pointer: &Address, width: u32| {
+                let Resource::Iterated(iterated) = fact.resource() else {
+                    return true;
+                };
+                let guard = iterated.guard();
+                pointer.base.proven_distinct(&guard.base.base)
+                    || (pointer.base == guard.base.base
+                        && width == guard.cell_width
+                        && pointer
+                            .shared_element_index_from_base_with_width(
+                                &guard.base,
+                                guard.cell_width,
+                            )
+                            .is_some_and(|index| {
+                                iterated.holes().iter().any(|hole| {
+                                    hole.operand_view().retain(MachineIntegerType::Int32) == index
+                                })
+                            }))
             };
             match &*derivation {
                 MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
                     if stores_checked => {}
-                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
-                    for (pointer, value) in stores {
-                        if unchanged_cell(pointer) {
-                            continue;
+                MemoryDerivation::Store { pointer, value, .. } => {
+                    if !unchanged_cell(pointer) {
+                        let width = value.native().byte_width();
+                        dropped.extend(
+                            self.iterated_facts_possibly_in_block(&pointer.base)
+                                .into_iter()
+                                .filter(|fact| !keeps(fact, pointer, width)),
+                        );
+                    }
+                }
+                MemoryDerivation::CellsSeeded { run, .. } => {
+                    // A seeded run is the stores it stands for, each judged as
+                    // one. They lie in one block, and a fact one of them drops
+                    // needs no other, so the run is read only while a fact is
+                    // left to judge.
+                    let mut facts = self.iterated_facts_possibly_in_block(&run.base().base);
+                    for index in run.live_indexes() {
+                        if facts.is_empty() {
+                            break;
                         }
-                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
-                            let Resource::Iterated(iterated) = fact.resource() else {
-                                continue;
-                            };
-                            let guard = iterated.guard();
-                            // A store that did not pass the store rule keeps the
-                            // fact only when it provably misses the guard cells.
-                            let keeps = pointer.base.proven_distinct(&guard.base.base)
-                                || (pointer.base == guard.base.base
-                                    && value.byte_width() == guard.cell_width
-                                    && pointer
-                                        .shared_element_index_from_base_with_width(
-                                            &guard.base,
-                                            guard.cell_width,
-                                        )
-                                        .is_some_and(|index| {
-                                            iterated.holes().iter().any(|hole| {
-                                                hole.operand_view()
-                                                    .retain(MachineIntegerType::Int32)
-                                                    == index
-                                            })
-                                        }));
-                            if !keeps {
-                                dropped.push(fact);
-                            }
+                        let pointer = run.slot_pointer(index);
+                        if !unchanged_cell(&pointer) {
+                            let width = run.value(index).byte_width();
+                            dropped
+                                .extend(facts.extract_if(.., |fact| !keeps(fact, &pointer, width)));
                         }
                     }
                 }
@@ -10195,7 +10274,7 @@ impl ResourceContext {
                 return None;
             }
             let combined = match joined {
-                None => piece,
+                None => piece.clone(),
                 Some(ref prior) => {
                     // The part joined so far stays inside this walk. Only the
                     // request reaches a holder, so only it has to be proved to
@@ -10217,7 +10296,20 @@ impl ResourceContext {
             // Do not continue a chain outside the footprint the query names.
             // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
-                return None;
+                // Two owners that met inside this piece can have been joined
+                // past the request's end. The walk ends with the part of the
+                // piece the request still needs.
+                let prior = joined.as_ref()?.memory_own_range()?;
+                let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
+                let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                // The holder gives up the part under its own name for the
+                // block, so taking it needs no further alias reasoning.
+                let given = available
+                    .memory_own_range()
+                    .and_then(|held| last_piece_as_held(held, piece_range, &last))
+                    .unwrap_or(last);
+                return resource_fact_entails(&whole, required, assumptions)
+                    .then(|| visit(next, &ResourceFact::own_memory(given)))?;
             }
             if !in_parts {
                 visit(next, available)?;
@@ -12379,6 +12471,7 @@ fn exact_resources_proven_equal(
                 && left.name == right.name
                 && left.schema == right.schema
                 && left.resource_arguments == right.resource_arguments
+                && left.arguments.same_moment(&right.arguments)
                 && left.arguments.len() == right.arguments.len()
                 && left.fields.len() == right.fields.len()
                 && left
@@ -16183,6 +16276,32 @@ impl Resource {
 }
 
 impl Resource {
+    /// Whether owning this folded resource shows `pointer`, one of its
+    /// arguments, live or null.
+    pub(in crate::kernel) fn shows_pointer_live_or_null(
+        &self,
+        pointer: &Address,
+        definitions: &[CompositeResourceDefinition],
+    ) -> bool {
+        let (name, arguments) = match self {
+            Self::Composite { name, arguments } => (name.as_str(), arguments),
+            Self::Instance(instance) => (instance.name.as_str(), &instance.arguments),
+            _ => return false,
+        };
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            return false;
+        };
+        arguments
+            .iter()
+            .zip(&definitions[index].shown_arguments)
+            .any(|(argument, shown)| {
+                *shown
+                    && matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
+                        if argument.address() == pointer)
+            })
+    }
+
     /// The pointer a folded resource is about: its first pointer argument.
     pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
         let arguments = match self {
@@ -16874,6 +16993,67 @@ fn join_chain_prefix(
             RangeIndexKind::Int32,
         )
         .with_carrier_of(prefix),
+    )
+}
+
+/// The part of `piece` from the end of `prefix` to the end of `request`, when
+/// `piece` starts where `prefix` ends and holds all of that part.
+fn last_piece_of_request(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    request: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(piece)
+        || !plain(request)
+        || piece.element_width() != request.element_width()
+        || piece.base() != request.base()
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (piece.stored_bounds(), request.stored_bounds());
+    let last = MemoryRange::from_bound_operands(
+        piece.base().clone(),
+        start.clone(),
+        end.clone(),
+        piece.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(piece);
+    memory_range_covers(piece, &last, assumptions).then_some(last)
+}
+
+/// `last`, the end part of `piece`, at the base of `held`, when `piece` is
+/// `held` with only its base respelled.
+fn last_piece_as_held(
+    held: &MemoryRange,
+    piece: &MemoryRange,
+    last: &MemoryRange,
+) -> Option<MemoryRange> {
+    if held.base() == piece.base()
+        || held.has_wide_bounds()
+        || held.has_holes()
+        || held.element_width() != piece.element_width()
+        || held.stored_bounds() != piece.stored_bounds()
+    {
+        return None;
+    }
+    let [start, end] = last.stored_bounds();
+    Some(
+        MemoryRange::from_bound_operands(
+            held.base().clone(),
+            start.clone(),
+            end.clone(),
+            held.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(held),
     )
 }
 
@@ -18068,6 +18248,7 @@ mod shared_wide_bound_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
         include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/last_piece_cut.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );

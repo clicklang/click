@@ -1060,6 +1060,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result.map(FixedStateResult::Native),
         false,
         None,
@@ -1080,6 +1081,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
         &SyntaxTerm::ProgramExpression(expression.clone()),
         assumptions,
         contract_environment,
+        state,
         state,
         result,
         true,
@@ -1115,6 +1117,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result,
         true,
         None,
@@ -1126,6 +1129,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     elaborated: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
+    entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
@@ -1134,8 +1138,13 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     // Bind only the names the fragment reads: a contract evaluates one
     // fragment per clause, and binding every value in scope for each would
     // make a contract with many parameters quadratic.
-    let mut states =
-        FixedStateLowering::for_expression(elaborated, contract_environment, state, state, result);
+    let mut states = FixedStateLowering::for_expression(
+        elaborated,
+        contract_environment,
+        entry_state,
+        state,
+        result,
+    );
     if logical_arguments {
         for binding in crate::surface::lowering::contract_expression_read_bindings(elaborated) {
             if let Some(name) = binding.unresolved_name()

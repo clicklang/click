@@ -1863,7 +1863,9 @@ fn aggregate_copy_overlap_duty(
     let apart = layout.size().bytes().is_some_and(|size| {
         whole_objects_by_position(to, from, size, assumptions)
             || assumptions.proves_stated_byte_separation(to, size, from, size)
-    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    }) || state.separates_held_members(assumptions, |resources| {
+        assumptions.proves_held_resources_separate(resources, &left, &right)
+    });
     (!apart).then(|| {
         Proposition::Or(
             Box::new(Proposition::condition_is(
@@ -2190,7 +2192,6 @@ pub(in crate::kernel) fn current_store_owner(
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     state
-        .resources()
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
         .find_map(|fact| match fact {
@@ -4305,7 +4306,7 @@ fn has_live_mutex(state: &ExecutionState) -> bool {
         .opaque_mutex_acquisitions
         .as_ref()
         .is_some_and(|held| held.has_local_hold(state.borrow_participant))
-        && !super::super::mutexes::helper_contracts::permits_return(state)
+        && !super::super::mutexes::guard_transfers::permits_return(state)
         || (!state.preserves_mutex_protocols
             && state
                 .mutex_ledger
@@ -4625,9 +4626,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
     declared: &[BindingName],
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
-    let mut state = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
-    state.complete_staged_memory();
-    Ok(state)
+    let mut ended = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
+    ended.complete_staged_memory();
+    // Only storage the scope owns raw is given up.
+    ended.continue_held_since(state);
+    Ok(ended)
 }
 
 /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
@@ -4902,6 +4905,7 @@ fn continue_held_since(
             | ProgramStatement::HeapFree { .. }
             | ProgramStatement::Call { .. }
             | ProgramStatement::CallResult { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. }
             | ProgramStatement::Return(_)
     );
     let Some(exit) = path.outcome.state_mut() else {

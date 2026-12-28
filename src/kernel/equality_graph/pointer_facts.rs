@@ -166,14 +166,14 @@ impl EqualityGraph {
         {
             return;
         }
-        let mut keys = Self::object_type_keys(proposition);
-        let predicate = Self::pointer_predicate_key(proposition);
-        keys.extend(predicate.iter().cloned());
-        if keys.is_empty() {
+        let register = |(pointer, key)| (self.register_address(&pointer), key);
+        let keys = Self::object_type_keys(proposition)
+            .into_iter()
+            .map(register)
+            .collect::<Vec<_>>();
+        let predicate = Self::pointer_predicate_key(proposition).map(register);
+        if keys.is_empty() && predicate.is_none() {
             return;
-        }
-        for (pointer, _) in &keys {
-            self.address_class(pointer);
         }
         let mut state = self.state.lock().expect("equality graph");
         let condition = matches!(proposition, Proposition::ConditionIs(..));
@@ -183,9 +183,11 @@ impl EqualityGraph {
             &mut state.pointer_fact_inputs
         };
         let order = (condition, inputs.insert(source));
-        for (pointer, key) in keys {
-            let address = state.register_pointer_address(&pointer);
-            state.terms.admit_pointer_fact(address, key, order, source);
+        let predicate_address = predicate.as_ref().map(|(address, _)| *address);
+        for (address, key) in keys.into_iter().chain(predicate) {
+            state
+                .terms
+                .admit_pointer_fact(address.0, key, order, source);
         }
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
@@ -194,9 +196,8 @@ impl EqualityGraph {
             && matches!(&(
                 arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if term_source_0.pointer_value().is_some() && values.iter().all(|value| matches!(value, Term::ProgramValue(_))))
         {
-            let address = state.register_pointer_address(&predicate.expect("contract pointer").0);
             state.terms.admit_pointer_fact(
-                address,
+                predicate_address.expect("contract pointer").0,
                 terms::PointerFactKey::FunctionContracts,
                 order,
                 source,
@@ -209,14 +210,12 @@ impl EqualityGraph {
         pointer: &Address,
         key: &terms::PointerFactKey,
     ) -> terms::PointerFactBucket {
-        let address = self
-            .address_class(pointer)
-            .expect("registered pointer address");
+        let address = self.register_address(pointer);
         self.state
             .lock()
             .expect("equality graph")
             .terms
-            .pointer_facts(address, key)
+            .pointer_facts(address.0, key)
     }
 
     pub(in crate::kernel) fn knows_pointer_predicate(

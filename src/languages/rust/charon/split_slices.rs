@@ -152,46 +152,22 @@ impl Adapter<'_> {
         Ok(Some(function))
     }
 
-    /// A deref temporary denotes the vector receiver, checked separately
-    /// by vector_receivers. Other splits must borrow an existing slice loan.
+    /// Splits with no vector conversion borrow an existing slice loan.
     /// Keep the two signatures distinct even at the same element type.
-    pub(super) fn nested_splits(&self, blocks: &mut [out::MirBlock]) -> Result<(), String> {
+    pub(super) fn nested_splits(
+        &self,
+        blocks: &mut [out::MirBlock],
+        splits: Vec<usize>,
+    ) -> Result<(), String> {
         let mut methods = self.core_methods.borrow_mut();
-        let mut conversions = BTreeSet::new();
-        let mut splits = Vec::new();
-        for (id, block) in blocks.iter().enumerate() {
-            crate::instrumentation::record_deterministic_work(1);
-            let T::Call {
-                function: MirCallee::Direct(name),
-                destination: Some(dest),
-                ..
-            } = &block.terminator
-            else {
-                continue;
-            };
-            match methods
-                .get(name)
-                .and_then(|method| method.core_method.as_deref())
-            {
-                Some("Vec::deref" | "Vec::deref_mut") => {
-                    conversions.insert(dest.clone());
-                }
-                Some("Vec::split_at" | "Vec::split_at_mut") => splits.push(id),
-                _ => {}
-            }
-        }
         for id in splits {
             let T::Call {
                 function: MirCallee::Direct(name),
-                arguments,
                 ..
             } = &mut blocks[id].terminator
             else {
                 unreachable!()
             };
-            if matches!(arguments.first(), Some(E::Local { name }) if conversions.contains(name)) {
-                continue;
-            }
             let original = &methods[name];
             let half = original
                 .return_type
