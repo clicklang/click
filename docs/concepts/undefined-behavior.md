@@ -299,9 +299,12 @@ whole or by bytes, or called a function
 Past a loop or an `if`, a pointer stored in the cell has to be null, passed in, or
 read as it was at entry
 (`mdtests/a_pointer_an_if_may_have_made_new_is_not_compared_after_a_loop.md`).
-A loop that stores a pointer or copies an object while a new block exists, and a
-call given a new block's pointer, count as storing it
+A loop counts as storing a new block's pointer when its body can carry it to
+memory, in whole or by bytes, through any locals and in any number of passes;
+copying an object, or calling a function once one is in memory, always counts. So
+does a call given a new block's pointer
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_put_in_a_global_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
 A pointer returned by a call that was given a new block may be to that block, and
 so may one in a record it returns, unless the contract says which older pointer it
@@ -310,6 +313,14 @@ is, as `ensures result == q` does
 `mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
+A local the loop assigns may likewise be to a new block after it if the body can
+carry one there
+(`mdtests/a_new_block_a_loop_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_passed_on_as_an_expression_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`). So may
+one that branches join with different values, when an arm holds the new block in it
+(`mdtests/a_new_block_an_arm_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
