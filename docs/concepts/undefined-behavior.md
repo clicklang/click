@@ -275,7 +275,10 @@ This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
-  the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
+  the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
+- a cell whose value only a folded resource's own `fact` states, such as
+  `fact q->next == t` when `t` is freed. Unfold the resource while it is held, or
+  state `q->next` in the contract, and the use is refused.
 
 There the read is a new value that nothing ties to the freed block. Using it is
 not refused, which is a known unsound gap.

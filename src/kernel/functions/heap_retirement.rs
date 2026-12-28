@@ -323,24 +323,24 @@ impl RetiredBlock {
     }
 }
 
-/// Whether one owned memory fact of `lent` covers the allocation's whole
-/// byte range `base[0..bytes]`. Coverage is the ordinary proof-aware
+/// Whether `lent` owns the allocation's whole byte range `base[0..bytes]`, in
+/// one memory fact or in adjacent ones. Coverage is the ordinary proof-aware
 /// `memory_range_covers`, so the owner may spell the range in another element
-/// width or with provably equal endpoints.
+/// width or with provably equal endpoints. Adjacent facts are joined as a plain
+/// `free` joins them: from the base, one lookup per fact, up to the first gap.
 pub(super) fn lent_owned_memory_covers_allocation(
     lent: &ResourceContext,
     base: &Address,
     bytes: &AllocationSize,
     assumptions: &PureFactContext,
 ) -> bool {
-    if let Some(constant) = bytes
+    let owned = ResourceFact::own_memory(bytes.byte_range(base.clone()));
+    let in_one_fact = match bytes
         .int32_byte_operand()
         .and_then(MachineOperandView::word32_constant)
-        && constant > 0
     {
-        return lent.owns_storage_access(base, constant, assumptions);
-    }
-    let allocation = bytes.byte_range(base.clone());
-    lent.directly_supporting_fact(&ResourceFact::own_memory(allocation), assumptions)
-        .is_some()
+        Some(constant) if constant > 0 => lent.owns_storage_access(base, constant, assumptions),
+        _ => lent.directly_supporting_fact(&owned, assumptions).is_some(),
+    };
+    in_one_fact || lent.satisfies_fact(&owned, assumptions)
 }
