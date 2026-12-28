@@ -14819,6 +14819,81 @@ fn a_loop_that_replaces_a_block_costs_what_it_carries_and_reads() {
     );
 }
 
+/// The work of finding the blocks that one call may have replaced in the `lent`
+/// holders it borrows, each owning the block its cell points to, while the
+/// caller holds `kept` others.
+fn work_of_lending_holders(lent: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let all = lent + kept;
+    let c = format!(
+        "struct box {{ int *cell; }};\nvoid touch({});\nvoid f({}) {{ touch({}); }}\n",
+        pointers(lent, ", ", |i| format!("struct box *b{i}")),
+        pointers(all, ", ", |i| format!("struct box *b{i}")),
+        pointers(lent, ", ", |i| format!("b{i}")),
+    );
+    let owns = |count| pointers(count, "\n", |i| format!("    owns x{i}: holder(b{i});"));
+    let parameters = |count| pointers(count, ", ", |i| format!("struct box* b{i}"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+resource holder(b: struct box*) {{
+    field w: int32;
+    owns b->cell;
+    owns in: blk(b->cell);
+    fact in.v == w;
+}}
+extern void touch({}) {{
+{}
+}}
+void f({}) {{
+{}
+}} by {{
+    step(touch, {{ {} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        parameters(lent),
+        owns(lent),
+        parameters(all),
+        owns(all),
+        pointers(lent, ", ", |i| format!("x{i}: x{i}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{lent} lent, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks a call may have replaced costs in line with the holders
+/// it borrows, and nothing for those the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_holders_costs_what_it_borrows() {
+    let lent = [2, 4, 8, 16].map(|size| work_of_lending_holders(size, 0));
+    let [_, first, second, third] = lent;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call borrows: {lent:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_lending_holders(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
+
 /// The work of the step of `f` that gives `given` blocks to one call while it
 /// holds `kept` others, each block owned through a resource with a field. The
 /// resources own allocations if `allocated`.

@@ -1747,7 +1747,6 @@ fn blocks_not_held_since_entry(
 ) -> Vec<(Address, AllocationSize)> {
     let blocks = super::functions::blocks_of_folds(
         given.iter().copied(),
-        true,
         definitions,
         &head.entry,
         assumptions,

@@ -5635,13 +5635,14 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
-        let given_up = blocks_of_given_up_folds(
+        let definitions = interface.composite_resource_definitions();
+        let given_up = blocks_of_folds(
             transfer
                 .consumed_inputs
                 .iter()
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact),
-            interface.composite_resource_definitions(),
+            definitions,
             &entry_state,
             &effective_assumptions,
         );
@@ -5650,12 +5651,42 @@ fn execute_verified_function_applications_with_suspension(
                 given_up,
                 output_resources.facts(),
                 caller_state.resources(),
-                interface.composite_resource_definitions(),
+                definitions,
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
             post_state.note_possibly_freed(unowned);
         }
+        // A fold the call was lent may own another block when it comes back.
+        crate::instrumentation::measure_operation(
+            name,
+            "verified function rule application",
+            "verified call replaced blocks",
+            || {
+                let lent = folds_given_back(
+                    transfer.borrowed_inputs.iter().map(|input| &input.fact),
+                    transfer.consumed_inputs.iter().map(|input| &input.fact),
+                    output_resources.facts(),
+                );
+                let blocks = blocks_of_folds(
+                    lent.iter().copied(),
+                    definitions,
+                    &entry_state,
+                    &effective_assumptions,
+                );
+                if blocks.is_empty() {
+                    return;
+                }
+                let returned = output_resources.facts();
+                let known =
+                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                let known = with_fold_facts(known, lent, definitions, &entry_state);
+                let known = with_fold_facts(known, returned, definitions, &post_state);
+                let unshown =
+                    blocks_not_shown_held(blocks, returned, definitions, &post_state, &known);
+                post_state.note_possibly_freed(unshown);
+            },
+        );
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
         let mut population_ensure_lowerings = Vec::new();
@@ -12275,8 +12306,8 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
-    blocks_of_given_up_folds, with_fold_facts,
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, folds_given_back,
+    with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{

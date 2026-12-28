@@ -36,40 +36,30 @@ fn composite_definition<'a>(
         .map(|index| &definitions[index])
 }
 
-/// The allocations that the folds in `given_up` own at a parameter of the fold,
-/// in one of the cases their definitions leave open, except at null, read at
-/// `state`. One that is owned in every case is freed as a definite allocation.
-/// A resource a fold owns at its own parameter is read as part of it. A block
-/// reached through memory is not among them. The work is the clauses of the
-/// definitions read, each once for a fold and its
-/// arguments.
-pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
-    given_up: impl IntoIterator<Item = &'a ResourceFact>,
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
-    blocks_of_folds(given_up, false, definitions, state, assumptions)
-}
-
-/// [`blocks_of_given_up_folds`], with the allocations owned `in_every_case`
-/// too: a loop retires no block it was given, so those need a record as well.
-/// Blocks reached through a cell the fold owns, such as `b->cell`, are among
-/// them. A family is not opened again below itself for what its cells hold.
+/// The allocations that `folds` own, in one of the cases their definitions
+/// leave open, except at null, read at `state`: at a parameter of the fold, or
+/// at a pointer in a cell it owns, such as `b->cell`. A resource a fold owns is
+/// read as part of it. A family is not opened again below itself for what its
+/// cells hold. The work is the clauses of the definitions read, each once for a
+/// fold and its arguments.
 pub(in crate::kernel) fn blocks_of_folds<'a>(
-    given_up: impl IntoIterator<Item = &'a ResourceFact>,
-    in_every_case: bool,
+    folds: impl IntoIterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
-    for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
+    for fact in folds.into_iter().filter(|fact| fact.is_own()) {
         let (name, arguments, instance) = match fact.resource() {
             Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
             Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
             _ => continue,
         };
+        if !composite_definition(definitions, name)
+            .is_some_and(CompositeResourceDefinition::may_own_allocation)
+        {
+            continue;
+        }
         let arguments: Vec<_> = arguments
             .iter()
             .map(|argument| argument.as_program_value().cloned())
@@ -77,9 +67,9 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
         let arms = instance
             .and_then(|instance| matched_fold(instance, definitions, assumptions))
             .map(|(_, arms)| arms);
-        let inside = in_every_case.then(PersistentMap::default);
-        let mut pending = vec![(name, arguments, arms, !in_every_case, inside.clone())];
-        if in_every_case && instance.is_some() {
+        let inside = Some(PersistentMap::default());
+        let mut pending = vec![(name, arguments, arms, inside.clone())];
+        if instance.is_some() {
             let (owned, matched) =
                 instance_body_and_matched_children(fact, definitions, state, assumptions);
             for child in &matched {
@@ -92,7 +82,7 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
                         .map(|argument| argument.as_program_value().cloned())
                         .collect();
                     let arms = matched_fold(child, definitions, assumptions).map(|(_, arms)| arms);
-                    pending.push((definition.name(), arguments, arms, false, inside.clone()));
+                    pending.push((definition.name(), arguments, arms, inside.clone()));
                 }
             }
             for owned in owned {
@@ -106,12 +96,12 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
                         .iter()
                         .map(|argument| argument.as_program_value().cloned())
                         .collect();
-                    pending.push((definition.name(), arguments, None, false, inside.clone()));
+                    pending.push((definition.name(), arguments, None, inside.clone()));
                 }
             }
         }
         let mut read = BTreeSet::new();
-        while let Some((name, arguments, arms, certain, mut inside)) = pending.pop() {
+        while let Some((name, arguments, arms, mut inside)) = pending.pop() {
             let Some(definition) = composite_definition(definitions, name).filter(|definition| {
                 definition.may_own_allocation()
                     && arguments.iter().any(Option::is_some)
@@ -134,7 +124,6 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
                 definition,
                 arguments,
                 arms,
-                certain && definition.condition.is_none(),
                 inside,
                 (state, assumptions),
                 &mut blocks,
@@ -146,26 +135,22 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
 }
 
 /// A resource a fold owns: its name, the arguments that are values of the
-/// fold's parameters, the arms it may be in if they are known, whether the
-/// outermost fold owns it in every case, and the families around it if what its
-/// cells hold is to be read.
+/// fold's parameters, the arms it may be in if they are known, and the families
+/// around it if what its cells hold is to be read.
 type OwnedFold<'a> = (
     &'a str,
     Vec<Option<ProgramValue>>,
     Option<Vec<&'a ResourceMatchArm>>,
-    bool,
     Option<PersistentMap<&'a str, ()>>,
 );
 
 /// Adds what one fold owns at its parameters: allocations to `blocks`, and
 /// resources to `pending`. With `inside`, what it owns at pointers in its own
 /// cells too.
-#[allow(clippy::too_many_arguments)]
 fn read_fold<'a>(
     definition: &'a CompositeResourceDefinition,
     values: Vec<Option<ProgramValue>>,
     arms: Vec<&'a ResourceMatchArm>,
-    certain: bool,
     inside: Option<PersistentMap<&'a str, ()>>,
     (state, assumptions): (&ExecutionState, &PureFactContext),
     blocks: &mut Vec<(Address, AllocationSize)>,
@@ -194,12 +179,11 @@ fn read_fold<'a>(
             );
         }
     }
-    let children = definition.children.iter().map(|child| (child, certain));
     let in_arms = arms.iter().flat_map(|arm| &arm.children);
-    for (child, certain) in children.chain(in_arms.map(|child| (child, false))) {
+    for child in definition.children.iter().chain(in_arms) {
         crate::instrumentation::record_deterministic_work(1);
         let arguments = passed(&child.arguments);
-        pending.push((&child.resource, arguments, None, certain, inside.clone()));
+        pending.push((&child.resource, arguments, None, inside.clone()));
     }
     if inside.is_some() {
         // The cells the clauses below may read a pointer from.
@@ -218,9 +202,8 @@ fn read_fold<'a>(
             }
         }
     }
-    let clauses = definition.contains.iter().map(|clause| (clause, certain));
     let in_arms = arms.iter().flat_map(|arm| &arm.contains);
-    for (clause, certain) in clauses.chain(in_arms.map(|clause| (clause, false))) {
+    for clause in definition.contains.iter().chain(in_arms) {
         crate::instrumentation::record_deterministic_work(1);
         if clause.access() != ResourceAccessMode::Own {
             continue;
@@ -249,12 +232,11 @@ fn read_fold<'a>(
                         .map(|argument| argument.as_program_value().cloned())
                         .collect();
                 }
-                pending.push((name, values, None, certain, inside.clone()));
+                pending.push((name, values, None, inside.clone()));
             }
             ResourceTerm::Token {
                 name, arguments, ..
-            } if !certain
-                && name == ResourceFact::ALLOCATION_RESOURCE_NAME
+            } if name == ResourceFact::ALLOCATION_RESOURCE_NAME
                 && (inside.is_some() || arguments.first().and_then(position).is_some()) =>
             {
                 let mut budget = ExecutionBudget::beside_live_state();
@@ -277,6 +259,26 @@ fn read_fold<'a>(
             _ => {}
         }
     }
+}
+
+/// The folds a call was `lent`, and those it `consumed` and `returned` at the
+/// same arguments, which is as good as lent. One lookup for each fold.
+pub(in crate::kernel) fn folds_given_back<'a>(
+    lent: impl IntoIterator<Item = &'a ResourceFact>,
+    consumed: impl IntoIterator<Item = &'a ResourceFact>,
+    returned: impl IntoIterator<Item = &'a ResourceFact>,
+) -> Vec<&'a ResourceFact> {
+    let fold = |fact: &'a ResourceFact| match fact.resource() {
+        Resource::Instance(instance) => Some((instance.name(), instance.arguments())),
+        Resource::Composite { name, arguments } => Some((name.as_str(), arguments)),
+        _ => None,
+    };
+    let returned: BTreeSet<_> = returned.into_iter().filter_map(fold).collect();
+    let consumed = consumed.into_iter().filter(|fact| {
+        crate::instrumentation::record_deterministic_work(1);
+        fold(fact).is_some_and(|fold| returned.contains(&fold))
+    });
+    lent.into_iter().chain(consumed).collect()
 }
 
 /// Those of `blocks` that nothing in `held` could own. An allocation could own
@@ -422,7 +424,7 @@ pub(in crate::kernel) fn blocks_held<'a>(
         .into_iter()
         .filter(|fact| fact.is_own())
         .partition(|fact| fact.allocation_size().is_some());
-    let in_folds = blocks_of_folds(folds, true, definitions, state, assumptions);
+    let in_folds = blocks_of_folds(folds, definitions, state, assumptions);
     let tokens = tokens.iter().filter_map(|fact| fact.allocation_size());
     in_folds
         .into_iter()

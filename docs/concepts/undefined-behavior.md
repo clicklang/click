@@ -244,22 +244,32 @@ holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
 A list or other resource defined by a `match` or an `if` has no definite block,
-since it may be empty. When a call takes one, the block it could own at the
-resource's own parameter counts as freed afterwards, unless something the call
-gives back could own it
+since it may be empty. When a call takes one, the blocks it could own at the
+resource's own parameter, or at a pointer in one of its cells, count as freed
+afterwards, unless something the call gives back could own them
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_empties_the_box_that_holds_it.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
-list is freed later. Later nodes, and blocks the resource reaches through
-memory, such as `h->first` in a box at `h`, are not covered for a call. A list
-given back need not hold the first node, so this accepts wrong programs, a known
+list is freed later. Later nodes are not covered. A list given back at other
+arguments need not hold the first node, so this accepts wrong programs, a known
 unsound gap: after `r = keep(p)`, where `keep` takes one list and gives back
 another, a use of `p` is accepted although the first node may have been freed.
+
+A resource that a call borrows with `owns`, or takes and gives back at the same
+arguments, may own another block when it comes back. The blocks it could own before
+the call count as freed, unless what comes back is known to own them
+(`mdtests/a_pointer_is_not_usable_after_a_call_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
+To keep using a pointer saved from a cell of the resource, state in the callee's
+contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
+that holds it
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
 
 A loop is held to more. When a pass may free a block it did not make itself, every
 block that the resources the loop took could own counts as freed, unless a
