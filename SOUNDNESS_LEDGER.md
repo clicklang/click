@@ -4297,3 +4297,4 @@ generated in resource bodies. Speed not measured.
 - 15:46 (real, 12-28): lane 12: 2 accepted on d0775df614 AND master: extern that frees a block it receives only in part (mutex in the rest); needs an untrue extern contract as far as known; lane 12 tries a verified one. cv/lc ~300 of 3,000.
 - 15:47 (real, 12-28): 388/9459801ea2 on lane 7's 1,490: 0 of 639 false, 835 of 851 correct = no loss; loop-index loses 99 of 410 still (a[i] in loops). 437 narrow trial 1378f18d42 built.
 - 15:49 (real, 12-28): 435 FIX 2db5f7d2b7 (13 lines, on master a430638ab4, local): standing approval if corpus + random set lose nothing; lane 29 checks. Follow-ups c842144ac8/7981118177: 227/-43 lines, gate 11,432, Clippy, fact audit ok; user after 380/381.
+- 15:52 (real, 12-28): Charon live: master 360/360; 419+423 restarted, ~17:35 (62 of 62 finished passed before the time limit).
