@@ -3748,6 +3748,11 @@ impl MemoryRange {
         }))
     }
 
+    /// Whether a checked claim says every byte is written.
+    pub(in crate::kernel) fn claims_all_written(&self) -> bool {
+        matches!(self.written, WrittenPart::All)
+    }
+
     /// The parts of this range a checked claim says are written.
     pub(in crate::kernel) fn written_parts<'a>(
         &'a self,

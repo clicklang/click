@@ -6445,6 +6445,54 @@ impl ResourceContext {
         self
     }
 
+    /// This context with what `holder` claims of `range`, one it holds, and
+    /// whether that is every claim `holder` makes of those bytes. Visits the
+    /// clauses beside `range` in `holder`.
+    pub(in crate::kernel) fn with_every_claim_of(
+        mut self,
+        holder: &Self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> (Self, bool) {
+        let lent = ResourceFact::own_memory(range.clone());
+        let owner = holder.directly_supporting_owned_entry(&lent, assumptions);
+        let owner_claims = owner
+            .and_then(|(_, owner)| owner.memory_own_range())
+            .is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
+        let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
+        // An owner found under another name has no window that can be read here.
+        let mut every = match owner.and_then(|(_, owner)| owner.memory_own_range()) {
+            Some(owner) => !owner_claims || beside.contains(&owner),
+            None => false,
+        };
+        for held in beside {
+            for window in held.claimed_windows() {
+                if range.window_misses(&window, assumptions) {
+                    continue;
+                }
+                let same_places = window.base == range.base
+                    && window.element_width == range.element_width
+                    && window.kind == range.kind;
+                let part = same_places
+                    .then(|| range.written_part(window, assumptions))
+                    .flatten();
+                let Some(part) = part else {
+                    every = false;
+                    continue;
+                };
+                self = self.with_claimed_written(&part);
+                let claimed = ResourceFact::view_memory(part);
+                every &= self
+                    .memory_ranges_beside(range)
+                    .filter(|lent| *lent == range)
+                    .any(|lent| {
+                        ResourceFact::own_memory(lent.clone()).claims_written(&claimed, assumptions)
+                    });
+            }
+        }
+        (self, every)
+    }
+
     /// The held ranges, owned or viewed, that may claim bytes of `range`:
     /// see [`Self::memory_entries_beside`].
     pub(in crate::kernel) fn memory_ranges_beside<'a>(
@@ -14249,16 +14297,64 @@ fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<Memo
     }
     let start = i32::try_from(start / target_width).ok()?;
     let end = i32::try_from(end / target_width).ok()?;
-    Some(
-        MemoryRange::from_bound_operands(
-            range.base().clone(),
-            (start as u32).into(),
-            (end as u32).into(),
-            width,
-            RangeIndexKind::Int32,
-        )
-        .with_carrier_of(range),
+    let respelled = MemoryRange::from_bound_operands(
+        range.base().clone(),
+        (start as u32).into(),
+        (end as u32).into(),
+        width,
+        RangeIndexKind::Int32,
     )
+    .with_carrier_of(range);
+    Some(with_constant_windows_of(respelled, range))
+}
+
+/// `respelled`, the bytes of `source` over one base in another element width or
+/// index width, with each written window of `source` that has constant bounds.
+/// A window that cuts an element keeps the whole elements inside it. Visits at
+/// most [`WrittenPart::WINDOW_LIMIT`] windows.
+fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
+    if !matches!(respelled.written, WrittenPart::Unknown)
+        || !matches!(source.written, WrittenPart::Windows(..))
+        || respelled.base() != source.base()
+    {
+        return respelled;
+    }
+    let width = u64::from(respelled.element_width());
+    for window in source.claimed_windows() {
+        let bounds = match window.wide_bound_operands() {
+            Some((start, end)) => start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant()),
+            None => window
+                .signed_constant_start()
+                .and_then(|start| u64::try_from(start).ok())
+                .zip(
+                    window
+                        .signed_constant_end()
+                        .and_then(|end| u64::try_from(end).ok()),
+                ),
+        };
+        let from = u64::from(window.element_width());
+        let Some((start, end)) =
+            bounds.and_then(|(start, end)| start.checked_mul(from).zip(end.checked_mul(from)))
+        else {
+            continue;
+        };
+        let (start, end) = (start.div_ceil(width), end / width);
+        // Small enough to be the same number in either index width.
+        let (Ok(low), Ok(high)) = (i32::try_from(start), i32::try_from(end)) else {
+            continue;
+        };
+        if low >= high {
+            continue;
+        }
+        let bound = |index: i32| match respelled.kind() {
+            RangeIndexKind::Int32 => (index as u32).into(),
+            RangeIndexKind::UInt64 => uint64_bound(index as u64),
+        };
+        respelled.written = respelled.written.with_window(&bound(low), &bound(high));
+    }
+    respelled
 }
 
 /// The `uint64` literal producer of `bits`.
@@ -14431,6 +14527,7 @@ fn wide_memory_range_in_element_width(
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
     let widened;
+    let source = range;
     let range = if range.has_wide_bounds() {
         range
     } else {
@@ -14454,7 +14551,7 @@ fn wide_memory_range_in_element_width(
                 wide_respelling_no_wrap_condition(count, *factor).producer_view(),
             ) == Some(true)
         })
-        .then_some(respelled.range)
+        .then(|| with_constant_windows_of(respelled.range, source))
 }
 
 /// Bounds geometry shared by held ranges and opaque-domain coverage facts.
@@ -17390,8 +17487,9 @@ fn merge_abutting_memory_ranges(
             )
             .with_carrier_of(left)
         };
-        // A piece restated at another base or index width keeps only a claim
-        // to all of its bytes: a window of it would not keep its meaning.
+        // A piece restated at another base keeps only a claim to all of its
+        // bytes: a window of it would not keep its meaning. In another index
+        // width over its own base, a constant window does.
         let restated = |piece: &MemoryRange, start: &_, end: &_| {
             if piece.base() == base && piece.has_wide_bounds() {
                 return piece.clone();
@@ -17399,7 +17497,7 @@ fn merge_abutting_memory_ranges(
             let mut range =
                 output(start, end).claimed_written(matches!(piece.written, WrittenPart::All));
             range.promises_no_value = piece.promises_no_value;
-            range
+            with_constant_windows_of(range, piece)
         };
         let (left, right) = (
             restated(left, &first, &middle),

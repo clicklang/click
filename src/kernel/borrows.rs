@@ -3622,11 +3622,33 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             } else {
                 required.clone()
             };
-            // What comes back is what the callee's clause says of it, whether
-            // or not the caller's own clause was `uninitialized(...)`.
-            let uninitialized = required.promises_no_value;
-            let slice = Resource::Memory(slice.with_carrier_of(caller));
-            Some(ResourceFact::Own(slice, quantity.clone()).promising_no_value(uninitialized))
+            // A callee that borrows the bytes as `uninitialized(...)` leaves
+            // them as the caller held them, and any other returns them written.
+            let uninitialized = required.promises_no_value && caller.promises_no_value;
+            let slice = slice.with_carrier_of(caller);
+            // A window the caller's clause claims is restated at the base the
+            // slice is named from. Where that has no form but the window holds
+            // the whole slice, the slice claims all of its bytes.
+            let restates = slice.claimed_windows().next().is_none()
+                && caller.claimed_windows().next().is_some();
+            let slice = ResourceFact::Own(Resource::Memory(slice), quantity.clone())
+                .promising_no_value(uninitialized);
+            let restated = restates.then(|| {
+                super::primitives::borrowed_with_claims_of_pieces(
+                    &slice,
+                    std::iter::once(caller_fact),
+                    assumptions,
+                )
+                .or_else(|| {
+                    let range = slice.memory_own_range()?;
+                    let view = ResourceFact::view_memory(range.clone());
+                    let claimed = Resource::Memory(range.clone().claimed_written(true));
+                    caller_fact
+                        .claims_written(&view, assumptions)
+                        .then(|| ResourceFact::Own(claimed, quantity.clone()))
+                })
+            });
+            Some(restated.flatten().unwrap_or(slice))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)

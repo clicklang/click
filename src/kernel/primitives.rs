@@ -6061,12 +6061,29 @@ impl WrittenPart {
 
     /// These windows and the one from `start` to `end`, which stands for any
     /// other from the same start and extends the last one where that ends at
-    /// `start`. Past the limit the oldest is lost.
+    /// `start`. One that lies, by its constants, inside a window held already
+    /// adds nothing. Past the limit the oldest is lost.
     fn with_window(&self, start: &StoredMachineTerm, end: &StoredMachineTerm) -> Self {
         let held = match self {
             Self::Windows(windows) => &windows[..],
             Self::Unknown | Self::All => &[],
         };
+        // Read as signed or unsigned, a small constant is the same number.
+        let place = |bound: &StoredMachineTerm| {
+            let bound = match bound.as_const() {
+                Some(bound) => u64::from(bound),
+                None => bound.operand_view().written_unsigned64_constant()?,
+            };
+            i32::try_from(bound).ok()
+        };
+        if let (Some(low), Some(high)) = (place(start), place(end))
+            && held.iter().any(|(from, to)| {
+                place(from).is_some_and(|from| from <= low)
+                    && place(to).is_some_and(|to| high <= to)
+            })
+        {
+            return self.clone();
+        }
         let mut windows: Vec<_> = held.iter().filter(|(from, _)| from != start).collect();
         let met = windows.pop_if(|(_, to)| to == start);
         let added = (met.map_or(start, |(from, _)| from).clone(), end.clone());

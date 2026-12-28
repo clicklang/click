@@ -4715,6 +4715,51 @@ fn with_invariant_written_claims(
     Ok(state.with_resource_context(resources))
 }
 
+/// The loop head `top` and its `body`, which holds what the loop's own clauses
+/// lend it, agreeing on which of the lent bytes are claimed written. The body
+/// alone can leave one unwritten, and the back edge compares the claims the
+/// body started with. So each part of a lent range that `top` claims is claimed
+/// by the body's clause too, and `top` claims none that could not be.
+fn with_lent_written_claims(
+    top: ExecutionState,
+    body: ExecutionState,
+    assumptions: &PureFactContext,
+) -> (ExecutionState, ExecutionState) {
+    if body.resources().shares_lineage(top.resources()) {
+        return (top, body);
+    }
+    let mut held = top.resources().clone();
+    let mut lent = body.resources().clone();
+    let mut found_all = true;
+    let ranges = body
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_own_range)
+        .filter(|range| !range.claims_all_written())
+        .cloned()
+        .collect::<Vec<_>>();
+    for range in ranges {
+        crate::instrumentation::record_deterministic_work(1);
+        let (with_claims, carried) = lent.with_every_claim_of(top.resources(), &range, assumptions);
+        lent = with_claims;
+        if !carried {
+            found_all &= held.drop_claims_beside(&range, assumptions);
+        }
+    }
+    let (top, body) = (
+        top.with_resource_context(held),
+        body.with_resource_context(lent),
+    );
+    if found_all {
+        return (top, body);
+    }
+    (
+        top.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+        body.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_invariant_check_obligations_with_mode(
     state: &ExecutionState,
@@ -6432,6 +6477,11 @@ pub(super) fn prepare_loop_top_state(
         with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
     let body_state =
         with_invariant_written_claims(body_state, invariant_checks, assumptions, budget)?;
+    let (top_state, body_state) = if ordinary_specs.is_empty() {
+        (top_state, body_state)
+    } else {
+        with_lent_written_claims(top_state, body_state, assumptions)
+    };
     // The guard and the exit are both read at the head, so one decision
     // serves them; only the guard goes on to add the remaining views.
     let attached_top_state = with_selected_arm_views_attached(
