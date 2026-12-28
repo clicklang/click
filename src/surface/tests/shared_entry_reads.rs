@@ -26,7 +26,8 @@ const CLICK: &str = "
     resource wrapped(c: struct ct*) { owns right(c); }
 ";
 
-const PARAMETERS: &str = "struct ct *c, struct pt *s, int *p, int *q, int n, int i, struct pt v";
+const PARAMETERS: &str =
+    "struct ct *c, struct pt *s, int *p, int *q, int n, int i, struct pt v, unsigned u, unsigned h";
 const RIGHT: &str = "mutex_use(&c->mu)";
 
 fn verify(right: &str, clauses: &[&str]) -> Result<(), String> {
@@ -119,6 +120,16 @@ fn a_contract_that_can_lock_states_no_entry_value_it_does_not_hold() {
             "owns flagged(p, i); requires i == 0 implies p[0] == 5;",
             "p[0]",
         ),
+        // An unsigned end may wrap, so less is held than its exact value says.
+        ("owns p[0u32..u + 1u32]; requires p[u] == 5;", "p[u]"),
+        (
+            "owns p[0u32..u + h]; requires u < u + h implies p[u] == 5;",
+            "p[u]",
+        ),
+        (
+            "views p[0u32..u + h]; requires u == 1u32 and h == 4294967295u32; requires p[u] == 5;",
+            "p[u]",
+        ),
         // Bounds that fall one short.
         (
             "requires 0 <= n; owns p[0..n];
@@ -196,6 +207,7 @@ fn a_contract_that_can_lock_states_the_entry_values_it_holds() {
         "owns flagged(p, i); requires i == 0 or p[0] == 5;",
         // The function's own copy of an argument.
         "requires v.x == 1; ensures v.y == old(v.y);",
+        "owns p[0u32..u + 1u32]; requires u + 1u32 <= 4294967295u32; requires p[u] == 5;",
         // Bounds that are one stated comparison, its terms moved.
         "requires 0 <= n; owns p[0..n];
          requires forall (k: int32) { 0 <= k and k < n - 1 implies p[k] <= p[k + 1] };",

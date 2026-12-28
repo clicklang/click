@@ -711,7 +711,9 @@ guard or required comparison says it with its terms moved, or says more:
 `k < n - 1` and `k + 1 < n` each bound `p[k + 1]` in `p[0..n]`. State any other
 bound as a guard, with `defined(...)` if the index may overflow:
 `0 <= i and i < n and defined(n - 1 - i) and 0 <= n - 1 - i and n - 1 - i < n
-implies p[n - 1 - i] == 0`. An index through an equal pointer (`q == p + 3`,
+implies p[n - 1 - i] == 0`. A comparison is exact but a range's
+unsigned end may wrap, so `p[0u32..u + 1u32]` covers `p[u]` only beside
+`u + 1u32 <= 4294967295u32`. An index through an equal pointer (`q == p + 3`,
 `q[-1]`) and a guard inside a predicate are not followed. A value at a program
 point inside the body is always refused.
 

@@ -548,11 +548,9 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
                 let Some(ty) = index_type(&read.index, &value_type) else {
                     return false;
                 };
-                // Both ends are values of the index's type, so an index whose
-                // exact value is between them did not overflow, and comparing
-                // the machine values says the same.
-                let of_type =
-                    |end: &ProgramExpression| value_type(end) == Some(ty) || is_small_literal(end);
+                let of_type = |end: &ProgramExpression| {
+                    value_type(end) == Some(ty) || is_small_literal(end, ty, &value_type)
+                };
                 if !of_type(&segment.start) || !of_type(&segment.end) {
                     return false;
                 }
@@ -564,17 +562,50 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
                 let native = |expression: &ProgramExpression| {
                     SyntaxTerm::ProgramExpression(expression.clone())
                 };
-                let exact = |expression| exact_value(expression, ty, &value_type);
+                let exact =
+                    |expression: &ProgramExpression| exact_value(expression, ty, &value_type);
+                let (least, most) = crate::kernel::machine_integer::range::range(ty);
+                let in_range = |value: &SyntaxTerm| {
+                    [
+                        (ComparisonOperator::GreaterEqual, &least),
+                        (ComparisonOperator::LessEqual, &most),
+                    ]
+                    .map(|(operator, limit)| {
+                        let limit = SyntaxTerm::IntegerContext(Box::new(
+                            SyntaxTerm::IntegerLiteral(limit.to_string()),
+                        ));
+                        lower(&compare(value.clone(), operator, limit), known)
+                    })
+                };
+                // The memory is held up to the machine value of its end. An
+                // unsigned sum that may wrap there is not its exact value.
+                let end_value = |end: &ProgramExpression| {
+                    let value = exact(end);
+                    let sum = matches!(value, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..));
+                    if !sum
+                        || in_range(&value)
+                            .iter()
+                            .all(|bound| bound.as_ref().is_some_and(|bound| stated.gives(bound)))
+                    {
+                        value
+                    } else {
+                        integer_value(end)
+                    }
+                };
+                // Both ends are values of the index's type, so an index whose
+                // exact value is between them did not overflow, and comparing
+                // the machine values says the same.
+                let index = exact(&read.index);
                 let follows = [
                     compare(
-                        exact(&segment.start),
+                        end_value(&segment.start),
                         ComparisonOperator::LessEqual,
-                        exact(&read.index),
+                        index.clone(),
                     ),
                     compare(
-                        exact(&read.index),
+                        index.clone(),
                         ComparisonOperator::LessThan,
-                        exact(&segment.end),
+                        end_value(&segment.end),
                     ),
                 ]
                 .iter()
@@ -585,17 +616,8 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
                 // The value is in its type's range, so only the steps inside
                 // the index are left to be defined.
                 let mut stated = stated.clone();
-                let (least, most) = crate::kernel::machine_integer::range::range(ty);
-                for (operator, end) in [
-                    (ComparisonOperator::GreaterEqual, least),
-                    (ComparisonOperator::LessEqual, most),
-                ] {
-                    let end = SyntaxTerm::IntegerContext(Box::new(SyntaxTerm::IntegerLiteral(
-                        end.to_string(),
-                    )));
-                    if let Some(fact) = lower(&compare(exact(&read.index), operator, end), known) {
-                        stated.add(&fact);
-                    }
+                for fact in in_range(&index).iter().flatten() {
+                    stated.add(fact);
                 }
                 let defined = SyntaxProposition::Defined {
                     expression: native(&read.index),
@@ -648,10 +670,25 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
 /// The most ranges of one base an index is compared with.
 const MOST_RANGES: usize = 8;
 
-/// Whether `expression` is a constant every 32-bit or wider type holds.
-fn is_small_literal(expression: &ProgramExpression) -> bool {
+/// Whether `expression` is a small constant that computing with a value of
+/// type `ty` leaves in `ty`: one of `ty` itself, or a nonnegative `int`.
+fn is_small_literal(
+    expression: &ProgramExpression,
+    ty: crate::kernel::MachineIntegerType,
+    value_type: &impl Fn(&ProgramExpression) -> Option<crate::kernel::MachineIntegerType>,
+) -> bool {
     constant_program_expression_i64(expression)
         .is_some_and(|value| (0..=i64::from(i32::MAX)).contains(&value))
+        && value_type(expression)
+            .is_some_and(|own| own == ty || own == crate::kernel::MachineIntegerType::Int32)
+}
+
+/// The mathematical value of the machine value of `expression`.
+fn integer_value(expression: &ProgramExpression) -> SyntaxTerm {
+    SyntaxTerm::Call {
+        name: "to_integer".into(),
+        arguments: vec![SyntaxTerm::ProgramExpression(expression.clone())].into(),
+    }
 }
 
 /// The integer type of `index`, where it is computed in that type alone from
@@ -665,8 +702,8 @@ fn index_type(
         // A sum that may overflow has a type, but no value to read it from.
         ProgramExpression::Add(left, right) | ProgramExpression::Subtract(left, right) => {
             let left = index_type(left, value_type)?;
-            // A small literal is a value of any index type.
-            (is_small_literal(right) || index_type(right, value_type)? == left).then_some(left)
+            (is_small_literal(right, left, value_type) || index_type(right, value_type)? == left)
+                .then_some(left)
         }
         index => value_type(index).filter(|ty| {
             crate::kernel::machine_integer::range::range(*ty).1 >= BigInt::from(i32::MAX)
@@ -688,10 +725,7 @@ fn exact_value(
         ProgramExpression::Subtract(left, right) if same() => {
             SyntaxTerm::Subtract(part(left), part(right))
         }
-        expression => SyntaxTerm::Call {
-            name: "to_integer".into(),
-            arguments: vec![SyntaxTerm::ProgramExpression(expression.clone())].into(),
-        },
+        expression => integer_value(expression),
     }
 }
 
