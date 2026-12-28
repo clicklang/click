@@ -529,9 +529,10 @@ fn bounded_contract_resource_frontier(resources: &ResourceContext) -> String {
 fn population_transfer_frontier<'a>(
     facts: impl Iterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, RuntimeError> {
+    let at = &state.program_point();
     enum Work {
         Fact(ResourceFact),
         Leave(String),
@@ -597,6 +598,15 @@ fn population_transfer_frontier<'a>(
                 })?;
                 work.push(Work::Leave(name.clone()));
                 work.extend(children.facts().iter().rev().cloned().map(Work::Fact));
+            }
+            if matches!(fact.resource(), Resource::Instance(_)) && fact.is_own() {
+                // The storage anchor of a block the body owns moves with it.
+                work.extend(
+                    instance_body_with_children(&fact, definitions, state, assumptions)
+                        .into_iter()
+                        .filter(|owned| owned.allocation_size().is_some())
+                        .map(Work::Fact),
+                );
             }
             frontier.push(fact);
         }
@@ -717,12 +727,7 @@ pub(super) fn transfer_population_call_facts<'a>(
         ));
     };
     let mut transferred_anchors = BTreeSet::new();
-    let frontier = population_transfer_frontier(
-        facts,
-        definitions,
-        &validation_state.program_point(),
-        assumptions,
-    )?;
+    let frontier = population_transfer_frontier(facts, definitions, validation_state, assumptions)?;
     for fact in &frontier {
         if let Some((base, _)) = fact.allocation_size() {
             // A returned allocation can name the same storage through the
@@ -5446,7 +5451,8 @@ fn execute_verified_function_applications_with_suspension(
         // their reads are the caller's reads.
         let canonical_entry_contract_state = entry_contract_state.clone();
         // Only an owned allocation token can continue, retire, or publish
-        // an allocation. A folded composite can expose one when opened.
+        // an allocation. A folded composite or instance can expose one when
+        // opened.
         // Otherwise lower the ensures just once, against the final state.
         // A call that may open an abstract owner may also free what earlier
         // calls moved into it.
@@ -5456,10 +5462,19 @@ fn execute_verified_function_applications_with_suspension(
                 .memory_effects
                 .iter()
                 .any(MemoryRange::is_unnamed_footprint);
+        let owns_blocks = |name: &str| {
+            interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::may_own_allocation)
+        };
         let token_free = |resources: &ResourceContext| {
             !opens_sealed
                 && !resources.has_owned_allocation_tokens()
                 && !resources.has_folded_composites()
+                && resources
+                    .owned_folded_of_families(owns_blocks)
+                    .next()
+                    .is_none()
         };
         let allocation_delta =
             if token_free(&transfer.callee_resources) && token_free(&output_resources) {
@@ -5575,11 +5590,6 @@ fn execute_verified_function_applications_with_suspension(
         // The expansion above stops at an undecided condition, such as whether
         // `result` is null in `list(result)`. The pointer such a resource is
         // about may then be to a block the call made.
-        let owns_blocks = |name: &str| {
-            interface
-                .composite_resource_definition(name)
-                .is_some_and(CompositeResourceDefinition::may_own_allocation)
-        };
         let returned = output_resources
             .owned_folded_of_families(owns_blocks)
             .filter_map(|fact| fact.resource().first_pointer_argument())
@@ -10617,6 +10627,18 @@ fn open_unmatched_instance_body(
     {
         return None;
     }
+    open_plain_instance_body(instance, definition, definitions, state, assumptions)
+}
+
+/// The clauses of an instance's unmatched, witness-free body, evaluated at
+/// `state` with the field-free composites among them expanded.
+fn open_plain_instance_body(
+    instance: &ResourceInstance,
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let evaluation = instance_body_evaluation(state, instance, definition).ok()?;
     let evaluation_assumptions = assumptions
         .clone()
@@ -10652,6 +10674,154 @@ fn open_unmatched_instance_body(
         body_resources.clone()
     };
     Some(expanded)
+}
+
+/// `resources` with each owned instance whose body can own an allocation
+/// replaced by what that body owns, read at `state`. An instance whose body is
+/// not decided stays folded. The work is the selected families' instances and
+/// their bodies.
+fn with_allocating_instances_opened(
+    resources: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: impl FnOnce() -> ExecutionState,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    let may_own = |name: &str| {
+        resource_definition(definitions, name)
+            .is_some_and(CompositeResourceDefinition::may_own_allocation)
+    };
+    let instances = resources
+        .owned_folded_of_families(may_own)
+        .filter(|fact| matches!(fact.resource(), Resource::Instance(_)))
+        .cloned()
+        .collect::<Vec<_>>();
+    if instances.is_empty() {
+        return resources.clone();
+    }
+    let state = state();
+    let mut opened = resources.clone();
+    for fact in instances {
+        let body = instance_body_with_children(&fact, definitions, &state, assumptions);
+        if !body.is_empty()
+            && let Some(rest) = opened.clone().without_exact_representation(&fact)
+        {
+            opened = rest.unchecked_with_facts(body);
+        }
+    }
+    opened
+}
+
+fn resource_definition<'a>(
+    definitions: &'a [CompositeResourceDefinition],
+    name: &str,
+) -> Option<&'a CompositeResourceDefinition> {
+    definitions
+        .binary_search_by(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name().cmp(name)
+        })
+        .ok()
+        .map(|index| &definitions[index])
+}
+
+/// What an owned instance owns through its body and the named children of
+/// that body, read at `state`. A body that is matched, has witnesses, is under
+/// a condition not known to hold, does not evaluate, or is inside a body of its
+/// own family adds nothing.
+fn instance_body_with_children(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<ResourceFact> {
+    let mut owned = Vec::new();
+    let mut pending = vec![(fact.clone(), BTreeSet::new())];
+    while let Some((fact, mut inside)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let Resource::Instance(instance) = fact.resource() else {
+            continue;
+        };
+        let Some(definition) = resource_definition(definitions, instance.name()) else {
+            continue;
+        };
+        if definition.matched.is_some()
+            || !definition.witnesses.is_empty()
+            || !inside.insert(definition.name())
+            || definition.condition.is_some()
+                && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
+        {
+            continue;
+        }
+        let body = open_plain_instance_body(instance, definition, definitions, state, assumptions);
+        if !definition.children.is_empty()
+            && let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition)
+        {
+            // Only the body's own memory justifies a child argument's loads.
+            evaluation.resources = body.clone().unwrap_or_default();
+            for child in &definition.children {
+                if let Some(child) =
+                    unmatched_body_child(instance, child, definitions, &evaluation, assumptions)
+                {
+                    let child = ResourceFact::own(Resource::Instance(child));
+                    pending.push((child, inside.clone()));
+                }
+            }
+        }
+        owned.extend(body.iter().flat_map(|body| body.facts().iter().cloned()));
+    }
+    owned
+}
+
+/// A named child of the unmatched body of `parent`, for reading what it owns.
+/// It takes its parent's identity, so it is never a resource to hold.
+fn unmatched_body_child(
+    parent: &ResourceInstance,
+    child: &ResourceChildSpec,
+    definitions: &[CompositeResourceDefinition],
+    evaluation: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<ResourceInstance> {
+    let definition = resource_definition(definitions, &child.resource)?;
+    let mut budget = ExecutionBudget::beside_live_state();
+    let arguments = child
+        .arguments
+        .iter()
+        .zip(&definition.parameters)
+        .map(|(argument, parameter)| {
+            let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
+                evaluation,
+                argument,
+                assumptions,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut budget,
+            )
+            .ok()?;
+            let [path] = paths.as_slice() else {
+                return None;
+            };
+            let ExpressionOutcome::Value(value) = &path.outcome else {
+                return None;
+            };
+            coerce_program_function_argument_without_obligations(&value.native(), parameter)
+                .map(AlgebraicValue::Program)
+        })
+        .collect::<Option<ResourceArguments>>()?;
+    let fields = child
+        .field_bindings
+        .iter()
+        .map(|source| match source {
+            ResourceChildField::Parent(index) => parent.fields.stored_field(*index),
+            ResourceChildField::Constructor(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    ResourceInstance::new(
+        parent.identity,
+        definition.name().to_owned(),
+        arguments,
+        definition.instance_schema.clone()?,
+        ResourceFieldValues::from_stored(fields),
+    )
 }
 
 /// The composition a store at `write` of `bytes` adds to the partition law
@@ -12495,7 +12665,7 @@ fn apply_verified_heap_allocation_delta(
     // entry. The post-call memory may have rewritten a pointer field the lent
     // resources owned, so an allocation named through it at the post state
     // is not the allocation the caller handed over.
-    let expand_allocations =
+    let expand_composites =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
             if !resources.has_folded_composites() {
                 return Some(resources.clone());
@@ -12512,6 +12682,18 @@ fn apply_verified_heap_allocation_delta(
                 assumptions,
             )
         };
+    // A block an instance's body owns is consumed or returned with the
+    // instance, just as one a field-free composite owns.
+    let expand_allocations =
+        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
+            let opened = with_allocating_instances_opened(
+                resources,
+                interface.composite_resource_definitions(),
+                || state.clone().with_memory_of(memory_of),
+                assumptions,
+            );
+            expand_composites(&opened, state, memory_of)
+        };
     let input = expand_allocations(input_resources, mutex_state, entry_state).ok_or_else(|| {
         VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
             "could not inspect input allocation effects at call".to_string(),
@@ -12523,6 +12705,15 @@ fn apply_verified_heap_allocation_delta(
                 "could not inspect output allocation effects at call".to_string(),
             ))
         })?;
+    // What the call returns outside its instances, when it returns any.
+    let returned_composites = output_resources
+        .owned_folded_of_families(|name| {
+            resource_definition(interface.composite_resource_definitions(), name)
+                .is_some_and(CompositeResourceDefinition::may_own_allocation)
+        })
+        .any(|fact| matches!(fact.resource(), Resource::Instance(_)))
+        .then(|| expand_composites(output_resources, output_state, output_state))
+        .flatten();
     // Expansion can fail even when neither side contains an allocation.
     // Only after both inspections succeed can we skip deriving the facts
     // used to compare allocation identities.
@@ -12642,7 +12833,9 @@ fn apply_verified_heap_allocation_delta(
             ),
             None => frontier,
         };
-        let expand = |kept: &ResourceContext| expand_allocations(kept, mutex_state, output_state);
+        // Another instance the caller keeps was held beside the consumed
+        // allocation, so its body names a different block and stays folded.
+        let expand = |kept: &ResourceContext| expand_composites(kept, mutex_state, output_state);
         expand(frontier.as_ref().unwrap_or(preserved_caller_resources))
             // A count of units that each hide a block stays folded. One unit shows
             // the name they share, which this call then cannot have freed.
@@ -12703,6 +12896,16 @@ fn apply_verified_heap_allocation_delta(
         })
     };
 
+    let body_of_kept = |owner: &ResourceFact| {
+        let body = instance_body_with_children(
+            owner,
+            interface.composite_resource_definitions(),
+            output_state,
+            assumptions,
+        );
+        let body = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(body);
+        expand_composites(&body, mutex_state, output_state).unwrap_or(body)
+    };
     for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
@@ -12814,6 +13017,7 @@ fn apply_verified_heap_allocation_delta(
             &preserved,
             &base,
             bytes,
+            &body_of_kept,
             &allocation_assumptions,
         ) {
             return Err(VerifiedAllocationDeltaError::Runtime(
@@ -12870,8 +13074,18 @@ fn apply_verified_heap_allocation_delta(
 
     // Only what the call returns can be a new allocation. An allocation one
     // of the caller's untouched resources exposes was the caller's before
-    // the call, so this call has nothing to claim for it.
+    // the call, so this call has nothing to claim for it. One inside a
+    // returned instance stays folded there: opening the instance gives the
+    // caller the token its later uses ask for.
+    let instance_token = |fact: &ResourceFact| {
+        returned_composites
+            .as_ref()
+            .is_some_and(|returned| !returned.contains_exact_representation(fact))
+    };
     for fact in output.owned_allocation_tokens() {
+        if instance_token(fact) {
+            continue;
+        }
         if let Some(coverage) = fact.allocation_bounds_fact(&allocation_assumptions) {
             effects.push(ExecutionPureFact::new(coverage));
         }

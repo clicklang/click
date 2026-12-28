@@ -1145,6 +1145,7 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
                     &kept,
                     &data(call),
                     &AllocationSize::int32(bytes.clone()),
+                    &|_| ResourceContext::new(),
                     &assumptions,
                 )
                 .cloned();
@@ -1261,6 +1262,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
             &owned_and_viewed,
             &data,
             &AllocationSize::int32(bytes.clone()),
+            &|_| ResourceContext::new(),
             &assumptions,
         )
         .cloned()
@@ -1278,6 +1280,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
             &viewed_only,
             &data,
             &AllocationSize::int32(bytes.clone()),
+            &|_| ResourceContext::new(),
             &assumptions,
         ),
         Some(&view),
@@ -1289,6 +1292,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
             &owned_and_viewed,
             &data,
             &AllocationSize::int32(bytes.clone()),
+            &|_| ResourceContext::new(),
             &assumptions,
         )
         .is_some(),

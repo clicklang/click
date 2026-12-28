@@ -133,6 +133,12 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A call that takes a resource and does not return its block frees the block,
+whether the resource owns it directly, beside a `field`
+(`mdtests/a_block_owned_through_a_field_is_not_usable_after_a_call_frees_it.md`),
+or through a named child
+(`mdtests/a_block_owned_through_a_named_child_is_not_usable_after_a_call_frees_it.md`).
+
 A block may also be named from a pointer that lies in it. After
 `consumes allocation(x - 1, 8)`, `x` counts as freed
 (`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
