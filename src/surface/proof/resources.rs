@@ -611,6 +611,11 @@ fn name_folded_composite_resource_cells(
                 continue;
             }
         };
+        // A named cell counts as written. Only a resource held at least once
+        // has cells to name.
+        if resource.core_with_assumptions(assumptions).is_none() {
+            continue;
+        }
         let Some(definition) = resource_environment.get(name) else {
             continue;
         };
@@ -840,6 +845,10 @@ pub(super) fn project_initial_composite_resource_cores(
                 include,
                 owner,
             );
+            continue;
+        }
+        // Only a resource held at least once shows the memory of its body.
+        if resource.core_with_assumptions(&assumptions).is_none() {
             continue;
         }
         let head = resource.clone();
