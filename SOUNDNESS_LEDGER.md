@@ -4358,3 +4358,4 @@ generated in resource bodies. Speed not measured.
 - 18:34 (real, 12-28): #7710 RECOUNT: false 364->0 of 750; correct 607->579 (70 lost, 42 gained); +2,069 source lines. Raise-lower audit 123 of 195,672 fail, master's number being measured. Open: 35 sets, merge with 11bbb1953e.
 - 18:34 (real, 12-28): MEMCPY RULE FINAL 6fc3d1b2c8 (one commit on b232aae854; docs-only change over bec6511777; audit 0 of 1,013,903). pr-byte-copies.md. READY for the next list, after 18. 446: not #8139; already refused at #8138.
 - 18:36 (real, 12-28): 421 6b00a2fade CLEARED by lane 12 (0 of 706) and lane 21; only lane 3's all-in left. Lane 12 now attacks 430 aa5d5a8e33.
+- 18:36 (real, 12-28): ALL-IN 19f3afbc65 (380 381 421 419 423 425 426 speedups 428 431 rbtree on 11bbb1953e): gate 11,449+5, Clippy, 1,800 files clean. 421 READY. Next all-in b76a2b159d adds 46/95 and master 87032bc9fd (#8145), ~19:50.
