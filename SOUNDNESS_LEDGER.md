@@ -4438,3 +4438,4 @@ generated in resource bodies. Speed not measured.
 - 22:07 (real, 12-28): MERGED #8157 (6a), #8161 (22), #8162 (12). #8159 pushed combined d72fc1141c, auto-merge on. OPENED 6c (claude/soundness-long-or).
 - 22:08 (real, 12-28): 425 CORRECTION (lane 17): of the 136, 123 are real losses, each fixed by ADDING an observe before the free (keep the later one; moving fails); 13 rightly refused. Follow-ups 9a69e2aec6 regain 0 of them. Proper fix: medium kernel work (record held-at-free per block), needs its own attack. #8158 text corrected.
 - 22:08 (real, 12-28): #8168 + packed guards CHECKED (lane 14): 0 false, correct helpers verify; untested: mutex_live with packages. #7710 66f8363253: gate, Clippy, scaling, fact-stability ok; raise-lower audit running.
+- 22:13 (real, 12-28): #8167 queued. 446 NOT ready: 565130475c breaks two mdtests that pass on master; lane 19 builds a narrower version. 436's 2,163 count after it.
