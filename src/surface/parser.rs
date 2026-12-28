@@ -1830,6 +1830,14 @@ pub(super) fn is_c_type_keyword(name: &str) -> bool {
         )
 }
 
+/// The datatype a crate enum's qualified path names. The path reads as the
+/// enum's program type, which a binder needs. A datatype's argument or field
+/// is instead the logical value, as the imported schema has it: `Option` of
+/// the program type is not the `Option` that `t::Bit::Z` is a payload of.
+fn imported_enum(ty: InterfaceType) -> Option<ClickType> {
+    AlgebraicTypeApplication::of_enum_interface_type(ty).map(ClickType::Algebraic)
+}
+
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
     interface_type.to_kernel_type().is_model_value()
 }
@@ -4006,6 +4014,12 @@ impl Parser {
                 return Err(self.error(
                     "algebraic datatype fields must be C scalar, data-pointer, or algebraic values",
                 ));
+            }
+            if let Some(field) = imported_enum(parsed.interface_type)
+                .as_ref()
+                .and_then(Self::pattern_type)
+            {
+                return Ok(field);
             }
             // Only a declared `struct tag*` records a tag: a bare
             // `struct tag` is not a pointer to a laid-out object and a
@@ -19863,7 +19877,10 @@ self.parse_tuple_components(|parser| {
             {
                 return Err(self.error("algebraic datatype arguments must be value types"));
             }
-            arguments.push(argument);
+            arguments.push(match argument {
+                ClickType::Program(ty) if datatype => imported_enum(ty).unwrap_or(argument),
+                _ => argument,
+            });
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
                 Some(Token::GreaterThan) => {

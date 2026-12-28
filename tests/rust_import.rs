@@ -8186,6 +8186,94 @@ fn charon_declared_enum_fields_compose_at_their_actual_arguments() {
 }
 
 #[test]
+fn charon_crate_enum_payloads_are_written_with_their_type() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let prepared = prepared_sidecar(&p.root.join("slot.click")).unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // Each claim is well typed and false: the proof refuses it, not the type.
+    let module = "crate_enum_payloads";
+    for (before, after) in [
+        (
+            "Bit>::Some(b);",
+            "Bit>::Some(crate_enum_payloads::Bit::One);",
+        ),
+        ("result != Option", "result == Option"),
+        ("*slot == Option", "*slot != Option"),
+        ("Err(7u32)", "Err(8u32)"),
+        (
+            "Some(Option<crate_enum_payloads::Bit>::Some(b))",
+            "Some(Option<crate_enum_payloads::Bit>::None)",
+        ),
+        ("Cell::Plain(b)", "Cell::Spare(b)"),
+        (
+            "Cell::Nested(s)",
+            "Cell::Nested(crate_enum_payloads::Slot<u32>::Free)",
+        ),
+        ("Bit>::Full(b)", "Bit>::Free"),
+        (
+            "Tagged(bit, tag)",
+            "Tagged(crate_enum_payloads::Bit::Zero, tag)",
+        ),
+        ("Vec<u32>>::Some(v)", "Vec<u32>>::None"),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        let at = source.find(before).unwrap();
+        let start = source[..at].rfind(&format!("fn {module}::")).unwrap();
+        let head = &source[start..start + source[start..].find('(').unwrap() + 1];
+        // Drop the written proof, so that only the clause can fail.
+        let invalid = source.replacen(before, after, 1).replacen(
+            "    have result == Option::Some(b);\n    close();\n",
+            "",
+            1,
+        );
+        let report = verify_rust_proof_after(&invalid, &prepared, head)
+            .expect_err(after)
+            .report();
+        assert!(report.contains("unclosed goal"), "{after}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: search-free replay of crate enum payloads"]
+fn charon_crate_enum_payload_proofs_expand_and_replay() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    replay_rust_functions(
+        "crate-enum-payloads",
+        source,
+        &[
+            "wrap", "clear", "checked", "twice", "plain", "nested", "fill", "tagged", "keep",
+        ],
+    );
+    // A `have` prints the payload type that its author left out.
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let line = 1 + source
+        .lines()
+        .position(|line| line.contains("have result == Option::Some(b);"))
+        .unwrap();
+    let sidecar = p.root.join("slot.click");
+    let click = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+    };
+    let site = format!("{}:{line}", sidecar.display());
+    click(&["expand", "--in-place", &site]);
+    let expanded = fs::read_to_string(&sidecar).unwrap();
+    assert!(
+        !expanded.contains("have result == Option::Some(b);"),
+        "{expanded}"
+    );
+    click(&["verify", sidecar.to_str().unwrap()]);
+    check_rust_round_trip("design/charon-trial/crate-enum-payloads", "slot.click");
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live Charon extraction of a recursive enum"]
 fn charon_refuses_recursive_enum_payloads() {
