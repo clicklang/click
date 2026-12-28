@@ -5780,45 +5780,54 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
-        // TRIAL ONLY (row 437), never merged: ask for a block shown held.
-        let shown_only = std::env::var_os("TRIAL437").is_some();
-        let given_up = blocks_of_folds(
+        let definitions = interface.composite_resource_definitions();
+        let given_up = blocks_of_given_up_folds(
             transfer
                 .consumed_inputs
                 .iter()
-                .chain(transfer.borrowed_inputs.iter().filter(|_| shown_only))
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact),
-            shown_only,
-            interface.composite_resource_definitions(),
+            definitions,
             &entry_state,
             &effective_assumptions,
         );
         if !given_up.is_empty() {
-            let after = assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
-            let definitions = interface.composite_resource_definitions();
-            let lent = transfer.borrowed_inputs.iter().map(|input| &input.fact);
-            let after = with_fold_facts(after, lent, definitions, &entry_state);
-            let after = with_fold_facts(after, output_resources.facts(), definitions, &post_state);
-            let unowned = if shown_only {
-                blocks_not_shown_held(
-                    given_up,
-                    output_resources.facts(),
-                    interface.composite_resource_definitions(),
-                    &post_state,
-                    &after,
-                )
-            } else {
-                blocks_left_unowned(
-                    given_up,
-                    output_resources.facts(),
-                    caller_state.resources(),
-                    interface.composite_resource_definitions(),
-                    &post_state,
-                    &after,
-                )
-            };
+            let unowned = blocks_left_unowned(
+                given_up,
+                output_resources.facts(),
+                caller_state.resources(),
+                definitions,
+                &post_state,
+                &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
+            );
             post_state.note_possibly_freed(unowned);
+        }
+        // TRIAL ONLY (row 437), never merged: a call may replace a block of a
+        // fold it is lent, so the fold it gives back must be shown to own it.
+        if std::env::var_os("TRIAL437").is_some() {
+            let lent = || transfer.borrowed_inputs.iter().map(|input| &input.fact);
+            let lent_blocks = blocks_of_folds(
+                lent(),
+                true,
+                definitions,
+                &entry_state,
+                &effective_assumptions,
+            );
+            if !lent_blocks.is_empty() {
+                let after =
+                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                let after = with_fold_facts(after, lent(), definitions, &entry_state);
+                let after =
+                    with_fold_facts(after, output_resources.facts(), definitions, &post_state);
+                let unshown = blocks_not_shown_held(
+                    lent_blocks,
+                    output_resources.facts(),
+                    definitions,
+                    &post_state,
+                    &after,
+                );
+                post_state.note_possibly_freed(unshown);
+            }
         }
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
@@ -12578,7 +12587,8 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, with_fold_facts,
+    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, blocks_of_given_up_folds,
+    with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
