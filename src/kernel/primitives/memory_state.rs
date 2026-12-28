@@ -670,6 +670,68 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
     identity
 }
 
+/// The most cells looked at for what a copy may have left in one.
+const COPIED_CELLS_CHECKED: usize = 16;
+
+impl CopiedBytes {
+    pub(in crate::kernel) fn new(
+        destination: Address,
+        source: Address,
+        bytes: Option<i64>,
+    ) -> Self {
+        Self {
+            destination,
+            source,
+            bytes,
+        }
+    }
+
+    /// What the copy may have left in the `bytes` bytes at `cell`, of the values
+    /// `before` held in its source, and the cell whose earlier bytes may be in
+    /// it too: the one all of them came from when its value was not known, or
+    /// `cell` itself when the copy may have left some of them there.
+    pub(in crate::kernel) fn values_reaching(
+        &self,
+        cell: &Address,
+        bytes: u32,
+        before: &SymbolicMemory,
+    ) -> (Vec<ProgramValue>, Option<Address>) {
+        let width = i64::from(bytes);
+        let into = if *cell == self.destination {
+            Some(0)
+        } else if cell.base == self.destination.base {
+            cell.offset
+                .as_const()
+                .zip(self.destination.offset.as_const())
+                .and_then(|(cell, start)| cell.checked_sub(start))
+        } else {
+            None
+        };
+        let Some(into) = into else {
+            let count = self.bytes.unwrap_or(i64::MAX);
+            let held = before.first_values_in(&self.source, count, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        };
+        let source = self.source.with_offset(AddressOffset::add(
+            self.source.offset.clone(),
+            AddressOffset::constant(into),
+        ));
+        let covered = into >= 0
+            && self
+                .bytes
+                .zip(into.checked_add(width))
+                .is_some_and(|(count, end)| end <= count);
+        if !covered {
+            let held = before.first_values_in(&source, width, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        }
+        match before.known_value(&source) {
+            Some(value) if value.byte_width() == bytes => (vec![value], None),
+            _ => (Vec::new(), Some(source)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod call_havoc_local_retention_tests {
     use super::*;
@@ -8311,6 +8373,7 @@ impl SymbolicMemory {
             None,
             &[],
             None,
+            None,
         )
     }
 
@@ -8332,6 +8395,7 @@ impl SymbolicMemory {
             None,
             &[],
             Some(resource_bound),
+            None,
         )
     }
 
@@ -8367,6 +8431,7 @@ impl SymbolicMemory {
             initialization,
             &[],
             None,
+            None,
         )
     }
 
@@ -8381,6 +8446,7 @@ impl SymbolicMemory {
         initialization: Option<&CallInitialization>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         self.with_memory_havoc(
             variable,
@@ -8391,6 +8457,7 @@ impl SymbolicMemory {
             initialization,
             taken_statics,
             resource_bound,
+            copied,
         )
     }
 
@@ -8405,6 +8472,7 @@ impl SymbolicMemory {
         initialization: Option<&CallInitialization>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
         let candidates = call_havoc_candidates(mutable_ranges);
@@ -8561,6 +8629,7 @@ impl SymbolicMemory {
                     mutable_ranges: mutable_ranges.to_vec(),
                     kept_by_caller: kept_ranges,
                     resource_bound,
+                    copied,
                 },
             );
         }
@@ -10251,6 +10320,26 @@ impl SymbolicMemory {
 
     pub(in crate::kernel) fn known_value(&self, pointer: &Address) -> Option<ProgramValue> {
         self.cells.get(pointer)
+    }
+
+    /// The values of the cells that start in `start .. start + bytes`, at most
+    /// `most` of them. One range query.
+    pub(in crate::kernel) fn first_values_in(
+        &self,
+        start: &Address,
+        bytes: i64,
+        most: usize,
+    ) -> Vec<ProgramValue> {
+        let Some(first) = start.offset.as_const() else {
+            return self.known_value(start).into_iter().collect();
+        };
+        let end = start.with_offset(AddressOffset::constant(first.saturating_add(bytes)));
+        self.cells
+            .range(start.clone()..end)
+            .take(most)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .map(|(_, value)| value.clone())
+            .collect()
     }
 
     pub(in crate::kernel) fn known_pointer_integer(

@@ -388,10 +388,14 @@ new allocation or does not check the comparison:
   pointer is past the first 256 terms of the integer's value;
 - of a pointer converted back from such an integer, as in
   `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
-- of a pointer read after a loop or a call from a cell that such an integer was
-  written to, as through a union with a pointer and an integer member;
-- of integers whose bytes were copied from the pointers, as by
-  `memcpy(&b, &n, sizeof(b))`;
+- of a pointer read after a loop, a call or a join of branches from a cell that
+  such an integer was written to, as through a union with a pointer and an
+  integer member, or was copied to in an arm of an `if`;
+- of integers whose bytes were copied from the pointers one part at a time by
+  the program, or by a called function, unless its contract states the copy as
+  `memcpy`'s does: with `owns uninitialized(d[0..n])` and
+  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Copies by
+  `memcpy` and `memmove` are checked, back through the last 16 writes;
 - of the two integers after each is converted to floating point, as in
   `(double)(uintptr_t)q == (double)(uintptr_t)n`;
 - of each integer with a third one, as in

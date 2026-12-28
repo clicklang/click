@@ -5933,51 +5933,94 @@ fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool 
             || pointer.base.is_static_storage_block())
 }
 
-/// The values the last stores may have left in the integer cell `read` reads,
-/// when the read did not resolve to one of them. Looks at a fixed number of the
-/// last steps; a write of any other kind ends the search.
+/// The values the last stores may have left in the 8-byte `cell` as `point`
+/// reads it, when the read did not resolve to one of them. Looks at a fixed
+/// number of the last steps, past calls shown not to write the cell and in each
+/// arm of an `if`; a write of any other kind ends the search of its path. A
+/// call that copied the cell's bytes sends it on to where they were.
 pub(in crate::kernel) fn recent_values_possibly_read(
-    read: &crate::kernel::WrittenMachineRead,
+    cell: &Address,
+    point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Vec<ProgramValue> {
-    let (cell, point) = (read.address(), read.point());
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
     let mut found = Vec::new();
-    let mut overwritten: Vec<Address> = Vec::new();
-    let steps = point
-        .path_link()
-        .steps_back_from(&point.seen_memory(), STEPS_CHECKED_FOR_A_NEW_BLOCK);
-    for step in steps.take(STEPS_CHECKED_FOR_A_NEW_BLOCK) {
-        match &*step {
-            MemoryDerivation::Store {
-                pointer: written,
-                value,
-                ..
-            } => {
-                if !overwritten.contains(written)
-                    && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
-                        written,
-                        cell,
-                        assumptions,
-                    )
-                {
-                    found.push(value.value().clone().into_native());
-                }
-                if written == cell {
-                    break;
-                }
-                overwritten.push(written.clone());
+    let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
+    let mut pending = vec![(
+        point.path_link().clone(),
+        point.seen_memory(),
+        cell.clone(),
+        Vec::<Address>::new(),
+    )];
+    'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
+        let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        for step in steps.by_ref() {
+            if left == 0 {
+                return found;
             }
-            // None of these writes a byte.
-            MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocated { .. }
-            | MemoryDerivation::HeapAllocationFailed { .. }
-            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | MemoryDerivation::ObjectInitializationRecorded { .. }
-            | MemoryDerivation::CellsForgotten { .. }
-            | MemoryDerivation::CellObserved { .. }
-            | MemoryDerivation::HeapFreed { .. } => {}
-            _ => break,
+            left -= 1;
+            match &*step {
+                MemoryDerivation::Store {
+                    pointer: written,
+                    value,
+                    ..
+                } => {
+                    if !overwritten.contains(written)
+                        && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                            written,
+                            &cell,
+                            assumptions,
+                        )
+                    {
+                        found.push(value.value().clone().into_native());
+                    }
+                    if *written == cell {
+                        continue 'paths;
+                    }
+                    overwritten.push(written.clone());
+                }
+                MemoryDerivation::CallHavoc {
+                    base,
+                    mutable_ranges,
+                    copied,
+                    ..
+                } => {
+                    if assumptions.ranges_proven_disjoint_from_access(mutable_ranges, &cell, bytes)
+                    {
+                        continue;
+                    }
+                    let Some(copied) = copied else {
+                        continue 'paths;
+                    };
+                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
+                    found.extend(held);
+                    let Some(earlier) = earlier else {
+                        continue 'paths;
+                    };
+                    if earlier != cell {
+                        cell = earlier;
+                        overwritten.clear();
+                    }
+                }
+                // None of these writes a byte.
+                MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::HeapAllocationPending { .. }
+                | MemoryDerivation::HeapAllocated { .. }
+                | MemoryDerivation::HeapAllocationFailed { .. }
+                | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+                | MemoryDerivation::ObjectInitializationRecorded { .. }
+                | MemoryDerivation::CellsForgotten { .. }
+                | MemoryDerivation::CellObserved { .. }
+                | MemoryDerivation::HeapFreed { .. } => {}
+                // The arms are looked at below, each from its own end.
+                MemoryDerivation::BranchJoin { .. } => {}
+                _ => continue 'paths,
+            }
+        }
+        for arm in steps.arms_reached().into_iter().flatten() {
+            if let Some(memory) = arm.memory() {
+                pending.push((arm, memory, cell.clone(), overwritten.clone()));
+            }
         }
     }
     found
