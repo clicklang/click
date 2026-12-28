@@ -13271,7 +13271,7 @@ impl ExecutionState {
                     .is_some_and(|schema| !schema.fields().is_empty()))
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.resource_parameters.is_empty()
         {
@@ -13544,7 +13544,7 @@ impl ExecutionState {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || definition.facts_claim_liveness
             || !definition.children.is_empty()
             || definition
@@ -14835,6 +14835,14 @@ impl ExecutionState {
 
     pub fn memory(&self) -> &SymbolicMemory {
         &self.state_at().memory
+    }
+
+    /// [`SymbolicMemory::heap_may_have_reused_a_block`]. A state that stands
+    /// at none has no heap.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.memory.heap_may_have_reused_a_block())
     }
 
     /// The value one scalar local or parameter holds now, by name: a stored

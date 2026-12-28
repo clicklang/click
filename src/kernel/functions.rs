@@ -560,7 +560,7 @@ fn population_transfer_frontier<'a>(
                 && definition.instance_schema.is_none()
                 && definition.matched.is_none()
                 && definition.witnesses.is_empty()
-                && definition.condition.is_none()
+                && !definition.has_conditional_body()
                 && !definition.facts_claim_liveness
                 && definition.children.is_empty()
                 && definition.contains().iter().all(|child| {
@@ -750,10 +750,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 definition.name().cmp(name)
             })
             && let definition = &definitions[index]
-            && definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            && definition.contains_direct_authority()
         {
             let children = validation_state
                 .checked_authority_wrapper_body(fact, definition, assumptions)
@@ -6867,11 +6864,7 @@ fn checked_returned_control_wrappers(
         let Some(definition) = interface.composite_resource_definition(name) else {
             continue;
         };
-        if definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if definition.contains_direct_authority() {
             state = state
                 .with_checked_current_control_wrapper(fact, definition, assumptions)
                 .map_err(RuntimeError::FunctionContract)?;
@@ -6897,11 +6890,7 @@ fn checked_contract_control_read_state(
         let Some(definition) = interface.composite_resource_definition(name) else {
             continue;
         };
-        if !definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if !definition.contains_direct_authority() {
             continue;
         }
         let Some(owned) = resources
@@ -10467,7 +10456,7 @@ fn matched_instance_body_ownership(
         })
         .ok()?;
     let definition = &definitions[index];
-    if definition.condition.is_some() || !definition.witnesses.is_empty() {
+    if definition.has_conditional_body() || !definition.witnesses.is_empty() {
         return None;
     }
     let matched = definition.matched.as_ref()?;
@@ -10550,7 +10539,7 @@ fn open_unmatched_instance_body(
         .ok()?;
     let definition = &definitions[index];
     if definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || definition.contains.is_empty()
     {
@@ -11069,15 +11058,13 @@ impl<'a> OwnedFootprintDerivation<'a> {
             self.reaches_unnamed = true;
             return;
         }
-        self.body(
-            definition,
-            evaluation,
-            &definition.contains,
-            &[],
-            &[],
-            None,
-            None,
-        );
+        let Some((_, members)) =
+            definition.selected_members(&evaluation, &self.evaluation_assumptions)
+        else {
+            self.reaches_unnamed = true;
+            return;
+        };
+        self.body(definition, evaluation, members, &[], &[], None, None);
     }
 
     fn instance(
@@ -11628,7 +11615,7 @@ fn requirements_reach_a_guarded_composite(interface: &FunctionContractInterface)
             .iter()
             .find(|definition| definition.name() == name)
             .is_some_and(|definition| {
-                definition.condition().is_some()
+                definition.has_conditional_body()
                     || definition
                         .contains()
                         .iter()
@@ -13170,7 +13157,14 @@ fn evaluate_resource_population_body_resources(
         if !body_active {
             continue;
         }
-        for contained in definition.contains() {
+        let Some((_, members)) =
+            definition.selected_members(&population_state, &evaluation_assumptions)
+        else {
+            return Ok(Err(RuntimeError::FunctionContract(format!(
+                "counted population `{name}` needs a known enum constructor"
+            ))));
+        };
+        for contained in members {
             let fact = match evaluate_function_resource_spec(
                 &population_state,
                 contained,
@@ -14729,14 +14723,9 @@ fn prepare_contract_resource_transfer_unexplained(
             let Resource::Composite { name, .. } = checked.fact.resource() else {
                 continue;
             };
-            let is_control =
-                interface
-                    .composite_resource_definition(name)
-                    .is_some_and(|definition| {
-                        definition.contains().iter().any(|child| {
-                            matches!(child.term(), ResourceTerm::PopulationAuthority { .. })
-                        })
-                    });
+            let is_control = interface
+                .composite_resource_definition(name)
+                .is_some_and(|definition| definition.contains_direct_authority());
             if caller_state
                 .resources()
                 .exact_resource_facts(checked.fact.resource())
@@ -16347,11 +16336,7 @@ fn evaluate_contract_return_resource_context(
             let Some(definition) = interface.composite_resource_definition(name) else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-            {
+            if !definition.contains_direct_authority() {
                 continue;
             }
             // An entry checker may already have opened this control.
@@ -16397,11 +16382,7 @@ fn evaluate_contract_return_resource_context(
                 };
                 interface
                     .composite_resource_definition(name)
-                    .filter(|definition| {
-                        definition.contains().iter().any(|child| {
-                            matches!(child.term(), ResourceTerm::PopulationAuthority { .. })
-                        })
-                    })
+                    .filter(|definition| definition.contains_direct_authority())
                     .map(|_| checked.fact.clone())
             }),
         )
@@ -19433,7 +19414,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = next.naming_resource_cells(
+        let named = next.naming_resource_cells_beside(
+            Some(state.resources()),
+            &next.program_point(),
             evaluated.iter().filter_map(|checked| {
                 let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
                 Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
@@ -19738,6 +19721,7 @@ pub(super) struct CompositeBodyConstruction {
     pub(super) children: Vec<ResourceFact>,
     pub(super) raw_children: Vec<ResourceFact>,
     pub(super) anonymous_witnesses: Vec<AnonymousResourceWitness>,
+    first_member: usize,
     occurrences: Vec<(ResourceFact, ResourceOccurrenceId)>,
     transferred: Vec<Option<mixed_return_resources::ConsumedCellReturn>>,
     opened: bool,
@@ -19751,6 +19735,7 @@ impl CompositeBodyConstruction {
             children: Vec::new(),
             raw_children: Vec::new(),
             anonymous_witnesses: Vec::new(),
+            first_member: 0,
             occurrences: Vec::new(),
             transferred: Vec::new(),
             opened: false,
@@ -19935,11 +19920,12 @@ fn construct_composite_resource_body_with_source(
         // decides its condition.
         return Ok(CompositeBodyConstruction::opaque(context));
     };
-    let contained = if body_active {
-        definition.contains()
-    } else {
-        &[]
+    let Some((first_member, contained)) =
+        definition.selected_members(&state, &evaluation_assumptions)
+    else {
+        return Ok(CompositeBodyConstruction::opaque(context));
     };
+    let contained = if body_active { contained } else { &[] };
     for (index, contained) in contained.iter().enumerate() {
         let child_result = crate::instrumentation::measure_operation(
             name,
@@ -19979,8 +19965,13 @@ fn construct_composite_resource_body_with_source(
             && let (Some(layout), Some(range)) =
                 (contained.cell_layout.as_deref(), child.memory_range())
         {
-            **named =
-                named.naming_resource_cells_at(point, [(layout, range)], &evaluation_assumptions);
+            let beside = (!composite.is_view()).then_some(&expansion_base);
+            **named = named.naming_resource_cells_beside(
+                beside,
+                point,
+                [(layout, range)],
+                &evaluation_assumptions,
+            );
             state.keep_memory_of(named);
         }
         state.resources = state
@@ -20080,6 +20071,7 @@ fn construct_composite_resource_body_with_source(
         children,
         raw_children,
         anonymous_witnesses,
+        first_member,
         occurrences: inserted,
         transferred,
         opened: true,
@@ -20349,11 +20341,7 @@ fn expand_checked_authority_controls(
             .ok_or_else(|| {
                 ContractEntryRefusal::Internal(format!("missing definition of composite `{name}`"))
             })?;
-        if !definition
-            .contains()
-            .iter()
-            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-        {
+        if !definition.contains_direct_authority() {
             continue;
         }
         let children = state
@@ -22268,7 +22256,7 @@ pub fn unmatched_instance_body_views(
     };
     let definition = &definitions[index];
     if definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || definition.contains.is_empty()
     {
@@ -24749,11 +24737,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
-            {
+            if !definition.contains_direct_authority() {
                 continue;
             }
             let Some(supporting) = actual_state
@@ -24830,10 +24814,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if !definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            if !definition.contains_direct_authority()
                 || actual_state.resources().satisfies_fact(fact, assumptions)
             {
                 continue;
@@ -24863,10 +24844,7 @@ fn unreturned_allocation_from_projection(
             else {
                 continue;
             };
-            if definition
-                .contains()
-                .iter()
-                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
+            if definition.contains_direct_authority()
                 && let Err(reason) = returned_read_state.checked_authority_wrapper_body(
                     fact,
                     definition,
