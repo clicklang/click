@@ -5786,6 +5786,7 @@ fn execute_verified_function_applications_with_suspension(
             transfer
                 .consumed_inputs
                 .iter()
+                .chain(transfer.borrowed_inputs.iter().filter(|_| shown_only))
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact),
             shown_only,
