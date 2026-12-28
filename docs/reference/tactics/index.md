@@ -1065,8 +1065,13 @@ contract inputs, and the `let` pattern names outputs such as
   `{ n: 0u64 }`, evaluated at the call's state
   ([`step_value_map_gives_a_let_parameter_its_value.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_gives_a_let_parameter_its_value.md)).
   A parameter the map leaves out takes its value from the one held instance
-  that agrees with its clause, and the call still requires each clause at
-  the chosen values. A string over a local array is assembled from its bytes
+  that agrees with its clause. When no instance matches, the proof planner
+  can infer a literal's length if the resource requires a particular byte at
+  that index and excludes it at every earlier index. For example, a call on
+  `"abc" + 1` that views `cstr_at(p, n)` gets `n: 2u64`. Expansion writes
+  this choice in the call map. Checked-only replay requires it explicitly.
+  The call still requires every clause at the chosen values. A string over
+  a local array is assembled from its bytes
   as one over owned bytes is
   ([`a_local_char_array_lends_its_c_string_view.md`](https://github.com/clicklang/click/blob/master/mdtests/a_local_char_array_lends_its_c_string_view.md)).
   The call step takes its C arguments from the call at the frontier, including

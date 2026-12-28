@@ -9014,8 +9014,9 @@ fn loadability_obligation_shape(proposition: &Proposition) -> bool {
 /// or viewed, that agrees with every other argument of the clause the
 /// parameter appears in: `views cstr_at(s, n)` takes `n` from
 /// `cstr_at(src, k)` when `s` is `src`. No instance, or two that differ at
-/// the parameter, is a refusal naming the parameter; the proof can then name
-/// the value. The held lookup is the indexed candidate query by the clause's
+/// the parameter, normally requires an explicit call map. When there is no
+/// held instance, a planning step can supply the length of a literal prefix
+/// and record that value in the map. The held lookup is indexed by the clause's
 /// family and first pointer, so it reads only the caller's instances of that
 /// resource. A named value grants nothing: the call still requires the
 /// clause at it.
@@ -9035,15 +9036,9 @@ fn call_value_arguments(
         .filter(|selected| selected.0 == function)
         .map(|selected| selected.1.as_slice())
         .unwrap_or(&[]);
-    // The clauses are evaluated with each parameter at a placeholder: the
-    // probe only selects candidates, and a parameter position is never
-    // compared.
-    let mut probe_state = entry_state.clone();
-    let placeholders = parameters
-        .iter()
-        .map(|parameter| symbolic_call_result(parameter.program_type(), Variable(0)))
-        .collect::<Vec<_>>();
-    super::api::bind_contract_value_parameters(&mut probe_state, parameters, &placeholders);
+    // Explicit replay needs no probe state. Build it once, on the first
+    // omitted value, with placeholders at the ignored parameter positions.
+    let mut probe_state = None;
     let mut values = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         crate::instrumentation::record_deterministic_work(1);
@@ -9094,9 +9089,18 @@ fn call_value_arguments(
                 parameter.name()
             ))));
         };
+        let probe_state = probe_state.get_or_insert_with(|| {
+            let mut state = entry_state.clone();
+            let placeholders = parameters
+                .iter()
+                .map(|parameter| symbolic_call_result(parameter.program_type(), Variable(0)))
+                .collect::<Vec<_>>();
+            super::api::bind_contract_value_parameters(&mut state, parameters, &placeholders);
+            state
+        });
         let probe = match evaluate_function_declared_resource_spec(
-            &probe_state,
-            &probe_state,
+            probe_state,
+            probe_state,
             spec.access(),
             ResourceFamily::Composite,
             name,
@@ -9178,17 +9182,18 @@ fn call_value_arguments(
                 .into_iter(),
         );
         if found.is_empty()
+            && let Some(plan) = &environment.call_value_plan
             && let Some(definition) = interface.composite_resource_definition(name)
-        {
-            found = string_literal_instance_values(
+            && let Some(value) = plan.infer(
+                function,
+                parameter,
                 definition,
                 probe_arguments,
                 position,
-                parameter.program_type(),
-                caller_state,
                 assumptions,
-                budget,
-            )?;
+            )
+        {
+            found.push(value);
         }
         match found.as_slice() {
             [value] => values.push(value.clone()),
@@ -13530,7 +13535,7 @@ fn candidate_composite_view_adapter(
         caller_state,
         assumptions,
         budget,
-        CompositeFactCheck::Assembly(&mut gap),
+        &mut gap,
     )?;
     // A backing below is owned authority the view would be assembled from.
     // Where one exists but a body fact does not hold, the refusal names that
@@ -13718,11 +13723,6 @@ struct UnestablishedCompositeFact {
     source: Option<Box<ResourceBodyFactSource>>,
 }
 
-enum CompositeFactCheck<'a> {
-    LiteralCandidate { found_match: bool },
-    Assembly(&'a mut Option<UnestablishedCompositeFact>),
-}
-
 /// Whether a composite definition's body facts already hold at the call.
 ///
 /// This mirrors what the surface `fold` requires of the facts it re-asserts:
@@ -13738,7 +13738,7 @@ fn composite_definition_facts_hold(
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    check: CompositeFactCheck<'_>,
+    unestablished: &mut Option<UnestablishedCompositeFact>,
 ) -> ExecutionResult<bool> {
     if definition.facts().is_empty() {
         return Ok(true);
@@ -13773,27 +13773,7 @@ fn composite_definition_facts_hold(
     {
         return Ok(false);
     }
-    // Every body fact is checked independently at this state. When
-    // selecting a value from literal bytes, let comparisons such as
-    // p[len] == 0 reject it before checking a quantified prefix. Once
-    // a value matches, a prefix may fail immediately at that position
-    // for all later values. Use declaration order for the remaining
-    // ambiguity checks and for reporting the first missing body fact.
-    let prefilter = matches!(
-        check,
-        CompositeFactCheck::LiteralCandidate { found_match: false }
-    );
-    let facts = definition.facts();
-    let comparison = |&i: &usize| {
-        crate::instrumentation::record_deterministic_work(1);
-        matches!(facts[i], SpecProposition::Comparison { .. })
-    };
-    let first = if prefilter { 0..facts.len() } else { 0..0 };
-    for index in first
-        .filter(comparison)
-        .chain((0..facts.len()).filter(|i| !prefilter || !comparison(i)))
-    {
-        let fact = &facts[index];
+    for (index, fact) in definition.facts().iter().enumerate() {
         let paths = lower_spec_proposition_at_state_with_loop_entry(
             &state,
             fact,
@@ -13815,9 +13795,6 @@ fn composite_definition_facts_hold(
             || composite_view_body_fact_is_established(&established, &path.proposition)
             || string_literal_fact_holds(&path.proposition, &mut Vec::new()))
         {
-            let CompositeFactCheck::Assembly(unestablished) = check else {
-                return Ok(false);
-            };
             let source = definition.fact_source_spelling(index).map(|spelling| {
                 Box::new(ResourceBodyFactSource {
                     spelling: spelling.to_owned(),
@@ -13845,24 +13822,6 @@ fn composite_definition_facts_hold(
         }
     }
     Ok(true)
-}
-
-/// The string-literal address argument `index` names: its written address
-/// when that is a literal's, or else the one literal address a stated fact
-/// makes it equal to, read by that written address from the literal-alias
-/// index. A read of a table entry the facts select keeps its written term
-/// and states the entry's literal as a side equation; the literal's bytes
-/// decide the composite either way. Two different literals name none.
-fn string_literal_argument(
-    arguments: &ResourceFieldValues,
-    index: usize,
-    assumptions: &PureFactContext,
-) -> Option<Address> {
-    let written = written_pointer_argument(arguments, index)?;
-    if matches!(written.base, AddressBase::StringLiteral { .. }) {
-        return Some(written);
-    }
-    string_literal_alias(&written, assumptions)
 }
 
 fn written_pointer_argument(arguments: &ResourceFieldValues, index: usize) -> Option<Address> {
@@ -13905,90 +13864,6 @@ fn string_literal_instance_fields(
                 .unwrap_or_else(|| arguments.stored_field(index).expect("resource field"))
         })
         .collect()
-}
-
-/// The values of the instance parameter at `position` for which a composite
-/// over a string literal holds, its other arguments fixed: for `cstr_at(p,
-/// len)` with `p` into a literal, the one `len` its bytes give. A literal has
-/// no held instance, but its bytes decide the definition's facts, so the
-/// call chooses the value they leave; the call then assembles the view from
-/// the literal's bytes and checks those facts again. Every candidate value
-/// lies within the literal, since the definition's frontier covers it.
-fn string_literal_instance_values(
-    definition: &CompositeResourceDefinition,
-    arguments: &ResourceFieldValues,
-    position: usize,
-    parameter_type: ProgramType,
-    caller_state: &ExecutionState,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<StoredProgramValue>> {
-    if definition.is_recursive()
-        || definition.owns_population_authority()
-        || !definition.witnesses().is_empty()
-        || definition.facts().is_empty()
-    {
-        return Ok(Vec::new());
-    }
-    let Some(remaining) = (0..arguments.len()).find_map(|index| {
-        let pointer = string_literal_argument(arguments, index, assumptions)?;
-        let AddressBase::StringLiteral { bytes, .. } = &pointer.base else {
-            return None;
-        };
-        let offset = usize::try_from(pointer.offset.as_const()?).ok()?;
-        (index != position)
-            .then(|| bytes.len().checked_sub(offset))
-            .flatten()
-    }) else {
-        return Ok(Vec::new());
-    };
-    let mut values = Vec::new();
-    let mut fields = string_literal_instance_fields(arguments, assumptions);
-    for value in 0..remaining {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(candidate) = string_literal_instance_constant(parameter_type, value) else {
-            return Ok(Vec::new());
-        };
-        fields[position] = StoredResourceField::from_program(candidate.clone().into());
-        let instance = ResourceFieldValues::from_stored(fields.iter().cloned());
-        if composite_definition_facts_hold(
-            definition,
-            &instance,
-            caller_state,
-            assumptions,
-            budget,
-            CompositeFactCheck::LiteralCandidate {
-                found_match: !values.is_empty(),
-            },
-        )? {
-            values.push(candidate.into());
-        }
-    }
-    Ok(values)
-}
-
-fn string_literal_instance_constant(
-    program_type: ProgramType,
-    value: usize,
-) -> Option<ProgramValue> {
-    let value = u32::try_from(value).ok()?;
-    Some(match program_type {
-        ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        // The string bound is written as an unsigned length even at a
-        // signed use. Preserve that literal's carrier.
-        ProgramType::Int64 => ProgramValue::Int64(
-            crate::kernel::RetainedInt64::from_operator_result(
-                crate::kernel::KernelTerm::written_machine_literal(
-                    MachineIntegerType::UInt64,
-                    u128::from(value),
-                ),
-            )
-            .ok()?,
-        ),
-        ProgramType::UInt32 => crate::kernel::uint32(value),
-        ProgramType::Int32 => ProgramValue::int32_literal(value),
-        _ => return None,
-    })
 }
 
 /// What a composite over string-literal bytes gives a call that views it.
@@ -14080,7 +13955,7 @@ fn string_literal_composite_view(
             state,
             assumptions,
             budget,
-            CompositeFactCheck::Assembly(&mut unestablished),
+            &mut unestablished,
         )? {
             return Ok(Some(LiteralCompositeView::Holds));
         }
@@ -14210,7 +14085,7 @@ fn local_storage_composite_pieces(
         state,
         assumptions,
         budget,
-        CompositeFactCheck::Assembly(&mut unestablished),
+        &mut unestablished,
     )? && unestablished.is_none()
     {
         return Ok(None);
