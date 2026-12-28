@@ -414,6 +414,7 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
+pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
@@ -608,7 +609,8 @@ pub enum Producer {
     /// body first names it.
     ResourceWitness,
     /// The start of every new block no address names, by which a function
-    /// remembers that it may have one. Only number zero is used.
+    /// remembers that it may have one. Number one stands for one a loop may
+    /// have stored; no other is used.
     UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,

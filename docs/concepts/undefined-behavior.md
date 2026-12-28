@@ -290,10 +290,14 @@ cell, such as `a[k]` after `a[0] = n`
 (`mdtests/a_stored_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointer.md`).
 Facts such as `0 < k` that place the read elsewhere allow the comparison, as
 does overwriting the cell first. Click looks back through at most 16 memory
-steps for this, and not past a loop, a join of branches or a call
+steps for this, those in the arms of an `if` included, and not past a call
 (`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
-A loop that stores a pointer or copies an object while a new block exists, and a
-call given a new block's pointer, count as storing it
+It looks past a loop only if no loop so far may have stored such a pointer
+(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`).
+A loop counts as storing it when its body can carry the pointer to memory, in
+whole or by bytes, through any locals and in any number of passes; copying an
+object, or calling a function once one is in memory, always counts. So does a
+call given a new block's pointer
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
 A pointer returned by a call that was given a new block may be to that block, and
@@ -303,6 +307,10 @@ is, as `ensures result == q` does
 `mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
+A local the loop assigns may likewise be to a new block after it if the body can
+carry one there
+(`mdtests/a_new_block_a_loop_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
@@ -339,7 +347,9 @@ still live, is refused by itself
 For these integers and for the pointers, a folded resource held or viewed shows its
 argument live when its body owns some byte of the object it points to or its
 allocation, always or unless the pointer is null, or passes it to a resource that
-does. Every arm of a `match` must do so or state that it is null. Owning
+does. Every arm of a `match` must do so or state that it is null. A resource held
+`k` times shows it only when `k` is known to be positive
+(`mdtests/a_resource_held_zero_times_does_not_show_its_pointer_live.md`). Owning
 `allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
 that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
 the first 8 viewed
@@ -359,6 +369,8 @@ new allocation or does not check the comparison:
   one, converted in a loop and used after it, kept in memory across a call, a
   loop or a join of branches, or stored in memory in fewer than 64 bits, or the
   pointer is past the first 256 terms of the integer's value;
+- of a pointer converted back from such an integer, as in
+  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`;
 - of integers whose bytes were copied from the pointers, as by
   `memcpy(&b, &n, sizeof(b))`;
 - of the two integers after each is converted to floating point, as in

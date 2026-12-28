@@ -7657,7 +7657,8 @@ const FOLDED_RESOURCES_ASKED: usize = 8;
 
 /// Whether the function holds the allocation that starts at `pointer`, or a
 /// folded resource held or viewed about `pointer` shows it live or null by its
-/// definition. Asks a fixed number of the resources that name it.
+/// definition. One held zero times shows nothing. Asks a fixed number of the
+/// resources that name it.
 fn is_shown_by_held_resource(
     state: &ExecutionState,
     pointer: &Address,
@@ -7671,8 +7672,10 @@ fn is_shown_by_held_resource(
             resources
                 .first_folded_with_pointer_argument(pointer, FOLDED_RESOURCES_ASKED)
                 .any(|fact| {
-                    fact.resource()
-                        .shows_pointer_live_or_null(pointer, definitions)
+                    (fact.is_view() || fact.has_proven_positive_quantity(assumptions))
+                        && fact
+                            .resource()
+                            .shows_pointer_live_or_null(pointer, definitions)
                 })
         })
         || resources

@@ -16,16 +16,14 @@ fn shared_address_queries_reuse_growing_index_dags() {
                     MachineBinaryOp::Multiply,
                     [root.clone(), root.clone()],
                 );
-                let class = graph
-                    .indexed_address_class(&base, V::Shared(&root), false, 4)
-                    .unwrap();
-                let different = graph
-                    .indexed_address_class(&base.offset_by_bytes(1), V::Shared(&root), false, 4)
-                    .unwrap();
-                assert_ne!(
-                    graph.address_class_root(class),
-                    graph.address_class_root(different)
+                let class = graph.register_indexed_address(&base, V::Shared(&root), false, 4);
+                let different = graph.register_indexed_address(
+                    &base.offset_by_bytes(1),
+                    V::Shared(&root),
+                    false,
+                    4,
                 );
+                assert_ne!(graph.address_class(class), graph.address_class(different));
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);

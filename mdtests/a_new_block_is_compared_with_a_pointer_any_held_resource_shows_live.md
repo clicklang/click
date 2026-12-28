@@ -3,7 +3,7 @@
 Viewing a folded resource that owns the object unless the pointer is null shows
 as much as owning it, and a second resource about the same pointer takes nothing
 away. Owning the allocation shows that nothing has freed it, as does a resource
-that owns it.
+that owns it, held at least once.
 
 ```c filename=t.c
 #include <stdint.h>
@@ -56,6 +56,18 @@ int nested(int *q) {
     free(n);
     return r;
 }
+int counted(int *q, int k) {
+    int *n = malloc(4);
+    if (n == 0) {
+        return 0;
+    }
+    int r = q == n;
+    if ((uintptr_t)q == (uintptr_t)n) {
+        r = 1;
+    }
+    free(n);
+    return r;
+}
 ```
 
 ```click
@@ -83,6 +95,12 @@ int32 allocated(int32* q) {
 
 int32 nested(int32* q) {
     owns block(q);
+    ensures result == 0 or result == 1;
+}
+
+int32 counted(int32* q, int32 k) {
+    requires k > 0;
+    owns k of block(q);
     ensures result == 0 or result == 1;
 }
 ```

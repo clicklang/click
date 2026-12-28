@@ -6340,7 +6340,7 @@ pub(in crate::surface) fn build_function_environment(
                             .requires()
                             .iter()
                             .any(|requirement| matches!(requirement, Requirement::Resource(_))));
-                let mut function = function
+                let function = function
                     .to_kernel_function()
                     .with_resource_summary(resource_requires, resource_ensures)
                     .with_fresh_result_allocation(function_block.allocates_result())
@@ -6361,14 +6361,9 @@ pub(in crate::surface) fn build_function_environment(
                         contract_mutable,
                         contract_claims,
                         opaque_supported,
-                    )
-                    .with_dependent_transfers(
-                        &function_block.dependent_transfers,
-                        crate::surface::parser::transfers::transfer_runtime(
-                            &function_block.dependent_transfers,
-                        )?,
-                    )
-                    .map_err(ClickError::new)?
+                    );
+                let mut function = function_block
+                    .apply_dependent_transfers(function)?
                     .with_allocated_object_class(
                         function_block.signature().allocated_object_class(),
                     )
