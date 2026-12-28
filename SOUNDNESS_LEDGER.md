@@ -4451,3 +4451,4 @@ generated in resource bodies. Speed not measured.
 - 22:44 (real, 12-28): MERGED #8166 (381, 3b), #8167 (438, item 24). Next item 20 (needs session 29's push).
 - 22:46 (real, 12-28): 46/95 follow-up committed locally by lane 13, gate running, hash ~00:30-01:00. LEAD (row 453?): master's state comparison omits blocks being reallocated and ended locals whose address was taken; lane 13 adds both on its branch; lane 17 looks for a program on master. All known program losses: smallest of the 4 verifies again.
 - 22:46 (real, 12-28): item 8 BLOCKED: session 21's permission check refuses attaching DaveGamble/cJSON; user must say it there ('You may read the public DaveGamble/cJSON repository.'). 452 committed locally, gate running.
+- 22:48 (real, 12-28): state-comparison LEAD WITHDRAWN by lane 13 (both fields derived from compared ones). 46/95 gate restarted.
