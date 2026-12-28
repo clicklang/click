@@ -132,10 +132,10 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
             graph.add_int32_equality(&var(10_000 + 2 * extra), &var(10_001 + 2 * extra));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            let class = graph
-                .address_class(&selected)
-                .expect("register the selected read address");
-            assert_eq!(graph.address_class(&selected), Some(class));
+            let address = graph.register_address(&selected);
+            let class = graph.address_class(address);
+            let again = graph.register_address(&selected);
+            assert_eq!(graph.address_class(again), class);
         });
         let first = *baseline.get_or_insert(work);
         assert!(

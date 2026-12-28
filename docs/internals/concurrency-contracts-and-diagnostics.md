@@ -156,7 +156,7 @@ The surface status is:
 | `owns mutex_guard(mu)` in a resource body | Keep the existing syntax | This resource contains ownership of a current acquisition, not merely knowledge that the mutex is locked. |
 | Direct `owns mutex_guard(mu);` clauses | Implemented for preserving helpers | Receives and returns the entry acquisition. |
 | Direct named guard clauses, such as `owns g: mutex_guard(mu);` | Implemented for preserving helpers | The function receives and returns the same guard occurrence. |
-| `consumes` and `produces` for guards | Implemented for named synchronous helpers | A preserved use permission selects the mutex. The visible payload moves with the guard. |
+| `consumes` and `produces` for guards | Implemented for synchronous calls | Each guard depends on the corresponding preserved use. Other clauses describe any visible payload. |
 | `mutex_live(mu)` | Implemented for direct preserving `owns` clauses and resource bodies | Lifecycle ownership of this initialized mutex, including responsibility for destruction. |
 | `mutex_use(mu)` | Implemented for helpers and workers | Permission to use this initialization while its lifetime is guaranteed. The unary form keeps the payload opaque. |
 | Acquisition numbers, protocol generations, ledger annotations | Keep internal | Source contracts should not need to name checker bookkeeping. |
@@ -656,7 +656,8 @@ with an abstract initialization description, no close or recovery right, no
 view, and no memory access. Ordinary call sites never use this assumption rule
 to satisfy a missing requirement. A preserving return requires the exact input
 resource, its complete share, the checked borrow transitions connecting that
-call's entry to its returned ledger, and no outstanding guard or child scope.
+call's entry to its returned ledger, and no outstanding child scope. Only
+a declared guard output can keep its corresponding lifetime hold.
 Missing authority is reported as `Requires owns mutex_use(mu)`. The
 unary opaque-use path does not grant worker payload transfer. Typed
 `mutex_use(mu, R(args))` permissions use the separately implemented
@@ -699,26 +700,29 @@ removes it; publishing again at the same address creates a different binding.
 Loop protocol continuity compares this binding, initialization, and heldness;
 binding identity is compared in constant time.
 
-### Balanced acquisitions in use helpers
+### Guard transfers in synchronous calls
 
-A helper with `owns mutex_use(mu)` may lock and unlock that mutex. Lock creates
-a fresh guard and a branch-local acquisition receipt and pins the use scope with
-a lifetime hold. Unlock requires the actual guard occurrence and matching
-receipt. Returning or throwing with an acquisition created by the current
-participant is refused; a nested helper may still preserve its caller's guard.
-This path grants no protected resource or payload observation, and `held` is
-unavailable for opaque protocol inspection. Direct preserving lifecycle and
-entry-guard contracts keep their restrictions on init/destroy and on replacing
-an entry acquisition.
+A helper with `owns mutex_use(mu)` may lock and unlock the mutex. Lock
+creates a fresh guard and a branch-local acquisition receipt and pins the
+use scope with a lifetime hold. Unlock requires the actual guard occurrence
+and matching receipt. The unary permission exposes no protected assertion.
+An explicit type permits opening the protected resource. A projection
+forwards it opaquely.
 
-Every synchronous use call may acquire. The caller must supply an available
-matching concrete initialization, or show that possible abstract entry guards
-are separate. A guard-only footprint projection, computed once at entry,
-includes guards hidden in wrappers and undecided match arms; runtime-created
-receipts have their own indexed footprints. Unknown aliases are refused. Both
-direct lock/unlock and modular use-call summaries invalidate the mutex's
-representation bytes through an explicit runtime-authorized storage effect and
-reject conflicting stable storage borrows.
+A function can return an acquisition on a preserved use through
+`produces mutex_guard(mu)`. A `consumes mutex_guard(mu)` input starts
+with the guard and its hold and must release them. A replacement needs a
+fresh acquisition. An ordinary `owns` guard still preserves the exact
+entry acquisition. See [guard transfers](mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+for examples combining several such clauses.
+
+A call that consumes a guard requires that acquisition on the selected
+share. Otherwise a use call may acquire, so the selected initialization
+must be available. The guard footprint computed at entry covers guards
+hidden in wrappers and undecided match arms. Runtime receipts have their
+own indexed footprints. Unknown aliases are refused. Both direct operations
+and verified calls invalidate the mutex's representation bytes and must
+respect stable storage borrows.
 
 ### Named runtime binders
 

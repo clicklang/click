@@ -172,7 +172,7 @@ impl<'a> FunctionIndex<'a> {
         let Some((guard, yes, no)) = branch(f, mir) else {
             return Ok(());
         };
-        let mut inputs = Inputs::new(f, BTreeMap::new());
+        let mut inputs = Inputs::new(f, &self.functions, BTreeMap::new(), BTreeMap::new());
         let mut arm = |start: usize| -> Result<Origin<'a>, String> {
             let mut block = start;
             let mut loan = None;
@@ -499,6 +499,29 @@ impl<'a> FunctionIndex<'a> {
             }
         }
         loan.specialize(operation, &ty);
+        // A generic body may be the only place the observer was called.
+        // A caller needs the same read-only interface at its own types.
+        let mut pending = loan.arguments.iter().collect::<Vec<_>>();
+        while let Some(input) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match input {
+                LoanInput::Observed { receiver, observer } => {
+                    let parameter = &f.parameters[*receiver];
+                    let name = observer.instance(&parameter.value_type).ok_or(NO_ORIGIN)?;
+                    if let Some(existing) = self.functions.get(name.as_str()) {
+                        if standard_library::LoanObserver::resolve(existing) != Some(*observer) {
+                            return Err("colliding Rust loan observer".into());
+                        }
+                    } else {
+                        self.companions
+                            .entry(name)
+                            .or_insert_with_key(|name| observer.declaration(name, parameter));
+                    }
+                }
+                LoanInput::Computed(expr) => pending.extend([&expr.left, &expr.right]),
+                _ => {}
+            }
+        }
         let expiry = loan.expiry.name();
         // A generic call may be the only use of this element type.
         // Declare its companion just once, at the concrete input types.
@@ -572,7 +595,7 @@ fn branch(f: &Function, mir: &super::super::schema::MirBody) -> Option<(usize, u
 }
 
 const OPTIONAL_ORIGIN: &str = "unsupported Rust construct: returning a loan inside a value requires a forwarded optional element loan on each path";
-const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with arguments recoverable from entry parameters and usize arithmetic";
+const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with arguments recoverable from entry parameters, read-only observations and usize arithmetic";
 
 fn parameter_at(inputs: &[LoanInput], index: usize) -> Result<usize, String> {
     match inputs.get(index) {
@@ -594,7 +617,7 @@ impl ReturnedLoan {
 fn input_type<'a>(f: &'a Function, input: &LoanInput) -> &'a Type {
     match input {
         LoanInput::Parameter(index) => &f.parameters[*index].value_type,
-        LoanInput::Usize(_) | LoanInput::Computed(_) => &Type::Usize,
+        LoanInput::Usize(_) | LoanInput::Observed { .. } | LoanInput::Computed(_) => &Type::Usize,
     }
 }
 
@@ -711,6 +734,7 @@ fn trace_result<'a>(
 ) -> Result<(Forwarding, &'a str), String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
+    let mut results = BTreeMap::new();
     let mut define = |name, value| {
         definitions
             .entry(name)
@@ -751,6 +775,16 @@ fn trace_result<'a>(
                 transparent &= owned_arguments.is_empty();
                 calls += 1;
                 define(name, Definition::Call(block));
+            }
+            T::Call {
+                result: Some(id),
+                function,
+                ..
+            } => {
+                transparent = false;
+                if results.insert(*id, (block, function)).is_some() {
+                    return Err(NO_ORIGIN.into());
+                }
             }
             T::Return | T::Goto { .. } | T::Unreachable => {}
             _ => transparent = false,
@@ -854,7 +888,7 @@ fn trace_result<'a>(
     for name in borrowed {
         definitions.insert(name, None);
     }
-    let inputs = Inputs::new(f, definitions).arguments(arguments)?;
+    let inputs = Inputs::new(f, functions, definitions, results).arguments(arguments)?;
     Ok((
         Forwarding {
             block,
