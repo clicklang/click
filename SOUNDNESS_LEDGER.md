@@ -4173,3 +4173,4 @@ generated in resource bodies. Speed not measured.
 - 10:27 (real, 12-28): ALL-IN tree gate 11,440+5 ok, no combined loss or new false (lane 3); one needless & in lane 19's scaling test (Clippy) to fix. Lane 3 now attacks 425 through threads/mutex.
 - 10:28 (real, 12-28): lane 19: 423 own-set results VOID (wrong binary), redoing; 423/425 conflict resolution confirmed; CHECKING whether rbtree_size_insert_mirrored_double_rotation.click fails on master e4eaa9afcd.
 - 10:29 (real, 12-28): 423 = c2f7e358bc (one test line changed). rbtree mirrored double rotation is NIGHTLY-only; checking master here (task bslkrea5b).
+- 10:36 (real, 12-28): 425 through threads/mutex (lane 3): worker contracts reach the hole on master; closed with 425; joins, creation, mutexes safe; 0 correct lost. RBTREE regression in 1fab3c4cb3..e2889f96ad (#8137, #8138 or #8139): building all three (bf6rckj27).
