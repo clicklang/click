@@ -49,6 +49,7 @@ fn a_contract_that_can_lock_states_no_entry_value_it_does_not_hold() {
         ("requires low(p);", "p[0]"),
         ("requires first(p) == 5;", "p[0]"),
         ("requires gv == 5;", "gv"),
+        ("requires program::gv == 5;", "gv"),
         ("ensures gv == old(gv);", "gv"),
         ("ensures p[0] == old(p[0]);", "p[0]"),
         ("ensures p[0] == at(function.entry, p[0]);", "p[0]"),
@@ -92,6 +93,32 @@ fn a_contract_that_can_lock_states_no_entry_value_it_does_not_hold() {
              ensures forall (k: int32) { 0 <= k and k < q[0] implies old(p[k]) == old(p[k]) };",
             "p[k]",
         ),
+        // A resource's field at exit is not the field it had at entry.
+        (
+            "owns held: kept(q); requires held.n <= 1; owns p[0..1];
+             ensures 0 <= i and i < held.n implies old(p[i]) == old(p[i]);",
+            "p[i]",
+        ),
+        (
+            "owns held: kept(q); requires held.n <= 1; owns p[0..1];
+             ensures i < 0 or held.n <= i or old(p[i]) == old(p[i]);",
+            "p[i]",
+        ),
+        (
+            "owns held: kept(q); requires held.n <= 1; owns p[0..1];
+             ensures (if 0 <= i and i < held.n { old(p[i]) } else { 0 }) == 0 or 0 == 0;",
+            "p[i]",
+        ),
+        // Ranges may be empty, and may lead back to one another.
+        (
+            "requires 0 <= n; owns p[0..n]; owns p[n..n]; requires p[5] == 5;",
+            "p[5]",
+        ),
+        (
+            "requires 0 <= n and n <= i; owns p[0..n]; owns p[n..i]; owns p[i..n];
+             requires p[5] == 5;",
+            "p[5]",
+        ),
     ] {
         let error = verify(&owns, &[clauses]).expect_err(clauses);
         assert!(
@@ -134,6 +161,12 @@ fn a_contract_that_can_lock_states_the_entry_values_it_holds() {
         "owns p[0..4]; requires 0 <= i and i < 4 implies p[i] == 5;",
         "owns p[0..4]; requires i < 0 or 4 <= i or p[i] == 5;",
         "owns p[0..4]; ensures 0 <= i and i < 4 implies p[i] == old(p[i]);",
+        "owns p[0..4]; owns q[0..1]; requires 0 <= q[0] and q[0] <= 4;
+         ensures forall (k: int32) {
+             0 <= k and k < old(q[0]) implies old(p[k]) == old(p[k])
+         };",
+        "owns held: kept(q); requires held.n <= 1; owns p[0..1];
+         ensures 0 <= i and i < old(held.n) implies old(p[i]) == old(p[i]);",
         // An address, and a value at exit.
         "requires separate(memory(p[0..1]), memory(c->value));",
         "requires &p[1] != q;",

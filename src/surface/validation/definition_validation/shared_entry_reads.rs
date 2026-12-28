@@ -197,31 +197,43 @@ fn joined_ranges(memory: &[&ResourceClause]) -> Vec<ResourceClause> {
         .collect::<Vec<_>>();
     let by_start = segments
         .iter()
-        .map(|&segment| ((&segment.base, &segment.start), segment))
+        .enumerate()
+        .map(|(at, segment)| ((&segment.base, &segment.start), at))
         .collect::<BTreeMap<_, _>>();
-    let ends = segments
-        .iter()
-        .map(|segment| (&segment.base, &segment.end))
-        .collect::<BTreeSet<_>>();
-    let mut joined = Vec::new();
-    for &first in &segments {
-        if ends.contains(&(&first.base, &first.start)) {
-            continue;
-        }
-        let mut last = first;
-        // Each start has one entry, and only the first piece of a chain gets
-        // here, so no two chains follow the same piece.
-        while let Some(&next) = by_start.get(&(&last.base, &last.end)) {
+    // The last piece of the chain from each piece. Chains may meet, and may
+    // come back to a piece they went through, so each piece is followed once.
+    let mut last = vec![None; segments.len()];
+    for first in 0..segments.len() {
+        let mut chain = Vec::new();
+        let mut at = first;
+        let end = loop {
             crate::instrumentation::record_deterministic_work(1);
-            if next.stored_element_width() != first.stored_element_width() {
-                break;
+            if let Some(end) = last[at] {
+                break end;
             }
-            last = next;
+            last[at] = Some(at);
+            chain.push(at);
+            let segment = segments[at];
+            match by_start.get(&(&segment.base, &segment.end)) {
+                Some(&next)
+                    if segments[next].stored_element_width() == segment.stored_element_width() =>
+                {
+                    at = next;
+                }
+                _ => break at,
+            }
+        };
+        for piece in chain {
+            last[piece] = Some(end);
         }
-        if !std::ptr::eq(first, last) {
+    }
+    let mut joined = Vec::new();
+    for (first, last) in segments.iter().zip(last) {
+        let last = segments[last.expect("every chain was followed")];
+        if !std::ptr::eq(*first, last) {
             joined.push(ResourceClause::ViewMemory(ContractSegment {
                 end: last.end.clone(),
-                ..first.clone()
+                ..(*first).clone()
             }));
         }
     }
