@@ -4178,3 +4178,4 @@ generated in resource bodies. Speed not measured.
 - 10:40 (real, 12-28): 380+381 pair (9c5b76cb2e): lane 7: 1,072/1,072 correct, 608 of 1,740 false accepted = one gap (list taken, other block given back; 4 shapes newly accepted that master refused by accident). NEXT LIST ok once lane 26 recounts; name the gap.
 - 10:40 (real, 12-28): 426 = 67570002fe READY (pr-skipped-arm-steps.md) -> NEXT LIST. Store-step test: 13:00 would be its first nightly failure.
 - 10:42 (real, 12-28): lock rule 29ee273e93 HOLDS (lane 21; ~110 wrap attacks); most likely real loss p[n - 1 - i]; awaits lane 14's gate + lane 17 -> page. Later list: wrapped bytes in a refusal message. Lane 21 -> C++ side of row 330 + sweep.
+- 10:43 (real, 12-28): small 388 (3aba8d1830) on lane 7's 1,490: false 579 -> 0, correct 835 -> 831 of 851; 1ea53e3157 next with 1,200 visit-once programs.
