@@ -178,6 +178,59 @@ pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
     Some(companion)
 }
 
+/// Resolve the ABI at the library boundary. Both the declaration and
+/// all calls, including forwarded calls, use this description.
+pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super::ReturnedLoan> {
+    use super::{LoanBacking, LoanExpiry, LoanInput, ReturnedLoan, schema::Type};
+    let companion = on_expiry(function)?;
+    let receiver = &function.parameters.first()?.value_type;
+    let backing = match function.core_method.as_deref()? {
+        "Iter::next" => LoanBacking::Detached,
+        "IterMut::next" => {
+            let Type::Reference {
+                mutable: true,
+                pointee,
+            } = receiver
+            else {
+                return None;
+            };
+            let Type::Borrowed { element, .. } = pointee.as_ref() else {
+                return None;
+            };
+            LoanBacking::DetachedMut(Type::Reference {
+                mutable: true,
+                pointee: Box::new(Type::Vec {
+                    element: element.clone(),
+                }),
+            })
+        }
+        "SliceMut::index_mut" | "SliceMut::split_at_mut" => {
+            LoanBacking::Inherited(function.parameters.last()?.value_type.clone())
+        }
+        _ if matches!(receiver, Type::Reference { mutable: true, .. }) => LoanBacking::Mutable,
+        _ => LoanBacking::Shared,
+    };
+    let explicit =
+        function.parameters.len() - usize::from(matches!(backing, LoanBacking::Inherited(_)));
+    let expiry = if matches!(function.return_type, Type::Borrowed { .. })
+        && !matches!(
+            function.core_method.as_deref(),
+            Some("Vec::split_at::half" | "Vec::split_at_mut::half")
+        ) {
+        LoanExpiry::WithoutResult(companion)
+    } else {
+        LoanExpiry::WithResult(companion)
+    };
+    Some(ReturnedLoan {
+        operation: function.name.clone(),
+        receiver: 0,
+        arguments: (1..explicit).map(LoanInput::Parameter).collect(),
+        backing,
+        expiry,
+        transparent: true,
+    })
+}
+
 /// These resolved library operations change the handle while preserving
 /// the single loan of their receiver.
 pub(super) fn forwards_range(function: &super::schema::Function) -> bool {
@@ -185,76 +238,6 @@ pub(super) fn forwards_range(function: &super::schema::Function) -> bool {
         function.core_method.as_deref(),
         Some("slice::iter" | "slice::iter_mut" | "Iter::into_iter" | "IterMut::into_iter")
     )
-}
-
-/// A range can be forwarded as a different handle (slice to iterator).
-/// Its expiry uses the captured receiver, independent of the handle.
-pub(super) fn expiry_uses_slot(function: &super::schema::Function) -> bool {
-    !matches!(function.return_type, super::schema::Type::Borrowed { .. })
-        || matches!(
-            function.core_method.as_deref(),
-            Some("Vec::split_at::half" | "Vec::split_at_mut::half")
-        )
-}
-
-/// The expiry of a detached result cannot use its receiver's address.
-/// Both the result and any receiver snapshot survive moves of the receiver.
-pub(super) fn detached_result(function: &super::schema::Function) -> bool {
-    matches!(
-        function.core_method.as_deref(),
-        Some("Iter::next" | "IterMut::next")
-    )
-}
-
-/// The last contract input comes from the parent loan, not the MIR.
-/// A child write must observe the current vector, including sibling writes.
-pub(super) fn backing_input(function: &super::schema::Function) -> Option<&super::schema::Type> {
-    if matches!(
-        function.core_method.as_deref(),
-        Some("SliceMut::index_mut" | "SliceMut::split_at_mut")
-    ) {
-        Some(&function.parameters.last()?.value_type)
-    } else {
-        None
-    }
-}
-
-/// Additional parameter in the library ABI for a detached loan which
-/// updates its backing. It is the original, already captured receiver.
-pub(super) fn expiry_backing(function: &super::schema::Function) -> Option<super::schema::Type> {
-    use super::schema::Type;
-    if function.core_method.as_deref() != Some("IterMut::next") {
-        return None;
-    }
-    let Type::Reference { pointee, .. } = &function.parameters.first()?.value_type else {
-        return None;
-    };
-    let Type::Borrowed { element, .. } = pointee.as_ref() else {
-        return None;
-    };
-    Some(Type::Reference {
-        mutable: true,
-        pointee: Box::new(Type::Vec {
-            element: element.clone(),
-        }),
-    })
-}
-
-/// A loan of a mutable receiver suspends the receiver's value. Pass the
-/// value saved before the call to the companion as its last argument.
-/// This is an observation, so it transfers no ownership by itself.
-pub(super) fn expiry_snapshot(function: &super::schema::Function) -> Option<&super::schema::Type> {
-    use super::schema::Type;
-    if detached_result(function) && expiry_backing(function).is_none() {
-        return None;
-    }
-    match &function.parameters.first()?.value_type {
-        Type::Reference {
-            mutable: true,
-            pointee,
-        } => Some(pointee),
-        _ => None,
-    }
 }
 
 /// Whether `generic`, a function's importer name, is a Click library

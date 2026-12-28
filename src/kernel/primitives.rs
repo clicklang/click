@@ -406,9 +406,10 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
-mod held_since;
+pub(in crate::kernel) mod held_since;
+mod opened_extent;
 pub(in crate::kernel) use held_since::HeldSince;
-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
+pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -5500,6 +5501,8 @@ pub enum SpecResource {
     Instance {
         identity: InstanceId,
         at_entry: bool,
+        /// The definitions a description of it consults.
+        definitions: DescriptionDefinitions,
     },
     Value(Resource),
     Memory {
@@ -12096,6 +12099,9 @@ pub struct ExecutionState {
         program_point::ProgramPointId,
         Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
     >,
+    /// Blocks standing for a pointer some loop pass may have left freed: the
+    /// head's or the exit's unknown value of a local. Using one is refused.
+    pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12223,6 +12229,7 @@ impl ExecutionState {
             // Selects between descriptions of the same bytes.
             held_since: _,
             kept_since: _,
+            maybe_freed: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

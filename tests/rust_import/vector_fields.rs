@@ -42,6 +42,20 @@ fn conditional_vector_loan_resources_keep_their_boolean_arguments() {
     }
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn iterator_loop_results_keep_their_boolean_type() {
+    let records = check_vector_round_trip("design/charon-trial/iterator-loans", "slots.click");
+    // Both loop proofs introduce the false case for the returned flag.
+    // A comparison with the byte zero cannot be read back as a Bool.
+    let cases = records
+        .lines()
+        .filter(|line| line.split('\t').nth(6) == Some("result == 0"))
+        .count();
+    assert!(cases >= 2, "missing iterator exit cases");
+}
+
 #[cfg(not(feature = "fast-gate"))]
 fn check_vector_round_trip(directory: &str, sidecar: &str) -> String {
     let p = Project::from_fixture(directory);

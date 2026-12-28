@@ -2557,8 +2557,8 @@ impl ResourceContext {
 
     /// A proof-only join resumes with the entry state. A fold or tactic
     /// call may have published observations of its owner's own memory.
-    /// Compare only changed keys, using the same distinctions as
-    /// `without_redundant_owned_memory_views`. Existing permissions,
+    /// Compare only changed keys. An observation counts as published only
+    /// when its own support owns what it reads. Existing permissions,
     /// borrow-bound views and nontrivial expansions must still match.
     pub(crate) fn restores_exchange(&self, entry: &Self) -> bool {
         let Some(changed) = self.changed_facts_since(entry) else {
@@ -4569,6 +4569,56 @@ impl ResourceContext {
         self
     }
 
+    /// Drops everything published from the owner that supplies `member`,
+    /// keeping the owner. Opening a member moves its body beside it, and a
+    /// view left on the head would outlive the body when a call takes it. One
+    /// indexed lookup; the work is that owner's own projections.
+    pub fn without_projections_of_opened_member(
+        mut self,
+        member: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let projections = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .and_then(|(owner, _)| self.storage.projections_by_support_occurrence.get(&owner))
+            .cloned()
+            .unwrap_or_default();
+        for entry in projections.iter().copied() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.storage.facts.contains_key(&entry) {
+                self.remove_entry(entry);
+            }
+        }
+        self
+    }
+
+    /// Publishes on the owner of `member` a view of the memory `body` owns
+    /// directly. Closing a member's scope gives back what
+    /// [`Self::without_projections_of_opened_member`] withdrew.
+    pub fn with_projections_of_closed_member(
+        self,
+        member: &ResourceFact,
+        body: &[ResourceFact],
+        memory: &SymbolicMemory,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let Some((owner, support)) = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .map(|(owner, support)| (owner, support.clone()))
+        else {
+            return self;
+        };
+        let views = body
+            .iter()
+            .filter_map(ResourceFact::memory_own_range)
+            .map(|range| ResourceFact::view_memory(range.clone()))
+            .filter(|view| !self.contains_exact_representation(view))
+            .collect::<Vec<_>>();
+        self.unchecked_with_supported_facts_from_occurrence_with_memory(
+            owner, &support, views, memory,
+        )
+    }
+
     pub fn owned_occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
@@ -5556,51 +5606,55 @@ impl ResourceContext {
             let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
-            // A seeded run is the stores it stands for, each judged as one.
-            let seeded = derivation.seeded_stores();
-            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
-                (MemoryDerivation::Store { pointer, value, .. }, _) => {
-                    vec![(pointer, value.native())]
-                }
-                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
-                    .iter()
-                    .map(|(pointer, value)| (pointer, value))
-                    .collect(),
-                _ => Vec::new(),
+            // Whether a store that did not pass the store rule keeps the fact:
+            // only when it provably misses the guard cells.
+            let keeps = |fact: &ResourceFact, pointer: &Address, width: u32| {
+                let Resource::Iterated(iterated) = fact.resource() else {
+                    return true;
+                };
+                let guard = iterated.guard();
+                pointer.base.proven_distinct(&guard.base.base)
+                    || (pointer.base == guard.base.base
+                        && width == guard.cell_width
+                        && pointer
+                            .shared_element_index_from_base_with_width(
+                                &guard.base,
+                                guard.cell_width,
+                            )
+                            .is_some_and(|index| {
+                                iterated.holes().iter().any(|hole| {
+                                    hole.operand_view().retain(MachineIntegerType::Int32) == index
+                                })
+                            }))
             };
             match &*derivation {
                 MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
                     if stores_checked => {}
-                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
-                    for (pointer, value) in stores {
-                        if unchanged_cell(pointer) {
-                            continue;
+                MemoryDerivation::Store { pointer, value, .. } => {
+                    if !unchanged_cell(pointer) {
+                        let width = value.native().byte_width();
+                        dropped.extend(
+                            self.iterated_facts_possibly_in_block(&pointer.base)
+                                .into_iter()
+                                .filter(|fact| !keeps(fact, pointer, width)),
+                        );
+                    }
+                }
+                MemoryDerivation::CellsSeeded { run, .. } => {
+                    // A seeded run is the stores it stands for, each judged as
+                    // one. They lie in one block, and a fact one of them drops
+                    // needs no other, so the run is read only while a fact is
+                    // left to judge.
+                    let mut facts = self.iterated_facts_possibly_in_block(&run.base().base);
+                    for index in run.live_indexes() {
+                        if facts.is_empty() {
+                            break;
                         }
-                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
-                            let Resource::Iterated(iterated) = fact.resource() else {
-                                continue;
-                            };
-                            let guard = iterated.guard();
-                            // A store that did not pass the store rule keeps the
-                            // fact only when it provably misses the guard cells.
-                            let keeps = pointer.base.proven_distinct(&guard.base.base)
-                                || (pointer.base == guard.base.base
-                                    && value.byte_width() == guard.cell_width
-                                    && pointer
-                                        .shared_element_index_from_base_with_width(
-                                            &guard.base,
-                                            guard.cell_width,
-                                        )
-                                        .is_some_and(|index| {
-                                            iterated.holes().iter().any(|hole| {
-                                                hole.operand_view()
-                                                    .retain(MachineIntegerType::Int32)
-                                                    == index
-                                            })
-                                        }));
-                            if !keeps {
-                                dropped.push(fact);
-                            }
+                        let pointer = run.slot_pointer(index);
+                        if !unchanged_cell(&pointer) {
+                            let width = run.value(index).byte_width();
+                            dropped
+                                .extend(facts.extract_if(.., |fact| !keeps(fact, &pointer, width)));
                         }
                     }
                 }
@@ -6902,6 +6956,65 @@ impl ResourceContext {
         if string_literal_blocks_may_alias(&range.base().base, &pointer.base) {
             return false;
         }
+        // Every candidate below is an owned member of the operand's own
+        // block, and the two operands need distinct members. Most small
+        // compositions a cell is asked against cannot supply them.
+        crate::instrumentation::record_deterministic_work(1);
+        let (range_block, pointer_block) = (&range.base().base, &pointer.base);
+        let index = &self.storage.index;
+        let may_hold_both = if range_block == pointer_block {
+            index.shared_owned_memory_blocks.contains_key(range_block)
+        } else {
+            index.owned_memory_by_block.contains_key(range_block)
+                && index.owned_memory_by_block.contains_key(pointer_block)
+        };
+        if !may_hold_both {
+            return false;
+        }
+        let mut range_answers = BTreeMap::<ResourceEntryId, bool>::new();
+        let mut holds_range = |entry: &ResourceEntryId| {
+            *range_answers.entry(*entry).or_insert_with(|| {
+                self.fact(*entry)
+                    .memory_own_range()
+                    .is_some_and(|available| range_contained(range, available))
+            })
+        };
+        let mut pointer_answers = BTreeMap::<ResourceEntryId, bool>::new();
+        let mut holds_pointer = |entry: &ResourceEntryId| {
+            *pointer_answers.entry(*entry).or_insert_with(|| {
+                self.fact(*entry)
+                    .memory_own_range()
+                    .is_some_and(|available| contains_pointer(pointer, available))
+            })
+        };
+        // Any fact that relates the queried scalar to another widens the
+        // conservative indexes below to the whole block. Ask the members
+        // filed under the two written roots first: a distinct pair of them
+        // that holds the operands already decides the query. A constant
+        // base has no root to key on.
+        let written_root_members = |base: &Address| {
+            let root = memory_base_root(base);
+            root.1.as_ref()?;
+            crate::instrumentation::record_deterministic_work(1);
+            self.storage.index.owned_memory_by_root.get(&root)
+        };
+        if let Some(owner) = written_root_members(range.base()).and_then(|members| {
+            members
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .find(|entry| holds_range(entry))
+        }) && written_root_members(pointer).is_some_and(|members| {
+            members
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .any(|entry| {
+                    entry != owner
+                        && !self.members_are_string_literals(*entry, *owner)
+                        && holds_pointer(entry)
+                })
+        }) {
+            return true;
+        }
         // A failed separation query must not ask every other parameter
         // object in the shared block. These conservative containment indexes
         // select the same possible owners as the full scan; the caller's
@@ -6911,12 +7024,7 @@ impl ResourceContext {
         self.cross_check_owned_candidates(&range.base().base, &range_candidates, |available| {
             range_contained(range, available)
         });
-        let range_position = range_candidates.into_iter().find(|entry| {
-            self.fact(*entry)
-                .memory_own_range()
-                .is_some_and(|available| range_contained(range, available))
-        });
-        let Some(range_position) = range_position else {
+        let Some(range_position) = range_candidates.into_iter().find(&mut holds_range) else {
             return false;
         };
         let pointer_candidates =
@@ -6928,10 +7036,7 @@ impl ResourceContext {
         pointer_candidates.into_iter().any(|entry| {
             entry != range_position
                 && !self.members_are_string_literals(entry, range_position)
-                && self
-                    .fact(entry)
-                    .memory_own_range()
-                    .is_some_and(|available| contains_pointer(pointer, available))
+                && holds_pointer(&entry)
         })
     }
 
@@ -10835,9 +10940,20 @@ impl ResourceContext {
         support.memory_own_range().is_some() && expansion == std::slice::from_ref(support)
     }
 
+    /// Whether an unbound view that another resource supports covers exactly a
+    /// range this context owns. Opening a resource publishes one for each of
+    /// its cells, supported by the open head, and a write to the cell drops
+    /// it. The owner gives the same read either way. One indexed lookup.
+    fn is_view_of_owned_range(&self, entry: ResourceEntryId) -> bool {
+        self.fact(entry).memory_view_range().is_some_and(|range| {
+            self.contains_exact_representation(&ResourceFact::own_memory(range.clone()))
+        }) && self.borrow_dependency(self.occurrence(entry)).is_none()
+    }
+
     /// Drop read observations that can be recovered from the same retained
-    /// memory or instance owner. Live borrow-bound views and nontrivial
-    /// supported descriptions remain distinct.
+    /// memory or instance owner, or from an owner of exactly the same range.
+    /// Live borrow-bound views and nontrivial supported descriptions remain
+    /// distinct.
     pub(in crate::kernel) fn without_redundant_owned_memory_views(mut self) -> Self {
         let entries = self
             .storage
@@ -10845,8 +10961,9 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                self.is_redundant_owned_memory_view(*entry, support)
-                    .then_some(*entry)
+                (self.is_redundant_owned_memory_view(*entry, support)
+                    || self.is_view_of_owned_range(*entry))
+                .then_some(*entry)
             })
             .collect::<Vec<_>>();
         for entry in entries {
@@ -12316,6 +12433,7 @@ fn exact_resources_proven_equal(
                 && left.name == right.name
                 && left.schema == right.schema
                 && left.resource_arguments == right.resource_arguments
+                && left.arguments.same_moment(&right.arguments)
                 && left.arguments.len() == right.arguments.len()
                 && left.fields.len() == right.fields.len()
                 && left
