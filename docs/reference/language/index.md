@@ -4116,9 +4116,13 @@ rule. Unary `mutex_use` permits balanced locking without granting protected
 payload ownership. See the [checked nested example](https://github.com/clicklang/click/blob/master/mdtests/mutex_use_named_nested_call.md).
 
 A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
-can carry a concrete payload or [project its type](../../concepts/resources.md#projecting-a-resource-type)
-with `type_of(access.payload)`. Named primitive children and theorem
-parameters remain unsupported.
+depends on a preserved use of the same mutex. Ordinary clauses can
+transfer the folded state, its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
+or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+with `type_of(access.payload)`. A call can transfer several guards and
+borrow other resources. A consumed and produced guard on one use requires
+a new acquisition. Named primitive children and theorem parameters remain
+unsupported.
 
 With the same call syntax, `let { child: writing } = step(pthread_create);`
 names a [completion](../../concepts/resources.md#thread-completions). On

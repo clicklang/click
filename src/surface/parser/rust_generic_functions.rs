@@ -16,13 +16,51 @@ use super::generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
 use super::*;
+use crate::languages::rust::standard_library::LoanObserver;
 use std::borrow::Cow;
+
+/// Read the projection from the same interface that supplies the saved
+/// value. Accept only views and one equality, result == path(old(*p)).
+fn observer_projection(block: &Block<'_>) -> Option<Vec<Token>> {
+    let [Some(parameter)] = block.parameters_named.as_slice() else {
+        return None;
+    };
+    let open = block
+        .contract
+        .iter()
+        .position(|(token, _)| *token == Token::LBrace)?;
+    let clauses = split_clauses(&block.contract[open + 1..block.contract.len() - 1]);
+    let (claim, views) = clauses.split_last()?;
+    if !views.iter().all(|clause| is_ident(clause.first(), "views"))
+        || !is_ident(claim.first(), "ensures")
+        || !is_ident(claim.get(1), "result")
+        || !matches!(claim.get(2), Some((Token::EqualEqual, _)))
+    {
+        return None;
+    }
+    let (_, args) = function_path(claim, 2)?;
+    let expected = [
+        Token::LParen,
+        Token::Ident("old".into()),
+        Token::LParen,
+        Token::Star,
+        Token::Ident(parameter.clone()),
+        Token::RParen,
+        Token::RParen,
+    ];
+    claim[args..]
+        .iter()
+        .map(|(t, _)| t)
+        .eq(&expected)
+        .then(|| claim[3..args].iter().map(|(t, _)| t.clone()).collect())
+}
 
 /// Spell the same expression used by the expiry companion, preserving
 /// operand grouping even when a helper substituted another calculation.
 fn loan_argument(
     input: &crate::languages::rust::LoanInput,
     parameters: &[String],
+    projections: &BTreeMap<LoanObserver, Vec<Token>>,
     position: &SourcePosition,
     tokens: &mut Vec<Token>,
 ) -> Result<(), ClickError> {
@@ -36,9 +74,29 @@ fn loan_argument(
                 .clone(),
         )),
         LoanInput::Usize(value) => tokens.push(Token::UInt64Number(*value)),
+        LoanInput::Observed { receiver, observer } => {
+            let path = projections
+                .get(observer)
+                .ok_or_else(|| error_at(position, "missing read-only loan observer projection"))?;
+            tokens.extend_from_slice(path);
+            tokens.extend([
+                Token::LParen,
+                Token::Ident("old".into()),
+                Token::LParen,
+                Token::RustLoanRead,
+            ]);
+            loan_argument(
+                &LoanInput::Parameter(*receiver),
+                parameters,
+                projections,
+                position,
+                tokens,
+            )?;
+            tokens.extend([Token::RParen, Token::RParen]);
+        }
         LoanInput::Computed(expr) => {
             tokens.push(Token::LParen);
-            loan_argument(&expr.left, parameters, position, tokens)?;
+            loan_argument(&expr.left, parameters, projections, position, tokens)?;
             tokens.push(match expr.operator {
                 LoanOperator::Add => Token::Plus,
                 LoanOperator::Subtract => Token::Minus,
@@ -46,7 +104,7 @@ fn loan_argument(
                 LoanOperator::Divide => Token::Slash,
                 LoanOperator::Remainder => Token::Percent,
             });
-            loan_argument(&expr.right, parameters, position, tokens)?;
+            loan_argument(&expr.right, parameters, projections, position, tokens)?;
             tokens.push(Token::RParen);
         }
     }
@@ -107,6 +165,13 @@ pub(super) fn write_returned_loans(
             _ => {}
         }
     }
+    let projections = LoanObserver::ALL
+        .iter()
+        .filter_map(|&observer| {
+            let block = library.get(&observer.generic())?;
+            Some((observer, observer_projection(block)?))
+        })
+        .collect();
     let mut output = Vec::with_capacity(source.len());
     let mut next = 0;
     for (body, open, close, result) in heads {
@@ -152,7 +217,7 @@ pub(super) fn write_returned_loans(
                     .as_deref()
                     .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
                 let mut value = Vec::new();
-                loan_argument(&input, &parameters, position, &mut value)?;
+                loan_argument(&input, &parameters, &projections, position, &mut value)?;
                 bindings.insert(name, value);
             }
             let mut contract = Vec::new();
@@ -837,14 +902,18 @@ fn write_specialized_contract(
         .iter()
         .zip(arguments)
         .collect::<BTreeMap<_, _>>();
-    let reserved = renaming
-        .values()
-        .flatten()
-        .filter_map(|value| match value {
-            Token::Ident(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    // Only free parameter names can be captured. A loan substitution
+    // can also contain a qualified projection and the old(...) operator.
+    let mut reserved = BTreeSet::new();
+    for value in renaming.values() {
+        for (i, token) in value.iter().enumerate() {
+            if let Token::Ident(name) = token
+                && !matches!(value.get(i + 1), Some(Token::ColonColon | Token::LParen))
+            {
+                reserved.insert(name.as_str());
+            }
+        }
+    }
     let contract = &block.contract;
     let moved = moved_boxes(contract, &substitution, parameters);
     for (at, (token, position)) in contract.iter().enumerate() {
@@ -963,6 +1032,23 @@ mod tests {
             ),
             "{written}"
         );
+    }
+
+    #[test]
+    fn an_observer_needs_a_total_projection_of_its_entry_value() {
+        for clause in [
+            "requires true; ensures result == model::size(old(*v));",
+            "owns *v; ensures result == model::size(old(*v));",
+            "views *v; ensures result == model::size(*v);",
+            "views *v; ensures result == model::size(old(*other));",
+            "views *v; ensures result >= model::size(old(*v));",
+        ] {
+            let source = format!("fn Vec::len<T>(v: &Vec<T>) -> usize {{ {clause} }}");
+            let (tokens, positions) = tokenizer::tokenize(&source, None).unwrap();
+            let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+            let (_, block) = block_at(&source, 0).unwrap().unwrap();
+            assert!(observer_projection(&block).is_none(), "{clause}");
+        }
     }
 
     // A generic implementation of a crate trait is written out at each

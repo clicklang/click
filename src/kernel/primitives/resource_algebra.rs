@@ -711,20 +711,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = insert_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer.clone(),
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = insert_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
             }
         }
         if let Resource::Iterated(iterated) = fact.resource() {
@@ -1117,20 +1117,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = remove_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer,
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = remove_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer,
+                    entry,
+                );
             }
         }
         for block in prepared_argument_resource_blocks(fact) {
@@ -2058,6 +2058,31 @@ impl ResourceContext {
             .get(&identity)
             .is_some_and(|entries| entries.len() == 1);
         (!valid).then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(fact.clone()))
+    }
+
+    /// Implicit call bindings require exactly one owned occurrence. Read
+    /// the cardinality of that shape's index before inspecting any fact.
+    pub(crate) fn unique_owned_instance_of_shape(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> Option<&ResourceInstance> {
+        let entries = self
+            .storage
+            .index
+            .instance_shapes
+            .get(&(name.to_string(), arity))?;
+        if entries.len() != 1 {
+            return None;
+        }
+        match self.fact(*entries.iter().next()?) {
+            ResourceFact::Own(Resource::Instance(instance), quantity)
+                if quantity.as_const() == Some(1) =>
+            {
+                Some(instance)
+            }
+            _ => None,
+        }
     }
 
     /// The owned instances of one resource family and arity.
@@ -6445,6 +6470,56 @@ impl ResourceContext {
         self
     }
 
+    /// This context with what `holder` claims of `range`, one it holds, and
+    /// whether that is every claim `holder` makes of those bytes. Visits the
+    /// clauses beside `range` in `holder`.
+    pub(in crate::kernel) fn with_every_claim_of(
+        mut self,
+        holder: &Self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> (Self, bool) {
+        let lent = ResourceFact::own_memory(range.clone());
+        let owner = holder.directly_supporting_owned_entry(&lent, assumptions);
+        let owner_claims = owner
+            .and_then(|(_, owner)| owner.memory_own_range())
+            .is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
+        let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
+        // An owner found under another name has no window that can be read here.
+        let mut every = match owner.and_then(|(_, owner)| owner.memory_own_range()) {
+            Some(owner) => !owner_claims || beside.contains(&owner),
+            None => false,
+        };
+        for held in beside {
+            for window in held.claimed_windows() {
+                if range.window_misses(&window, assumptions) {
+                    continue;
+                }
+                // The window goes over as it stands. It may reach past the
+                // range, where it says nothing of what the range holds.
+                self = self.with_claimed_written(&window);
+                let bounds = window.stored_bounds();
+                let same_places = window.base == range.base
+                    && window.element_width == range.element_width
+                    && window.kind == range.kind;
+                let claimed = ResourceFact::view_memory(window.clone());
+                every &= same_places
+                    && self
+                        .memory_ranges_beside(range)
+                        .filter(|lent| *lent == range)
+                        .any(|lent| {
+                            lent.claims_all_written()
+                                || lent
+                                    .claimed_windows()
+                                    .any(|own| own.stored_bounds() == bounds)
+                                || ResourceFact::own_memory(lent.clone())
+                                    .claims_written(&claimed, assumptions)
+                        });
+            }
+        }
+        (self, every)
+    }
+
     /// The held ranges, owned or viewed, that may claim bytes of `range`:
     /// see [`Self::memory_entries_beside`].
     pub(in crate::kernel) fn memory_ranges_beside<'a>(
@@ -9214,32 +9289,31 @@ impl ResourceContext {
             })
     }
 
-    /// Whether `range` is all they left unwritten: one clause, held apart or
-    /// merged with the bytes before it.
-    pub(in crate::kernel) fn is_unwritten_clause(
+    /// `object`, when `range` is all they left unwritten there: one clause,
+    /// held apart or merged with the bytes before it.
+    pub(in crate::kernel) fn whole_unwritten_clause(
         &self,
         object: &Address,
         range: &MemoryRange,
-    ) -> bool {
-        let Some((_, clauses)) = self.unwritten_clauses(object) else {
-            return false;
-        };
+    ) -> Option<WholeUnwrittenObject> {
+        let (_, clauses) = self.unwritten_clauses(object)?;
         // One that ends where the object starts has none of its bytes.
         let mut clauses = clauses
             .iter()
             .filter(|(_, clause)| clause.end_pointer() != *object);
         let (Some((_, clause)), None) = (clauses.next(), clauses.next()) else {
-            return false;
+            return None;
         };
         // From two equal pointers, both have to start at them.
         let same_line = clause.base() == range.base()
             || (clause.starts_at_base() && range.starts_at_base() && clause.base() == object);
-        *clause == range
+        let whole = *clause == range
             || (same_line
                 && clause.kind() == range.kind()
                 && clause.element_width() == range.element_width()
                 && clause.retained_bounds().1 == range.retained_bounds().1
-                && (range.start_pointer() == *object || range.starts_at_base()))
+                && (range.start_pointer() == *object || range.starts_at_base()));
+        whole.then(|| WholeUnwrittenObject(object.clone()))
     }
 
     /// Records, for each object a call left unwritten, what its caller holds as
@@ -9477,6 +9551,31 @@ impl ResourceContext {
             start = u32::try_from(end).unwrap_or(u32::MAX);
         }
         Some(owners)
+    }
+
+    /// Whether independent owners here hold all of an unwritten object.
+    pub(in crate::kernel) fn owns_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            return self.owners_of_object(object, size, assumptions).is_some();
+        }
+        // No piece shows where a clause of unknown length ended, so the clause
+        // itself is still held.
+        self.unwritten_clauses(object).is_some_and(|(_, clauses)| {
+            clauses
+                .iter()
+                .any(|(_, range)| range.start_pointer() == *object || range.base() == object)
+                && clauses.iter().all(|(_, range)| {
+                    let own = ResourceFact::own_memory((*range).clone());
+                    let held = self.storage.index.exact.get(&own);
+                    held.and_then(|entries| entries.iter().next())
+                        .is_some_and(|entry| self.source_entry(*entry) == Some(*entry))
+                })
+        })
     }
 
     /// The owners that together supply `range`, where the facts decide them.
@@ -10614,7 +10713,7 @@ impl ResourceContext {
                 return None;
             }
             let combined = match joined {
-                None => piece,
+                None => piece.clone(),
                 Some(ref prior) => {
                     // The part joined so far stays inside this walk. Only the
                     // request reaches a holder, so only it has to be proved to
@@ -10636,7 +10735,20 @@ impl ResourceContext {
             // Do not continue a chain outside the footprint the query names.
             // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
-                return None;
+                // Two owners that met inside this piece can have been joined
+                // past the request's end. The walk ends with the part of the
+                // piece the request still needs.
+                let prior = joined.as_ref()?.memory_own_range()?;
+                let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
+                let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                // The holder gives up the part under its own name for the
+                // block, so taking it needs no further alias reasoning.
+                let given = available
+                    .memory_own_range()
+                    .and_then(|held| last_piece_as_held(held, piece_range, &last))
+                    .unwrap_or(last);
+                return resource_fact_entails(&whole, required, assumptions)
+                    .then(|| visit(next, &ResourceFact::own_memory(given)))?;
             }
             if !in_parts {
                 visit(next, available)?;
@@ -14249,16 +14361,64 @@ fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<Memo
     }
     let start = i32::try_from(start / target_width).ok()?;
     let end = i32::try_from(end / target_width).ok()?;
-    Some(
-        MemoryRange::from_bound_operands(
-            range.base().clone(),
-            (start as u32).into(),
-            (end as u32).into(),
-            width,
-            RangeIndexKind::Int32,
-        )
-        .with_carrier_of(range),
+    let respelled = MemoryRange::from_bound_operands(
+        range.base().clone(),
+        (start as u32).into(),
+        (end as u32).into(),
+        width,
+        RangeIndexKind::Int32,
     )
+    .with_carrier_of(range);
+    Some(with_constant_windows_of(respelled, range))
+}
+
+/// `respelled`, the bytes of `source` over one base in another element width or
+/// index width, with each written window of `source` that has constant bounds.
+/// A window that cuts an element keeps the whole elements inside it. Visits at
+/// most [`WrittenPart::WINDOW_LIMIT`] windows.
+fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
+    if !matches!(respelled.written, WrittenPart::Unknown)
+        || !matches!(source.written, WrittenPart::Windows(..))
+        || respelled.base() != source.base()
+    {
+        return respelled;
+    }
+    let width = u64::from(respelled.element_width());
+    for window in source.claimed_windows() {
+        let bounds = match window.wide_bound_operands() {
+            Some((start, end)) => start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant()),
+            None => window
+                .signed_constant_start()
+                .and_then(|start| u64::try_from(start).ok())
+                .zip(
+                    window
+                        .signed_constant_end()
+                        .and_then(|end| u64::try_from(end).ok()),
+                ),
+        };
+        let from = u64::from(window.element_width());
+        let Some((start, end)) =
+            bounds.and_then(|(start, end)| start.checked_mul(from).zip(end.checked_mul(from)))
+        else {
+            continue;
+        };
+        let (start, end) = (start.div_ceil(width), end / width);
+        // Small enough to be the same number in either index width.
+        let (Ok(low), Ok(high)) = (i32::try_from(start), i32::try_from(end)) else {
+            continue;
+        };
+        if low >= high {
+            continue;
+        }
+        let bound = |index: i32| match respelled.kind() {
+            RangeIndexKind::Int32 => (index as u32).into(),
+            RangeIndexKind::UInt64 => uint64_bound(index as u64),
+        };
+        respelled.written = respelled.written.with_window(&bound(low), &bound(high));
+    }
+    respelled
 }
 
 /// The `uint64` literal producer of `bits`.
@@ -14431,6 +14591,7 @@ fn wide_memory_range_in_element_width(
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
     let widened;
+    let source = range;
     let range = if range.has_wide_bounds() {
         range
     } else {
@@ -14454,7 +14615,7 @@ fn wide_memory_range_in_element_width(
                 wide_respelling_no_wrap_condition(count, *factor).producer_view(),
             ) == Some(true)
         })
-        .then_some(respelled.range)
+        .then(|| with_constant_windows_of(respelled.range, source))
 }
 
 /// Bounds geometry shared by held ranges and opaque-domain coverage facts.
@@ -16706,6 +16867,32 @@ impl Resource {
 }
 
 impl Resource {
+    /// Whether owning this folded resource shows `pointer`, one of its
+    /// arguments, live or null.
+    pub(in crate::kernel) fn shows_pointer_live_or_null(
+        &self,
+        pointer: &Address,
+        definitions: &[CompositeResourceDefinition],
+    ) -> bool {
+        let (name, arguments) = match self {
+            Self::Composite { name, arguments } => (name.as_str(), arguments),
+            Self::Instance(instance) => (instance.name.as_str(), &instance.arguments),
+            _ => return false,
+        };
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            return false;
+        };
+        arguments
+            .iter()
+            .zip(&definitions[index].shown_arguments)
+            .any(|(argument, shown)| {
+                *shown
+                    && matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
+                        if argument.address() == pointer)
+            })
+    }
+
     /// The pointer a folded resource is about: its first pointer argument.
     pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
         let arguments = match self {
@@ -17390,8 +17577,9 @@ fn merge_abutting_memory_ranges(
             )
             .with_carrier_of(left)
         };
-        // A piece restated at another base or index width keeps only a claim
-        // to all of its bytes: a window of it would not keep its meaning.
+        // A piece restated at another base keeps only a claim to all of its
+        // bytes: a window of it would not keep its meaning. In another index
+        // width over its own base, a constant window does.
         let restated = |piece: &MemoryRange, start: &_, end: &_| {
             if piece.base() == base && piece.has_wide_bounds() {
                 return piece.clone();
@@ -17399,7 +17587,7 @@ fn merge_abutting_memory_ranges(
             let mut range =
                 output(start, end).claimed_written(matches!(piece.written, WrittenPart::All));
             range.promises_no_value = piece.promises_no_value;
-            range
+            with_constant_windows_of(range, piece)
         };
         let (left, right) = (
             restated(left, &first, &middle),
@@ -17535,6 +17723,67 @@ fn join_chain_prefix(
         )
         .with_carrier_of(prefix)
         .claimed_written(false),
+    )
+}
+
+/// The part of `piece` from the end of `prefix` to the end of `request`, when
+/// `piece` starts where `prefix` ends and holds all of that part.
+fn last_piece_of_request(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    request: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(piece)
+        || !plain(request)
+        || piece.element_width() != request.element_width()
+        || piece.base() != request.base()
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (piece.stored_bounds(), request.stored_bounds());
+    let last = MemoryRange::from_bound_operands(
+        piece.base().clone(),
+        start.clone(),
+        end.clone(),
+        piece.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(piece);
+    memory_range_covers(piece, &last, assumptions).then_some(last)
+}
+
+/// `last`, the end part of `piece`, at the base of `held`, when `piece` is
+/// `held` with only its base respelled.
+fn last_piece_as_held(
+    held: &MemoryRange,
+    piece: &MemoryRange,
+    last: &MemoryRange,
+) -> Option<MemoryRange> {
+    if held.base() == piece.base()
+        || held.has_wide_bounds()
+        || held.has_holes()
+        || held.element_width() != piece.element_width()
+        || held.stored_bounds() != piece.stored_bounds()
+    {
+        return None;
+    }
+    let [start, end] = last.stored_bounds();
+    Some(
+        MemoryRange::from_bound_operands(
+            held.base().clone(),
+            start.clone(),
+            end.clone(),
+            held.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(held),
     )
 }
 
@@ -18738,6 +18987,7 @@ mod shared_wide_bound_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
         include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/last_piece_cut.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );

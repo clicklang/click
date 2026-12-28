@@ -2053,14 +2053,12 @@ impl ProgramFunction {
         if transfers.is_empty() {
             return Ok(self);
         }
-        let [transfer] = transfers else {
-            return Err("a function can declare one dependent resource transfer");
-        };
-        if let TransferSource::Suspend {
-            slot,
-            worker,
-            argument,
-        } = &transfer.source
+        if let [transfer] = transfers
+            && let TransferSource::Suspend {
+                slot,
+                worker,
+                argument,
+            } = &transfer.source
         {
             // The declared application reserves its worker inputs and output
             // slot together in the caller. No unrelated effects are implicit.
@@ -2089,15 +2087,43 @@ impl ProgramFunction {
             return Ok(self);
         }
         let interface = Arc::make_mut(&mut self.contract_interface);
-        let helper = super::super::mutexes::helper_contracts::classify(interface)?
-            .ok_or("an abstract payload must travel with its guard")?;
-        if helper.payload.is_some()
-            || helper.guard.role() != transfer.role
-            || transfer.optional
-            || transfer.source
-                != TransferSource::Payload(helper.access.binding_identity().expect("named access"))
-        {
-            return Err("an abstract payload must travel with its guard and permission");
+        // Each direction of a guard transfer can carry the opaque payload
+        // of its own use once. No other clause supplies that associated type.
+        let mut projections = BTreeSet::new();
+        let guards = &interface.resource_transfer_rule.guards;
+        for (&index, transfer) in &guards.by_use {
+            let input = &interface.resource_requires()[index];
+            if let ResourceTerm::MutexUse {
+                protected: None, ..
+            } = input.term()
+                && let Some(id) = input.binding_identity()
+            {
+                if transfer.consumed.is_some() {
+                    projections.insert((id, ResourceTransferRole::Consume));
+                }
+                if transfer.produced.is_some() {
+                    projections.insert((id, ResourceTransferRole::Produce));
+                }
+            }
+        }
+        for transfer in transfers {
+            if transfer.optional
+                || transfer.identity.instance().is_none()
+                || !matches!(transfer.source, TransferSource::Payload(id)
+                    if projections.remove(&(id, transfer.role)))
+            {
+                return Err("an abstract payload must travel with its guard and permission");
+            }
+        }
+        // On a relock the same opaque permission is used twice. Project
+        // both sides or neither: one side cannot supply the missing half.
+        for transfer in transfers {
+            if let TransferSource::Payload(id) = transfer.source
+                && (projections.contains(&(id, ResourceTransferRole::Consume))
+                    || projections.contains(&(id, ResourceTransferRole::Produce)))
+            {
+                return Err("an abstract payload must travel with both guards of a relock");
+            }
         }
         interface.dependent_transfers = transfers.into();
         Ok(self)
@@ -2678,6 +2704,7 @@ impl CompositeResourceDefinition {
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
+            shown_arguments: Vec::new(),
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -3746,6 +3773,11 @@ impl MemoryRange {
             part.written = WrittenPart::All;
             part
         }))
+    }
+
+    /// Whether a checked claim says every byte is written.
+    pub(in crate::kernel) fn claims_all_written(&self) -> bool {
+        matches!(self.written, WrittenPart::All)
     }
 
     /// The parts of this range a checked claim says are written.
@@ -6770,6 +6802,11 @@ pub struct PreparedCompositeResourceDefinitions {
 }
 
 impl PreparedCompositeResourceDefinitions {
+    /// The definitions, sorted by name.
+    pub(in crate::kernel) fn definitions(&self) -> Arc<[CompositeResourceDefinition]> {
+        self.definitions.clone()
+    }
+
     pub fn new(mut definitions: Vec<CompositeResourceDefinition>) -> Self {
         definitions.sort_by(|left, right| left.name().cmp(right.name()));
         super::super::thread_confinement::propagate_thread_confinement(&mut definitions);

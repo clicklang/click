@@ -1112,6 +1112,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
         returns_record: _,
+        resource_definitions: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3826,6 +3827,8 @@ fn loop_exit_state_difference(
         opened_resource_views: _,
         held_since: _,
         kept_since: _,
+        // The function's own, the same on every path.
+        resource_definitions: _,
         maybe_freed: _,
         thread_ledger,
         mutex_ledger,
@@ -4713,6 +4716,51 @@ fn with_invariant_written_claims(
         }
     }
     Ok(state.with_resource_context(resources))
+}
+
+/// The loop head `top` and its `body`, which holds what the loop's own clauses
+/// lend it, agreeing on which of the lent bytes are claimed written. The body
+/// alone can leave one unwritten, and the back edge compares the claims the
+/// body started with. So each part of a lent range that `top` claims is claimed
+/// by the body's clause too, and `top` claims none that could not be.
+fn with_lent_written_claims(
+    top: ExecutionState,
+    body: ExecutionState,
+    assumptions: &PureFactContext,
+) -> (ExecutionState, ExecutionState) {
+    if body.resources().shares_lineage(top.resources()) {
+        return (top, body);
+    }
+    let mut held = top.resources().clone();
+    let mut lent = body.resources().clone();
+    let mut found_all = true;
+    let ranges = body
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_own_range)
+        .filter(|range| !range.claims_all_written())
+        .cloned()
+        .collect::<Vec<_>>();
+    for range in ranges {
+        crate::instrumentation::record_deterministic_work(1);
+        let (with_claims, carried) = lent.with_every_claim_of(top.resources(), &range, assumptions);
+        lent = with_claims;
+        if !carried {
+            found_all &= held.drop_claims_beside(&range, assumptions);
+        }
+    }
+    let (top, body) = (
+        top.with_resource_context(held),
+        body.with_resource_context(lent),
+    );
+    if found_all {
+        return (top, body);
+    }
+    (
+        top.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+        body.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6046,7 +6094,9 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept,
-        may_leave_a_block,
+        may_leave_a_block
+            || entry_state.memory().has_a_new_block()
+                && statement_may_store_a_new_block(body, entry_state, &escaped),
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -6432,6 +6482,11 @@ pub(super) fn prepare_loop_top_state(
         with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
     let body_state =
         with_invariant_written_claims(body_state, invariant_checks, assumptions, budget)?;
+    let (top_state, body_state) = if ordinary_specs.is_empty() {
+        (top_state, body_state)
+    } else {
+        with_lent_written_claims(top_state, body_state, assumptions)
+    };
     // The guard and the exit are both read at the head, so one decision
     // serves them; only the guard goes on to add the remaining views.
     let attached_top_state = with_selected_arm_views_attached(
@@ -9376,6 +9431,44 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().is_new_heap_object(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 pub(super) fn statement_may_write_memory(

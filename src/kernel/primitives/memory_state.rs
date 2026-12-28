@@ -1640,7 +1640,9 @@ mod forget_cached_values_tests {
     fn interface_join_keeps_an_object_one_arm_left_unwritten() {
         let object = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let unwritten = SymbolicMemory::new().with_uninitialized_object(object.clone(), 8);
-        let wrote = unwritten.clone().without_uninitialized_object(&object);
+        let wrote = unwritten
+            .clone()
+            .without_uninitialized_object(&WholeUnwrittenObject(object.clone()));
         assert_eq!(wrote.heap.uninitialized_objects.get(&object), Some(&0));
         for arms in [[&wrote, &unwritten], [&unwritten, &wrote]] {
             let joined = union_of_unwritten_objects(
@@ -4928,8 +4930,13 @@ pub(in crate::kernel) struct HandedOverBytes {
     /// `written` is unnamed, and empty otherwise.
     pub(in crate::kernel) lent: ResourceContext,
     /// Objects it recorded as unwritten.
-    pub(in crate::kernel) unwritten: Vec<Address>,
+    pub(in crate::kernel) unwritten: Vec<WholeUnwrittenObject>,
 }
+
+/// An unwritten object, all of whose bytes one range or value is known to
+/// cover. A record stands for every byte of its object, so only this removes
+/// one, and only the checks of that coverage make it.
+pub(in crate::kernel) struct WholeUnwrittenObject(pub(super) Address);
 
 /// How the call havoc rule treats one cell.
 enum CallHavocCellRule {
@@ -5467,11 +5474,25 @@ impl SymbolicMemory {
     /// This memory's storage holding only the cells `recorded` holds.
     pub(super) fn with_cells_of(&self, recorded: &Self) -> Self {
         let mut storage = self.clone();
-        storage.construction = None;
         storage.pending_steps = None;
         storage.retains_written_cells = recorded.retains_written_cells;
         storage.cells = recorded.cells.clone();
         storage.union_cells = recorded.union_cells.clone();
+        // An entry view can combine, for example, a clause's padding
+        // with the cells present before its symbolic inputs were seeded.
+        // Retain the origin of an unchanged view. A mixed view needs
+        // both sources, without adding a program transition.
+        if !storage.same_storage_roots(self) {
+            if storage.same_storage_roots(recorded) {
+                storage.construction = recorded.construction.clone();
+            } else {
+                storage.record_diagnostic_transform(
+                    "combine entry storage with recorded cells",
+                    vec![self.clone(), recorded.clone()],
+                    Vec::new(),
+                );
+            }
+        }
         storage
     }
 
@@ -5854,17 +5875,22 @@ impl SymbolicMemory {
         self
     }
 
-    /// Whether the unwritten object recorded at `pointer`, if any, is at most
+    /// The unwritten object recorded at `pointer`, if there is one at most
     /// `bytes` long.
-    pub(in crate::kernel) fn unwritten_object_fits(&self, pointer: &Address, bytes: u32) -> bool {
+    pub(in crate::kernel) fn unwritten_object_within(
+        &self,
+        pointer: Address,
+        bytes: u32,
+    ) -> Option<WholeUnwrittenObject> {
         crate::instrumentation::record_deterministic_work(1);
-        let recorded = self.heap.uninitialized_objects.get(pointer);
-        recorded.is_none_or(|size| *size <= bytes)
+        let recorded = self.heap.uninitialized_objects.get(&pointer)?;
+        (*recorded <= bytes).then_some(WholeUnwrittenObject(pointer))
     }
 
     /// Forget the unwritten object recorded at `pointer`, all of whose bytes
     /// this memory's holder gave up.
-    fn forget_uninitialized_object(&mut self, pointer: &Address) {
+    fn forget_uninitialized_object(&mut self, object: &WholeUnwrittenObject) {
+        let WholeUnwrittenObject(pointer) = object;
         if self.heap.uninitialized_objects.get(pointer).is_some() {
             std::sync::Arc::make_mut(&mut self.heap)
                 .uninitialized_objects
@@ -5876,7 +5902,11 @@ impl SymbolicMemory {
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
     /// recorded for a later unwritten object to be told apart from them.
-    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+    pub(in crate::kernel) fn without_uninitialized_object(
+        mut self,
+        object: &WholeUnwrittenObject,
+    ) -> Self {
+        let WholeUnwrittenObject(pointer) = object;
         let marked = self.heap.uninitialized_objects.get(pointer);
         if marked.is_some_and(|size| *size != 0) {
             let base = intern_derivation_base(&mut self);
@@ -6961,6 +6991,14 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether `pointer` is formed from the start of a freed block, as the block
+    /// was named when it was freed. One keyed lookup.
+    pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
+        self.heap
+            .deallocated_allocations
+            .contains_key(&pointer.object_base())
+    }
+
     /// Whether `pointer` is formed from an allocation this function made or a
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
@@ -6969,6 +7007,13 @@ impl SymbolicMemory {
             .returned_allocations
             .contains(&pointer.object_base())
             || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether this function has made or received a block.
+    pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
+        !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || !self.heap.live_allocations.is_empty()
     }
 
     /// Stands in the returned allocations for new blocks that no address names:
@@ -7007,6 +7052,23 @@ impl SymbolicMemory {
         self.heap.pending_allocations.contains_key(&start)
             || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Whether this function has freed a block, or made one or had one returned
+    /// to it that no earlier pointer can be to. A pointer nothing shows to be
+    /// live may then be to a block that ended earlier. Allocation identities
+    /// are adjacent keys, so this reads one entry at most.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        let first_own = Address::new(AddressBase::Heap(0), AddressOffset::constant(0));
+        !self.heap_has_no_stale_pointers()
+            || !self.heap.returned_allocations.is_empty()
+            || !self.heap.pending_allocations.is_empty()
+            || self
+                .heap
+                .live_allocations
+                .range(first_own..)
+                .next()
+                .is_some_and(|(start, _)| matches!(start.base, AddressBase::Heap(_)))
     }
 
     /// Records that each of `starts` may be the start of a block a call
@@ -10240,6 +10302,16 @@ impl SymbolicMemory {
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
         }
+        // A read at a place not known to be this one may still give the block.
+        if let Some(stored) = value.value().pointer()
+            && self.is_new_heap_object(stored.address())
+            && !self.may_have_an_unnamed_new_block()
+            && !block_is_never_address_taken_local(&pointer.base)
+        {
+            Arc::make_mut(&mut self.heap)
+                .returned_allocations
+                .insert(Self::some_unnamed_block());
+        }
         record_memory_derivation(
             &mut self,
             MemoryDerivation::Store {
@@ -11869,7 +11941,7 @@ impl SymbolicMemory {
     fn without_unwritten_objects_in_block(mut self, block: &AddressBase) -> Self {
         let written: Vec<_> = self
             .unwritten_objects_in_block(block)
-            .map(|(object, _)| object.clone())
+            .map(|(object, _)| WholeUnwrittenObject(object.clone()))
             .collect();
         for object in &written {
             self = self.without_uninitialized_object(object);
@@ -14160,6 +14232,16 @@ impl ExecutionState {
         self
     }
 
+    /// This state on a path through a function of the file that `prepared`
+    /// belongs to, whose definitions say what its folded resources mean.
+    pub fn with_resource_definitions(
+        mut self,
+        prepared: &super::contracts::PreparedCompositeResourceDefinitions,
+    ) -> Self {
+        self.resource_definitions = Some(prepared.definitions());
+        self
+    }
+
     pub(in crate::kernel) fn enclosing_frame_holds_locals(&self) -> bool {
         self.enclosing_frame_holds_locals
     }
@@ -14798,15 +14880,6 @@ impl ExecutionState {
     /// and never reads it.
     pub(crate) fn stage_memory(&mut self, memory: SymbolicMemory) {
         self.replace_memory(memory, false);
-    }
-
-    /// This state, continuing `source`'s atomic region in progress: it
-    /// stands where `source` stands and takes its memory, staged steps
-    /// included, with [`Self::stage_memory`]'s resource invalidation.
-    pub(crate) fn with_staged_memory_of(mut self, source: &Self) -> Self {
-        self.state_at_mut().point = source.state_at().point.clone();
-        self.stage_memory(source.state_at().memory.clone());
-        self
     }
 
     /// [`Self::stage_memory`] without its resource invalidation, for a step

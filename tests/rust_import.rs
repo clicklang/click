@@ -4843,6 +4843,93 @@ fn charon_computed_loan_origins_keep_entry_operands() {
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: callee observations, bounds, forwarding and exact writeback"]
+fn charon_observed_loan_origins_keep_entry_values() {
+    check_split_claims(
+        "design/charon-trial/observed-origins",
+        include_str!("../design/charon-trial/observed-origins/ranges.click"),
+        [
+            ("middle", "requires 0u64 < v.len();", ""),
+            ("middle_mut", "old(v[v.len() / 2u64])", "old(v[0u64])"),
+            ("occupied", "result == false", "result == true"),
+            (
+                "take_middle",
+                "vec::set(old(*v), old(v.len()) / 2u64",
+                "vec::set(old(*v), 0u64",
+            ),
+            (
+                "tail",
+                "offset<T>(result) == v.len() / 2u64",
+                "offset<T>(result) == 0u64",
+            ),
+            (
+                "tail_mut",
+                "offset_mut<T>(result) == old(v.len()) / 2u64",
+                "offset_mut<T>(result) == 0u64",
+            ),
+            (
+                "take_tail",
+                "vec::set(old(*v), old(v.len()) / 2u64",
+                "vec::set(old(*v), 0u64",
+            ),
+            (
+                "at_length",
+                "other.len() < v.len()",
+                "other.len() <= v.len()",
+            ),
+            (
+                "take_saved",
+                "vec::set(old(*v), old(other.len())",
+                "vec::set(old(*v), other.len()",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a native slice reborrow crosses the vector length read"]
+fn charon_native_slice_reborrow_keeps_the_observed_vector_receiver() {
+    assert_native_boundary_proof(
+        "pub fn probe(v: &Vec<u32>) -> Option<&u32> { v.get(v.len() / 2) }",
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn probe(v: &Vec<u32>) -> Option<&u32> {
+               ensures (match result { Option::None => true, Option::Some(p) => false })
+                   implies old(v.len()) <= old(v.len()) / 2u64;
+           } by { step_until(function.exit); }"#,
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a length observed after a push cannot justify the entry index"]
+fn charon_observed_loan_must_prove_its_entry_origin() {
+    let p = Project::new(
+        "pub fn after_push(v: &mut Vec<u32>) -> &mut u32 {
+            v.push(7);
+            let n = v.len();
+            &mut v[n / 2]
+        }",
+    );
+    p.refresh().unwrap();
+    let source = r#"import click::rust::vec;
+verifying "borrow.rs";
+fn after_push(v: &mut Vec<u32>) -> &mut u32 {
+    requires v.len() == 1u64;
+    ensures *result == 7u32;
+}"#;
+    let error = verify_rust_function(source, &p.prepared().unwrap(), "after_push").unwrap_err();
+    assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+    let report = error.report();
+    assert!(
+        report.contains("missing resource") && report.contains("element_loan"),
+        "{report}"
+    );
+}
+
 #[cfg(not(feature = "fast-gate"))]
 fn check_split_claims<'a>(
     fixture: &str,
@@ -5328,7 +5415,8 @@ fn charon_returned_vector_loans_require_a_single_live_origin() {
             ORIGIN,
         ),
         (
-            "pub fn middle(v: &Vec<u32>) -> &u32 { &v[v.len() / 2] }",
+            "pub fn len(v: &Vec<u32>) -> usize { v.len() - 1 }
+             pub fn middle(v: &Vec<u32>) -> &u32 { &v[len(v) / 2] }",
             ORIGIN,
         ),
         (

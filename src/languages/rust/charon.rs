@@ -4844,13 +4844,13 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
-        adapter.nested_splits(&mut blocks)?;
-        temporaries::vector_receivers(
+        let nested = temporaries::vector_receivers(
             &mut locals,
             &mut blocks,
             &temporaries,
             &adapter.core_methods.borrow(),
         )?;
+        adapter.nested_splits(&mut blocks, nested)?;
         temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name| {
             adapter
                 .core_methods

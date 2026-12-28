@@ -5325,12 +5325,6 @@ fn reject_pure_bodies_reading_c_objects(
                 && (name.contains("::") || file_scope_objects.contains(name))
         })
     }
-    fn refusal(kind: &str, name: &str, object: &str) -> ClickError {
-        ClickError::new(format!(
-            "{kind} `{name}` reads the C object `{object}` by name; a {kind} body may read only its parameters, so pass the object's value as an argument"
-        ))
-        .with_kind(ClickErrorKind::Type)
-    }
     for definition in spec_definitions.functions.global_definitions() {
         let Some(body) = definition.body() else {
             continue;
@@ -5338,7 +5332,7 @@ fn reject_pure_bodies_reading_c_objects(
         let mut referenced = BTreeSet::new();
         super::lowering::collect_contract_expression_referenced_names(body, &mut referenced);
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
-            return Err(refusal(
+            return Err(pure_body_reads_c_object(
                 "pure function",
                 generic_instance_source_name(definition.name()),
                 &object,
@@ -5352,10 +5346,27 @@ fn reject_pure_bodies_reading_c_objects(
             &mut referenced,
         );
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
-            return Err(refusal("predicate", definition.name(), &object));
+            return Err(pure_body_reads_c_object(
+                "predicate",
+                definition.name(),
+                &object,
+            ));
         }
     }
     Ok(())
+}
+
+/// The refusal of a pure function or predicate body that names `object`,
+/// which its parameters do not bind.
+pub(in crate::surface) fn pure_body_reads_c_object(
+    kind: &str,
+    name: &str,
+    object: &str,
+) -> ClickError {
+    ClickError::new(format!(
+        "{kind} `{name}` reads the C object `{object}` by name; a {kind} body may read only its parameters, so pass the object's value as an argument"
+    ))
+    .with_kind(ClickErrorKind::Type)
 }
 
 /// Looks up a C definition using the spelling visible to Click. Header-local
@@ -6329,7 +6340,7 @@ pub(in crate::surface) fn build_function_environment(
                             .requires()
                             .iter()
                             .any(|requirement| matches!(requirement, Requirement::Resource(_))));
-                let mut function = function
+                let function = function
                     .to_kernel_function()
                     .with_resource_summary(resource_requires, resource_ensures)
                     .with_fresh_result_allocation(function_block.allocates_result())
@@ -6350,14 +6361,9 @@ pub(in crate::surface) fn build_function_environment(
                         contract_mutable,
                         contract_claims,
                         opaque_supported,
-                    )
-                    .with_dependent_transfers(
-                        &function_block.dependent_transfers,
-                        crate::surface::parser::transfers::transfer_runtime(
-                            &function_block.dependent_transfers,
-                        )?,
-                    )
-                    .map_err(ClickError::new)?
+                    );
+                let mut function = function_block
+                    .apply_dependent_transfers(function)?
                     .with_allocated_object_class(
                         function_block.signature().allocated_object_class(),
                     )
@@ -8237,18 +8243,20 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .iter()
                 .zip(parameter_types)
                 .map(|(term, ty)| {
-                    let (inner, point) = crate::surface::lowering::resource_argument_source(term);
+                    let (inner, point) = resource_argument_source(term);
                     let value = match (inner, lower_argument) {
                         (
-                            SyntaxTerm::Call { .. }
-                            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)),
                             Some(Contract(lower)),
                         ) => lower(inner, result_type)?,
-                        (SyntaxTerm::Call { .. }, _) => {
-                            return Err(ClickError::new(
-                                "specification calls in resource arguments require a function contract",
-                            )
-                            .with_kind(ClickErrorKind::Unsupported));
+                        (_, scope) if resource_argument_has_call(inner) => {
+                            let Some(Contract(lower)) = scope else {
+                                return Err(ClickError::new(
+                                    "specification calls in resource arguments require a function contract",
+                                )
+                                .with_kind(ClickErrorKind::Unsupported));
+                            };
+                            lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
                             if resource_argument_has_division(inner) =>

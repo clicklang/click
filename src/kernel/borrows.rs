@@ -1976,6 +1976,9 @@ pub(crate) struct CompositeBorrowBacking {
     /// owned facts the planner consumed when the head itself was
     /// materialized for the call.
     restored: Vec<ResourceFact>,
+    /// Whether the body is known apart from every other owner the caller
+    /// holds, because the head is a member of the caller's partition.
+    apart_by_partition: bool,
 }
 
 /// Definition-checked primitive footprint for an externally supplied folded
@@ -2106,7 +2109,19 @@ impl CompositeBorrowBacking {
             pieces,
             adapted,
             restored,
+            apart_by_partition: false,
         })
+    }
+
+    /// Reads the separation of a head's body from `partition`, the caller's
+    /// owners without the heads held open. The head's definition must own
+    /// every cell its footprint is read from: its body is then the one the
+    /// partition admitted. One lookup by occurrence.
+    pub(crate) fn held_in(mut self, partition: &ResourceContext) -> Self {
+        crate::instrumentation::record_deterministic_work(1);
+        self.apart_by_partition =
+            partition.owned_fact_for_occurrence(self.support) == Some(&self.head);
+        self
     }
 }
 
@@ -3251,7 +3266,7 @@ pub(crate) fn plan_stable_view_transfer_with_bindings_and_composites_for_worker(
     composite_backings: &BTreeMap<ResourceOccurrenceId, CompositeBorrowBacking>,
     split_reborrowed_views: bool,
 ) -> Result<StableViewTransferPlan, StableViewPlanError> {
-    plan_stable_view_transfer_with_protocol_effect(
+    plan_stable_view_transfer_with_guard_inputs(
         caller_resources,
         requirements,
         assumptions,
@@ -3261,11 +3276,11 @@ pub(crate) fn plan_stable_view_transfer_with_bindings_and_composites_for_worker(
         parent_view_bindings,
         composite_backings,
         split_reborrowed_views,
-        false,
+        None,
     )
 }
 
-pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
+pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     caller_resources: &ResourceContext,
     requirements: &[CheckedResourceFact],
     assumptions: &PureFactContext,
@@ -3275,9 +3290,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     parent_view_bindings: &BorrowBindings,
     composite_backings: &BTreeMap<ResourceOccurrenceId, CompositeBorrowBacking>,
     split_reborrowed_views: bool,
-    same_thread_protocol_effect: bool,
+    guard_inputs: Option<&BTreeMap<usize, Arc<MemoryRange>>>,
 ) -> Result<StableViewTransferPlan, StableViewPlanError> {
-    if same_thread_protocol_effect && split_reborrowed_views {
+    if guard_inputs.is_some() && split_reborrowed_views {
         return Err(StableViewPlanError::InvalidRequirement);
     }
     if requirements.iter().any(|requirement| {
@@ -3379,8 +3394,13 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             residual.prepare_boundary_footprints();
             footprint_pending = false;
         }
+        // A guard keeps a hold on the selected caller share itself. Only
+        // that occurrence travels as an ordinary owned input, without
+        // issuing a short-lived callee reborrow.
         if let Resource::MutexUse(identity) = requirement.fact.resource()
-            && !same_thread_protocol_effect
+            && !requirement
+                .section_index
+                .is_some_and(|index| guard_inputs.is_some_and(|inputs| inputs.contains_key(&index)))
         {
             if requirement.role != ResourceTransferRole::Borrow {
                 return Err(StableViewPlanError::InvalidRequirement);
@@ -3622,11 +3642,33 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             } else {
                 required.clone()
             };
-            // What comes back is what the callee's clause says of it, whether
-            // or not the caller's own clause was `uninitialized(...)`.
-            let uninitialized = required.promises_no_value;
-            let slice = Resource::Memory(slice.with_carrier_of(caller));
-            Some(ResourceFact::Own(slice, quantity.clone()).promising_no_value(uninitialized))
+            // A callee that borrows the bytes as `uninitialized(...)` leaves
+            // them as the caller held them, and any other returns them written.
+            let uninitialized = required.promises_no_value && caller.promises_no_value;
+            let slice = slice.with_carrier_of(caller);
+            // A window the caller's clause claims is restated at the base the
+            // slice is named from. Where that has no form but the window holds
+            // the whole slice, the slice claims all of its bytes.
+            let restates = slice.claimed_windows().next().is_none()
+                && caller.claimed_windows().next().is_some();
+            let slice = ResourceFact::Own(Resource::Memory(slice), quantity.clone())
+                .promising_no_value(uninitialized);
+            let restated = restates.then(|| {
+                super::primitives::borrowed_with_claims_of_pieces(
+                    &slice,
+                    std::iter::once(caller_fact),
+                    assumptions,
+                )
+                .or_else(|| {
+                    let range = slice.memory_own_range()?;
+                    let view = ResourceFact::view_memory(range.clone());
+                    let claimed = Resource::Memory(range.clone().claimed_written(true));
+                    caller_fact
+                        .claims_written(&view, assumptions)
+                        .then(|| ResourceFact::Own(claimed, quantity.clone()))
+                })
+            });
+            Some(restated.flatten().unwrap_or(slice))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)
@@ -4191,9 +4233,11 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                 // A materialized adapter already consumed these pieces
                 // from this partition before inserting the head. Its
                 // restoration recipe carries that separation through the
-                // lend. The ordinary and folded-owner adapter paths still
-                // check the boundary for their described backing.
-                if backing.restored.is_empty() {
+                // lend. A head the caller's partition holds is apart from the
+                // other owners already. The rest are checked here: a head
+                // held open, listed beside its own body, and a head whose
+                // footprint is read from cells it does not own.
+                if backing.restored.is_empty() && !backing.apart_by_partition {
                     match caller_resources
                         .checked_frontier_boundary_conflict(&backing.pieces, assumptions)
                     {
@@ -4628,7 +4672,7 @@ impl StableViewTransferPlan {
         escaping: &BTreeMap<BorrowId, Vec<EscapingBorrow>>,
         consumed_holds: &[BorrowBinding],
     ) -> Result<StableViewRecovery, StableViewPlanError> {
-        self.recover_stable_views_impl(assumptions, escaping, consumed_holds, false, false)
+        self.recover_stable_views_impl(assumptions, escaping, consumed_holds, false, false, None)
     }
 
     /// Recover directly into the constructed call return, preserving its
@@ -4643,7 +4687,7 @@ impl StableViewTransferPlan {
         consumed_holds: &[BorrowBinding],
     ) -> Result<StableViewRecovery, super::RuntimeError> {
         let mut recovery = self
-            .recover_stable_views_impl(assumptions, escaping, consumed_holds, false, true)
+            .recover_stable_views_impl(assumptions, escaping, consumed_holds, false, true, None)
             .map_err(|error| {
                 error
                     .borrow_diagnostic(BorrowRefusalOperation::Recovery)
@@ -4694,6 +4738,7 @@ impl StableViewTransferPlan {
             bindings,
             local_bindings,
             None,
+            None,
             assumptions,
         )
     }
@@ -4704,6 +4749,7 @@ impl StableViewTransferPlan {
         resources: ResourceContext,
         bindings: BorrowBindings,
         local_bindings: BTreeMap<ResourceFact, BorrowBinding>,
+        mutexes: Option<&super::mutexes::MutexLedger>,
         partition: Option<super::functions::ReturnedEntryPartition>,
         assumptions: &PureFactContext,
     ) -> Result<StableViewRecovery, StableViewPlanError> {
@@ -4726,8 +4772,14 @@ impl StableViewTransferPlan {
         self.caller_resources_after_requirements = resources;
         self.parent_view_bindings = bindings;
         self.suspended_local_parents = local_bindings;
-        let recovery =
-            self.recover_stable_views_impl(assumptions, &BTreeMap::new(), &[], true, false)?;
+        let recovery = self.recover_stable_views_impl(
+            assumptions,
+            &BTreeMap::new(),
+            &[],
+            true,
+            false,
+            mutexes,
+        )?;
         recovery
             .check_escrow_boundary(&recovery.resources, &boundary, assumptions)
             .map_err(|_| StableViewPlanError::InvalidResidual)?;
@@ -4741,6 +4793,7 @@ impl StableViewTransferPlan {
         consumed_holds: &[BorrowBinding],
         mut keep_terminal: bool,
         defer_restoration: bool,
+        mutexes: Option<&super::mutexes::MutexLedger>,
     ) -> Result<StableViewRecovery, StableViewPlanError> {
         // Recovery changes only this call's escrow. Normalizing the ambient
         // frame would rebuild unrelated resource indexes at every child join.
@@ -4968,6 +5021,7 @@ impl StableViewTransferPlan {
                         ledger,
                         resources,
                         &use_plan.callee_resources,
+                        mutexes,
                         assumptions,
                     )
                     .map_err(|error| match error {
@@ -5115,13 +5169,16 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::from_bound_operands(
+    let mut union = MemoryRange::from_bound_operands(
         left.base().clone(),
         left_start.min(right_start).into(),
         left_end.max(right_end).into(),
         left.element_width(),
         crate::kernel::RangeIndexKind::Int32,
-    ))
+    );
+    // A part of it that need not be written is still one.
+    union.promises_no_value = left.promises_no_value || right.promises_no_value;
+    Some(union)
 }
 
 fn is_mutex_lifetime_owner(fact: &ResourceFact) -> bool {
@@ -5532,12 +5589,24 @@ impl BorrowLedger {
         if input.holder != holder {
             return Err(BorrowRefusal::WrongHolder);
         }
-        let fact = self.mutex_use_resource(input.usage, holder)?;
+        self.check_mutex_use_return_with_guard(input.usage, holder, resources, None)
+    }
+
+    /// An exported guard may keep its own hold on the original, fully
+    /// recovered input. No other hold or reborrow may escape with it.
+    pub(crate) fn check_mutex_use_return_with_guard(
+        &self,
+        usage: MutexUseBinding,
+        holder: BorrowParticipantId,
+        resources: &ResourceContext,
+        guard: Option<BorrowHoldId>,
+    ) -> Result<(), BorrowRefusal> {
+        let fact = self.mutex_use_resource(usage, holder)?;
         let record = self
             .storage
             .data
             .borrows
-            .get(&input.usage.0.borrow)
+            .get(&usage.0.borrow)
             .ok_or(BorrowRefusal::MissingBorrow)?;
         let scope = self
             .storage
@@ -5547,12 +5616,17 @@ impl BorrowLedger {
             .ok_or(BorrowRefusal::MissingScope)?;
         if record.origin != BorrowOrigin::BorrowedContractInput
             || record.assumed_mutex.is_none()
-            || record.mutex_root != Some(input.usage.0.borrow)
-            || scope.root != input.usage.0.share
+            || record.mutex_root != Some(usage.0.borrow)
+            || scope.root != usage.0.share
         {
             return Err(BorrowRefusal::MissingBorrowBinding);
         }
-        if !scope.dependencies.is_empty() || !scope.holds.is_empty() {
+        if !scope.dependencies.is_empty()
+            || scope.holds.len() != usize::from(guard.is_some())
+            || guard.is_some_and(|hold| {
+                self.storage.data.holds.get(&hold) != Some(&(record.scope, holder))
+            })
+        {
             return Err(BorrowRefusal::ActiveDependency);
         }
         if resources.unique_owned_occurrence_for_fact(&fact).is_none() {
@@ -6122,12 +6196,22 @@ impl BorrowLedger {
     /// Whether `holder` could end `scope` now: it holds the close right and
     /// the whole root share, and nothing depends on or holds the scope.
     pub(crate) fn scope_can_end(&self, scope: BorrowScopeId, holder: BorrowParticipantId) -> bool {
+        self.scope_can_end_releasing(scope, holder, None)
+    }
+
+    fn scope_can_end_releasing(
+        &self,
+        scope: BorrowScopeId,
+        holder: BorrowParticipantId,
+        hold: Option<BorrowHoldId>,
+    ) -> bool {
         let data = &self.storage.data;
         data.scopes.get(&scope).is_some_and(|record| {
             record.active
                 && record.close_right == Some(holder)
                 && record.dependencies.is_empty()
-                && record.holds.is_empty()
+                && record.holds.len() == usize::from(hold.is_some())
+                && hold.is_none_or(|id| record.holds.contains(&id))
                 && data
                     .shares
                     .get(&record.root)

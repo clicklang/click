@@ -4672,10 +4672,11 @@ impl PureFactContext {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
-    /// Whether a stated pointer equality names an address computed from `root`.
-    pub(in crate::kernel) fn states_equality_from_root(&self, root: &Address) -> bool {
+    /// Whether a stated pointer equality names an address computed from `root`
+    /// by an index.
+    pub(in crate::kernel) fn states_equality_by_index_from(&self, root: &Address) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        self.equality_graph.states_equality_from_root(root)
+        self.equality_graph.states_equality_by_index_from(root)
     }
 
     /// The pointers that stated equalities name in `pointer`'s class, or none
@@ -4688,9 +4689,12 @@ impl PureFactContext {
         if !self.equality_graph.has_stated_pointers() {
             return Vec::new();
         }
-        match self.equality_graph.address_class(pointer) {
-            Some(class) if classes.insert(class) => self.equality_graph.stated_pointers(class),
-            _ => Vec::new(),
+        let address = self.equality_graph.register_address(pointer);
+        let class = self.equality_graph.address_class(address);
+        if classes.insert(class) {
+            self.equality_graph.stated_pointers(class)
+        } else {
+            Vec::new()
         }
     }
 
