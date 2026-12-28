@@ -7058,6 +7058,34 @@ mod shallow_composition_separation_tests {
         )
     }
 
+    /// A separation answers for a write inside the range it names, under
+    /// another name too, though the cell it keeps is related to nothing. The
+    /// arithmetic that is skipped for such a cell comes after it.
+    #[test]
+    fn a_separation_keeps_an_unrelated_cell_from_a_write_inside_its_range() {
+        use crate::kernel::test_terms::int32_literal_range;
+        let (buffer, renamed, cell) = (parameter(9_300), parameter(9_301), parameter(9_302));
+        let facts = PureFactContext::new()
+            .assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(int32_literal_range(buffer.clone(), 0, 16))),
+                right: Box::new(Resource::Memory(int32_at(cell.clone()))),
+            })
+            .assume_condition_field(StoredConditionTerm::address_equal(&renamed, &buffer), true);
+        assert!(!facts.may_relate_scalar_address(Variable(9_302)));
+        for written in [&buffer, &renamed] {
+            let misses = |start, end| {
+                facts.ranges_proven_disjoint_from_access(
+                    &[int32_literal_range(written.clone(), start, end)],
+                    &cell,
+                    4,
+                )
+            };
+            assert!(misses(0, 16));
+            assert!(misses(2, 6), "a write inside the named range");
+            assert!(!misses(12, 20), "a write that leaves it");
+        }
+    }
+
     /// Only a comparison of plain values says no more than that they differ.
     /// `(if p == q { 1 } else { 0 }) != 0` means `p == q`.
     #[test]
