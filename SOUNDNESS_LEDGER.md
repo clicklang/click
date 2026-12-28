@@ -538,6 +538,7 @@ local libc++ copy, which is not included.
 | 432 | 20 | CRASH / FALSE REFUSAL: after a loop calling something that returns bytes unwritten, the caller loses ownership of its other memory; a second loop panics ("missing resource registration at memory input admission") | thought: `restore_loop_exit_state` silently keeps the body's own set when changes can't be put back; soundness side being checked | yes, a430638ab4 | open, lane 20 fixes; needs user yes |
 | 433 | 7 | FALSE REFUSAL, old: after an unrelated loop, a folded list with `requires v != 0` and a separately owned node are no longer known to be different blocks ("resource would remain usable after its allocation is freed: `views *v`") | the head publishes `views *v` without recording that the list owns the node | yes, e4eaa9afcd and 12 December | open, lane 12 has a ~170-line fix locally; 421 has similar code, being compared; needs user yes |
 | 434 | 12 | FALSE REFUSAL: a field-free `if p != 0 { ... }` list beside a separate node, emptiness unknown: freeing the node is refused, even without a loop | same check as 433? | yes | open, lane 12 |
+| 435 | 26 | a call frees `p` (`consumes p[0..4]; consumes allocation(p, 16);` written out), the caller's `a[0]` still holds `p`, and reading `a[0]` is accepted; closed by 381 when held through a resource | not traced | yes, and on all the fixes | open, lane 29 has the six-line version |
 
 ## Large findings
 
@@ -4244,3 +4245,4 @@ generated in resource bodies. Speed not measured.
 - 13:22 (real, 12-28): ITEM 4 (421) ON HOLD: loses a correct everyday program (kept blk(p) owned in parts while blk(q) dropped); lane 26+12 one implementation, closing 433/434 too. C++ tool fixes 16f50cd848 (try-first loop, ~150 lines, kernel) and 27c77e1592 (outcomes message, 20 lines) -> next list. 'Dead either way' forms open on ca28f209df -> lane 29. 423 joins c?m:r and catch ok.
 - 13:23 (real, 12-28): trial 9459801ea2 (lane 12): 0 of 1,704 false; 88 correct lost of 3,258 (a[k] vs a[1-k]; two pointers to locals). 433+434 fixed in 55222b5850 on ca28f209df (lane 12 local, ~110 lines), to be folded into 421 if it closes lane 21's loss.
 - 13:23 (real, 12-28): lane 23 rediscovered 46/95 with a complete program (no extern); runs its set on bb43eea77f.
+- 13:23 (real, 12-28): 3,000-set: all three refuse 644 of 665 false; lost 63 of 704 (all 421's; 24 real); 380+381 lose 0, gain 88. 381 alone loses 3: 380 first.
