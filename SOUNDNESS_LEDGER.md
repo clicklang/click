@@ -4028,3 +4028,4 @@ generated in resource bodies. Speed not measured.
 - 03:27 (real, 12-28): ROW 420 FIX 860ac4da73 (+133/-20 source, gate 11,401+5, Clippy; 0 lost; false 21->0): standing approval once lane 20 clears it. pr-fold-unwritten.md.
 - 03:29 (real, 12-28): 388 dd7933dc47 lane 12: 50 of 1,260 false (rows 413, 416 only); 80 correct a[1-k] lost vs master, all 80 verify with split + 8932ddf32b -> land 8932ddf32b first. 8932ddf32b uncovers 2 more row-413 programs. 2f63465fae rerun same (0 of 706).
 - 03:31 (real, 12-28): READY for USER: four nightly test corrections 0e163d138b (pr-nightly-expectations.md; replaces 2868a99ca2).
+- 03:32 (real, 12-28): 8932ddf32b: lane 3 would HOLD it until row 413 (2 more simple false programs); 388's 80 a[1-k] need it. USER gets both options.
