@@ -4247,3 +4247,4 @@ generated in resource bodies. Speed not measured.
 - 13:23 (real, 12-28): lane 23 rediscovered 46/95 with a complete program (no extern); runs its set on bb43eea77f.
 - 13:23 (real, 12-28): 3,000-set: all three refuse 644 of 665 false; lost 63 of 704 (all 421's; 24 real); 380+381 lose 0, gain 88. 381 alone loses 3: 380 first.
 - 13:25 (real, 12-28): 435 reproduced (lane 29), trial closes it; named in pr381.md.
+- 13:25 (real, 12-28): 381 variants: != forms closed; dead-either-way forms -> lane 29's follow-up; kill/field forms = 407: lane 21 measures a check at the callee's exit.
