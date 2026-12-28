@@ -62,6 +62,9 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
 ) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
     for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
+        if in_every_case && std::env::var_os("TRIAL437").is_some() {
+            blocks_through_cells(fact, definitions, state, assumptions, &mut blocks);
+        }
         let (name, arguments, instance) = match fact.resource() {
             Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
             Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
@@ -100,6 +103,73 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
         }
     }
     blocks
+}
+
+/// TRIAL ONLY: the allocations a plain body owns at pointers its own cells
+/// hold. A resource already open on the way down is not opened again.
+fn blocks_through_cells(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    blocks: &mut Vec<(Address, AllocationSize)>,
+) {
+    let mut pending = vec![(fact.clone(), BTreeSet::new())];
+    while let Some((fact, mut inside)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some((pointer, bytes)) = fact.allocation_size() {
+            blocks.push((pointer.address().clone(), bytes));
+            continue;
+        }
+        let (name, arguments) = match fact.resource() {
+            Resource::Composite { name, arguments } => (name, arguments),
+            Resource::Instance(_) => {
+                for owned in instance_body_with_children(&fact, definitions, state, assumptions) {
+                    if owned.is_own() && !matches!(owned.resource(), Resource::Instance(_)) {
+                        pending.push((owned, inside.clone()));
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(definition) = composite_definition(definitions, name) else {
+            continue;
+        };
+        if !inside.insert(name.clone()) {
+            continue;
+        }
+        let mut evaluation = ExecutionState::at_state(state);
+        for (parameter, value) in definition.parameters.iter().zip(arguments.iter()) {
+            if let Some(value) = value.as_program_value() {
+                evaluation.locals.set_typed(
+                    parameter.binding_name().clone(),
+                    value.clone(),
+                    parameter.program_type(),
+                );
+            }
+        }
+        let mut body = ResourceContext::new_with_equalities(assumptions);
+        for memory in [true, false] {
+            for clause in &definition.contains {
+                if matches!(clause.term(), ResourceTerm::Memory(_)) != memory {
+                    continue;
+                }
+                evaluation.resources = body.clone();
+                let mut budget = ExecutionBudget::beside_live_state();
+                if let Ok(Ok(owned)) =
+                    evaluate_function_resource_spec(&evaluation, clause, assumptions, &mut budget)
+                    && owned.is_own()
+                {
+                    if memory {
+                        body = body.unchecked_with_facts([owned]);
+                    } else {
+                        pending.push((owned, inside.clone()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A resource a fold owns: its name, the arguments that are values of the
