@@ -7667,12 +7667,12 @@ theorem leaf_depth(left: Tree) {
     }
 
     /// A byte pointer inside a struct member raises through the member, for a
-    /// named struct and one at a variable index; bytes past an element raise
-    /// from that element; a pointer's address raises as an integer; and the
+    /// named struct and one at a variable index; the bytes of an array element
+    /// raise from that element; a pointer's address raises as an integer; and the
     /// byte a join leaves in a `_Bool` local raises as that local.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: audits six complete proofs"]
+    #[ignore = "nightly: 6s, audits six complete proofs"]
     fn member_bytes_element_bytes_and_joined_booleans_round_trip() {
         for (name, text, raised) in [
             (
@@ -7685,7 +7685,7 @@ theorem leaf_depth(left: Tree) {
             (
                 "shift_beside_a_symbolic_index.md",
                 include_str!("../../../mdtests/shift_beside_a_symbolic_index.md"),
-                " as (uint8 *)) + ",
+                "== (((a + i + 1) as Pointer) as (uint8 *))",
             ),
             (
                 "memmove_of_adjacent_typed_objects_views_the_whole_source.md",
@@ -7699,7 +7699,7 @@ theorem leaf_depth(left: Tree) {
                 include_str!(
                     "../../../mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md"
                 ),
-                "at(",
+                "at(statement(2).entry, (o as int32)) <= 1",
             ),
             (
                 "a_member_of_an_array_element_is_an_argument.md",
