@@ -45,6 +45,9 @@ It is 60 net source lines, almost all in `src/kernel/primitives/program_point/to
 - The programs above verify. So does a block named by a cell that the call may only view.
 - One false program is newly refused: `a[0] == p`, a call that can only view `a` frees `p`, and then
   `a[0]` is used. `a[0]` is now known to be the pointer that was freed.
+- On its own this commit newly accepts `put(a, p, q); u = p == 0; drop(a[0]);`, where `put` takes both blocks and says
+  `ensures *o == y`. Master refused it only by losing the stored block's name. The commit for row 381 refuses the use of
+  `p`, so the two go in together.
 - Nothing tried is lost. A second worker's set has 1,256 false programs: none verifies. 102 more of its correct
   ones verify, and none is lost.
 - 9 false programs tried to make a read keep its name although its bytes changed, for example with a second call
@@ -57,15 +60,14 @@ same block. The returned token isn't found. It is refused on master too, and I h
 
 ## Checked
 
-On dc4ed1a1b9, which holds row 380, the stored-block fix and row 381, over master e3089d3975 (with #8122, #8123, #8124 and
-#8127):
+On 420c5ddcfc, which holds the stored-block fix and row 381, over master 1fab3c4cb3 (#8137):
 
-- `scripts/check.sh`: 11,404 tests passed, then the 5 that run apart.
+- `scripts/check.sh`: 11,416 tests passed, then the 5 that run apart.
 - Clippy, all targets, warnings refused: clean.
-- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,556 differ.
-- `raise-lower` audit over the same proofs: 11 of 11,969 facts fail, the same 11 as on the previous base. None is in a test this changes.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,303 differ.
+- `raise-lower` audit over the same proofs: 8 of 11,907 facts fail, in 4 tests this doesn't change.
 
-This change's own commit was not gated apart from the others. Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
+The two changes were checked together, not apart, and without row 380. Not run: the nightly suite, the red-black tree and the Bitcoin proofs.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
