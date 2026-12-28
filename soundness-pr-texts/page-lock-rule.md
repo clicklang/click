@@ -89,7 +89,7 @@ Contracts about memory held: 61 of 61 on both. Replace "The 2 lost contracts" by
 
 | Refused | Way round, checked |
 |---|---|
-| `0 <= i and i < n implies q[n - 1 - i] == 1` | Add `defined(n - 1 - i) and 0 <= n - 1 - i and n - 1 - i < n` before `implies` |
+| `0 <= i and i < n implies q[n - 1 - i] == 1` | Add `and defined(n - 1 - i)` before `implies` |
 | `i == 1 or i == 2 implies q[i] == 1`, holding `q[0..4]` | Parenthesise the `or`, add `and 0 <= i and i < 4` |
 | `0 <= i and i <= n - 1 and n <= 4 implies q[i] == 1`, holding `q[0..4]` | Add `and i < 4` |
 | `q[n / 2] == 1` | Add `requires 0 <= n / 2 and n / 2 < n` |
@@ -104,3 +104,6 @@ Two more rows for the array-index table:
 | `u + h < 4u32`, then `q[u + h]` (unsigned) | Add `0u32 <= u + h` |
 
 Checks on f809e943d9: gate, Clippy, 2,530 scaling tests ok; repository programs broken: 0. Audit pending. Lane 21 found no hole on 6741c27c97; rerun on f809e943d9 pending.
+| `1u32 <= h`, then `q[u]`, holding `q[0u32..u + h]` | Add `requires 0u32 <= u + h and u + h <= 4294967295u32` |
+
+HASH 29ee273e93: gate ok, repository programs broken 0, lane 21 clean (incl. ~110 wraps). Pending: strict Clippy, scaling, audit, lane 17's large sets, build together with row 425.
