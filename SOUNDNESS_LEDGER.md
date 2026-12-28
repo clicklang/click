@@ -4068,3 +4068,4 @@ generated in resource bodies. Speed not measured.
 - 05:43 (real, 12-28): #8131, #8132 merged; master b784c1e1c1. #8133 in CI.
 - 05:48 (real, 12-28): OPENED #8134 (abstract-lend-crash), auto-merge.
 - 05:48 (real, 12-28): 388 gap: a freed pointer put into the cell by a helper call in the loop isn't noticed (also on master). Lane 23 tries ~1 h, else 388 lands as pushed with the gap listed (own row). #8134 crash fix open. NEXT USER LIST so far: 419 (merged with #8127 repair), panic fix 0f8ec9713, mislabelled 'internal error' e66891e4b5 (lane 20), 388, 421, speed + inlining, 381 with stored block.
+- 05:49 (real, 12-28): FAMILY TRIAL final e4a3f4c977: 0 lost everyday/672/68/23/20, 8 of 338 deletions, 1 of 1,083; stress run 4,924 verifying, 2 lost; + 4 memcpy. NEW hashes on 4a685f8066: stored+381 5ce99ba663 (115 lines; two parked losses fixed), 380 a2163b900e (&& loops fixed); gates running. Old hashes withdrawn.
