@@ -4009,3 +4009,4 @@ generated in resource bodies. Speed not measured.
 - 02:00 (real, 12-28): #8127 in queue. Lane 1: quotient argument fix found (asks the cached value, not the storage); needs invariant p[1]==old(p[1]) as plain arguments do; gate running.
 - 02:04 (real, 12-28): #8120 (user) CLEARED by lane 20: 0 of ~5,270 false Rust claims, nothing correct lost. Lane 20 next: known-exploit sets by row on master, struct-field loans, #8126 read change.
 - 02:10 (real, 12-28): #8126 MERGED (user). READY for USER list: nightly expectations 2868a99ca2 (pr-nightly-expectations.md). Arrays+viewed-buffer 60f9f0c98f gate+Clippy ok, table pending. Thread join: 4 lookups -> 1, passes without raising (114 of 115), gate running.
+- 02:10 (real, 12-28): READY for USER list: equal pointer 2f63465fae on master (gate+Clippy), +2.7% max instructions on nine examples, -1.6% owned-vector; 0 false; pr-equal-pointer.md.
