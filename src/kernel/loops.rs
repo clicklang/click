@@ -13,7 +13,6 @@ use overwritten_locals::{
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
-mod new_block_flow;
 mod overwritten_locals;
 
 #[cfg(test)]
@@ -5898,7 +5897,6 @@ pub(super) fn prepare_loop_top_state(
         },
     );
     let has_a_new_block = entry_state.memory().has_a_new_block();
-    let flow = new_block_flow::new_block_flow(body, entry_state, &escaped, environment);
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5908,12 +5906,11 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept,
         LoopNewBlocks {
-            unnamed: may_leave_a_block || flow.stored,
+            unnamed: may_leave_a_block
+                || has_a_new_block && statement_may_store_a_new_block(body, entry_state, &escaped),
             stored: may_leave_a_block
                 || has_a_new_block && statement_may_store_a_pointer(body, entry_state, &escaped),
-            assigned: Vec::new(),
         },
-        &flow.assigned,
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -8938,8 +8935,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
-    mut new_blocks: LoopNewBlocks,
-    possibly_new: &BTreeSet<BindingName>,
+    new_blocks: LoopNewBlocks,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -8953,11 +8949,6 @@ pub(super) fn havoc_loop_modified_locals(
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
     let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
-    new_blocks.assigned = possibly_new
-        .iter()
-        .filter_map(|name| state.locals.get(name)?.pointer().cloned())
-        .map(|pointer| pointer.address().clone())
-        .collect();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
         // concrete cell could have been
@@ -8978,11 +8969,6 @@ pub(super) fn havoc_loop_modified_locals(
                 kept_by_function,
                 new_blocks,
             )
-    } else if !new_blocks.assigned.is_empty() {
-        state
-            .memory()
-            .clone()
-            .with_returned_pointers(Vec::new(), new_blocks.assigned)
     } else {
         state.memory().clone()
     };
@@ -9181,6 +9167,44 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
+}
+
+/// Whether running `statement` can put a pointer to a block of `entry_state` in
+/// memory: it stores a pointer or copies an object, or it calls a function with
+/// a new block's pointer.
+fn statement_may_store_a_new_block(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let entry_pointer = |name: &BindingName| {
+        entry_state
+            .locals()
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Store { pointer, .. } => {
+            super::eval::program_expression_pointee_type(entry_state, pointer)
+                .is_none_or(|stored| stored.is_pointer())
+        }
+        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
+        ProgramStatement::Assign { name, .. } => {
+            escaped.contains(name) && entry_pointer(name).is_some()
+        }
+        ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
+            matches!(argument, ProgramExpression::Variable(name)
+            if entry_pointer(name).is_some_and(|pointer| {
+                entry_state.memory().may_be_a_named_new_block(pointer.address())
+            }))
+        }),
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_new_block(child, entry_state, escaped)
+        }),
+    }
 }
 
 /// Whether running `statement` can write any pointer but null to memory, whole

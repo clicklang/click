@@ -412,7 +412,11 @@ The [kernel type migration](kernel-types.md) has landed.
 `Option<T>` at `Box<R>`. The importer retains each field's source type.
 The sidecar derives the active variant's resources and the compiler-placed
 drop follows the same fields. `Some(b)` owns `Box<R>(b)` and `None` has
-an empty body. The same rule handles `Result<Box<T>, u32>`. A record with
+an empty body. The same rule handles `Result<Box<T>, u32>` and
+[`Result<Box<T>, Box<E>>`](charon-trial/owned-variants/slot.click).
+An enum's resource records which clauses belong to each constructor,
+including empty arms. An unknown constructor leaves the resource folded.
+A record with
 explicit recursive drop glue still supplies its own invariant.
 
 For stored enums the [generic stack](charon-trial/generic-stack/stack.click)

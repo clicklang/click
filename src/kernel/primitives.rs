@@ -454,7 +454,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
-pub(in crate::kernel) use memory_equality_index::MemoryFrames;
+pub(in crate::kernel) use memory_equality_index::{AddressCoordinate, MemoryFrames, ReadIntervals};
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -7155,6 +7155,10 @@ pub struct CompositeResourceDefinition {
     pub(super) resource_parameters: Vec<ResourceSpec>,
     pub(super) instance_schema: Option<ResourceFieldSchema>,
     pub(super) matched: Option<ResourceMatchBody>,
+    /// An exhaustive match on a program argument. Both the source and
+    /// compiled clauses keep the same order. Only the selected range is
+    /// a conjunction. The full list is for definition-wide analyses.
+    pub(super) payloads: Option<ProgramResourceArms>,
     pub(super) name: String,
     pub(super) parameters: Vec<ProgramParameter>,
     /// Existential witnesses bound inside the body (`let next: T where P`).
@@ -7237,6 +7241,14 @@ pub struct CompositeResourceDefinition {
     /// body is empty and no proof step folds, unfolds, or observes one. Only
     /// a trusted contract produces or consumes an instance.
     pub(super) sealed: bool,
+}
+
+/// An enum passed as a program argument already identifies the payload.
+/// Unlike a hidden model field it needs no instance or fresh witnesses.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ProgramResourceArms {
+    parameter: usize,
+    ranges: Arc<BTreeMap<String, (usize, usize)>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -18065,9 +18077,9 @@ pub(super) struct AtomicConnectionFacts {
 }
 
 /// The representation and deferral choices a context reasons under, one bit
-/// each. The bits occupy the top byte of the context's content fingerprint.
+/// each. The bits occupy the top half of the context's content fingerprint.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(super) struct ReasoningPolicy(u16);
+pub(super) struct ReasoningPolicy(u32);
 
 impl ReasoningPolicy {
     pub(super) const DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS: Self = Self(1 << 0);
@@ -18098,13 +18110,16 @@ impl ReasoningPolicy {
     /// Evaluate the place of any other resource clause, such as one a call or
     /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
     pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
+    /// Lower a resource body's members: a computed argument reads a cell as a
+    /// plain one does, not only where its value is still cached.
+    pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
     }
 
     pub(super) fn fingerprint(self) -> u64 {
-        u64::from(self.0) << 48
+        u64::from(self.0) << 32
     }
 
     pub(super) fn toggle(&mut self, choice: Self) {
