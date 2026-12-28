@@ -4286,3 +4286,4 @@ generated in resource bodies. Speed not measured.
 - 15:31 (real, 12-28): memcpy form (lane 19, on 423): first build false 343->232 of 1,500 (all left have an if; handled in final build), 1 correct lost; measuring.
 - 15:32 (real, 12-28): 437 trial 510f2bed96 (not for merge): closes all, 0 of 992 lost, 2 holder, 4 mdtests (deliberate rule for consumed blocks); narrower (lent only) next. 430's rule misses 4 programs with the same gap -> lane 23. 433/434 0 of 706 false.
 - 15:35 (real, 12-28): audit #7902/#7886/#7927/#8080 done (lane 1): no false newly accepted; rows 438 (regression, internal error), 439 (or-fact, UB only).
+- 15:38 (real, 12-28): 46/95+427 = 502182d6bb (on a430638ab4): suite 11,463, Clippy, 105 Rust ok; attacks by 6 lanes clean. 11 checked-in files have the partly filled shape, 1 must change. Softer rule unsound (18+14 false back), saves 11 when repaired: recommend against. Page coming; lands AFTER 380/381 and 425.
