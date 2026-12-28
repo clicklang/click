@@ -1,6 +1,7 @@
 //! Admission of calls whose contracts touch populations, mutexes and authority resources: which assumed contracts may update an authority population, and the member, quantity and control effects a verified or preserving contract may have.
 
 use super::*;
+use crate::kernel::population_authority::storage_creation::CreationRefusal;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// Whether any resource the contract moves can touch a population: a
@@ -54,6 +55,30 @@ pub(super) fn authority_call_refusal() -> RuntimeError {
 /// resource is refused, and the two ways to admit it.
 pub(in crate::kernel) const AUTHORITY_ASSUMED_CALL_REFUSAL: &str = "the called function is not verified and its assumed contract changes a population or mutex resource; verify the function, or give it a contract that returns those resources unchanged";
 
+/// Only authorities in a control's fixed body can protect member clauses.
+/// The flattened payloads of different variants are never held together.
+pub(super) fn control_member_families(
+    definition: &CompositeResourceDefinition,
+) -> impl Iterator<Item = &str> {
+    let children = if definition.payloads.is_some() {
+        &[][..]
+    } else {
+        definition.contains()
+    };
+    children.iter().filter_map(|child| {
+        crate::instrumentation::record_deterministic_work(1);
+        let ResourceTerm::PopulationAuthority { protected, .. } = child.term() else {
+            return None;
+        };
+        let ResourceTerm::Composite { name, .. } = protected.resource.term() else {
+            return None;
+        };
+        Some(name.as_str())
+    })
+}
+
+/// Authorities available at entry. A control inside a mutex becomes
+/// available only upon acquisition, whose effects are accounted separately.
 pub(super) fn authority_protected_families(
     interface: &FunctionContractInterface,
 ) -> BTreeSet<&str> {
@@ -67,140 +92,274 @@ pub(super) fn authority_protected_families(
             }
             ResourceTerm::Composite { name, .. } => {
                 if let Some(definition) = interface.composite_resource_definition(name) {
-                    for child in definition.contains() {
-                        if let ResourceTerm::PopulationAuthority { protected, .. } = child.term()
-                            && let ResourceTerm::Composite { name, .. } = protected.resource.term()
-                        {
-                            protected_families.insert(name.as_str());
-                        }
-                    }
-                }
-            }
-            // A typed use reaches the authority inside its protected control
-            // only by acquiring it; the helper's body is checked to change the
-            // population exactly as its member clause declares.
-            ResourceTerm::MutexUse {
-                protected: Some(protected),
-                ..
-            } if input.role() == ResourceTransferRole::Borrow => {
-                if let Some(name) = protected.resource.contained_definition_name()
-                    && let Some(definition) = interface.composite_resource_definition(name)
-                {
-                    for child in definition.contains() {
-                        if let ResourceTerm::PopulationAuthority { protected, .. } = child.term()
-                            && let ResourceTerm::Composite { name, .. } = protected.resource.term()
-                        {
-                            protected_families.insert(name.as_str());
-                        }
-                    }
+                    protected_families.extend(control_member_families(definition));
                 }
             }
             _ => {}
         }
     }
+    // An authority over another anchor of the same family can be a
+    // companion. Its presence cannot make an acquired change apply twice.
+    protected_families.retain(|family| {
+        !interface
+            .resource_transfer_rule
+            .acquired_members
+            .families
+            .contains(*family)
+    });
     protected_families
 }
 
-/// The member effects of a locked helper: one produced or consumed member,
-/// or a unit exchange between two families at one anchor, such as a retain
-/// that turns a permit into a reference. Each effect names a different
-/// population, so each is checked against that population's own change.
-pub(super) fn locked_helper_member_effects(
+/// A returned pointer can be the sole argument of a produced member.
+/// Bind its checked occurrence to the argument named by an explicit pointer
+/// equality, before handing it to the ledger. A numeric address equality
+/// carries no provenance. An ambiguous result has no such binding.
+///
+/// Both standalone checking and call application run this after evaluation.
+/// The original expression is unchanged and the exchange still requires the
+/// exact authority, member custody and live storage.
+pub(super) fn bind_returned_member(
     interface: &FunctionContractInterface,
-) -> Option<Vec<(bool, &ResourceSpec)>> {
-    if !interface.resource_constructors().is_empty() {
-        return None;
+    mut fact: ResourceFact,
+    assumptions: &PureFactContext,
+) -> ResourceFact {
+    if let ResourceFact::Own(Resource::Composite { name, arguments }, _) = &mut fact
+        && let Some(pointer) = arguments.only_pointer()
+        && matches!(pointer.address().base, AddressBase::Symbolic(_))
+        && interface
+            .composite_resource_definition(name)
+            .is_some_and(CompositeResourceDefinition::is_authorized)
+        && let Some(anchor) = assumptions
+            .equality_graph
+            .admitted
+            .pointer_value_classes
+            .unique_direct_alias(pointer)
+        && anchor.program_type() == pointer.program_type()
+        && !matches!(anchor.address().base, AddressBase::Symbolic(_))
+    {
+        *arguments = vec![ProgramValue::Pointer(anchor.clone()).into()].into();
     }
-    let protected_families = authority_protected_families(interface);
-    let mut effects = Vec::new();
-    for (produce, clauses, role) in [
-        (
-            false,
-            interface.resource_requires(),
-            ResourceTransferRole::Consume,
-        ),
-        (
-            true,
-            interface.resource_ensures(),
-            ResourceTransferRole::Produce,
-        ),
-    ] {
-        for clause in clauses {
-            if clause.role() != role {
-                continue;
-            }
-            match clause.term() {
-                ResourceTerm::Composite { name, .. }
-                    if protected_families.contains(name.as_str())
-                        && clause.quantity() == &ResourceQuantity::One
-                        && authority_member_quantity_admitted(interface, clause) =>
-                {
-                    effects.push((produce, clause));
-                }
-                _ => return None,
-            }
-        }
-    }
-    let families = effects
-        .iter()
-        .filter_map(|(_, spec)| match spec.term() {
-            ResourceTerm::Composite { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    (!effects.is_empty() && families.len() == effects.len()).then_some(effects)
+    fact
 }
 
-/// A locked helper preserves one typed use of a mutex whose protected control
-/// owns population authorities, and changes those populations only by its
-/// declared member effects, at most one per population. No other clause is
-/// admitted. Its body is checked to make exactly those births and deaths
-/// under the acquired authorities, and the caller applies them to the
-/// populations whose control the mutex holds.
-pub(super) fn authority_mutex_member_helper_contract(
-    interface: &FunctionContractInterface,
-) -> bool {
-    if !interface.resource_constructors().is_empty() {
-        return false;
+/// A change to one exact population, bound to an owned contract occurrence.
+/// A worker can retain it until join without retaining a contract or a state.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct MemberExchange {
+    pub(in crate::kernel) description: ResourceDescription,
+    pub(super) block: AddressBase,
+    pub(super) produce: bool,
+    pub(super) quantity: StoredMachineTerm,
+    pub(super) exclusive: bool,
+}
+
+impl MemberExchange {
+    fn apply(
+        &self,
+        events: &CreationEvents,
+        assumptions: &PureFactContext,
+    ) -> Result<CreationEvents, CreationRefusal> {
+        let (next, _) = if self.exclusive {
+            events.checked_exclusive_member_exchange_quantity(
+                &self.block,
+                &self.description,
+                self.produce,
+                self.quantity.operand_view(),
+                assumptions,
+            )
+        } else {
+            events.checked_member_exchange_quantity(
+                &self.block,
+                &self.description,
+                self.produce,
+                self.quantity.operand_view(),
+                assumptions,
+            )
+        }?;
+        Ok(next)
     }
-    let Some(effects) = locked_helper_member_effects(interface) else {
-        return false;
+
+    /// The control stays folded in the mutex. Lend only its ledger authority
+    /// for the duration of the exchange, for a call or a collected worker.
+    pub(in crate::kernel) fn apply_acquired(
+        &self,
+        events: &CreationEvents,
+        caller: &CreationEvents,
+        assumptions: &PureFactContext,
+    ) -> Result<CreationEvents, CreationRefusal> {
+        let lent = events.transfer_call_fact(caller, events, &self.description, true)?;
+        self.apply(&lent, assumptions)?
+            .transfer_call_fact(events, caller, &self.description, true)
+    }
+}
+
+/// In a standalone proof a typed use can be the first mention of this
+/// population. Enter it with an unknown total and the caller's original
+/// members. Return the checked residual to the caller, leaving the callee
+/// exactly its reservation. The callee's expanded context can omit the
+/// heads of members with empty bodies.
+fn enter_acquired_population(
+    events: &CreationEvents,
+    caller: &CreationEvents,
+    original: &ResourceContext,
+    residual: &ResourceContext,
+    member: &Resource,
+    description: &ResourceDescription,
+    assumptions: &PureFactContext,
+) -> Result<CreationEvents, CreationRefusal> {
+    let owned = |resources: &ResourceContext| {
+        resources
+            .exact_resource_facts(member)
+            .into_iter()
+            .filter_map(|fact| fact.owned_quantity())
+            .try_fold(0u32, u32::checked_add)
+            .ok_or(CreationRefusal::InvalidQuantity)
     };
-    let uses = interface
-        .resource_requires()
+    let retained = owned(residual)?;
+    let total = owned(original)?;
+    let entered = events
+        .import_acquired_control_population(description, total, None)?
+        .transfer_call_fact(events, caller, description, true)?;
+    if retained == 0 {
+        Ok(entered)
+    } else {
+        entered.transfer_call_fact_quantity(
+            events,
+            caller,
+            description,
+            false,
+            &KernelTerm::int32_literal(retained),
+            assumptions,
+        )
+    }
+}
+
+/// Use the reservation of each consumed clause and the checked occurrence of
+/// each produced clause. No member expression is evaluated again at a call.
+pub(super) fn apply_member_transfers(
+    interface: &FunctionContractInterface,
+    transfer: &FunctionResourceTransfer,
+    retires: bool,
+    produced: &BTreeMap<usize, ResourceFact>,
+    caller: &ExecutionState,
+    post: &mut ExecutionState,
+    suspended: bool,
+    assumptions: &PureFactContext,
+) -> Result<Vec<MemberExchange>, String> {
+    let plan = &interface.resource_transfer_rule.acquired_members;
+    // The direct-authority rules select a single change or a bounded
+    // exchange. Bind those clauses to the very same checked occurrences.
+    let mut clauses = Vec::new();
+    if !retires
+        && (authority_consumes_member_contract(interface)
+            || authority_produces_member_contract(interface)
+            || authority_exchanges_member_contract(interface))
+    {
+        for (produce, spec) in authority_checked_member_effects(interface) {
+            let section = if produce {
+                interface.resource_ensures()
+            } else {
+                interface.resource_requires()
+            };
+            let index = section
+                .iter()
+                .position(|clause| std::ptr::eq(clause, spec))
+                .expect("selected member belongs to its resource section");
+            clauses.push((produce, index, false));
+        }
+    }
+    clauses.extend(plan.consumed.iter().map(|&index| (false, index, true)));
+    clauses.extend(plan.produced.iter().map(|&index| (true, index, true)));
+    if clauses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let consumed = transfer
+        .consumed_inputs
         .iter()
-        .chain(interface.resource_ensures())
-        .filter(|spec| spec.family() == ResourceFamily::MutexUse)
-        .collect::<Vec<_>>();
-    let [input, output] = uses.as_slice() else {
-        return false;
-    };
-    let typed = |spec: &ResourceSpec| {
-        matches!(
-            spec.term(),
-            ResourceTerm::MutexUse {
-                protected: Some(_),
-                ..
-            }
-        ) && spec.role() == ResourceTransferRole::Borrow
-            && !spec.is_view()
-            && spec.guard().is_none()
-            && spec.authority_binding().is_some()
-    };
-    typed(input)
-        && typed(output)
-        && input.term() == output.term()
-        && interface
-            .resource_requires()
-            .iter()
-            .chain(interface.resource_ensures())
-            .all(|spec| {
-                effects
-                    .iter()
-                    .any(|(_, member)| std::ptr::eq(spec, *member))
-                    || std::ptr::eq(spec, *input)
-                    || std::ptr::eq(spec, *output)
-            })
+        .filter_map(|checked| Some((checked.section_index?, &checked.fact)))
+        .collect::<BTreeMap<_, _>>();
+    let mut deferred = Vec::new();
+    let mut populations = BTreeSet::new();
+    for (produce, index, acquired) in clauses {
+        let fact = if produce {
+            produced.get(&index)
+        } else {
+            consumed.get(&index).copied()
+        }
+        .ok_or("population helper has no checked member transfer")?;
+        let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = fact else {
+            return Err("population helper has no checked member transfer".into());
+        };
+        let description = ResourceDescription::new(
+            name.clone(),
+            arguments.clone(),
+            ResourceFieldSchema::new(vec![]).expect("empty schema"),
+        );
+        if acquired && !populations.insert(description.clone()) {
+            return Err(format!(
+                "a helper that acquires the control of {name}(...) supports one produced or consumed member"
+            ));
+        }
+        let anchor = description
+            .arguments()
+            .pointer(0)
+            .ok_or("population helper needs one pointer anchor")?
+            .address();
+        let mut events = post
+            .population_effects
+            .creation
+            .clone()
+            .ok_or("population helper lost its creation history")?;
+        let caller_events = caller
+            .population_effects
+            .creation
+            .as_ref()
+            .ok_or("population helper lost its caller")?;
+        if acquired && !suspended && !events.recognizes_population_authority(&description) {
+            events = enter_acquired_population(
+                &events,
+                caller_events,
+                caller.resources(),
+                &transfer.caller_resources_after_requirements,
+                fact.resource(),
+                &description,
+                assumptions,
+            )
+            .map_err(|refusal| {
+                format!("locked helper population cannot enter the caller's proof: {refusal}")
+            })?;
+        }
+        if produce
+            && !events.recognizes_imported_population(&description)
+            && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
+                || !(matches!(&anchor.base, AddressBase::Heap(_))
+                    && post.memory().live_heap_block_size(anchor).is_some()
+                    || anchor.base.is_local_block() && post.memory().has_block(&anchor.base)))
+        {
+            return Err("Requires live base storage for R(p)".into());
+        }
+        let exchange = MemberExchange {
+            block: anchor.base.clone(),
+            description,
+            produce,
+            quantity: quantity.as_ref().clone(),
+            exclusive: interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::has_fixed_exclusive_memory),
+        };
+        if acquired && suspended {
+            deferred.push(exchange);
+            continue;
+        }
+        let next = if acquired {
+            exchange.apply_acquired(&events, caller_events, assumptions)
+        } else {
+            exchange.apply(&events, assumptions)
+        }
+        .map_err(|refusal| format!("population helper member transition refused: {refusal}"))?;
+        Arc::make_mut(&mut post.population_effects).creation = Some(next);
+    }
+    Ok(deferred)
 }
 
 pub(super) fn population_member_requirement(member: &ResourceSpec) -> String {
@@ -242,65 +401,6 @@ pub(super) fn checked_consumed_population_member<'a>(
         .iter()
         .find(|checked| checked.section_index == Some(index))
         .map(|checked| &checked.fact)
-}
-
-/// The populations whose control a locked helper acquires. Their authority
-/// stays with the caller's invocation while the control is in the mutex, so a
-/// sequential call lends each to the helper in the ledger and takes it back
-/// on return; no resource moves, and only the helper's checked member
-/// exchanges apply.
-pub(super) fn locked_helper_population(
-    interface: &FunctionContractInterface,
-    transfer: &FunctionResourceTransfer,
-    callee_entry: &ExecutionState,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<Vec<ResourceDescription>, RuntimeError>> {
-    if !authority_mutex_member_helper_contract(interface) {
-        return Ok(Ok(Vec::new()));
-    }
-    let Some(effects) = locked_helper_member_effects(interface) else {
-        return Ok(Ok(Vec::new()));
-    };
-    let mut populations = Vec::with_capacity(effects.len());
-    for (produce, member) in effects {
-        let fact = if produce {
-            match evaluate_function_resource_spec(callee_entry, member, assumptions, budget)? {
-                Ok(fact) => fact,
-                Err(error) => return Ok(Err(error)),
-            }
-        } else {
-            let consumed = interface
-                .resource_requires()
-                .iter()
-                .position(|spec| std::ptr::eq(spec, member))
-                .and_then(|index| {
-                    transfer
-                        .consumed_inputs
-                        .iter()
-                        .find(|checked| checked.section_index == Some(index))
-                });
-            match consumed {
-                Some(checked) => checked.fact.clone(),
-                None => {
-                    return Ok(Err(RuntimeError::FunctionContract(
-                        "locked helper has no checked consumed member".into(),
-                    )));
-                }
-            }
-        };
-        let Resource::Composite { name, arguments } = fact.resource() else {
-            return Ok(Err(RuntimeError::FunctionContract(
-                "locked helper member must be a declared resource".into(),
-            )));
-        };
-        populations.push(ResourceDescription::new(
-            name.clone(),
-            arguments.clone(),
-            ResourceFieldSchema::new(vec![]).expect("empty schema"),
-        ));
-    }
-    Ok(Ok(populations))
 }
 
 pub(super) fn checked_consumed_population_control<'a>(
@@ -773,8 +873,10 @@ pub(super) fn authority_consumed_control(
         let Some(definition) = interface.composite_resource_definition(name) else {
             continue;
         };
-        if definition.contains().iter().any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { protected, .. } if matches!(protected.resource.term(), ResourceTerm::Composite { name, .. } if name == member_name))) {
-            if selected.is_some() { return None; }
+        if control_member_families(definition).any(|name| name == member_name) {
+            if selected.is_some() {
+                return None;
+            }
             selected = Some(clause);
         }
     }
@@ -828,6 +930,16 @@ fn authority_admits_mutex_resources(interface: &FunctionContractInterface) -> bo
 }
 
 pub(super) fn authority_preserves_resource_contract(interface: &FunctionContractInterface) -> bool {
+    conserves_population_companions(interface, None)
+}
+
+/// Only a verified body can authorize the marked membership changes. All
+/// other population-bearing clauses must still be conserved. Ordinary
+/// companions go through the same resource partition as any other call.
+fn conserves_population_companions(
+    interface: &FunctionContractInterface,
+    changes: Option<&summary_transfer::AcquiredMemberTransfers>,
+) -> bool {
     if !interface.resource_constructors().is_empty()
         || (interface
             .resource_requires()
@@ -838,33 +950,48 @@ pub(super) fn authority_preserves_resource_contract(interface: &FunctionContract
     {
         return false;
     }
-    let tracked = |spec: &&ResourceSpec| {
-        matches!(
-            spec.family(),
-            ResourceFamily::Composite | ResourceFamily::PopulationAuthority
-        )
-    };
     let protected = authority_protected_families(interface);
+    let acquired = &interface.resource_transfer_rule.acquired_members.families;
+    let tracked = |spec: &ResourceSpec| match spec.term() {
+        ResourceTerm::PopulationAuthority { .. } => true,
+        ResourceTerm::Composite { name, .. } => {
+            changes.is_none()
+                || protected.contains(name.as_str())
+                || acquired.contains(name)
+                || spec_reaches_population(interface, spec)
+        }
+        _ => false,
+    };
     let admitted = |spec: &&ResourceSpec| {
         spec.role() == ResourceTransferRole::Borrow
             && spec.access() == ResourceAccessMode::Own
             && (spec.quantity() == &ResourceQuantity::One
                 || matches!(spec.term(), ResourceTerm::Composite { name, .. }
-                    if protected.contains(name.as_str())
+                    if (protected.contains(name.as_str()) || acquired.contains(name))
                         && authority_member_quantity_admitted(interface, spec)))
             && spec.guard().is_none()
             && spec.resource_arguments().is_empty()
     };
-    let mut inputs = interface
-        .resource_requires()
-        .iter()
-        .filter(tracked)
-        .collect::<Vec<_>>();
-    let mut outputs = interface
-        .resource_ensures()
-        .iter()
-        .filter(tracked)
-        .collect::<Vec<_>>();
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    for (section, changed, companions) in [
+        (
+            interface.resource_requires(),
+            changes.map(|plan| &plan.consumed),
+            &mut inputs,
+        ),
+        (
+            interface.resource_ensures(),
+            changes.map(|plan| &plan.produced),
+            &mut outputs,
+        ),
+    ] {
+        for (index, spec) in section.iter().enumerate() {
+            if !changed.is_some_and(|indices| indices.contains(&index)) && tracked(spec) {
+                companions.push(spec);
+            }
+        }
+    }
     if !inputs.iter().all(admitted) || !outputs.iter().all(admitted) {
         return false;
     }
@@ -886,6 +1013,11 @@ pub(in crate::kernel) fn authority_preserves_assumed_resource_contract(
     if !interface.resource_transfer_rule.guards.by_use.is_empty()
         || !authority_preserves_resource_contract(interface)
         || authority_protected_families(interface).is_empty()
+            && interface
+                .resource_transfer_rule
+                .acquired_members
+                .families
+                .is_empty()
             && !interface
                 .resource_requires()
                 .iter()
@@ -940,7 +1072,14 @@ pub(super) fn authority_member_companions_admitted(interface: &FunctionContractI
         let ResourceTerm::Composite { name, .. } = spec.term() else {
             return false;
         };
-        spec.access() == ResourceAccessMode::Own && spec.quantity() == &ResourceQuantity::One && spec.resource_arguments().is_empty() && interface.composite_resource_definition(name).is_some_and(|definition| definition.contains().iter().any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { protected, .. } if matches!(protected.resource.term(), ResourceTerm::Composite { name, .. } if name == member_name))))
+        spec.access() == ResourceAccessMode::Own
+            && spec.quantity() == &ResourceQuantity::One
+            && spec.resource_arguments().is_empty()
+            && interface
+                .composite_resource_definition(name)
+                .is_some_and(|definition| {
+                    control_member_families(definition).any(|family| family == member_name)
+                })
     };
     // The checked member exchange transfers its existing body resources.
     // Admitting a declared child here changes no child-population total; the
@@ -1135,12 +1274,12 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
             continue;
         }
         // A population entered by a typed lock in this body is checked by
-        // `check_acquired_control_member_effects`, which reads its change
+        // `check_population_changes_at_return`, which reads its change
         // after unlock has returned the authority to the escrow.
         if let (Some(before), Some(after)) = (
             entry.population_effects.creation.as_ref(),
             exit.population_effects.creation.as_ref(),
-        ) && after.opaque_imports_since(before).contains(&description)
+        ) && after.imported_since(before, &description)
         {
             continue;
         }
@@ -1423,9 +1562,6 @@ pub(super) fn authority_release_retires_control(
 }
 
 pub(super) fn authority_supports_resource_contract(interface: &FunctionContractInterface) -> bool {
-    if authority_mutex_member_helper_contract(interface) {
-        return true;
-    }
     if !interface.resource_constructors().is_empty() {
         return false;
     }
@@ -1435,7 +1571,10 @@ pub(super) fn authority_supports_resource_contract(interface: &FunctionContractI
         .chain(interface.resource_ensures())
         .any(|spec| spec_contains_mutex_authority(interface, spec))
     {
-        return authority_preserves_resource_contract(interface);
+        return conserves_population_companions(
+            interface,
+            Some(&interface.resource_transfer_rule.acquired_members),
+        );
     }
     authority_preserves_resource_contract(interface)
         || authority_consumes_member_contract(interface)
