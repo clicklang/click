@@ -1,0 +1,142 @@
+//! A contract that can acquire memory other threads write may use entry
+//! values only of memory its function holds then.
+
+use super::*;
+
+const C: &str = "
+    #include <pthread.h>
+    struct pt { int x; int y; };
+    struct ct { pthread_mutex_t mu; int value; int b[4]; struct pt *r; };
+    int ga[4]; int gv; static const int tbl[3] = {1, 2, 3};
+";
+
+const CLICK: &str = "
+    target \"x86_64-unknown-linux-gnu\";
+    runtime \"modeled-pthread\";
+    verifying \"m.c\";
+    predicate low(p: int32*) { p[0] < 9 }
+    function first(p: int32*) -> int32 { p[0] }
+    resource kept(p: int32*) { field n: int32; owns p[0..1]; fact p[0] == n; }
+    function sum(p: int32*, n: int32) -> int32 { (0..n).fold(0, |total, k| { total + p[k] }) }
+    resource cell(p: int32*) { owns p[0..1]; }
+    resource nested(p: int32*) { owns cell(p); }
+    resource some(p: int32*) { if p != 0 { owns p[0..1]; } }
+    resource right(c: struct ct*) { owns mutex_use(&c->mu); }
+    resource wrapped(c: struct ct*) { owns right(c); }
+";
+
+const PARAMETERS: &str = "struct ct *c, struct pt *s, int *p, int *q, int n, int i";
+const RIGHT: &str = "mutex_use(&c->mu)";
+
+fn verify(right: &str, clauses: &[&str]) -> Result<(), String> {
+    let mut c = C.to_owned();
+    let mut click = CLICK.to_owned();
+    for (index, clauses) in clauses.iter().enumerate() {
+        c += &format!("void f{index}({PARAMETERS}) {{}}\n");
+        click += &format!("void f{index}({PARAMETERS}) {{ {right} {clauses} ensures 0 == 0; }}\n");
+    }
+    verify_c_sources(&click, &[("m.c", c.as_str())])
+        .map(|_| ())
+        .map_err(|error| error.report())
+}
+
+#[test]
+fn a_contract_that_can_lock_states_no_entry_value_it_does_not_hold() {
+    let owns = format!("owns {RIGHT};");
+    for (clauses, value) in [
+        ("requires p[0] == 5;", "p[0]"),
+        ("requires viewable(p[0..1]); requires p[0] == 5;", "p[0]"),
+        ("requires low(p);", "p[0]"),
+        ("requires first(p) == 5;", "p[0]"),
+        ("requires gv == 5;", "gv"),
+        ("ensures gv == old(gv);", "gv"),
+        ("ensures p[0] == old(p[0]);", "p[0]"),
+        ("ensures p[0] == at(function.entry, p[0]);", "p[0]"),
+        // One cell held says nothing of its neighbour.
+        ("owns p[1..2]; requires p[0] == 5;", "p[0]"),
+        // The resource's field `n` is not the parameter `n`.
+        ("owns held: kept(p); requires p[n] == 5;", "p[n]"),
+        ("owns some(p); requires p[0] == 5;", "p[0]"),
+        (
+            "requires 0 <= n and n < 3; owns p[0..n]; owns p[n + 1..4]; requires p[1] == 5;",
+            "p[1]",
+        ),
+        (
+            "requires 0 <= n; owns p[0..n];
+             requires forall (k: int32) { 0 <= k and k <= n implies p[k] == 0 };",
+            "p[k]",
+        ),
+        // The quantified `n` is not the parameter the requirement bounds.
+        (
+            "requires 0 <= n and n < 4; owns p[0..4]; requires forall (n: int32) { p[n] == 0 };",
+            "p[n]",
+        ),
+        // What the function leaves in `q[0]` bounds no index it had at entry.
+        (
+            "owns p[0..4]; owns q[0..1]; requires 0 <= q[0] and q[0] < 4;
+             ensures old(p)[q[0]] == 0 or 0 == 0;",
+            "old(p)[q[0]]",
+        ),
+        (
+            "owns p[0..4]; owns q[0..1]; requires q[0] == 1 implies 0 <= i and i < 4;
+             ensures q[0] == 1 implies old(p[i]) == old(p[i]);",
+            "p[i]",
+        ),
+        (
+            "owns p[0..4]; owns q[0..1]; requires 0 <= q[0] and q[0] <= 4;
+             ensures (0..q[0]).all(|k| { old(p[k]) == old(p[k]) });",
+            "p[k]",
+        ),
+        (
+            "owns p[0..4]; owns q[0..1]; requires 0 <= q[0] and q[0] <= 4;
+             ensures forall (k: int32) { 0 <= k and k < q[0] implies old(p[k]) == old(p[k]) };",
+            "p[k]",
+        ),
+    ] {
+        let error = verify(&owns, &[clauses]).expect_err(clauses);
+        assert!(
+            error.contains(&format!("uses the value `{value}` had at entry")),
+            "{clauses}\n{error}"
+        );
+    }
+    // The right can be inside a resource. Without it nothing is shared.
+    let clauses = "requires p[0] == 5;";
+    for right in ["right(c)", "wrapped(c)"] {
+        let error = verify(&format!("owns {right};"), &[clauses]).unwrap_err();
+        assert!(error.contains("which can hold a `mutex_use`"), "{error}");
+    }
+    verify("", &[clauses]).unwrap();
+}
+
+#[test]
+fn a_contract_that_can_lock_states_the_entry_values_it_holds() {
+    let clauses = [
+        "owns p[0..1]; requires p[0] == 5; ensures p[0] == old(p[0]);",
+        "views p[0..1]; requires low(p); requires first(p) == 5;",
+        "owns held: kept(p); requires p[0] == 5;",
+        "owns nested(p); requires p[0] == 5;",
+        "owns some(p); requires p != 0; requires p[0] == 5;",
+        "owns gv; requires gv == 5; owns ga[0..4]; requires ga[1] == 5;",
+        // Nothing can change a constant.
+        "requires 0 <= i and i < 3; requires tbl[i] == 2;",
+        "requires 0 <= n; owns p[0..n];
+         requires forall (k: int32) { 0 <= k and k < n implies p[k] == 0 };",
+        "requires 1 <= n; owns p[0..n]; requires p[n - 1] == 5;",
+        "requires 0 <= n; owns p[0..n]; ensures sum(p, n) == old(sum(p, n));",
+        "owns p[0..4]; owns q[0..1]; requires 0 <= q[0] and q[0] <= 4;
+         ensures old(sum(p, q[0])) == old(sum(p, q[0]));",
+        // Two ranges that meet hold every cell between their outer ends.
+        "requires 0 <= n and n <= 4; owns p[0..n]; owns p[n..4];
+         requires forall (k: int32) { 0 <= k and k < 4 implies p[k] == 0 };",
+        "requires 0 <= i and i < 4; owns s[0..4]; requires s[i].y == 5;",
+        "owns c->r; owns *c->r; requires c->r->y == 5;",
+        // A guard counts where it is read.
+        "owns p[0..4]; requires 0 <= i and i < 4 implies p[i] == 5;",
+        "owns p[0..4]; requires i < 0 or 4 <= i or p[i] == 5;",
+        "owns p[0..4]; ensures 0 <= i and i < 4 implies p[i] == old(p[i]);",
+        // An address, and a value at exit.
+        "requires separate(memory(p[0..1]), memory(c->value));",
+        "requires &p[1] != q;",
+    ];
+    verify(&format!("owns {RIGHT};"), &clauses).unwrap();
+}

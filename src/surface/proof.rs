@@ -2425,6 +2425,15 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &arguments,
         requirement_pure_facts.store().assumptions(),
     )?;
+    crate::surface::validation::refuse_shared_entry_reads(
+        function_block,
+        parsed_function,
+        resource_environment,
+        &state,
+        &arguments,
+        requirement_pure_facts.store().assumptions(),
+        spec_definitions,
+    )?;
     state.settle_held_since_at_entry();
     Ok(InitialClaimContext {
         surface_root,
