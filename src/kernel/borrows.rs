@@ -2428,6 +2428,18 @@ pub(crate) struct StableViewRecovery {
 }
 
 impl StableViewRecovery {
+    /// The memory this recovery gave back outright. An owner restored with a
+    /// hold stays the exact occurrence the hold names.
+    pub(in crate::kernel) fn returned_memory(&self) -> Vec<ResourceFact> {
+        self.restorations
+            .iter()
+            .filter(|member| {
+                member.binding().is_none() && member.fact().memory_own_range().is_some()
+            })
+            .map(|member| member.fact().clone())
+            .collect()
+    }
+
     pub(in crate::kernel) fn restore_returned_escrows(
         &self,
         mut resources: ResourceContext,

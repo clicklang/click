@@ -7045,6 +7045,18 @@ impl PureFactContext {
             .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
+    /// Lower a resource body's members, whose computed arguments read a cell
+    /// the way a plain argument of the body does: from the storage and the
+    /// clauses held. A contract's own clause still states what it reads.
+    pub(in crate::kernel) fn read_body_cells_from_storage(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::READ_BODY_CELLS_FROM_STORAGE)
+    }
+
+    pub(in crate::kernel) fn reads_body_cells_from_storage(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::READ_BODY_CELLS_FROM_STORAGE)
+    }
+
     pub(crate) fn require_owned_expression_loads(mut self) -> Self {
         if self.should_allow_symbolic_contract_loads() {
             self.toggle_reasoning_policy(ReasoningPolicy::ALLOW_SYMBOLIC_CONTRACT_LOADS);

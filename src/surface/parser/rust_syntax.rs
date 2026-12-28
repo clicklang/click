@@ -2219,9 +2219,17 @@ impl Parser {
     /// A resource parameter can carry an imported enum as one program
     /// value. Use the complete source type, just as in a Rust signature.
     pub(super) fn rust_enum_parameter(&mut self) -> Result<Option<ParsedType>, ClickError> {
-        if self.peek_ident().is_none()
-            || !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon))
-        {
+        let Some(head) = self.peek_ident() else {
+            return Ok(None);
+        };
+        if !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon)) {
+            if self
+                .rust_enum_types
+                .get(head)
+                .is_some_and(|ty| ty.is_enum())
+            {
+                return self.parse_rust_type().map(Some);
+            }
             return Ok(None);
         }
         let start = self.position;
