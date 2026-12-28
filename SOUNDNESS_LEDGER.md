@@ -4415,3 +4415,4 @@ generated in resource bodies. Speed not measured.
 - 21:03 (real, 12-28): 435 CLEAN on 11bbb1953e (0 of 9,614 files, 0 of 2,400 lost); on 89046a7d9c = 4078f24289 (local, rerun going): standing approval; needs the user's word in session 29.
 - 21:08 (real, 12-28): OPENED #8163 = 448 (standing approval, 0 lost), auto-merge. Row 452 crash.
 - 21:09 (real, 12-28): #8152 'prepare' hit the 15 min job limit (cache restore 4m26, build 9m48; diff touches only a push-only step): one re-run requested.
+- 21:12 (real, 12-28): lane 1: 438 gate rerun (first ran out of memory); string fix b1d5faf789 works (5 of 5 back, 0 other changes in 634), gate next, back to user; 6b limit ec73b0d851 untested (planted costs queued). #8151 in the queue.
