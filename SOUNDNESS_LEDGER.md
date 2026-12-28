@@ -4102,3 +4102,4 @@ generated in resource bodies. Speed not measured.
 - 06:54 (real, 12-28): #8137 queued. 388 helper set corrected: 22 of 23 correct kept, 34 of 34 wrong refused (master refused 2). 46/95: its own zero-count hole closed locally (uses has_proven_positive_quantity); lands after freed-pointer rows AND 425.
 - 07:05 (real, 12-28): SPEED ready for the NEXT LIST: 6ee9c65243 (both commits needed), pr-array-speed.md. Lane 21 builds an independent counted-resource set for 425. Join bound: two more lookups, not one, turn it red.
 - 07:11 (real, 12-28): #8137 merged (thread join).
+- 07:12 (real, 12-28): equal pointer e98ab7d3ea confirmed (0 of 706 wrong, none lost); merge c1c22b0237, Clippy running, then open.
