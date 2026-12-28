@@ -285,9 +285,10 @@ the facts identify, such as one at an index they fix to a constant, enters
 as a side equation of the read at its written address, in any block
 (`run_slots_equal_to_load`, scaling test
 `a_read_at_an_index_the_facts_fix_keeps_its_read_at_each_array_length`).
-A string-literal pointer such a slot holds is no exception: a call that views
-the literal finds it through the side equation, in the literal-alias index
-(`string_literal_argument` in `src/kernel/functions.rs`). Aliases known through recorded loads can propose one
+A call that views a string literal held in such a slot finds it through
+the side equation. Both length planning and view checking query the
+literal-alias index by written address (`EqualityGraph::unique_string_literal_alias`).
+Aliases known through recorded loads can propose one
 slot from the constant offset difference; the full pointer matcher must
 validate that candidate. If no slot is identified, the run remains a possible
 alias unless its whole range is proved separate. An unknown symbolic index
