@@ -4121,3 +4121,4 @@ generated in resource bodies. Speed not measured.
 - 07:51 (real, 12-28): 421 fix works (lane 26, ~215 lines, on 66b03537ca, gate running): hand 39 of 50, random 143 of 220 closed, 0 newly accepted; 60 of 224 random correct lost, 54 of them already refused on master without a field; lists 0 of 241. USER decides, recommend yes. LATER: q = renew(q) in a loop refused for plain resources too.
 - 07:53 (real, 12-28): OPENED #8141 (loops-and-joins), auto-merge.
 - 07:54 (real, 12-28): #8141 open (repair). ROW 425 FIX 4e2581064b (lane 17, 18 lines, on a7cd1655bc): all false refused; 0 of 3,204 repo files change; loses count-tested-in-C reads (way round observe, none for authorized) and k == m + 1 style. ASKING USER with A, C, D, E. Lanes 20, 21 attack; gate running.
+- 08:02 (real, 12-28): QUOTIENT b0de849e13 cleared by lane 20 (5,427 programs, 0 false, 0 lost); opening after Clippy. #8129 clean (2,480 programs).
