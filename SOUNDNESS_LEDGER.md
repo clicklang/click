@@ -4275,3 +4275,4 @@ generated in resource bodies. Speed not measured.
 - 14:38 (real, 12-28): 330: 3 of 7 programs show the gap (UB only), 2 correct ones lost; block claim removed from lane 1's tree, draft kept as a scratch patch (retyped ideas from lane 27); if user says no to ec644722d, ask who writes it.
 - 14:54 (real, 12-28): #7710 dfdb564544 on current master: gate 11,438+5, Clippy, 2,547 scaling, audit 0 of 1,015,808 ok; integrations+attacks next, then push to draft. Lock rule merged b768518bbe in full run (~16:05), then with 425.
 - 14:54 (real, 12-28): 419+423 merged: gate 11,338, Clippy, audit 0 of 1,013,853 ok. Left: Charon live (lane 27), lane 7's 3 small sets. Lane 19 -> memcpy form (wrong result with Clang, still accepted).
+- 14:55 (real, 12-28): lane 14 pushes #7710 merges to claude/soundness-14-private-merge, NOT the PR branch; lane 20 recounts 1,500 programs on dfdb564544 for the page.
