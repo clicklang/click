@@ -28,6 +28,25 @@ fn generic_option_loans::repeated<T>(x: T, n: u32) -> bool {
     step_until(function.exit);
 }
 
+fn generic_option_loans::refill<T>(p: &mut generic_option_loans::Pair<T>, v: T) {
+    owns p.first;
+}
+
+fn generic_option_loans::settle<T>(p: &mut generic_option_loans::Pair<T>) {
+    owns *p;
+}
+
+fn generic_option_loans::paired<T>(p: &mut generic_option_loans::Pair<T>, v: T, n: u32) {
+    owns *p;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        owns p.first;
+        decreases i;
+    }
+    step_until(function.exit);
+}
+
 fn generic_option_loans::at_u32(x: u32) -> bool {
     ensures result == result;
 }

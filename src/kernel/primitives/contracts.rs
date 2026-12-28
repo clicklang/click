@@ -3847,12 +3847,17 @@ impl MemoryRange {
         matches!(self.written, WrittenPart::All)
     }
 
-    /// The parts of this range a checked claim says are written.
+    /// The parts of this range a checked claim says are written, each a span
+    /// between two bounds. An object with a field taken out is no such span, so
+    /// it has none: ask the clause that supplies the bytes instead.
     pub(in crate::kernel) fn written_parts<'a>(
         &'a self,
         assumptions: &'a PureFactContext,
     ) -> impl Iterator<Item = Self> + 'a {
-        self.claimed_windows()
+        (!self.has_holes())
+            .then(|| self.claimed_windows())
+            .into_iter()
+            .flatten()
             .filter_map(|window| self.written_part(window, assumptions))
     }
 
