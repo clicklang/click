@@ -45,7 +45,7 @@ hole is separate work.
   offset are marked, in both registration orders; and `p == a + 4 * k` with
   `k == 0` stays marked in all 24 orders of learning it, for either block order.
 
-`scripts/check.sh` passes (11,397 + 5) and so does Clippy with warnings denied. The nightly
+`scripts/check.sh` passes (11,412 + 5, merged with master 4a685f8066) and so does Clippy with warnings denied. The nightly
 suite wasn't run.
 
 ```text
