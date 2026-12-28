@@ -1165,6 +1165,77 @@ fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
     }
 }
 
+/// A call that returns folded bodies records the clauses of each, also those
+/// folded inside another. It opens a definition once on the way down, so a
+/// recursive body costs no more than its first level.
+#[test]
+fn recording_the_bodies_a_call_returns_is_linear_in_their_clauses() {
+    let parameter = || vec![program_parameter("p", ProgramType::Int32.ptr())];
+    let folded = |name: &str| {
+        ResourceSpec::composite(
+            ResourceAccessMode::Own,
+            name.into(),
+            vec![crate::kernel::program_expression::variable("p")],
+            vec![ProgramType::Int32.ptr()],
+        )
+    };
+    let nest = |depth: u64| {
+        (0..depth)
+            .map(|level| {
+                // The last level folds the first again.
+                let inner = format!("level{:04}", (level + 1) % depth);
+                CompositeResourceDefinition::new(
+                    format!("level{level:04}"),
+                    parameter(),
+                    None,
+                    false,
+                    vec![folded(&inner)],
+                    vec![],
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let work = |bodies: u64, depth: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let definitions = nest(depth);
+        let owners: Vec<_> = (0..bodies)
+            .map(|index| {
+                ResourceFact::own(Resource::Composite {
+                    name: "level0000".into(),
+                    arguments: vec![
+                        crate::kernel::test_terms::int32_pointer(parameter_address(
+                            1_000_000 + index,
+                        ))
+                        .into(),
+                    ]
+                    .into(),
+                })
+            })
+            .collect();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(owners.iter().cloned()),
+        );
+        let assumptions = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_returned_body_initialization(
+                state,
+                owners.iter(),
+                &definitions,
+                &assumptions,
+            )
+        })
+        .1
+    };
+    for samples in [
+        [8, 32, 128].map(|bodies| work(bodies, 2)),
+        [8, 32, 128].map(|depth| work(2, depth)),
+    ] {
+        for pair in samples.windows(2) {
+            assert!(pair[1] > pair[0] && pair[1] <= pair[0] * 5, "{samples:?}");
+        }
+    }
+}
+
 /// A body that states no fact is assembled from its own pieces, whatever else
 /// is held. Comparing two contexts asks this once for each folded resource.
 #[test]
