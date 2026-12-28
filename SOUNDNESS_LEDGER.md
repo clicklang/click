@@ -4414,3 +4414,4 @@ generated in resource bodies. Speed not measured.
 - 20:56 (real, 12-28): OPENED #8162 = item 12 (one clean commit), auto-merge. Asked the user for the slice test limit (of_pointer + 500).
 - 21:03 (real, 12-28): 435 CLEAN on 11bbb1953e (0 of 9,614 files, 0 of 2,400 lost); on 89046a7d9c = 4078f24289 (local, rerun going): standing approval; needs the user's word in session 29.
 - 21:08 (real, 12-28): OPENED #8163 = 448 (standing approval, 0 lost), auto-merge. Row 452 crash.
+- 21:09 (real, 12-28): #8152 'prepare' hit the 15 min job limit (cache restore 4m26, build 9m48; diff touches only a push-only step): one re-run requested.
