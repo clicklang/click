@@ -5635,7 +5635,24 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
-        let given_up = blocks_of_given_up_folds(
+        // TRIAL ONLY (row 437): blocks in the cells of what the call takes too.
+        let through_cells = std::env::var_os("TRIAL437").is_some();
+        let mut given_up = if through_cells {
+            blocks_of_folds(
+                transfer
+                    .consumed_inputs
+                    .iter()
+                    .filter(|input| !input.moves_intact(interface))
+                    .map(|input| &input.fact),
+                true,
+                interface.composite_resource_definitions(),
+                &entry_state,
+                &effective_assumptions,
+            )
+        } else {
+            Vec::new()
+        };
+        given_up.extend(blocks_of_given_up_folds(
             transfer
                 .consumed_inputs
                 .iter()
@@ -5644,7 +5661,7 @@ fn execute_verified_function_applications_with_suspension(
             interface.composite_resource_definitions(),
             &entry_state,
             &effective_assumptions,
-        );
+        ));
         if !given_up.is_empty() {
             let unowned = blocks_left_unowned(
                 given_up,
@@ -5655,6 +5672,49 @@ fn execute_verified_function_applications_with_suspension(
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
             post_state.note_possibly_freed(unowned);
+        }
+        // TRIAL ONLY (row 437), never merged: a call may replace a block of a
+        // fold it is lent, so the fold it gives back must be shown to own it.
+        if std::env::var_os("TRIAL437").is_some() {
+            fn fold(fact: &ResourceFact) -> Option<(&str, &ResourceArguments)> {
+                match fact.resource() {
+                    Resource::Instance(instance) => Some((instance.name(), instance.arguments())),
+                    Resource::Composite { name, arguments } => Some((name.as_str(), arguments)),
+                    _ => None,
+                }
+            }
+            let returned: BTreeSet<_> = output_resources.facts().iter().filter_map(fold).collect();
+            // A fold taken and given back at the same arguments is as good as lent.
+            let lent = || {
+                let borrowed = transfer.borrowed_inputs.iter().map(|input| &input.fact);
+                let consumed = transfer.consumed_inputs.iter().map(|input| &input.fact);
+                borrowed.chain(
+                    consumed.filter(|fact| fold(fact).is_some_and(|fold| returned.contains(&fold))),
+                )
+            };
+            let definitions = interface.composite_resource_definitions();
+            let lent_blocks = blocks_of_folds(
+                lent(),
+                true,
+                definitions,
+                &entry_state,
+                &effective_assumptions,
+            );
+            if !lent_blocks.is_empty() {
+                let after =
+                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                let after = with_fold_facts(after, lent(), definitions, &entry_state);
+                let after =
+                    with_fold_facts(after, output_resources.facts(), definitions, &post_state);
+                let unshown = blocks_not_shown_held(
+                    lent_blocks,
+                    output_resources.facts(),
+                    definitions,
+                    &post_state,
+                    &after,
+                );
+                post_state.note_possibly_freed(unshown);
+            }
         }
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
