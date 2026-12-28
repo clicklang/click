@@ -48,8 +48,23 @@ pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
+    blocks_of_folds(given_up, false, definitions, state, assumptions)
+}
+
+/// [`blocks_of_given_up_folds`], with the allocations owned `in_every_case`
+/// too: a loop retires no block it was given, so those need a record as well.
+pub(in crate::kernel) fn blocks_of_folds<'a>(
+    given_up: impl IntoIterator<Item = &'a ResourceFact>,
+    in_every_case: bool,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
     let mut blocks = Vec::new();
     for fact in given_up.into_iter().filter(|fact| fact.is_own()) {
+        if in_every_case && std::env::var_os("TRIAL437").is_some() {
+            blocks_through_cells(fact, definitions, state, assumptions, &mut blocks);
+        }
         let (name, arguments, instance) = match fact.resource() {
             Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
             Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
@@ -62,7 +77,7 @@ pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
         let arms = instance
             .and_then(|instance| matched_fold(instance, definitions, assumptions))
             .map(|(_, arms)| arms);
-        let mut pending = vec![(name, arguments, arms, true)];
+        let mut pending = vec![(name, arguments, arms, !in_every_case)];
         let mut read = BTreeSet::new();
         while let Some((name, arguments, arms, certain)) = pending.pop() {
             let Some(definition) = composite_definition(definitions, name).filter(|definition| {
@@ -88,6 +103,73 @@ pub(in crate::kernel) fn blocks_of_given_up_folds<'a>(
         }
     }
     blocks
+}
+
+/// TRIAL ONLY: the allocations a plain body owns at pointers its own cells
+/// hold. A resource already open on the way down is not opened again.
+fn blocks_through_cells(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    blocks: &mut Vec<(Address, AllocationSize)>,
+) {
+    let mut pending = vec![(fact.clone(), BTreeSet::new())];
+    while let Some((fact, mut inside)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some((pointer, bytes)) = fact.allocation_size() {
+            blocks.push((pointer.address().clone(), bytes));
+            continue;
+        }
+        let (name, arguments) = match fact.resource() {
+            Resource::Composite { name, arguments } => (name, arguments),
+            Resource::Instance(_) => {
+                for owned in instance_body_with_children(&fact, definitions, state, assumptions) {
+                    if owned.is_own() && !matches!(owned.resource(), Resource::Instance(_)) {
+                        pending.push((owned, inside.clone()));
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(definition) = composite_definition(definitions, name) else {
+            continue;
+        };
+        if !inside.insert(name.clone()) {
+            continue;
+        }
+        let mut evaluation = ExecutionState::at_state(state);
+        for (parameter, value) in definition.parameters.iter().zip(arguments.iter()) {
+            if let Some(value) = value.as_program_value() {
+                evaluation.locals.set_typed(
+                    parameter.binding_name().clone(),
+                    value.clone(),
+                    parameter.program_type(),
+                );
+            }
+        }
+        let mut body = ResourceContext::new_with_equalities(assumptions);
+        for memory in [true, false] {
+            for clause in &definition.contains {
+                if matches!(clause.term(), ResourceTerm::Memory(_)) != memory {
+                    continue;
+                }
+                evaluation.resources = body.clone();
+                let mut budget = ExecutionBudget::beside_live_state();
+                if let Ok(Ok(owned)) =
+                    evaluate_function_resource_spec(&evaluation, clause, assumptions, &mut budget)
+                    && owned.is_own()
+                {
+                    if memory {
+                        body = body.unchecked_with_facts([owned]);
+                    } else {
+                        pending.push((owned, inside.clone()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A resource a fold owns: its name, the arguments that are values of the
@@ -248,6 +330,111 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         })
     });
     blocks
+}
+
+/// Those of `blocks` that `held` does not show to be owned still: no allocation
+/// and no fold owns a block at a pointer the path proves equal. One lookup for
+/// each block and each clause of the folds read.
+pub(in crate::kernel) fn blocks_not_shown_held<'a>(
+    mut blocks: Vec<(Address, AllocationSize)>,
+    held: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let (tokens, folds): (Vec<_>, Vec<_>) = held
+        .into_iter()
+        .filter(|fact| fact.is_own())
+        .partition(|fact| fact.allocation_size().is_some());
+    let mut owned = blocks_of_folds(folds, true, definitions, state, assumptions);
+    owned.extend(tokens.iter().filter_map(|fact| {
+        let (pointer, bytes) = fact.allocation_size()?;
+        Some((pointer.address().clone(), bytes))
+    }));
+    // Registering an address may join classes, so every class is read after.
+    let graph = &assumptions.equality_graph;
+    let register = |(pointer, _): &(Address, AllocationSize)| {
+        crate::instrumentation::record_deterministic_work(1);
+        graph.register_address(pointer)
+    };
+    let owned: Vec<_> = owned.iter().map(register).collect();
+    let mut asked = blocks.iter().map(register).collect::<Vec<_>>().into_iter();
+    let owned: BTreeSet<_> = owned
+        .into_iter()
+        .map(|address| graph.address_class(address))
+        .collect();
+    blocks.retain(|_| {
+        asked
+            .next()
+            .is_some_and(|address| !owned.contains(&graph.address_class(address)))
+    });
+    blocks
+}
+
+/// TRIAL ONLY: `assumptions` with the facts plain folded bodies state.
+pub(in crate::kernel) fn with_fold_facts<'a>(
+    mut assumptions: PureFactContext,
+    folds: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+) -> PureFactContext {
+    if std::env::var_os("TRIAL437").is_none() {
+        return assumptions;
+    }
+    for fact in folds.into_iter().filter(|fact| fact.is_own()) {
+        let Resource::Instance(instance) = fact.resource() else {
+            continue;
+        };
+        let Some(definition) =
+            composite_definition(definitions, instance.name()).filter(|definition| {
+                definition.matched.is_none()
+                    && definition.witnesses.is_empty()
+                    && definition.condition.is_none()
+            })
+        else {
+            continue;
+        };
+        let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition) else {
+            continue;
+        };
+        evaluation.resources = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_facts(
+                instance_body_with_children(fact, definitions, state, &assumptions)
+                    .into_iter()
+                    .filter(|fact| matches!(fact.resource(), Resource::Memory(_))),
+            );
+        let mut body = assumptions
+            .clone()
+            .allow_symbolic_contract_loads()
+            .prefer_symbolic_external_loads();
+        for range in evaluation
+            .resources
+            .facts()
+            .iter()
+            .filter_map(ResourceFact::memory_range)
+        {
+            body =
+                body.assume_proposition(range.loadable_fact(state.memory(), state.memory_point()));
+        }
+        for clause in &definition.facts {
+            let mut budget = ExecutionBudget::beside_live_state();
+            if let Ok((records, _)) = lower_selected_resource_body_clauses(
+                &evaluation,
+                std::slice::from_ref(clause),
+                None,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &body,
+                None,
+                &mut budget,
+            ) {
+                for record in records {
+                    assumptions = assumptions.assume_proposition(record.proposition);
+                }
+            }
+        }
+    }
+    assumptions
 }
 
 impl ExecutionState {

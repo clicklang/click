@@ -1709,8 +1709,9 @@ impl LoopExitFacts {
 }
 
 /// The blocks the loop's folds could own where it was entered, if a pass freed
-/// something and nothing `exit` holds could own them: a loop that frees a list
-/// moves its fold past the first node.
+/// something and nothing `exit` holds is known to own them: a loop that frees a
+/// list moves its fold past the first node, and one that renews a block holds
+/// another one after it.
 fn blocks_given_up_at_exit(
     head: &LoopHead,
     definitions: &[CompositeResourceDefinition],
@@ -1728,8 +1729,9 @@ fn blocks_given_up_at_exit(
     // What the loop never touched is held at the same occurrence still, beside
     // the folds the loop was given.
     let entered = head.entry.resources();
-    let given_up = super::functions::blocks_of_given_up_folds(
+    let given_up = super::functions::blocks_of_folds(
         entered.facts_added_since(exit.resources()),
+        true,
         definitions,
         &head.entry,
         assumptions,
@@ -1739,10 +1741,14 @@ fn blocks_given_up_at_exit(
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-    super::functions::blocks_left_unowned(
+    use super::functions::with_fold_facts;
+    let before = entered.facts_added_since(exit.resources());
+    let at_exit = with_fold_facts(at_exit, before, definitions, &head.entry);
+    let after = exit.resources().facts_added_since(entered);
+    let at_exit = with_fold_facts(at_exit, after, definitions, exit);
+    super::functions::blocks_not_shown_held(
         given_up,
         exit.resources().facts_added_since(entered),
-        entered,
         definitions,
         exit,
         &at_exit,
