@@ -7,14 +7,15 @@ After a loop or an `if`, Click knows a local that was assigned there only as som
 - **Joins.** A local is treated the same way when an arm of a branch leaves a new block in it, or when one of the ways out of a loop does.
 
 Correct programs newly refused, when the older pointer is not known to be live or null:
-- A loop where a second local takes an older pointer, as in `w = m; z = r;`, with `z == r` afterwards.
+- A loop where one local takes the new block and another an older pointer, as in `w = m; z = r;`, with `z == r` afterwards.
+- A loop that makes a local's pointer from an integer, even an older pointer's, as in `l = (uintptr_t)r; z = (int *)l;`, while a new block exists.
 - A loop that puts the new block in a global, followed by comparing a pointer read from memory afterwards.
 - Two locals that may each be the new block or an older one, compared with each other.
 
-Any one of these fixes the first two:
+Any one of these fixes the first three:
 1. Say in the contract that the older pointer's object is still there, as `views r[0..1]` does.
-2. Say in the loop which pointer the local holds, as `invariant z == r` does (first form).
-3. Read the pointer before the loop (second form).
+2. Say in the loop which pointer the local holds, as `invariant z == r` does (first two forms).
+3. Read the pointer before the loop (third form).
 
 The look back over earlier stores now passes the step that records these marks. That step changes no byte; a call that writes has a step of its own.
 
