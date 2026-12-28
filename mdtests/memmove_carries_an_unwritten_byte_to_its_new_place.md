@@ -19,5 +19,5 @@ void f(uint8* o) { consumes o[0..9]; produces by(o, 9); ensures 0 == 0; } by { s
 ```
 
 ```expect
-fail: has not initialized every byte of it
+fail: representation copy with a possibly uninitialized source
 ```
