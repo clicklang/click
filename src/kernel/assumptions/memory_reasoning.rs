@@ -6119,6 +6119,28 @@ impl PureFactContext {
         )
     }
 
+    /// Whether address arithmetic can place `pointer` against `range`: they
+    /// share a variable, or a fact held here may relate the scalar the
+    /// pointer is based at to another ([`Self::may_relate_scalar_address`]).
+    fn may_order_against_range(&self, pointer: &Address, range: &MemoryRange) -> bool {
+        if pointer.base != range.base.base {
+            return true;
+        }
+        let Some(variable) = crate::kernel::primitives::memory_base_variable(pointer) else {
+            return true;
+        };
+        if self.may_relate_scalar_address(variable) {
+            return true;
+        }
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::variable_collection::collect_memory_range_bitvector_variables(
+            range,
+            &mut variables,
+        );
+        crate::instrumentation::record_deterministic_work(variables.len());
+        variables.contains(&variable)
+    }
+
     /// The armed compositions with their composites definitionally expanded,
     /// for frame evidence only.
     ///
@@ -6230,11 +6252,17 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, proposition);
             return true;
         }
-        if let Some(index) = self.direct_pointer_element_index_from_base_with_width(
-            pointer,
-            &range.base,
-            range.element_width(),
-        ) {
+        // The arithmetic below orders the access against the range, which
+        // takes a fact or a variable they share. Beside an access that has
+        // neither, each question is a search that can only miss.
+        let comparable = self.may_order_against_range(pointer, range);
+        if comparable
+            && let Some(index) = self.direct_pointer_element_index_from_base_with_width(
+                pointer,
+                &range.base,
+                range.element_width(),
+            )
+        {
             // Literal constants first; otherwise resolve each bound through
             // equality facts with per-load state bridging, so a range
             // like data[split..split+1] with split provably 1 proves
@@ -6306,7 +6334,8 @@ impl PureFactContext {
         // attempt costs two decisions. It shows that the range begins after
         // this address, a gap of one element, so it clears an access only as
         // wide as an element: byte 3 of an `int` is after its address.
-        if bytes <= range.element_width()
+        if comparable
+            && bytes <= range.element_width()
             && let OffsetView::Add(left, right) = range.base.offset.view()
         {
             let forward_offset = if self.decide_boolean_operand(

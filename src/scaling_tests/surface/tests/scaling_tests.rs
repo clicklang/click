@@ -14177,3 +14177,41 @@ fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
         assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
     }
 }
+
+/// A call that writes at a symbolic place in one buffer keeps the cells of
+/// another. No fact places the two buffers, so each kept cell asks what is
+/// known to be separate and never starts an order search.
+#[test]
+fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |size: usize| {
+        let c_source = "void g(unsigned char *p);\n\
+             int f(unsigned char *p, unsigned char *q, int k) { g(p + (k + 14)); return 0; }\n";
+        let source = format!(
+            r#"verifying "call.c";
+extern void g(uint8* p) {{ consumes p[0..1]; produces uninitialized(p[0..1]); }}
+int32 f(uint8* p, uint8* q, int32 k) {{
+    consumes p[0..24];
+    views q[0..{size}];
+    requires 0 <= k and k <= 3;
+    ensures 0 == 0;
+}} by {{ step(); step_until(function.exit); close(); }}
+"#
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("call.c", c_source)]));
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        work
+    };
+    // The first size only warms what the session keeps.
+    let samples = [4, 8, 16, 32, 64].map(measure);
+    eprintln!("call beside viewed cells: {samples:?}");
+    let grown = |from: usize| samples[from + 1] - samples[from];
+    for from in [1, 2] {
+        // Twice as many more cells cost about twice as much more work.
+        assert!(grown(from + 1) * 10 <= grown(from) * 22, "{samples:?}");
+    }
+    // Asking the separation facts about a cell costs under 5,000 units over
+    // the step's two preparations. An order search for each cost 25,000.
+    assert!(grown(3) <= 32 * 8_000, "{samples:?}");
+}
