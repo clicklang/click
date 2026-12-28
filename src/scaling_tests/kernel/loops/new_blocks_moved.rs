@@ -38,7 +38,7 @@ fn asking_whether_a_loop_moves_a_new_block_is_linear_in_the_body() {
             value: variable("z0"),
         };
         for index in 0..links {
-            let next = variable(&format!("z{}", index + 1));
+            let next = variable(format!("z{}", index + 1));
             let assign = crate::kernel::program_assign(format!("z{index}"), next);
             body = ProgramStatement::seq(std::sync::Arc::new(body), std::sync::Arc::new(assign));
         }
