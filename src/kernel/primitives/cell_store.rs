@@ -1243,6 +1243,7 @@ pub(crate) struct CellStore {
     pointer_reachable_index: std::sync::Mutex<Option<PointerReachableIndex>>,
     parameter_partition_index: std::sync::Mutex<Option<ParameterPartitionIndex>>,
     unheld_index: std::sync::Mutex<Option<UnheldIndex>>,
+    unheld_written_index: std::sync::Mutex<Option<UnheldWrittenIndex>>,
 }
 
 /// Entries of one kind, each filed under the held fact that alone keeps it, or
@@ -1313,6 +1314,19 @@ struct UnheldIndex {
     composites: HashedOrdMap<crate::kernel::ResourceFact, usize>,
     cells: HeldEntries<Address>,
     runs: HeldEntries<RunKey>,
+}
+
+/// [`UnheldIndex`] for the record of written bytes, less the locals whose
+/// address is never taken, which no memory the caller handed over can hold.
+#[derive(Clone, Default)]
+struct UnheldWrittenIndex {
+    generation: u64,
+    bytes: HashedOrdMap<Address, u32>,
+    bits: HashedOrdMap<Address, super::initialized_bytes::PartialByte>,
+    memory_facts: HashedOrdMap<crate::kernel::ResourceFact, ()>,
+    composites: HashedOrdMap<crate::kernel::ResourceFact, usize>,
+    byte_entries: HeldEntries<Address>,
+    bit_entries: HeldEntries<Address>,
 }
 
 #[derive(Clone)]
@@ -1462,6 +1476,9 @@ impl Clone for CellStore {
                 self.parameter_partition_index.lock().unwrap().clone(),
             ),
             unheld_index: std::sync::Mutex::new(self.unheld_index.lock().unwrap().clone()),
+            unheld_written_index: std::sync::Mutex::new(
+                self.unheld_written_index.lock().unwrap().clone(),
+            ),
         }
     }
 }
@@ -1938,6 +1955,91 @@ impl CellStore {
         index.composites = resources.owned_composite_facts().clone();
         *guard = Some(index.clone());
         index
+    }
+
+    /// The entries of `written` that nothing `kept` holds covers by its written
+    /// address, with the bytes of each: whole runs, then partly written bytes.
+    /// Costs what changed since this store's lineage last asked, and the
+    /// entries returned.
+    pub(super) fn unheld_written(
+        &self,
+        written: &super::initialized_bytes::InitializedBytes,
+        kept: &super::memory_state::CallKeptOwnership,
+    ) -> (Vec<(Address, u32)>, Vec<Address>) {
+        let generation = super::memory_state::never_address_taken_generation();
+        let resources = kept.residual();
+        let mut guard = self.unheld_written_index.lock().unwrap();
+        let mut index = guard
+            .take()
+            .filter(|index| index.generation == generation)
+            .unwrap_or_else(|| UnheldWrittenIndex {
+                generation,
+                ..Default::default()
+            });
+        let (bytes, bits) = (written.as_map(), written.partial_map());
+        let mut byte_keys = index
+            .byte_entries
+            .unheld
+            .keys()
+            .cloned()
+            .chain(index.bytes.diff(bytes).map(|change| change.key().clone()))
+            .collect::<BTreeSet<_>>();
+        let mut bit_keys = index
+            .bit_entries
+            .unheld
+            .keys()
+            .cloned()
+            .chain(index.bits.diff(bits).map(|change| change.key().clone()))
+            .collect::<BTreeSet<_>>();
+        let mut release = |fact: &crate::kernel::ResourceFact| {
+            crate::instrumentation::record_deterministic_work(1);
+            byte_keys.extend(index.byte_entries.held_by(fact));
+            bit_keys.extend(index.bit_entries.held_by(fact));
+        };
+        for change in index.memory_facts.diff(resources.memory_input_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
+        for change in index.composites.diff(resources.owned_composite_facts()) {
+            if let HashedOrdMapChange::Removed(fact) = change {
+                release(fact);
+            }
+        }
+        let refile = |entries: &mut HeldEntries<Address>, key: Address, length: Option<u32>| {
+            crate::instrumentation::record_deterministic_work(1);
+            match length.filter(|_| !super::block_is_never_address_taken_local(&key.base)) {
+                Some(length) => {
+                    let extent = crate::kernel::AccessExtent::Bytes(length);
+                    let holder = kept.structural_holder(&key, extent);
+                    entries.file(key, holder);
+                }
+                None => entries.remove(&key),
+            }
+        };
+        for key in byte_keys {
+            let length = bytes.get(&key).copied();
+            refile(&mut index.byte_entries, key, length);
+        }
+        for key in bit_keys {
+            let length = bits.get(&key).map(|_| 1);
+            refile(&mut index.bit_entries, key, length);
+        }
+        index.bytes = bytes.clone();
+        index.bits = bits.clone();
+        index.memory_facts = resources.memory_input_facts().clone();
+        index.composites = resources.owned_composite_facts().clone();
+        let unheld = (
+            index
+                .byte_entries
+                .unheld
+                .keys()
+                .map(|key| (key.clone(), *bytes.get(key).expect("filed entry")))
+                .collect(),
+            index.bit_entries.unheld.keys().cloned().collect(),
+        );
+        *guard = Some(index);
+        unheld
     }
 
     /// Select concrete cells outside proven byte gaps and, when the call

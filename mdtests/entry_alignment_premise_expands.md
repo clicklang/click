@@ -99,7 +99,7 @@ resource arena_initialized_access(
     initialized: int32
 ) {
     if initialized == 1 {
-        owns data[0..capacity];
+        owns uninitialized(data[0..capacity]);
         owns occupied[0..capacity];
     }
 }
@@ -245,6 +245,9 @@ int32 arena_init(struct arena* arena, int32 capacity) {
         invariant 0 <= i and i <= capacity;
         invariant forall (k: int32) {
             0 <= k and k < i implies occupied[k] == 0
+        };
+        invariant forall (k: int32) {
+            0 <= k and k < i implies defined(occupied[k])
         };
         owns occupied[0..capacity];
 

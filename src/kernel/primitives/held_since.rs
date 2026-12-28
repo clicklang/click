@@ -545,7 +545,7 @@ impl ExecutionState {
         HeldRecord(self.held_since.clone())
     }
 
-    fn live_held_since(&self) -> Option<&Arc<HeldSince>> {
+    pub(super) fn live_held_since(&self) -> Option<&Arc<HeldSince>> {
         self.held_since.as_ref().filter(|record| {
             !self.has_staged_steps()
                 && record.reached.1.is_some()

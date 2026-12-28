@@ -2634,7 +2634,8 @@ that its bytes are initialized. The callee may observe its
 [representation](#object-representations) or pass it to another raw view.
 An ordinary load still needs evidence of initialization
 (`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
-`views`, `owns`, `consumes` and `produces` clauses accept the form. The generated
+`views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
+clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
 
@@ -2645,6 +2646,23 @@ guarantee a caller must treat the raw output as possibly unwritten, even
 if it had a value before the call
 (`mdtests/representation_weakened_output.md`). A function that only
 borrows a raw output still has to preserve prior initialization.
+
+A resource body follows the same rule. `owns p[a..b]` in a body holds written
+bytes: `fold` refuses it until every byte is written, as does `create` of an
+authorized member, and whoever unfolds the resource may read them. A body whose range may hold unwritten bytes, such as
+the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
+unfolding it gives no right to read them. That holds however late a guard of
+the body is settled
+(`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`), and for a call
+that borrows the bytes from the folded resource
+(`mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md`).
+
+Folding does not forget what the function wrote, so a function that folds and
+unfolds its own resource may still read those bytes. Handing the folded
+resource over does forget it: after a call, a loop, a mutex, or a publication
+had the resource, its body is all the function knows about the bytes
+(`mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md`,
+`mdtests/a_write_does_not_survive_a_mutex_that_took_its_resource.md`).
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to

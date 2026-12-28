@@ -16,6 +16,7 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 function.contract_interface(),
                 &[],
+                &ResourceContext::new(),
                 &mut post_state,
                 &assumptions,
                 &mut budget,
@@ -144,15 +145,29 @@ fn unwritten_overlap_ignores_other_blocks_and_unrelated_equalities() {
     }
 }
 
+/// Without an equality about the pointer itself, the objects of every other
+/// parameter are left out by the index on their root pointers.
 #[test]
-fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
-    for work in [
-        [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1)),
-        [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1)),
-    ] {
-        assert!(work[1] > work[0], "{work:?}");
-        assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
+fn unwritten_overlap_ignores_objects_under_unrelated_parameters() {
+    for unrelated in [0, 4] {
+        let small = unwritten_overlap_work(1, 1, 0, unrelated);
+        for size in [8, 32, 128, 512] {
+            assert_eq!(
+                unwritten_overlap_work(1, size, 0, unrelated),
+                small,
+                "{size}"
+            );
+        }
     }
+}
+
+#[test]
+fn unwritten_overlap_is_linear_in_its_equality_chain_alone() {
+    let block = [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1));
+    assert!(block.iter().all(|work| *work == block[0]), "{block:?}");
+    let work = [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1));
+    assert!(work[1] > work[0], "{work:?}");
+    assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -210,9 +225,11 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
             .assume_condition_field(StoredConditionTerm::address_equal(&previous, &next), true);
         previous = next;
     }
+    // The walk of the objects itself, which the read below repeats once.
     let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
-        memory.may_read_uninitialized_object(&pointer, 4)
+        memory.any_unwritten_object_meets(&pointer, 4, |_, _, by_spelling| by_spelling)
     });
+    assert_eq!(memory.may_read_uninitialized_object(&pointer, 4), spelled);
     let authority = match place {
         UnwrittenPlace::OtherParameter => {
             clauses.designated_memory_read(&pointer, None, 4, &assumptions)
@@ -224,6 +241,35 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     });
     assert!(!spelled && !meets);
     [before, after]
+}
+
+/// By the address's spelling alone, a read looks up only the parts of its own
+/// sum, whichever pointers the unwritten objects are under.
+#[test]
+fn a_read_by_spelling_ignores_unwritten_objects_it_is_not_computed_from() {
+    let mut samples = Vec::new();
+    for objects in [1, 8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_address(990_000);
+        let mut memory = SymbolicMemory::new();
+        for index in 1..=objects {
+            memory = memory
+                .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4)
+                .with_uninitialized_object(pointer.offset_by_bytes(index * 4), 4);
+        }
+        let ((before, inside), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                memory.may_read_uninitialized_object(&pointer, 4),
+                memory.may_read_uninitialized_object(&pointer.offset_by_bytes(4), 4),
+            )
+        });
+        assert!(!before && inside);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
 }
 
 #[test]
@@ -377,6 +423,378 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
     }
 }
 
+/// `p[4 * index..4 * index + 3]`, claimed written.
+fn claimed_piece(index: i32) -> MemoryRange {
+    MemoryRange::new(
+        parameter_address(990_000),
+        &crate::kernel::test_terms::int32_literal(4 * index as u32),
+        &crate::kernel::test_terms::int32_literal(4 * index as u32 + 3),
+    )
+    .claimed_written(true)
+}
+
+fn holding_claimed_pieces(count: i32) -> ExecutionState {
+    let resources = (0..count).fold(ResourceContext::new(), |resources, index| {
+        resources
+            .try_compose_with_fact(
+                ResourceFact::own_memory(claimed_piece(index)),
+                &PureFactContext::new(),
+            )
+            .unwrap()
+    });
+    ExecutionState::new().with_resource_context(resources)
+}
+
+#[test]
+fn a_written_claim_is_found_beside_any_number_over_the_same_base() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = holding_claimed_pieces(count);
+        let assumptions = PureFactContext::new();
+        let last = claimed_piece(count - 1);
+        let past = claimed_piece(count);
+        let ((held, missed), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                held_range_is_written(&state, &last, &assumptions),
+                held_range_is_written(&state, &past, &assumptions),
+            )
+        });
+        assert!(held && !missed);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+/// A range split by calls is followed piece by piece, a fixed number of them.
+#[test]
+fn a_range_held_in_written_pieces_is_followed_a_bounded_way() {
+    let literal = crate::kernel::test_terms::int32_literal;
+    let elements = |start: i32, end: i32| {
+        MemoryRange::new(
+            parameter_address(990_000),
+            &literal(start as u32),
+            &literal(end as u32),
+        )
+        .claimed_written(true)
+    };
+    let follow = |count: i32, unwritten: Option<i32>| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pieces = (0..count).map(|index| {
+            ResourceFact::own_memory(
+                elements(index, index + 1).claimed_written(unwritten != Some(index)),
+            )
+        });
+        let resources = ResourceContext::new().unchecked_with_facts(pieces);
+        let state = ExecutionState::new().with_resource_context(resources);
+        crate::instrumentation::measure_deterministic_work(|| {
+            held_range_is_written(&state, &elements(0, count), &PureFactContext::new())
+        })
+    };
+    assert!(follow(1, None).0 && follow(3, None).0 && follow(8, None).0);
+    for missing in 0..3 {
+        assert!(!follow(3, Some(missing)).0, "{missing}");
+    }
+    let samples = [16, 64, 256, 1024].map(|count| {
+        let (written, work) = follow(count, None);
+        assert!(!written);
+        work
+    });
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+/// A call that borrows `count` pieces, every other one written, visits each
+/// once and gives back a bounded number of windows, all of them written.
+#[test]
+fn borrowing_many_pieces_visits_each_once() {
+    let samples = [8, 32, 128, 512].map(|count: i32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = parameter_address(995_000);
+        let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+        let range =
+            |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
+        let pieces = (0..count)
+            .map(|index| {
+                ResourceFact::own_memory(range(index, index + 1).claimed_written(index % 2 == 0))
+            })
+            .collect::<Vec<_>>();
+        let whole = ResourceFact::own_memory(range(0, count));
+        let assumptions = PureFactContext::new();
+        let (borrowed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::primitives::borrowed_with_claims_of_pieces(
+                &whole,
+                pieces.iter(),
+                &assumptions,
+            )
+        });
+        let borrowed = borrowed.expect("some pieces are written");
+        let windows = borrowed.memory_range().unwrap().claimed_windows();
+        let windows = windows.map(ResourceFact::own_memory).collect::<Vec<_>>();
+        assert!((1..=4).contains(&windows.len()), "{windows:?}");
+        assert!(
+            windows
+                .iter()
+                .all(|window| pieces.iter().step_by(2).any(|piece| piece == window))
+        );
+        work / count as usize
+    });
+    assert!(
+        samples.iter().all(|&each| each <= samples[0] + 1),
+        "{samples:?}"
+    );
+}
+
+/// `p[0..12]` in three written pieces, the middle one held as `(p + i)[0..count]`
+/// with `i` the constant 3, beside `unrelated` clauses and unwritten objects over
+/// other parameters. Answers by the clauses alone, and as a `fold` would.
+fn moving_piece_is_written(unrelated: u32, count: i32, claimed: bool) -> ([bool; 2], usize) {
+    let _session = crate::kernel::VerificationSession::enter();
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let base = parameter_address(990_000);
+    let whole = MemoryRange::new(base.clone(), &literal(0), &literal(12)).claimed_written(true);
+    let piece = |start: i32, end: i32| {
+        MemoryRange::new(base.clone(), &literal(start), &literal(end)).claimed_written(true)
+    };
+    let moving = MemoryRange::new(base.offset_by_bytes(3 * 4), &literal(0), &literal(count));
+    let others = (0..unrelated).map(|index| {
+        MemoryRange::new(
+            parameter_address(1_000_000 + u64::from(index)),
+            &literal(0),
+            &literal(2),
+        )
+    });
+    let resources = ResourceContext::new().unchecked_with_facts(
+        [
+            piece(0, 3),
+            moving.claimed_written(claimed),
+            piece(3 + count.max(0), 12),
+        ]
+        .into_iter()
+        .chain(others)
+        .map(ResourceFact::own_memory),
+    );
+    // Under an unwritten object, so only the clauses can say what is written.
+    let mut memory = SymbolicMemory::new().with_uninitialized_object(base, 48);
+    for index in 0..unrelated {
+        memory =
+            memory.with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 8);
+    }
+    let state = ExecutionState::new()
+        .with_resource_context(resources)
+        .with_memory(memory);
+    let assumptions = PureFactContext::new();
+    crate::instrumentation::measure_deterministic_work(|| {
+        [
+            held_range_is_written(&state, &whole, &assumptions),
+            clause_can_be_folded_as_written(&state, &whole, &[], &assumptions),
+        ]
+    })
+}
+
+/// A loop body leaves such pieces at its back edge.
+#[test]
+fn a_moving_piece_is_followed_beside_any_number_of_other_clauses() {
+    for count in [1, 2, 5] {
+        assert_eq!(moving_piece_is_written(2, count, true).0, [true; 2]);
+        assert_eq!(moving_piece_is_written(2, count, false).0, [false; 2]);
+    }
+    // An empty piece ends where it starts; one of negative length shows nothing.
+    assert_eq!(moving_piece_is_written(2, 0, false).0, [true; 2]);
+    let samples = [8, 32, 128, 512].map(|unrelated| moving_piece_is_written(unrelated, 2, true).1);
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+/// The loop head holds `p[count]` and `count` bytes before it as unwritten,
+/// each an object of its own. A pass that marks all of those again under other
+/// extents adds nothing; one that also leaves `p[count + 1]` unwritten does,
+/// although the range it lies in already had unwritten bytes.
+#[test]
+fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
+    let literal = |value: u32| crate::kernel::test_terms::int32_literal(value);
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = parameter_address(990_000);
+        let at = |index: u32| base.offset_by_bytes(index);
+        let whole =
+            MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
+        let head = (0..=count).fold(SymbolicMemory::new(), |memory, index| {
+            memory.with_uninitialized_object(at(index), 1)
+        });
+        let pass = (0..count / 2).fold(head.clone(), |memory, index| {
+            memory.with_uninitialized_object(at(index * 2), 2)
+        });
+        let pass = (0..count / 4).fold(pass, |memory, index| {
+            memory.with_uninitialized_object(at(index * 4 + 1), 3)
+        });
+        let more = pass.clone().with_uninitialized_object(at(count + 1), 1);
+        let state = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_resource_context(
+                    ResourceContext::new()
+                        .unchecked_with_facts([ResourceFact::own_memory(whole.clone())]),
+                )
+                .with_memory(memory)
+        };
+        let (head, pass, more) = (state(head), state(pass), state(more));
+        let assumptions = PureFactContext::new();
+        let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
+            [&pass, &more].map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
+        });
+        assert_eq!(answers, [true, false], "{count}");
+        samples.push((count as usize, work));
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|(count, work)| *work <= count * 12 + 256),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn a_join_compares_only_the_clauses_an_arm_changed() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = holding_claimed_pieces(count);
+        let assumptions = PureFactContext::new();
+        let first = claimed_piece(0);
+        let refolded = |claimed: bool| {
+            let piece = ResourceFact::own_memory(first.clone().claimed_written(claimed));
+            let resources = state
+                .resources()
+                .clone()
+                .without_fact_incrementally(&piece, &assumptions)
+                .unwrap()
+                .try_compose_with_fact(piece, &assumptions)
+                .unwrap();
+            state.clone().with_resource_context(resources)
+        };
+        let (kept, dropped) = (refolded(true), refolded(false));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let joined = state.clone().with_claims_every_arm_makes(&[&state, &kept]);
+            assert!(held_range_is_written(&joined, &first, &assumptions));
+            // The clauses are equal; only what they claim differs.
+            let joined = state
+                .clone()
+                .with_claims_every_arm_makes(&[&state, &dropped]);
+            assert!(!held_range_is_written(&joined, &first, &assumptions));
+            // An interface join keeps the clause and drops the claim alone.
+            for (other, claimed) in [(&kept, true), (&dropped, false)] {
+                let common = state.resources().clone();
+                let common = common.without_claims_only_of(state.resources(), other.resources());
+                let joined = state.clone().with_resource_context(common);
+                assert_eq!(
+                    held_range_is_written(&joined, &first, &assumptions),
+                    claimed
+                );
+                assert!(held_range_is_written(
+                    &joined,
+                    &claimed_piece(1),
+                    &assumptions
+                ));
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+        "{samples:?}"
+    );
+}
+
+/// Two arms own one range, one of them in three pieces, beside `count` other
+/// ranges, over the same base or over their own.
+#[test]
+fn a_join_names_a_split_range_alike_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| ResourceFact::own_memory(range(base, start, end));
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let others = ResourceContext::new().unchecked_with_facts(others);
+            let split = [own(980_000, 0, 1), own(980_000, 1, 2), own(980_000, 2, 3)];
+            let whole = others.clone().unchecked_with_facts([own(980_000, 0, 3)]);
+            let pieces = others.unchecked_with_facts(split.clone());
+            assert_eq!(pieces.exact_count(&own(980_000, 0, 3)), 0);
+            let facts = [own(980_000, 0, 3)].into_iter().chain(split);
+            let facts = facts.collect::<Vec<_>>();
+            let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+                pieces
+                    .with_pieces_joined_beside(facts.iter(), &assumptions)
+                    .restated_as(&whole, facts.iter(), &assumptions)
+            });
+            assert_eq!(joined.exact_count(&own(980_000, 0, 3)), 1);
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
+}
+
+/// Opening one held resource drops its own view, beside `count` others.
+#[test]
+fn opening_a_body_drops_only_the_views_projected_from_it() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let member = ResourceFact::own(Resource::Composite {
+            name: "buffer".to_owned(),
+            arguments: ResourceArguments::default(),
+        });
+        let others = (1..=count).map(|index| ResourceFact::view_memory(claimed_piece(index)));
+        let resources = ResourceContext::new()
+            .unchecked_with_facts(others)
+            .unchecked_with_fact(member.clone());
+        let occurrence = resources.first_exact_occurrence(&member).unwrap();
+        let projected = ResourceFact::view_memory(claimed_piece(0));
+        let resources = resources.unchecked_with_supported_facts_from_occurrence(
+            occurrence,
+            &member,
+            [projected],
+        );
+        let views = |resources: &ResourceContext| {
+            let ranges = resources.iter().filter_map(ResourceFact::memory_range);
+            ranges.count()
+        };
+        assert_eq!(views(&resources), count as usize + 1);
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources.without_views_an_open_body_supplies(&member, [], &PureFactContext::new())
+        });
+        assert_eq!(views(&opened), count as usize);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}
+
 /// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`
 /// unwritten ranges of unknown length under other pointers, each held with
 /// `beside` more clauses of its own pointer.
@@ -491,9 +909,9 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
     let four = KernelTerm::int32_literal(4);
     let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
     let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
-        held.is_unwritten_clause(&start, &rest)
+        held.whole_unwritten_clause(&start, &rest).is_some()
             && held.unwritten_clause_supplies(&start, &buffer, &assumptions)
-            && !held.is_unwritten_clause(&start, &cell)
+            && held.whole_unwritten_clause(&start, &cell).is_none()
             && !held.unwritten_clause_supplies(&start, &cell, &assumptions)
     });
     assert!(holds, "{unrelated} unrelated");
@@ -638,6 +1056,161 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
         );
         assert_eq!(second, small[2], "{records}");
     }
+}
+
+/// What the caller still holds stays written across calls that take memory no
+/// clause names. Each record is placed once; a later call visits only what
+/// changed since.
+#[test]
+fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
+    let unnamed = [MemoryRange::unnamed_footprint()];
+    let work = |records: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let object = |index: u32| parameter_address(1_000_000 + u64::from(index));
+        let written = |memory: SymbolicMemory, index: u32| {
+            memory
+                .with_uninitialized_object(object(index), 4)
+                .with_initialized_object(&object(index), 4)
+        };
+        let mut memory = (0..records).fold(SymbolicMemory::new(), written);
+        let held = (0..=records).map(|index| {
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                object(index),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
+                4,
+            ))
+        });
+        let kept = super::call_kept_ownership(
+            &ResourceContext::new().unchecked_with_facts(held.collect::<Vec<_>>()),
+            &Arc::from([]),
+            &assumptions,
+        );
+        let forget = |memory: &mut SymbolicMemory| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                memory.forget_written_ranges(unnamed.iter(), Some(&kept), &assumptions)
+            })
+        };
+        let first = forget(&mut memory);
+        let again = forget(&mut memory);
+        // One more held record, and one that is given away.
+        memory = written(memory, records);
+        memory = written(memory, records + 1);
+        let changed = forget(&mut memory);
+        assert!(!first.0 && !again.0 && changed.0);
+        assert!(memory.has_initialized_bytes_under(&object(0), 4, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(records), 4, &assumptions));
+        assert!(!memory.has_initialized_bytes_under(&object(records + 1), 4, &assumptions));
+        [first.1, again.1, changed.1]
+    };
+    let small = work(8);
+    for records in [32, 128, 512] {
+        let [first, again, changed] = work(records);
+        assert!(
+            first <= small[0] * (records as usize / 8) + 64,
+            "{records}: {first}, {small:?}"
+        );
+        // One path of a balanced map, which grows by a level or two.
+        assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
+        assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+    }
+}
+
+/// An unfold records what each folded child claims. The whole proof over C
+/// source runs nightly, as
+/// `unfolding_children_with_unwritten_parts_scales_near_linearly`.
+#[test]
+fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
+    let definitions = [CompositeResourceDefinition::new(
+        "raw",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![uninitialized_cell_spec()],
+        vec![],
+    )];
+    let assumptions = PureFactContext::new();
+    let work = |children: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let addresses = (0..children).map(|index| parameter_address(1_000_000 + index));
+        let children: Vec<_> = addresses
+            .clone()
+            .map(|address| {
+                ResourceFact::own(Resource::Composite {
+                    name: "raw".into(),
+                    arguments: vec![crate::kernel::test_terms::int32_pointer(address).into()]
+                        .into(),
+                })
+            })
+            .collect();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(children.iter().cloned()),
+        );
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_folded_body_initialization(
+                state,
+                children.iter(),
+                &definitions,
+                &assumptions,
+            )
+        });
+        for address in addresses {
+            assert!(opened.memory().may_read_uninitialized_object(&address, 4));
+        }
+        work
+    };
+    let samples = [8, 32, 128].map(work);
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}
+
+/// A body that states no fact is assembled from its own pieces, whatever else
+/// is held. Comparing two contexts asks this once for each folded resource.
+#[test]
+fn assembling_a_body_with_no_fact_ignores_what_else_is_held() {
+    let definitions = [CompositeResourceDefinition::new(
+        "raw",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![uninitialized_cell_spec()],
+        vec![],
+    )];
+    let samples = [8, 32, 128, 512].map(|unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let cell = |index| {
+            ResourceFact::own_memory(MemoryRange::new(
+                parameter_address(1_000_000 + index),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
+            ))
+        };
+        let held = ResourceContext::new().unchecked_with_facts((0..unrelated).map(cell));
+        let address = crate::kernel::test_terms::int32_pointer(parameter_address(1_000_000));
+        let composite = ResourceFact::own(Resource::Composite {
+            name: "raw".into(),
+            arguments: vec![address.into()].into(),
+        });
+        let state = ExecutionState::new();
+        let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assembled_composite_body_facts_hold(
+                &composite,
+                &definitions,
+                &state.program_point(),
+                &held,
+                &assumptions,
+            )
+        });
+        assert!(holds);
+        work
+    });
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
 }
 
 /// Marking the static objects a call took follows the ranges it took, not the
@@ -849,7 +1422,7 @@ fn returning_a_borrowed_range_visits_only_what_was_dropped() {
             .with_resource_context(owners);
         let assumptions = PureFactContext::new();
         let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
-            borrowed_range_keeps_initialization(&entry, &state, &range, None, &assumptions)
+            borrowed_range_keeps_initialization(&entry, &state, &range, None, &[], &assumptions)
         });
         assert!(kept);
         work
@@ -900,7 +1473,7 @@ fn a_lost_prefix_is_told_from_the_rest_whatever_else_is_known() {
         }
         let state = ExecutionState::new().with_memory(memory);
         let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
-            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &assumptions)
+            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &[], &assumptions)
         });
         assert!(kept);
         work
@@ -997,4 +1570,143 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
         values[3] - values[2] <= (values[1] - values[0]) * 6,
         "{values:?}"
     );
+}
+
+/// A loop's clause takes the claims the head makes of its bytes, from the
+/// clauses beside it and no others.
+#[test]
+fn a_loop_clause_takes_its_claims_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let lent = range(980_000, 0, 4);
+        let others = (1..=count).map(|index| {
+            ResourceFact::own_memory(range(980_000 + index, 0, 4).claimed_written(true))
+        });
+        let head = ResourceContext::new()
+            .unchecked_with_facts(others.chain([ResourceFact::own_memory(lent.clone())]))
+            .with_claimed_written(&range(980_000, 1, 4).claimed_written(true));
+        let body =
+            ResourceContext::new().unchecked_with_facts([ResourceFact::own_memory(lent.clone())]);
+        let ((body, every), work) = crate::instrumentation::measure_deterministic_work(|| {
+            body.with_every_claim_of(&head, &lent, &assumptions)
+        });
+        assert!(every);
+        let claims = |start, end| {
+            let written = ResourceFact::view_memory(range(980_000, start, end));
+            body.memory_ranges_beside(&lent).any(|held| {
+                ResourceFact::own_memory(held.clone()).claims_written(&written, &assumptions)
+            })
+        };
+        assert_eq!([claims(1, 4), claims(0, 1)], [true, false]);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+        "{samples:?}"
+    );
+}
+
+/// A loop exit drops the claims of the clauses beside a range it was lent.
+/// Where many clauses share the base it looks at none it was not told of, and
+/// says so.
+#[test]
+fn a_loop_exit_drops_claims_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| {
+                ResourceFact::own_memory(range(base, start, end).claimed_written(true))
+            };
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let facts = others.chain([own(980_000, 0, 3)]);
+            let mut frame = ResourceContext::new().unchecked_with_facts(facts);
+            let lent = [range(980_000, 0, 3), range(980_000, 1, 2)];
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                lent.each_ref()
+                    .map(|lent| frame.drop_claims_beside(lent, &assumptions))
+            });
+            let few = !same_base || count < 8;
+            assert_eq!(found, [true, few], "same base {same_base}, {count}");
+            let kept = frame.memory_ranges_beside(&lent[0]);
+            assert!(
+                kept.into_iter()
+                    .all(|kept| { *kept != lent[0] || kept.claimed_windows().next().is_none() })
+            );
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
+}
+
+/// The names equalities give bytes by an index are found from the pointer the
+/// index counts from: equalities by an index from other pointers, and written
+/// records under those, are not visited.
+#[test]
+fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_pointer() {
+    let pointer = parameter_address(990_000);
+    let work = |related: u32, unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        let mut state_name = |from: &Address, at: u64| {
+            let name = parameter_address(at);
+            assumptions = assumptions.clone().assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &name,
+                    &from.offset_by_int32_elements(crate::kernel::test_terms::view(
+                        &crate::kernel::test_terms::int32_var(Variable(at + 500_000)),
+                    )),
+                ),
+                true,
+            );
+            memory = memory.clone().with_initialized_object(&name, 4);
+        };
+        for name in 0..related {
+            state_name(&pointer, 1_000_000 + u64::from(name));
+        }
+        for name in 0..unrelated {
+            let from = parameter_address(1_100_000 + u64::from(name));
+            state_name(&from, 1_200_000 + u64::from(name));
+        }
+        let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.forget_written_records_by_index(
+                &pointer.offset_by_bytes(16),
+                8,
+                |_, _| false,
+                &assumptions,
+            )
+        });
+        assert_eq!(changed, related != 0, "{related} {unrelated}");
+        work
+    };
+    let small = work(1, 1);
+    for unrelated in [8, 64, 512] {
+        assert_eq!(work(1, unrelated), small, "{unrelated}");
+    }
+    let samples = [16, 32, 64, 128].map(|related| work(related, 1));
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 2 * pair[0], "{samples:?}");
+    }
 }
