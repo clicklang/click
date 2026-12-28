@@ -1232,8 +1232,12 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(mark.refusal());
     }
+    let lacks = || {
+        address.export().is_ok_and(|address| super::reasons::lacks_a_reason(state, &address, assumptions))
+            .then_some(UndefinedBehavior::FreedPointerUse)
+    };
     if state.memory().heap_has_no_stale_pointers() && state.joined_since.is_empty() {
-        return None;
+        return lacks();
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
@@ -1246,7 +1250,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     }
     freed_allocation_at(state, &address, assumptions)
         .map(|_| UndefinedBehavior::FreedPointerUse)
-        .or_else(|| Some(super::joined_stale_mark(state, &address, assumptions)?.refusal()))
+        .or_else(|| {
+            if super::reasons::on() {
+                return None;
+            }
+            Some(super::joined_stale_mark(state, &address, assumptions)?.refusal())
+        })
+        .or_else(lacks)
 }
 
 /// The freed allocation that `address` is known to point into, if any.

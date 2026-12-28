@@ -3349,6 +3349,17 @@ fn abstract_loop_exit_locals(
             }
             _ => fresh,
         };
+        super::eval::reasons::merged(
+            &fresh,
+            held.iter()
+                .cloned()
+                .enumerate()
+                .map(|(index, value)| {
+                    let facts = contexts.get(index).unwrap_or(assumptions);
+                    (value.native().into_owned(), exits.get(index).map(|exit| super::eval::reasons::origin(exit, facts)))
+                })
+                .collect(),
+        );
         if let Some(pointer) = fresh.pointer()
             && let Some(mark) = exits
                 .iter()
@@ -5908,6 +5919,10 @@ pub(super) fn prepare_loop_top_state(
         kept,
         may_leave_a_block,
     )?;
+    if super::eval::reasons::may_free(body, environment) {
+        if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGF loop"); }
+        super::eval::reasons::flag(&mut top_state);
+    }
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,

@@ -1222,6 +1222,11 @@ impl LoopPreservationContext {
         state: &ExecutionState,
         assumptions: &PureFactContext,
     ) {
+        crate::kernel::eval::reasons::pass_ended(
+            [&self.head.top, &self.head.body, &self.head.guard],
+            state,
+            assumptions,
+        );
         left.note_pass(&self.head, state, assumptions)
     }
 
@@ -2433,6 +2438,16 @@ fn abstract_execution_state_for_join_across_with_policy(
                 let joined = program_type
                     .symbolic_binding(variable)
                     .expect("array objects use LocalBinding::ArrayObject");
+                super::eval::reasons::merged(
+                    &joined,
+                    sibling_states
+                        .iter()
+                        .filter_map(|arm| {
+                            let held = arm.locals.get(name)?.native().into_owned();
+                            Some((held, Some(super::eval::reasons::origin(arm, &no_facts))))
+                        })
+                        .collect(),
+                );
                 // The joined value may be the one an arm holds freed.
                 if let ProgramValue::Pointer(pointer) = &joined
                     && let Some(mark) = sibling_states

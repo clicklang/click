@@ -76,6 +76,9 @@ impl<'a> LoopHeadLocals<'a> {
     pub(super) fn prepare(self) -> ExecutionState {
         let mut state = self.entry.clone();
         for local in self.values {
+            if let Some(held) = self.entry.locals.get(&local.name) {
+                crate::kernel::eval::reasons::merged(&local.value, vec![(held.native().into_owned(), None)]);
+            }
             if let Some(slot) = local.slot {
                 state.replace_loop_head_local_cell(slot, local.value.clone());
             }

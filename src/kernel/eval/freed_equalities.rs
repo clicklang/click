@@ -158,7 +158,7 @@ impl ExecutionState {
         arms: [&Self; 2],
         facts: [&PureFactContext; 2],
     ) {
-        if arms.iter().all(|arm| arm.has_no_stale_pointers()) {
+        if !reasons::on() && arms.iter().all(|arm| arm.has_no_stale_pointers()) {
             return;
         }
         let before = &split.memory().cells;
@@ -205,6 +205,12 @@ pub(in crate::kernel) struct JoinedArms {
     /// The cells that no arm left a stale pointer in, as far as asked, so that
     /// each is asked about once however many uses follow.
     usable: std::sync::Mutex<BTreeSet<Address>>,
+}
+
+impl JoinedArms {
+    pub(in crate::kernel) fn arms(&self) -> &[(ExecutionState, PureFactContext); 2] {
+        &self.arms
+    }
 }
 
 /// The mark of `pointer`, read from a cell after a join, if some arm left a

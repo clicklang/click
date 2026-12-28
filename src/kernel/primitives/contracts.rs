@@ -5314,6 +5314,10 @@ impl ExecutionEnvironment {
         self.function_contracts.is_empty()
     }
 
+    pub(in crate::kernel) fn trial_contracts(&self) -> impl Iterator<Item = &FunctionContract> {
+        self.function_contracts.values()
+    }
+
     pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
         self.function_contracts.get(name)
     }

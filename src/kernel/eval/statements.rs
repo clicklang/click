@@ -4867,6 +4867,7 @@ pub(in crate::kernel) fn execute_statement_paths(
         complete_staged_path(path);
         continue_held_since(state, statement, path);
         super::freed_equalities::mark_pointers_equal_to_freed(state, statement, path, assumptions);
+        super::reasons::after_statement(state, statement, path, execution_context.environment);
     }
     #[cfg(test)]
     assert_one_point_per_region(entry, statement, &paths);

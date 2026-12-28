@@ -14303,6 +14303,7 @@ impl ExecutionState {
     /// Whether no pointer value held here can be stale.
     pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
         self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
+            && !crate::kernel::eval::reasons::flagged(self)
     }
 
     /// `pointer`, read from a cell that the step its read is named after

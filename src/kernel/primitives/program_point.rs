@@ -3303,6 +3303,24 @@ impl ProgramPoint {
         Some(Self::of_node(&node, ReadSelection::Entry))
     }
 
+    /// TRIAL: the steps to this point, newest first, the points before it,
+    /// whether it is the function's entry, and its identity.
+    pub(in crate::kernel) fn trial_steps(
+        &self,
+    ) -> Option<(Vec<Arc<MemoryDerivation>>, Vec<ProgramPoint>, bool, ProgramPointId)> {
+        let node = self.path.node()?;
+        let steps = std::iter::successors(node.steps.as_deref(), |log| log.previous.as_deref())
+            .map(|log| log.step.clone())
+            .collect();
+        let before = node
+            .predecessors
+            .iter()
+            .filter_map(PathLink::node)
+            .map(|node| Self::of_node(&node, ReadSelection::Unselected))
+            .collect();
+        Some((steps, before, node.function_entry, node.id))
+    }
+
     pub fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
             && self.path.matches_indexed_view(&self.seen_memory())
