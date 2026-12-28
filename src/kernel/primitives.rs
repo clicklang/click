@@ -414,6 +414,7 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
+pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;

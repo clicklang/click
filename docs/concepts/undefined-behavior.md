@@ -294,11 +294,16 @@ steps for this, those in the arms of an `if` included, and not past a call
 (`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
 It looks past a loop only if no loop so far may have stored such a pointer
 (`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`).
-A loop that stores a pointer other than null, copies an object, or calls a
-function once one is in memory, all while a new block exists, and a call given a
-new block's pointer, count as storing it
+A loop counts as storing it when its body can carry the pointer to memory, in
+whole or by bytes, through any locals and in any number of passes; copying an
+object, or calling a function once one is in memory, always counts. So does a
+call given a new block's pointer
 (`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
 `mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
+A local the loop assigns may likewise be to a new block after it if the body can
+carry one there
+(`mdtests/a_new_block_a_loop_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`).
 After a loop, an invariant that a local equals a pointer passed in, `z == p`,
 says the same
 (`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).

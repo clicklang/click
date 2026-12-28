@@ -1543,7 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
-            false,
+            LoopNewBlocks::default(),
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -5404,6 +5404,15 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
+/// What a loop's iterations may do with pointers to new blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::kernel) struct LoopNewBlocks {
+    /// Leave one where nothing at the head names its block.
+    pub(in crate::kernel) unnamed: bool,
+    /// Leave one in memory, and not only in a local.
+    pub(in crate::kernel) stored: bool,
+}
+
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -7602,7 +7611,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7613,7 +7622,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7632,7 +7641,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
-            may_leave_a_block,
+            new_blocks,
         )
     }
 
@@ -7652,7 +7661,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7664,7 +7673,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7686,10 +7695,14 @@ impl SymbolicMemory {
             None => self.forget_every_zero_reading(),
         }
         // An iteration may leave a new block under a name the head forgets.
-        if may_leave_a_block {
+        let markers = [
+            (new_blocks.unnamed, Self::some_unnamed_block()),
+            (new_blocks.stored, Self::some_block_a_loop_stored()),
+        ];
+        for (_, marker) in markers.into_iter().filter(|(may_be, _)| *may_be) {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
-                .extend([Self::some_unnamed_block(), Self::some_block_a_loop_stored()]);
+                .insert(marker);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is

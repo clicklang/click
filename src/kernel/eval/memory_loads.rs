@@ -5793,13 +5793,18 @@ fn recent_stores_kept_new_blocks_out_of(
     let passes_loops = !crate::kernel::primitives::block_is_never_address_taken_local(&cell.base)
         && !seen.memory().a_loop_may_have_stored_a_new_block();
     let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
-    let mut pending = vec![(point.path_link().clone(), seen, Vec::<Address>::new())];
-    'paths: while let Some((end, memory, mut overwritten)) = pending.pop() {
+    let mut pending = vec![(
+        point.path_link().clone(),
+        seen,
+        Vec::<Address>::new(),
+        false,
+    )];
+    'paths: while let Some((end, memory, mut overwritten, mut passed_a_loop)) = pending.pop() {
         if !memory.memory().may_have_an_unnamed_new_block() {
             continue;
         }
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
-        while let Some(step) = steps.next() {
+        for step in steps.by_ref() {
             if left == 0 {
                 return false;
             }
@@ -5823,9 +5828,20 @@ fn recent_stores_kept_new_blocks_out_of(
                             return false;
                         }
                         overwritten.push(written.clone());
+                    } else if passed_a_loop
+                        && value.value().byte_width() == 1
+                        && !assumptions.ranges_proven_disjoint_from_access(
+                            &[MemoryRange::of_access(written, AccessExtent::Bytes(1))],
+                            cell,
+                            crate::kernel::primitives::C_POINTER_BYTE_WIDTH,
+                        )
+                    {
+                        // A byte of a pointer, perhaps. Until a loop forgets
+                        // it, a cell written in parts is not read as a whole.
+                        return false;
                     }
                 }
-                MemoryDerivation::LoopHavoc { .. } if passes_loops => {}
+                MemoryDerivation::LoopHavoc { .. } if passes_loops => passed_a_loop = true,
                 MemoryDerivation::BlockDeclared { .. }
                 | MemoryDerivation::HeapAllocationPending { .. }
                 | MemoryDerivation::HeapAllocated { .. }
@@ -5846,7 +5862,7 @@ fn recent_stores_kept_new_blocks_out_of(
             let Some(memory) = arm.memory() else {
                 return false;
             };
-            pending.push((arm, memory, overwritten.clone()));
+            pending.push((arm, memory, overwritten.clone(), passed_a_loop));
         }
     }
     true
@@ -5854,7 +5870,7 @@ fn recent_stores_kept_new_blocks_out_of(
 
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
 /// no new block was hidden is not.
-fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
+pub(in crate::kernel) fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
     if memory.is_new_heap_object(pointer) {
         return true;
     }
