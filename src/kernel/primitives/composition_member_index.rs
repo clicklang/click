@@ -10,7 +10,12 @@
 //! **Keys.** A composition is listed under the base and block of owned
 //! memory members, the keys a member lookup probes, and under the
 //! `OwnedMemberKey` of owned members of other resources, the bucket a
-//! direct match reads (`direct_match_candidate_positions`).
+//! direct match reads (`direct_match_candidate_positions`). Every pointer
+//! parameter shares one block, so owned memory is also listed under its base
+//! scalar (or the block's open bases) and its base root. The lists are by
+//! spelling and never change; the facts held when a question is asked decide
+//! which it reads (`OwnerLookup`), so a scalar related to another later, or
+//! on one branch, sends that question back to the whole block.
 //!
 //! **Incremental admission.** A state is listed only under the owned
 //! members it holds beyond some earlier admitted state, its predecessor:
@@ -35,7 +40,9 @@
 //! state holding both whenever any stated composition does. The answer it
 //! derives from that state is the one `S` would give: owned members of a
 //! valid composition are disjoint, so each object finds the same member.
-use super::{Address, AddressBase, MemoryRange, OwnedMemberKey, ResourceContext};
+use super::{
+    Address, AddressBase, MemoryBaseRoot, MemoryRange, OwnedMemberKey, ResourceContext, Variable,
+};
 use crate::persistent::{PersistentMap, PersistentSet};
 
 /// How far in size a predecessor candidate may be from the state it
@@ -43,12 +50,40 @@ use crate::persistent::{PersistentMap, PersistentSet};
 /// walk of at most the state's size.
 const NEAREST_SIZES: usize = 2;
 
+/// Where the owned members that can hold one address or range are listed.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) enum OwnerLookup {
+    /// Anywhere in the block.
+    Block(AddressBase),
+    /// At a constant distance from this scalar, or at an open base: no fact
+    /// relates the scalar to another.
+    Variable(AddressBase, Variable),
+    /// At one of these roots.
+    Roots(std::collections::BTreeSet<MemoryBaseRoot>),
+}
+
+#[cfg(debug_assertions)]
+impl OwnerLookup {
+    /// The blocks the lists are in, for the opt-in cross-check.
+    pub(in crate::kernel) fn blocks(&self) -> Vec<&AddressBase> {
+        match self {
+            Self::Block(block) | Self::Variable(block, _) => vec![block],
+            Self::Roots(roots) => roots.iter().map(|(block, _)| block).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(in crate::kernel) struct CompositionMemberIndex {
     /// Each admitted composition, by admission ordinal in this context.
     compositions: PersistentMap<u32, ResourceContext>,
     by_base: PersistentMap<Address, PersistentSet<u32>>,
     by_block: PersistentMap<AddressBase, PersistentSet<u32>>,
+    /// Owned ranges at a constant distance from one scalar, and all others
+    /// in the block: the split a composition's own index files them by.
+    by_base_variable: PersistentMap<(AddressBase, Variable), PersistentSet<u32>>,
+    open_bases: PersistentMap<AddressBase, PersistentSet<u32>>,
+    by_root: PersistentMap<MemoryBaseRoot, PersistentSet<u32>>,
     by_member: PersistentMap<OwnedMemberKey, PersistentSet<u32>>,
     /// The last state admitted from each storage origin. Holding it keeps
     /// the origin alive, so its address is never reused as a key.
@@ -164,6 +199,37 @@ impl CompositionMemberIndex {
         self.by_block = self
             .by_block
             .with_inserted(base.base.clone(), at_block.with_value(ordinal));
+        if let Some(variable) = super::resource_algebra::owned_range_base_variable(range) {
+            let key = (base.base.clone(), variable);
+            let listed = self.by_base_variable.get(&key).cloned().unwrap_or_default();
+            self.by_base_variable = self
+                .by_base_variable
+                .with_inserted(key, listed.with_value(ordinal));
+        } else {
+            let listed = self.open_bases.get(&base.base).cloned().unwrap_or_default();
+            self.open_bases = self
+                .open_bases
+                .with_inserted(base.base.clone(), listed.with_value(ordinal));
+        }
+        let root = super::resource_algebra::memory_base_root(base);
+        let listed = self.by_root.get(&root).cloned().unwrap_or_default();
+        self.by_root = self.by_root.with_inserted(root, listed.with_value(ordinal));
+    }
+
+    /// The admitted compositions that may hold both sides of a separation as
+    /// owned members, in admission order, each once. Each side names every
+    /// list its owner can be on, and the union is read: a composition is
+    /// listed only under the members it adds, which may be either side's.
+    pub(in crate::kernel) fn listed_for(&self, sides: [OwnerLookup; 2]) -> Vec<&ResourceContext> {
+        let lists = sides.iter().flat_map(|side| match side {
+            OwnerLookup::Block(block) => vec![self.by_block.get(block)],
+            OwnerLookup::Variable(block, variable) => vec![
+                self.by_base_variable.get(&(block.clone(), *variable)),
+                self.open_bases.get(block),
+            ],
+            OwnerLookup::Roots(roots) => roots.iter().map(|root| self.by_root.get(root)).collect(),
+        });
+        self.listed_in(lists.flatten())
     }
 
     /// The admitted compositions listed under any of `bases` or `blocks`, and
