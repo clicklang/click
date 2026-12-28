@@ -4441,3 +4441,4 @@ generated in resource bodies. Speed not measured.
 - 22:13 (real, 12-28): #8167 queued. 446 NOT ready: 565130475c breaks two mdtests that pass on master; lane 19 builds a narrower version. 436's 2,163 count after it.
 - 22:15 (real, 12-28): MERGED #8152 (16), #8163 (448). #8168 queued.
 - 22:19 (real, 12-28): 46/95+432 merge d75db2a7ca: fact-stability 0 of 838,561 on mdtests (examples, design running). #8168 + mutex_live: no hole (lane 20). master push runs were red from the warm-cache step only (runner shut down); #8152 is the fix, first run 52397139651 in progress.
+- 22:20 (real, 12-28): 46/95+432 fact-stability COMPLETE, all clean (mdtests 838,561; examples 200,208; design 233,062).
