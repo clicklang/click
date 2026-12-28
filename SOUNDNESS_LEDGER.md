@@ -4226,3 +4226,4 @@ generated in resource bodies. Speed not measured.
 - 12:25 (real, 12-28): 423 92562c346d gate/Clippy ok; lane 17: 0 of 1,560 new false (280 refused for other reasons), no loss; 419 3722cbced3 gate running; then corpus + 4,000 random -> USER (419+423 together).
 - 12:31 (real, 12-28): 421: nothing newly accepted vs a7cd1655bc. Row 432 (lane 20).
 - 12:31 (real, 12-28): lane 7: 380+381 four older sets same as master (1,246); 419+423 first two sets: false 29 -> 3 (documented integer route), correct 171 -> 262, none lost.
+- 12:32 (real, 12-28): 430: box half can extend 380's loop rule (own change, prototype later, lane 29), list half open like 406. 407: needs a check at the call (loses 0 of 126 everyday, 65 of 1,137 where helper says owns *y): on the design page.
