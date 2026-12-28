@@ -24,5 +24,5 @@ int32 copied_key(struct node *p) {
 ```
 
 ```expect
-fail: missing resource fact `views copy[0..1]`
+fail: read of uninitialized storage
 ```

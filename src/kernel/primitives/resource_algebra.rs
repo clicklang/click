@@ -4478,20 +4478,27 @@ impl ResourceContext {
         &self,
         required: &ResourceFact,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
-        let mut entries = self
-            .storage
-            .index
-            .exact
-            .get(required)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .filter(|entry| self.fact(**entry).is_own())
-            .copied();
-        let entry = entries.next()?;
-        if entries.next().is_some() {
+        let entry = self.unique_owned_entry_for_fact(required)?;
+        Some((self.occurrence(entry), self.fact(entry)))
+    }
+
+    /// Whether exactly one owned occurrence of a fact is held, for a caller
+    /// that needs neither its identity nor the retained fact.
+    pub(in crate::kernel) fn holds_unique_owned_fact(&self, required: &ResourceFact) -> bool {
+        self.unique_owned_entry_for_fact(required).is_some()
+    }
+
+    /// One lookup: every entry listed under a fact holds an equal fact, so
+    /// the key already says whether they are owned.
+    fn unique_owned_entry_for_fact(&self, required: &ResourceFact) -> Option<ResourceEntryId> {
+        if !required.is_own() {
             return None;
         }
-        Some((self.occurrence(entry), self.fact(entry)))
+        let entries = self.storage.index.exact.get(required)?;
+        if entries.len() != 1 {
+            return None;
+        }
+        entries.iter().next().copied()
     }
 
     /// A read-only lend of a borrowing head temporarily removes its published
@@ -10482,18 +10489,23 @@ impl ResourceContext {
     /// Rejoins each returned owned memory piece in `seeds` with the owned
     /// pieces that abut it, after a call returned the piece it borrowed.
     ///
-    /// Only the piece's neighbours in the constant-range index are candidates
-    /// (the same probe the composition check makes), so the work is the
+    /// Only the piece's neighbours in the constant-range index, or at its own
+    /// symbolic edges, are candidates, so the work is the
     /// rejoined chain's, not the block's: every parameter object shares the
     /// external argument block. A merged owner's supported projections and
     /// cached expansions are read through the support indexes and restored
     /// while their owner survives; a projection of an owner merged away is
     /// dropped with it, since the merged owner supplies the same view.
+    ///
+    /// A join at a symbolic edge also returns the partition held before it.
+    /// Its members say which bytes the call was lent and which it was not.
+    /// Constant bounds say so themselves, but a symbolic edge need not.
     pub(crate) fn rejoined_memory_around(
         mut self,
         seeds: &[ResourceFact],
         assumptions: &PureFactContext,
-    ) -> Self {
+    ) -> (Self, Option<Self>) {
+        let mut separate = None;
         for seed in seeds {
             if seed.memory_own_range().is_none() {
                 continue;
@@ -10506,7 +10518,14 @@ impl ResourceContext {
             }) else {
                 continue;
             };
-            while let Some((neighbour, merged)) = self.abutting_owned_memory(entry, assumptions) {
+            loop {
+                let constant = self.abutting_constant_memory(entry, assumptions);
+                let symbolic = constant.is_none();
+                let Some((neighbour, merged)) =
+                    constant.or_else(|| self.abutting_symbolic_memory(entry, assumptions))
+                else {
+                    break;
+                };
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if !self.collect_removed_support(entry, &mut supported, &mut expansions)
@@ -10514,6 +10533,9 @@ impl ResourceContext {
                 {
                     // Coalescing must not retire an outstanding borrow.
                     break;
+                }
+                if symbolic && separate.is_none() {
+                    separate = Some(self.clone());
                 }
                 self.remove_entry(entry);
                 if self.storage.facts.contains_key(&neighbour) {
@@ -10526,12 +10548,52 @@ impl ResourceContext {
                     .restore_cached_support_expansions(expansions);
             }
         }
-        self
+        (self, separate)
     }
 
-    /// The owned memory piece next to `entry` in the constant-range index
-    /// that the pair rule merges with it, and the merged fact.
-    fn abutting_owned_memory(
+    /// The piece that ends where `entry` starts, or starts where it ends, by
+    /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
+    /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
+    /// number of lookups; the join decides that the pieces meet.
+    fn abutting_symbolic_memory(
+        &self,
+        entry: ResourceEntryId,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, ResourceFact)> {
+        let fact = self.fact(entry);
+        let range = fact.memory_own_range()?;
+        if fact.owned_quantity() != Some(1) {
+            return None;
+        }
+        let candidates = self.memory_fact_candidates(range, true, assumptions);
+        let after = candidates.sole_owned_start_beside(&range.end_pointer());
+        let before = candidates.sole_owned_end_beside(&range.start_pointer());
+        [before, after]
+            .into_iter()
+            .flatten()
+            .filter(|candidate| {
+                *candidate != entry && self.storage.supported_by.get(candidate).is_none()
+            })
+            .find_map(|candidate| {
+                crate::instrumentation::record_deterministic_work(1);
+                let neighbour = self.fact(candidate);
+                if neighbour.owned_quantity() != Some(1) {
+                    return None;
+                }
+                let neighbour = neighbour.memory_own_range()?;
+                // The bytes of one whole struct count as an element beside
+                // the array it was taken from.
+                let in_elements = memory_range_in_element_width(range, neighbour.element_width());
+                merge_memory_ranges(
+                    neighbour,
+                    in_elements.as_ref().unwrap_or(range),
+                    assumptions,
+                )
+                .map(|merged| (candidate, ResourceFact::own_memory(merged)))
+            })
+    }
+
+    fn abutting_constant_memory(
         &self,
         entry: ResourceEntryId,
         assumptions: &PureFactContext,
@@ -12454,7 +12516,7 @@ fn consume_memory_resource_fact(
     unreachable!("non-memory resource sent to memory resource consumer")
 }
 
-fn exact_resources_proven_equal(
+pub(in crate::kernel) fn exact_resources_proven_equal(
     left: &Resource,
     right: &Resource,
     assumptions: &PureFactContext,
