@@ -4389,7 +4389,17 @@ fn read_retained_lvalue_paths_without_ranges(
                 let abstract_object = matches!(lvalue.value_type,
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
                 let read_authority: ReadAuthority = if !(is_external || require_owned) {
-                    false.into()
+                    // This function's own storage needs no permission, but only
+                    // its clause can say an object without a size is written.
+                    if abstract_object {
+                        let object = MemoryRange::access(pointer.clone(), lvalue.value_type);
+                        state
+                            .resources()
+                            .object_read(&object, &effective_assumptions)
+                            .without_permission()
+                    } else {
+                        false.into()
+                    }
                 } else if returned_aggregate {
                     true.into()
                 } else if !require_owned && assumptions.should_allow_symbolic_contract_loads() {
@@ -4397,14 +4407,10 @@ fn read_retained_lvalue_paths_without_ranges(
                 } else {
                     crate::kernel::api::with_extended_dag_bridging(|| {
                         if abstract_object {
-                            state
-                                .resources()
-                                .permits_object_access(
-                                    &MemoryRange::access(pointer.clone(), lvalue.value_type),
-                                    false,
-                                    &effective_assumptions,
-                                )
-                                .into()
+                            state.resources().object_read(
+                                &MemoryRange::access(pointer.clone(), lvalue.value_type),
+                                &effective_assumptions,
+                            )
                         } else {
                             let mut authority = state.resources().designated_memory_read(
                                 pointer,

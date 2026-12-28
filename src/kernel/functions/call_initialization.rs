@@ -2016,6 +2016,41 @@ pub(in crate::kernel) fn without_drops_written_again(
     memory.map(|memory| state.clone().with_memory(memory))
 }
 
+/// `head` with a written claim on each clause for an object of unknown size
+/// that `entry` shows written. Such an object has no byte count to record, so
+/// only its stored value says it was written, and a loop head forgets that.
+/// The end of each pass must show what the head's clauses claim.
+pub(in crate::kernel) fn with_opaque_objects_claimed_written(
+    head: ExecutionState,
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if entry.memory().holds_copied_unwritten() {
+        return head;
+    }
+    let written: Vec<_> = entry
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_own_range)
+        .filter(|range| !range.claims_all_written())
+        .filter(|range| {
+            opaque_object_is_written(entry.memory(), &entry.memory_point(), range, assumptions)
+                == Some(true)
+                && padding_under_clause_is_written(entry, range, assumptions)
+        })
+        .map(|range| range.clone().claimed_written(true))
+        .collect();
+    if written.is_empty() {
+        return head;
+    }
+    let mut resources = head.resources().clone();
+    for range in &written {
+        resources = resources.with_claimed_written(range);
+    }
+    head.with_resource_context(resources)
+}
+
 /// Whether every byte the first state records as written still is in the
 /// second, by its record or by the clause that holds it.
 pub(in crate::kernel) fn loop_body_keeps_written_records(

@@ -12,7 +12,8 @@
         "roots": [
           "generic_option_loans::at_u32",
           "generic_option_loans::constructed",
-          "generic_option_loans::plain"
+          "generic_option_loans::plain",
+          "generic_option_loans::repeated"
         ],
         "files": [
           "loans.rs"
