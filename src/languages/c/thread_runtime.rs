@@ -110,7 +110,7 @@ impl ModeledPthreadBinding {
     pub fn builtin() -> Self {
         Self {
             target: super::target::CTarget::X86_64LinuxUserspace,
-            specification_version: 14,
+            specification_version: 15,
             header_digest: Sha256::digest(include_str!("modeled_pthread.h").as_bytes()).into(),
             atomic_header_digest: Sha256::digest(include_str!("modeled_stdatomic.h").as_bytes())
                 .into(),
