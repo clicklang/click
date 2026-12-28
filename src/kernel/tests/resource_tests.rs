@@ -737,9 +737,7 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         ];
         let whole = memory(0, 2, 4);
         let context = |fields: Vec<ResourceFact>| {
-            let resources =
-                ResourceContext::new_with_equalities(&facts).unchecked_with_facts(fields);
-            resources
+            ResourceContext::new_with_equalities(&facts).unchecked_with_facts(fields)
         };
         let resources = context(fields.to_vec());
         let (remaining, supports) = resources
@@ -830,6 +828,23 @@ fn instance_memory_fixture() -> (
             .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance.clone()))),
     );
     (instance, definition, state)
+}
+
+#[test]
+fn an_instance_body_does_not_see_the_locals_of_the_function_opening_it() {
+    let (instance, definition, mut state) = instance_memory_fixture();
+    for name in ["p", "tmp"] {
+        state
+            .locals
+            .bind_logical_typed(name, int32(3), ProgramType::Int32);
+    }
+    let evaluation =
+        crate::kernel::functions::instance_body_evaluation(&state, &instance, &definition).unwrap();
+    assert!(evaluation.locals.get("tmp").is_none());
+    assert_eq!(
+        evaluation.locals.get("p").map(|value| value.program_type()),
+        Some(ProgramType::Int32.ptr())
+    );
 }
 
 #[test]
