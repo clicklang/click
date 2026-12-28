@@ -2310,6 +2310,9 @@ the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
 with `0 <= i and i <= n`, and so does a pointer to an object the state knows
 (`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
 `mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+The range also shows it for an argument displaced from that pointer, such as
+`q + i` at an element it holds
+(`mdtests/a_call_shows_a_member_address_of_a_displaced_argument.md`).
 Memory held only through a cast to another type does not bound the original
 pointer; state the requirement.
 
