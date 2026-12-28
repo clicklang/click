@@ -5874,12 +5874,20 @@ fn recent_stores_kept_new_blocks_out_of(
                         path.unknown_stored = true;
                     }
                 }
-                MemoryDerivation::LoopHavoc { mutable_ranges, .. }
-                    if in_shared_memory
-                        && (!after.memory().a_loop_may_have_stored_a_new_block()
-                            || mutable_ranges.as_ref().is_some_and(|ranges| {
-                                assumptions.ranges_proven_disjoint_from_access(ranges, cell, bytes)
-                            })) =>
+                MemoryDerivation::LoopHavoc {
+                    mutable_ranges,
+                    new_block_parts,
+                    ..
+                } if in_shared_memory
+                    && (!after.memory().a_loop_may_have_stored_a_new_block()
+                        && assumptions.ranges_proven_disjoint_from_access(
+                            new_block_parts,
+                            cell,
+                            bytes,
+                        )
+                        || mutable_ranges.as_ref().is_some_and(|ranges| {
+                            assumptions.ranges_proven_disjoint_from_access(ranges, cell, bytes)
+                        })) =>
                 {
                     path.went_back_far = true
                 }

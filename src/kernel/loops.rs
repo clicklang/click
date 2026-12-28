@@ -5939,7 +5939,8 @@ pub(super) fn prepare_loop_top_state(
         },
     );
     let has_a_new_block = entry_state.memory().has_a_new_block();
-    let moved = new_blocks_moved::new_blocks_moved(body, entry_state, &escaped);
+    let moved =
+        new_blocks_moved::new_blocks_moved(body, entry_state, &escaped, assumptions, budget)?;
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -5949,11 +5950,12 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept,
         LoopNewBlocks {
-            unnamed: may_leave_a_block || moved.stored,
+            unnamed: may_leave_a_block || moved.stored || !moved.parts.is_empty(),
             stored: may_leave_a_block
                 || moved.stored
                 || has_a_new_block
                     && statement_may_store_a_pointer(body, entry_state, &escaped, false),
+            parts: moved.parts,
             assigned: Vec::new(),
         },
         &moved.assigned,
