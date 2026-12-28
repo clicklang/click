@@ -1279,7 +1279,10 @@ judgments still decide whether the selected occurrence supplies the access.
 
 Interval completeness is local to the registered affine address block class.
 The graph maintains whether non-affine offset equivalences reach that class
-through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. This metadata is persistent, follows
+through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. A literal
+offset is exact as written: `k == 0` joins `4 * k` to offset 0, and affects
+only the blocks with an address at `4 * k`
+(`mdtests/a_write_at_a_known_index_leaves_a_new_block_separate.md`). This metadata is persistent, follows
 late merges and block relabels, and applies to subsequently registered parents.
 Affected classes report unknown coverage; exact whole-cell evidence remains
 usable independently. Concrete loaded pointers use the interval contract after their retained
@@ -1354,10 +1357,14 @@ disequality. The existing logical pointer-cell width
 rule is preserved for both access judgments. Input registration remains a
 proof-boundary operation, not a scan performed by a cold lookup.
 
-Address-class queries register the same retained logical-pointer definitions
-as pointer-equality queries. Registration visits only the requested term and
-its recorded producer dependencies, then closes them against the current
-branch's equalities. A resource lookup therefore needs no preliminary equality
+`EqualityGraph::register_address` registers the same retained logical-pointer
+definitions as pointer-equality queries. It visits only the requested term and
+its recorded producer dependencies, closes them against the current branch's
+equalities and returns a graph-local `RegisteredAddress`. The handle is valid
+in that graph and its descendants. `address_class` takes a handle and returns
+its current class without registering any terms. Resolve handles after all
+inputs have been registered, since even the last one can merge earlier classes.
+A resource lookup therefore needs no preliminary equality
 query to recognize `load(a)` and `load(b)` after proving `a = b`. It registers
 no unrelated reads or resources and introduces no premise or access authority.
 The regression asks the read and write indexes directly before any equality
@@ -1475,7 +1482,12 @@ Concrete whole-cell and interval selection remain in their existing indexes.
 Concrete ranges do not register every end address as a new graph dependency:
 that would make merging a cell base visit all differently sized concrete spans.
 Payload updates occur at publication and resource/class deltas, with smaller
-payload merging. Simple queries register only their explicit footprint.
+payload merging. `MemoryQuery::Footprint` registers each distinct requested
+address and selected offset part once. It passes the two endpoint handles
+to `register_footprint`. After synchronizing the resource index, the query
+resolves these handles and the footprint to current classes. Exact bucket
+lookup takes just the footprint class and ownership mode. A miss leaves
+the graph unchanged and says nothing about disjointness.
 
 Evidence reaches source verification through existing checked resource
 requirements and footprints, rather than serialized graph class IDs. A

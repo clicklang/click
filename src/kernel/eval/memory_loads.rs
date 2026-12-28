@@ -5774,51 +5774,98 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
 }
 
-/// The most stores a read looks back through for a new block's pointer.
-const STORES_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
+/// The most steps a read looks back through for a new block's pointer, those in
+/// the arms of an `if` included.
+const STEPS_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
 
 /// Whether storing pointers is all that may have hidden a new block, and none
-/// of those stores left one's pointer in `cell`. Looks at a fixed number of the
-/// last steps; a write of any other kind ends the search.
+/// of those stores left one's pointer in `cell`, on every path to the read.
+/// Looks at a fixed number of the last steps; a call, or a write of any other
+/// kind, ends the search. A loop is passed when no loop so far can have put
+/// such a pointer in memory: the cell holds what it held before, or one the
+/// body stored.
 fn recent_stores_kept_new_blocks_out_of(
     cell: &Address,
     point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
-    let steps = point.path_link().steps_back_from(&point.seen_memory());
-    let mut overwritten: Vec<Address> = Vec::new();
-    for step in steps.take(STORES_CHECKED_FOR_A_NEW_BLOCK) {
-        match &*step {
-            MemoryDerivation::Store {
-                pointer: written,
-                value,
-                ..
-            } => {
-                let memory = step.base().memory();
-                if let Some(stored) = value.value().pointer() {
-                    if may_be_a_new_block(stored.address(), memory)
-                        && !overwritten.contains(written)
-                        && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
-                            written,
+    let seen = point.seen_memory();
+    let passes_loops = !crate::kernel::primitives::block_is_never_address_taken_local(&cell.base)
+        && !seen.memory().a_loop_may_have_stored_a_new_block();
+    let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
+    let mut pending = vec![(
+        point.path_link().clone(),
+        seen,
+        Vec::<Address>::new(),
+        false,
+    )];
+    'paths: while let Some((end, memory, mut overwritten, mut passed_a_loop)) = pending.pop() {
+        if !memory.memory().may_have_an_unnamed_new_block() {
+            continue;
+        }
+        let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        for step in steps.by_ref() {
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            let memory = step.base().memory();
+            match &*step {
+                MemoryDerivation::Store {
+                    pointer: written,
+                    value,
+                    ..
+                } => {
+                    if let Some(stored) = value.value().pointer() {
+                        if may_be_a_new_block(stored.address(), memory)
+                            && !overwritten.contains(written)
+                            && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                                written,
+                                cell,
+                                assumptions,
+                            )
+                        {
+                            return false;
+                        }
+                        overwritten.push(written.clone());
+                    } else if passed_a_loop
+                        && value.value().byte_width() == 1
+                        && !assumptions.ranges_proven_disjoint_from_access(
+                            &[MemoryRange::of_access(written, AccessExtent::Bytes(1))],
                             cell,
-                            assumptions,
+                            crate::kernel::primitives::C_POINTER_BYTE_WIDTH,
                         )
                     {
+                        // A byte of a pointer, perhaps. Until a loop forgets
+                        // it, a cell written in parts is not read as a whole.
                         return false;
                     }
-                    overwritten.push(written.clone());
                 }
-                if !memory.may_have_an_unnamed_new_block() {
-                    return true;
-                }
+                MemoryDerivation::LoopHavoc { .. } if passes_loops => passed_a_loop = true,
+                MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::HeapAllocationPending { .. }
+                | MemoryDerivation::HeapAllocated { .. }
+                | MemoryDerivation::HeapFreed { .. }
+                | MemoryDerivation::CellObserved { .. } => {}
+                // The arms are looked at below, each from its own end.
+                MemoryDerivation::BranchJoin { .. } => continue,
+                _ => return false,
             }
-            MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocated { .. } => {}
-            _ => return false,
+            if !memory.may_have_an_unnamed_new_block() {
+                continue 'paths;
+            }
+        }
+        let Some(arms) = steps.arms_reached() else {
+            return false;
+        };
+        for arm in arms {
+            let Some(memory) = arm.memory() else {
+                return false;
+            };
+            pending.push((arm, memory, overwritten.clone(), passed_a_loop));
         }
     }
-    false
+    true
 }
 
 /// The values the last stores may have left in the integer cell `read` reads,
@@ -5831,8 +5878,10 @@ pub(in crate::kernel) fn recent_values_possibly_read(
     let (cell, point) = (read.address(), read.point());
     let mut found = Vec::new();
     let mut overwritten: Vec<Address> = Vec::new();
-    let steps = point.path_link().steps_back_from(&point.seen_memory());
-    for step in steps.take(STORES_CHECKED_FOR_A_NEW_BLOCK) {
+    let steps = point
+        .path_link()
+        .steps_back_from(&point.seen_memory(), STEPS_CHECKED_FOR_A_NEW_BLOCK);
+    for step in steps.take(STEPS_CHECKED_FOR_A_NEW_BLOCK) {
         match &*step {
             MemoryDerivation::Store {
                 pointer: written,
@@ -5871,7 +5920,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
 
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
 /// no new block was hidden is not.
-fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
+pub(in crate::kernel) fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
     if memory.may_be_a_named_new_block(pointer) {
         return true;
     }

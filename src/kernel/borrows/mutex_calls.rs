@@ -240,6 +240,7 @@ impl MutexUseCallTransfer {
         mut ledger: BorrowLedger,
         mut caller_resources: ResourceContext,
         returned_resources: &ResourceContext,
+        mutexes: Option<&crate::kernel::mutexes::MutexLedger>,
         assumptions: &PureFactContext,
     ) -> Result<MutexUseCallReturn, MutexUseCallError> {
         let parent = self
@@ -270,6 +271,7 @@ impl MutexUseCallTransfer {
         let mut exit_transitions = vec![transfer, end];
         let mut current = parent.0.share;
         let mut consumed_authorities = Vec::new();
+        let mut guard = None;
         loop {
             let record = ledger
                 .storage
@@ -314,6 +316,9 @@ impl MutexUseCallTransfer {
                 .unique_owned_occurrence_for_fact(&sibling_fact)
                 .ok_or_else(|| MutexUseCallError::MissingResource(sibling_fact.clone()))?
                 .0;
+            if guard.is_none() {
+                guard = mutexes.and_then(|ledger| ledger.guard_hold_on(&sibling_fact, self.caller));
+            }
             consumed_authorities.push((occurrence, sibling_fact.clone()));
             caller_resources = caller_resources
                 .without_fact_delaying_normalization(&sibling_fact, assumptions)
@@ -328,8 +333,23 @@ impl MutexUseCallTransfer {
             ..parent.0
         });
         let restored = if ledger.borrow_is_recoverable_by(parent.0.borrow, self.caller)
-            && ledger.scope_can_end(parent.0.scope, self.caller)
-        {
+            && ledger.scope_can_end_releasing(
+                parent.0.scope,
+                self.caller,
+                guard.as_ref().map(|(hold, _)| *hold),
+            ) {
+            // The last join restores the lifetime owner. Its guard becomes
+            // owner-backed in the same exchange, so only this hold can end.
+            if let Some((hold, owner)) = guard {
+                let (released, step) = ledger.release_mutex_use_hold_with_transition(
+                    restored_use,
+                    &owner,
+                    hold,
+                    self.caller,
+                )?;
+                ledger = released;
+                exit_transitions.push(step);
+            }
             let end = ledger.end(parent.0.scope, self.caller)?;
             ledger = ledger.apply(&end)?;
             exit_transitions.push(end);
@@ -413,24 +433,8 @@ impl MutexUseCallTransfer {
             .or(self
                 .ledger
                 .mutex_use_protected_type(self.usage, self.callee)?);
-        let matches = actual.is_some_and(|actual| {
-            actual.family() == required.family()
-                && actual.schema() == required.schema()
-                && actual.resource_arguments() == required.resource_arguments()
-                && actual.arguments().len() == required.arguments().len()
-                && actual
-                    .arguments()
-                    .iter()
-                    .zip(required.arguments())
-                    .all(|(left, right)| {
-                        left == right
-                            || crate::kernel::resource_field_values_proven_equal(
-                                left,
-                                right,
-                                assumptions,
-                            )
-                    })
-        });
+        let matches =
+            actual.is_some_and(|actual| required.matches_description(actual, assumptions));
         if !matches {
             return Err(MutexUseCallError::MissingResource(self.source.clone()));
         }
@@ -714,6 +718,7 @@ mod tests {
                         second.ledger.clone(),
                         second.caller_resources.clone(),
                         &early.callee_resources,
+                        None,
                         &assumptions,
                     )
                     .unwrap();
@@ -740,7 +745,8 @@ mod tests {
                             joined.ledger.clone(),
                             joined.caller_resources.clone(),
                             &early.callee_resources,
-                            &assumptions
+                            None,
+                            &assumptions,
                         )
                         .is_err()
                 );
@@ -749,6 +755,7 @@ mod tests {
                         joined.ledger,
                         joined.caller_resources,
                         &last.callee_resources,
+                        None,
                         &assumptions,
                     )
                     .unwrap();
@@ -878,6 +885,7 @@ mod tests {
                 second.ledger.clone(),
                 second.caller_resources.clone(),
                 &first.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -914,6 +922,7 @@ mod tests {
                 third.ledger.clone(),
                 third.caller_resources.clone(),
                 &third.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -922,6 +931,7 @@ mod tests {
                 joined.ledger,
                 joined.caller_resources,
                 &second.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
@@ -990,7 +1000,8 @@ mod tests {
                 plan.ledger.clone(),
                 plan.caller_resources.clone(),
                 &ResourceContext::new(),
-                &assumptions
+                None,
+                &assumptions,
             )
             .is_err()
         );
@@ -1003,7 +1014,8 @@ mod tests {
                 held,
                 plan.caller_resources.clone(),
                 &plan.callee_resources,
-                &assumptions
+                None,
+                &assumptions,
             )
             .is_err()
         );
@@ -1013,6 +1025,7 @@ mod tests {
                 plan.ledger.clone(),
                 plan.caller_resources.clone(),
                 &plan.callee_resources,
+                None,
                 &assumptions,
             )
             .unwrap();
