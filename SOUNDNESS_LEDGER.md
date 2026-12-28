@@ -4195,3 +4195,4 @@ generated in resource bodies. Speed not measured.
 - 11:08 (real, 12-28): lane 29: gap of lane 7 = follow-up ~50-70 lines after 380+381 merge, being written; trial now 293a2fb733 (padding cause fixed: on 51bcfd16cc 69/64 of 338 lost padded vs 8 unpadded; 27 of first 40 retried now verify, other 13 unchecked; totals pending; one repo test back).
 - 11:09 (real, 12-28): row 428 -> lane 21 fixes, standing approval if small and no loss. a[k] loss already fixed in trial 293a2fb733; lane 23's index = plan for the real version only.
 - 11:12 (real, 12-28): lock rule 29ee273e93: gate, strict Clippy, scaling 2,530, audit 0 of 1,013,046 all ok; last: lane 17's sets merged with 425. #7710 full run on 397e3d0b32 started.
+- 11:15 (real, 12-28): lane 3: of 1,800 nightly-only files exactly ONE broke since 66b03537ca (the rbtree one); linux-rbtree tests next.
