@@ -4154,10 +4154,9 @@ const CALL_HAVOC_REACH_SLOT_BY_SLOT: u32 = 8;
 /// [`CALL_HAVOC_REACH_SLOT_BY_SLOT`] left in reach are dropped together, which
 /// only forgets their cached values.
 ///
-/// Each question is the per-slot rule's own separation of the write set from
-/// all the bytes of an access, so every slot outside the reach is separate. A
-/// run the caller still holds whole follows [`CallHavocCellRule::KeptByCaller`]
-/// at once.
+/// Each question is the per-slot rule asked of all the bytes of an access, so
+/// the call writes no slot outside the reach. A run the caller still views
+/// whole follows [`CallHavocCellRule::KeptByCaller`] at once.
 fn call_havoc_run_reach(
     mutable_ranges: &[MemoryRange],
     run: &CellRun,
@@ -5124,7 +5123,11 @@ fn call_havoc_keeps_cell(
     }
 }
 
-/// Whether a call's write set is shown to miss every byte of an access.
+/// Whether a call is shown to write no byte of an access: the caller still owns
+/// all of it, or the write set misses it. What the caller owns is one index
+/// lookup, so it is asked before any search for a separation. Whole parameter
+/// runs are filtered by the flat caller frame already; this also covers what a
+/// partial borrow leaves of one.
 fn call_misses_access(
     mutable_ranges: &[MemoryRange],
     pointer: &Address,
@@ -5132,13 +5135,8 @@ fn call_misses_access(
     assumptions: &PureFactContext,
     kept: Option<&CallKeptOwnership>,
 ) -> bool {
-    // Whole parameter runs are filtered by the flat caller frame already.
-    // A partial borrow leaves the run as a candidate; apply the same rule
-    // to it before consulting older compositions.
     kept.is_some_and(|kept| {
-        assumptions
-            .parameter_partition_cell_base(&kept.residual, pointer, extent)
-            .is_some()
+        assumptions.access_held_by_owned_member(&kept.residual, pointer, extent)
     }) || extent.bytes().is_some_and(|bytes| {
         assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
     }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
