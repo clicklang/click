@@ -4709,6 +4709,40 @@ void advance(struct holder* list) {
     }
 
     #[test]
+    fn a_call_that_frees_a_hidden_block_states_only_what_its_caller_can_name() {
+        let c = "void end(int *x, unsigned long w, unsigned long v);\n\
+                 void inspect(int *x, unsigned long w, unsigned long v) { end(x, w, v); }\n";
+        let source = r#"
+resource box(x: int32*, w: uint64, v: uint64) {
+    let q: int32* where w == address(q);
+    owns allocation(q, 4);
+    owns q[0..1];
+    fact q == x;
+    fact address(q) < v or v == 0u64;
+}
+verifying "inspect.c";
+extern void end(int32* x, uint64 w, uint64 v) { consumes box(x, w, v); }
+void inspect(int32* x, uint64 w, uint64 v) {
+    consumes box(x, w, v);
+    ensures w == address(x);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        assert!(
+            lines.iter().any(|line| line.contains("address(x)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with("same\t") && !line.contains("<pointer A>")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn observing_a_private_child_publishes_its_existential_body_fact() {
         let c = r#"
 struct node { unsigned long word; };

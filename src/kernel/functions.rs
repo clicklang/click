@@ -12129,161 +12129,206 @@ fn one_of_each_folded_count(
         .collect()
 }
 
-/// What opened bodies say about the pointers they hide.
+/// Which pointers opened bodies say the ones they hide are.
+///
+/// A hidden pointer has no name once its resource is gone, so no fact about
+/// one is ever given to a caller. These say what the caller can call it.
 #[derive(Default)]
-struct HiddenPointerFacts<'a> {
-    /// Each fact that says one of these pointers is a constant distance from
-    /// another pointer, under every hidden end.
-    ties: BTreeMap<Variable, Vec<HiddenPointerTie<'a>>>,
-    /// The other facts that mention one, except what owning its block says.
-    others: BTreeMap<Variable, Vec<&'a Proposition>>,
-}
+struct HiddenPointerTies(BTreeMap<Variable, Vec<HiddenPointerTie>>);
 
-struct HiddenPointerTie<'a> {
-    /// The hidden pointer is `other` moved by `distance` bytes.
+struct HiddenPointerTie {
+    /// The hidden pointer is `other` moved by `distance`.
     other: Address,
-    distance: i64,
-    fact: &'a Proposition,
+    distance: AddressOffset,
+    /// The hidden pointer and `other`, when the body says the two pointers are
+    /// equal and not only their addresses.
+    pointers: Option<[Pointer; 2]>,
 }
 
-/// How a caller knows a block that a consumed resource hid.
-enum HiddenBlockName<'a> {
-    /// These are all the pointers the body says it is.
-    Visible(Vec<Address>),
-    /// The body says something else about it, which only these facts state.
-    Stated(Vec<&'a Proposition>),
+/// A name the caller has for a block a consumed resource hid.
+struct HiddenBlockAlias {
+    address: Address,
+    /// A pointer to the block as its resource hid it, and the pointer the
+    /// caller names, when the body says the two are equal.
+    pointers: Option<[Pointer; 2]>,
 }
 
-impl<'a> HiddenPointerFacts<'a> {
-    fn of(facts: &'a [Proposition], assumptions: &PureFactContext) -> Self {
-        let mut hidden = Self::default();
-        for fact in facts {
-            hidden.collect(fact, assumptions);
-        }
-        hidden
+impl HiddenBlockAlias {
+    /// The address is an integer the caller has, not a pointer.
+    fn is_integer(&self) -> bool {
+        self.address
+            .with_offset(AddressOffset::constant(0))
+            .shared()
+            .integer_address_root()
+            .is_some()
     }
 
-    fn collect(&mut self, fact: &'a Proposition, assumptions: &PureFactContext) {
+    /// What the body says of two of its names for one block. Nothing is said
+    /// of a pointer an integer is only a distance from: C has no such pointer.
+    fn same_block(&self, other: &Self) -> Option<StoredConditionTerm> {
+        let sides = [self, other];
+        if sides.iter().any(|side| side.is_integer()) {
+            if sides.iter().any(|side| {
+                side.is_integer() && side.address.shared().integer_address_root().is_none()
+            }) {
+                return None;
+            }
+            let [left, right] = sides.map(|side| KernelTerm::integer_pointer_word(&side.address));
+            return Some(StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&left, &right].map(MachineOperandView::Shared),
+            ));
+        }
+        Some(match (&self.pointers, &other.pointers) {
+            (Some([hidden, here]), Some([also_hidden, there])) if hidden == also_hidden => {
+                StoredConditionTerm::pointer_equal(here, there)
+            }
+            _ => StoredConditionTerm::address_equal(&self.address, &other.address),
+        })
+    }
+}
+
+impl HiddenPointerTies {
+    fn of(facts: &[Proposition], assumptions: &PureFactContext) -> Self {
+        let mut ties = Self::default();
+        for fact in facts {
+            ties.collect(fact, assumptions);
+        }
+        ties
+    }
+
+    fn collect(&mut self, fact: &Proposition, assumptions: &PureFactContext) {
         crate::instrumentation::record_deterministic_work(1);
+        let decided = |side: &Proposition| match side {
+            Proposition::ConditionIs(condition, value) => assumptions
+                .decide_boolean_operand(condition.producer_view())
+                .map(|decided| decided == *value),
+            _ => None,
+        };
         match fact {
             Proposition::And(left, right) => {
                 self.collect(left, assumptions);
                 self.collect(right, assumptions);
-                return;
             }
-            Proposition::Implies(antecedent, body)
-                if matches!(antecedent.as_ref(), Proposition::ConditionIs(condition, value)
-                    if assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)) =>
-            {
+            Proposition::Implies(antecedent, body) if decided(antecedent) == Some(true) => {
                 self.collect(body, assumptions);
-                return;
             }
-            Proposition::ResourceComposition(_) | Proposition::MemoryLoadable { .. } => return,
-            Proposition::Predicate { name, .. }
-                if name
-                    .starts_with(crate::kernel::primitives::SUBOBJECT_COVERS_PREDICATE_PREFIX) =>
-            {
-                return;
+            Proposition::Or(left, right) if decided(left) == Some(false) => {
+                self.collect(right, assumptions);
             }
-            Proposition::ConditionIs(condition, truth) => {
+            Proposition::Or(left, right) if decided(right) == Some(false) => {
+                self.collect(left, assumptions);
+            }
+            Proposition::ConditionIs(condition, true) => {
                 let view = condition.producer_view();
-                let sides = view
-                    .written_address_operands()
-                    .map(|[left, right]| [left.clone(), right.clone()])
-                    .or_else(|| {
-                        view.written_pointer_values()
-                            .map(|[left, right]| [left.address().clone(), right.address().clone()])
+                let pointers = view.written_pointer_values();
+                let integers = || {
+                    let (format, relation, words) = view.comparison()?;
+                    (relation == CompareRelation::Equal && format.bits() == 64).then_some(())?;
+                    let [left, right] = words.map(|word| match word.written_integer_address() {
+                        Some(address) => Some(address.clone()),
+                        None => Address::from_integer_address(word),
                     });
-                if let Some([left, right]) = sides {
-                    if !truth && (left == Address::null() || right == Address::null()) {
-                        return;
-                    }
-                    if *truth && self.tie([&left, &right], fact) {
-                        return;
-                    }
+                    Some([left?, right?])
+                };
+                let addresses = view
+                    .written_address_operands()
+                    .map(|sides| sides.map(Address::clone))
+                    .or_else(|| {
+                        pointers
+                            .as_ref()
+                            .map(|sides| sides.each_ref().map(|side| side.address().clone()))
+                    })
+                    .or_else(integers);
+                if let Some(addresses) = addresses {
+                    self.tie(addresses, pointers);
                 }
             }
             _ => {}
         }
-        for variable in crate::kernel::api::proposition_variables(fact) {
-            crate::instrumentation::record_deterministic_work(1);
-            if is_hidden_pointer(variable) {
-                self.others.entry(variable).or_default().push(fact);
-            }
-        }
     }
 
-    fn tie(&mut self, sides: [&Address; 2], fact: &'a Proposition) -> bool {
-        // An end is one pointer moved by a constant, not a sum of others.
-        let ends = sides.map(|side| {
-            let (stem, distance) =
-                crate::kernel::primitives::offset_stem_and_constant(&side.offset);
-            let one_pointer = !stem.is_some_and(|stem| matches!(stem.view(), OffsetView::Add(..)));
-            let hidden = hidden_pointer_block(side);
-            (one_pointer && (hidden.is_none() || stem.is_none())).then_some((hidden, distance))
-        });
-        let [Some(left), Some(right)] = ends else {
-            return false;
-        };
-        let mut tied = false;
-        for ((here, there), other) in [((left, right), sides[1]), ((right, left), sides[0])] {
-            let (Some(variable), Some(distance)) = (here.0, 0_i64.checked_sub(here.1)) else {
-                continue;
-            };
-            if there.1.checked_add(distance).is_none() {
-                return false;
-            }
-            tied = true;
-            self.ties
-                .entry(variable)
-                .or_default()
-                .push(HiddenPointerTie {
-                    other: other.clone(),
+    fn tie(&mut self, addresses: [Address; 2], pointers: Option<[Pointer; 2]>) {
+        let [left, right] = addresses;
+        let swapped = pointers.clone().map(|[left, right]| [right, left]);
+        for (hidden, other, pointers) in [
+            (left.clone(), right.clone(), pointers),
+            (right, left, swapped),
+        ] {
+            if let Some(variable) = hidden_pointer_block(&hidden)
+                && let Some(distance) = opposite_offset(&hidden.offset)
+            {
+                self.0.entry(variable).or_default().push(HiddenPointerTie {
+                    other,
                     distance,
-                    fact,
+                    pointers,
                 });
+            }
         }
-        tied
     }
 
-    fn name_of(&self, block: &Address) -> HiddenBlockName<'a> {
+    /// The caller's names for `block`, pointers before integers.
+    fn names_of(&self, block: &Address) -> Vec<HiddenBlockAlias> {
         let mut names = Vec::new();
         let mut named = BTreeSet::new();
-        let mut stated = Vec::new();
-        let mut said_otherwise = !matches!(block.offset.view(), OffsetView::Constant(_));
         let mut reached = BTreeSet::new();
         // Each entry spells `block` in one block.
-        let mut pending = vec![block.clone()];
-        while let Some(spelling) = pending.pop() {
+        let mut pending = vec![(block.clone(), None::<[Pointer; 2]>)];
+        while let Some((address, pointers)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(variable) = hidden_pointer_block(&spelling) else {
-                if spelling != Address::null() && named.insert(spelling.clone()) {
-                    names.push(spelling);
+            let Some(variable) = hidden_pointer_block(&address) else {
+                if address.base != Address::null().base && named.insert(address.clone()) {
+                    names.push(HiddenBlockAlias { address, pointers });
                 }
                 continue;
             };
+            let at_block = reached.is_empty();
             if !reached.insert(variable) {
                 continue;
             }
-            if let Some(others) = self.others.get(&variable) {
-                said_otherwise = true;
-                stated.extend(others.iter().copied());
-            }
-            for tie in self.ties.get(&variable).into_iter().flatten() {
+            for tie in self.0.get(&variable).into_iter().flatten() {
                 crate::instrumentation::record_deterministic_work(1);
-                stated.push(tie.fact);
-                pending.push(tie.other.with_offset(AddressOffset::add(
-                    AddressOffset::add(tie.other.offset.clone(), spelling.offset.clone()),
-                    AddressOffset::constant(tie.distance),
-                )));
+                let other = tie.other.with_offset(AddressOffset::add(
+                    AddressOffset::add(tie.other.offset.clone(), address.offset.clone()),
+                    tie.distance.clone(),
+                ));
+                let pointers = match (&tie.pointers, &pointers) {
+                    (Some([hidden, whole]), None) if at_block => Some([hidden, whole]),
+                    (Some([here, whole]), Some([hidden, reached])) if here == reached => {
+                        Some([hidden, whole])
+                    }
+                    _ => None,
+                }
+                // A displaced pointer names the block only by its address.
+                .filter(|[_, whole]| whole.address() == &other)
+                .map(|pair| pair.map(Pointer::clone));
+                pending.push((other, pointers));
             }
         }
-        if said_otherwise || names.is_empty() {
-            HiddenBlockName::Stated(stated)
-        } else {
-            HiddenBlockName::Visible(names)
-        }
+        names.sort_by_key(HiddenBlockAlias::is_integer);
+        names
     }
+}
+
+/// `offset` in the other direction. Linear in its terms.
+fn opposite_offset(offset: &AddressOffset) -> Option<AddressOffset> {
+    crate::instrumentation::record_deterministic_work(1);
+    Some(match offset.view() {
+        OffsetView::Constant(bytes) => AddressOffset::constant(bytes.checked_neg()?),
+        OffsetView::Add(left, right) => {
+            AddressOffset::add(opposite_offset(left)?, opposite_offset(right)?)
+        }
+        OffsetView::Int32Scaled { index, byte_width } => {
+            AddressOffset::int32_scaled(index, byte_width.checked_neg()?)
+        }
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned,
+        } => AddressOffset::int64_scaled(index, byte_width.checked_neg()?, unsigned),
+        OffsetView::Variable(_) => return None,
+    })
 }
 
 fn is_hidden_pointer(variable: Variable) -> bool {
@@ -12392,7 +12437,7 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
-    let hidden_pointers = HiddenPointerFacts::of(&hidden_block_facts, &allocation_assumptions);
+    let hidden_pointers = HiddenPointerTies::of(&hidden_block_facts, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
     // contribute continuity but never grant the caller a returned resource.
@@ -12652,20 +12697,19 @@ fn apply_verified_heap_allocation_delta(
         // The hidden name ends with the resource, and the caller knows the
         // block by the names the resource gave it. The free is recorded under
         // one of them, as it is when the caller owns the block directly.
-        let named = hidden_pointer_block(&base).map(|_| hidden_pointers.name_of(&base));
-        let (base, pointer) = match named {
+        let names = match hidden_pointer_block(&base) {
+            Some(_) => hidden_pointers.names_of(&base),
+            None => Vec::new(),
+        };
+        let (base, pointer) = match names.split_first() {
             None => (base, pointer.clone()),
-            Some(HiddenBlockName::Visible(names)) => {
-                let (name, others) = names.split_first().expect("a visible name");
-                effects.extend(others.iter().map(|other| {
-                    let same = StoredConditionTerm::address_equal(name, other);
-                    ExecutionPureFact::new(Proposition::ConditionIs(same, true))
+            Some((name, others)) => {
+                effects.extend(others.iter().filter_map(|other| {
+                    let same = name.same_block(other)?;
+                    Some(ExecutionPureFact::new(Proposition::ConditionIs(same, true)))
                 }));
+                let name = &name.address;
                 (name.clone(), pointer.clone().with_address(name.clone()))
-            }
-            Some(HiddenBlockName::Stated(facts)) => {
-                effects.extend(facts.into_iter().cloned().map(ExecutionPureFact::new));
-                (base, pointer.clone())
             }
         };
         let allocation_range = bytes.byte_range(base.clone());
