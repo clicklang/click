@@ -108,3 +108,5 @@ Checks on f809e943d9: gate, Clippy, 2,530 scaling tests ok; repository programs 
 
 HASH 29ee273e93: gate ok, repository programs broken 0, lane 21 clean (incl. ~110 wraps). Pending: strict Clippy, scaling, audit, lane 17's large sets, build together with row 425.
 SPEED (optimised, 128 guarded reads): 0.5 ms per read p[k]; 2 ms for p[k+1] with k<n-1; 0.7 ms with bounds stated. Contracts without a lock pay nothing.
+
+FINAL ADDITIONS (13:15): random contracts built to stress sums in range ends (`u + h`): only about 330 of 3,590 correct ones accepted; the others need the bound stated. Attacks with 425: 0 of 6,355 random (sums), 0 of 9,841 earlier random/handwritten (9 mislabelled), 0 of 11,055 older. Gate, Clippy, scaling, audit ok on the rule alone. Not run: nightly, gate of rule+425 together, newest master (merges without conflicts).
