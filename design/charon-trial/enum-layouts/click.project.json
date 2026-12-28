@@ -1,0 +1,26 @@
+{
+  "units": {
+    "enum_layouts": {
+      "language": "rust",
+      "sources": {
+        "slot.rs": {}
+      },
+      "crate": {
+        "name": "enum_layouts",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "enum_layouts::store",
+          "enum_layouts::store_count",
+          "enum_layouts::take",
+          "enum_layouts::read",
+          "enum_layouts::write",
+          "enum_layouts::tiny"
+        ],
+        "files": [
+          "slot.rs"
+        ]
+      }
+    }
+  }
+}

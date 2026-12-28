@@ -1543,7 +1543,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
-            false,
+            LoopNewBlocks::default(),
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -5404,6 +5404,15 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
+/// What a loop's iterations may do with pointers to new blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::kernel) struct LoopNewBlocks {
+    /// Leave one where nothing at the head names its block.
+    pub(in crate::kernel) unnamed: bool,
+    /// Leave one in memory, and not only in a local.
+    pub(in crate::kernel) stored: bool,
+}
+
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -6769,6 +6778,17 @@ impl SymbolicMemory {
         Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
     }
 
+    /// Stands there for a loop that may have put a new block's pointer in memory.
+    fn some_block_a_loop_stored() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
+    }
+
+    pub(in crate::kernel) fn a_loop_may_have_stored_a_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_block_a_loop_stored())
+    }
+
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
@@ -6973,6 +6993,27 @@ impl SymbolicMemory {
         assumptions
             .equality_graph
             .file_freed(&self.heap.deallocated_allocations);
+    }
+
+    /// Records that `block` may have been freed, so that a pointer into it is
+    /// not used. No byte changes, and nothing follows from the record but
+    /// refusals.
+    pub(in crate::kernel) fn with_possibly_freed_allocation(
+        mut self,
+        (block, bytes): (Address, AllocationSize),
+    ) -> Self {
+        if self.heap.deallocated_allocations.contains_key(&block) {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .deallocated_allocations
+            .insert(block, bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
     }
 
     /// Registers the exact base named by an allocation contract. Unlike a
@@ -7591,7 +7632,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7602,7 +7643,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7621,7 +7662,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
-            may_leave_a_block,
+            new_blocks,
         )
     }
 
@@ -7641,7 +7682,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7653,7 +7694,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7675,10 +7716,14 @@ impl SymbolicMemory {
             None => self.forget_every_zero_reading(),
         }
         // An iteration may leave a new block under a name the head forgets.
-        if may_leave_a_block {
+        let markers = [
+            (new_blocks.unnamed, Self::some_unnamed_block()),
+            (new_blocks.stored, Self::some_block_a_loop_stored()),
+        ];
+        for (_, marker) in markers.into_iter().filter(|(may_be, _)| *may_be) {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
-                .insert(Self::some_unnamed_block());
+                .insert(marker);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -9911,6 +9956,57 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         self.store_with_effective_type(pointer, value.into(), context, None, true, None)
+    }
+
+    /// A write some paths to this memory made and others may not have:
+    /// `value` where the bytes are initialized anyway. Bytes not known to be
+    /// initialized may still be unwritten, so nothing is cached or recorded
+    /// initialized for them, and a later read has a value of its own.
+    ///
+    /// Costs one store and the initialization lookups of `pointer`.
+    pub(in crate::kernel) fn with_possible_write(
+        mut self,
+        pointer: Address,
+        value: ProgramValue,
+        context: &PureFactContext,
+    ) -> Self {
+        let bytes = value.byte_width();
+        // Which kind of write this is depends on the memory alone. A later
+        // read still uses its facts to find the bytes initialized.
+        let no_facts = PureFactContext::new();
+        let may_be_unwritten = pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || self.is_uninitialized_heap_address(&pointer, bytes, &no_facts);
+        let written = self
+            .cells
+            .get(&pointer)
+            .is_some_and(|held| held.byte_width() >= bytes)
+            || self.has_initialized_bytes_under(&pointer, bytes, &no_facts);
+        if written || !may_be_unwritten {
+            return self.store_invalidating_with_context(pointer, value, context);
+        }
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(&pointer, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        if !self.union_cells.is_empty() {
+            self.remove_union_views_at(&pointer);
+        }
+        self.forget_zero_readings_under(std::iter::once(&pointer.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer,
+                bytes,
+            },
+        );
+        self
     }
 
     pub(in crate::kernel) fn store_retained(self, pointer: Address, value: ExecutionValue) -> Self {
@@ -13271,7 +13367,7 @@ impl ExecutionState {
                     .is_some_and(|schema| !schema.fields().is_empty()))
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.resource_parameters.is_empty()
         {
@@ -13544,7 +13640,7 @@ impl ExecutionState {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || definition.facts_claim_liveness
             || !definition.children.is_empty()
             || definition
@@ -14419,6 +14515,18 @@ impl ExecutionState {
         // It holds nothing itself, so a record is of what `state` holds.
         fresh.held_since = state.held_since_or_started();
         fresh
+    }
+
+    /// A fresh evaluation of a resource body. The memory and protocol
+    /// identities determine what a clause names. No resource occurrence,
+    /// caller local or borrow authority is in the new context.
+    pub fn at_resource_state(source: &Self) -> Self {
+        let mut state = Self::at_point(&source.program_point());
+        state.preserves_mutex_protocols = source.preserves_mutex_protocols;
+        state.mutex_ledger = source.mutex_ledger.clone();
+        state.mutex_input_reservations = source.mutex_input_reservations.clone();
+        state.opaque_mutex_acquisitions = source.opaque_mutex_acquisitions.clone();
+        state
     }
 
     /// Where on its path this state stands.

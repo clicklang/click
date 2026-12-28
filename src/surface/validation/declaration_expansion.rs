@@ -1538,6 +1538,7 @@ fn expand_declared_composite_resource_body(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<CompositeResourceBody, ClickError> {
     Ok(CompositeResourceBody {
+        payloads: composite_body.payloads,
         children: composite_body.children,
         fields: composite_body.fields,
         matched: composite_body

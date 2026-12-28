@@ -146,6 +146,21 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     BoolValue,
 }
 
+/// A query selects the classes of its operands. Only admission, or use as
+/// a Boolean subterm, needs to intern the predicate itself.
+#[derive(Clone, Copy)]
+pub(in crate::kernel::equality_graph) struct ComparisonOperands {
+    kind: ConditionKind,
+    left: u64,
+    right: u64,
+}
+
+impl ComparisonOperands {
+    fn application(self) -> Application {
+        Application::Condition(self.kind, self.left, self.right)
+    }
+}
+
 enum Work<'a> {
     Application(CallInput<'a>, ResultSort),
     Algebraic(&'a crate::kernel::AlgebraicTerm),
@@ -516,11 +531,11 @@ impl TermClasses {
                 };
                 break self.intern_modular_constant(bits);
             }
-            let addition = |id| match self.applications.get(&id) {
+            let addition = |id| match self.written_application(id) {
                 Some(Application::Int32Add(a, b)) => Some((*a, *b)),
                 _ => None,
             };
-            let subtraction = |id| match self.applications.get(&id) {
+            let subtraction = |id| match self.written_application(id) {
                 Some(Application::Int32Binary(
                     Int32Binary::Other(MachineIntegerType::Int32, Subtract),
                     a,
@@ -1909,7 +1924,7 @@ impl TermClasses {
         let Some(key) = option.package_target() else {
             return;
         };
-        let Some(&Application::Apply(head, package)) = self.applications.get(&observation) else {
+        let Some(&Application::Apply(head, package)) = self.written_application(observation) else {
             return;
         };
         if self.nodes.get(&Node::Package(option.clone(), Op::Project)) != Some(&head) {
@@ -2188,6 +2203,16 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
+    /// Register the opaque bounds `origin` names.
+    pub(in crate::kernel::equality_graph) fn register_bounds_owner(
+        &mut self,
+        origin: &crate::kernel::Address,
+    ) -> u64 {
+        let node = self.bounds_owner_node(origin);
+        self.register_pending_loads();
+        node
+    }
+
     fn provenance_node(&mut self, origin: &crate::kernel::Address) -> u64 {
         let node = self.provenance_node_without_calls(origin);
         self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallProvenance);
@@ -2296,13 +2321,23 @@ impl TermClasses {
         relation: CompareRelation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> u64 {
+        let key = self.machine_comparison_operands(format, relation, operands);
+        self.intern_application(key.application())
+    }
+
+    fn machine_comparison_operands(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> ComparisonOperands {
         let kind = Self::machine_comparison_kind(format, relation, operands);
         let width = match kind {
             ConditionKind::MachineEq(width) => width,
             _ => W::native(format),
         };
-        let [a, b] = operands.map(|operand| self.intern_machine_operand(operand, width));
-        self.intern_application(Application::Condition(kind, a, b))
+        let [left, right] = operands.map(|operand| self.intern_machine_operand(operand, width));
+        ComparisonOperands { kind, left, right }
     }
 
     fn integer_comparison_node(
@@ -2310,12 +2345,21 @@ impl TermClasses {
         operator: IntegerComparisonOperator,
         operands: [&SharedIntegerTerm; 2],
     ) -> u64 {
+        let key = self.integer_comparison_operands(operator, operands);
+        self.intern_application(key.application())
+    }
+
+    fn integer_comparison_operands(
+        &mut self,
+        operator: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+    ) -> ComparisonOperands {
         let [left, right] = operands.map(|term| self.intern_shared_integer(term));
-        self.intern_application(Application::Condition(
-            ConditionKind::Integer(operator),
+        ComparisonOperands {
+            kind: ConditionKind::Integer(operator),
             left,
             right,
-        ))
+        }
     }
 
     pub(in crate::kernel::equality_graph) fn admit_integer_comparison(
@@ -2336,14 +2380,14 @@ impl TermClasses {
         self.may_know_kind(ConditionKind::Integer(op), value)
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_integer_comparison(
+    pub(in crate::kernel::equality_graph) fn register_integer_comparison_operands(
         &mut self,
         op: IntegerComparisonOperator,
         operands: [&SharedIntegerTerm; 2],
-        value: bool,
-    ) -> bool {
-        let node = self.integer_comparison_node(op, operands);
-        self.knows_condition_node(node, value, None)
+    ) -> ComparisonOperands {
+        let key = self.integer_comparison_operands(op, operands);
+        self.register_pending_loads();
+        key
     }
 
     pub(in crate::kernel::equality_graph) fn written_equality_node(
@@ -2671,7 +2715,7 @@ impl TermClasses {
         if value
             && kind == Some(ConditionKind::BoolEq)
             && let Some(Application::Condition(_, left, right)) =
-                self.applications.get(&node).copied()
+                self.written_application(node).copied()
         {
             self.join(MergeRule::BoolEquality, (left, right));
         }
@@ -2721,7 +2765,7 @@ impl TermClasses {
                 | ConditionKind::PointerCasesEq,
                 left,
                 right,
-            )) = self.applications.get(&node).copied()
+            )) = self.written_application(node).copied()
         {
             return self.root(left) == self.root(right);
         }
@@ -2842,7 +2886,7 @@ impl TermClasses {
         self.retain_condition_truth(node, if value { 1 } else { 2 });
         if value
             && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
-                self.applications.get(&node).copied()
+                self.written_application(node).copied()
         {
             self.join(MergeRule::MachineEquality, (left, right));
         }
@@ -2953,7 +2997,8 @@ impl TermClasses {
                 } else {
                     operands
                 };
-                self.knows_machine_comparison(format, relation, operands, truth)
+                let key = self.register_machine_comparison_operands(format, relation, operands);
+                self.lookup_comparison(key, truth)
             })
     }
 
@@ -3028,49 +3073,54 @@ impl TermClasses {
         let (Some(left), Some(right)) = (left, right) else {
             return Some(false);
         };
-        let signature = Application::Condition(kind, left, right).signature(self);
-        let truth = if value { 1 } else { 2 };
-        Some(
-            self.signatures
-                .get(&signature)
-                .and_then(|&node| self.condition_truth.get(&self.root(node)))
-                .is_some_and(|known| known & truth != 0),
-        )
+        Some(self.lookup_comparison(ComparisonOperands { kind, left, right }, value))
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_machine_comparison(
+    pub(in crate::kernel::equality_graph) fn register_machine_comparison_operands(
         &mut self,
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> ComparisonOperands {
+        let key = self.machine_comparison_operands(format, relation, operands);
+        self.register_pending_loads();
+        key
+    }
+
+    /// A missing signature means there is no recorded truth for this key.
+    /// Reflexivity and narrow constants can still decide the query directly.
+    pub(in crate::kernel::equality_graph) fn lookup_comparison(
+        &self,
+        key: ComparisonOperands,
         value: bool,
     ) -> bool {
-        let node = self.machine_comparison_node(format, relation, operands);
-        self.register_pending_loads();
+        let signature = key.application().signature(self);
         let truth = if value { 1 } else { 2 };
         if self
-            .condition_truth
-            .get(&self.root(node))
+            .signatures
+            .get(&signature)
+            .and_then(|&id| self.condition_truth.get(&self.root(id)))
             .is_some_and(|known| known & truth != 0)
         {
             return true;
         }
-        if relation == CompareRelation::Equal
-            && matches!(
-                Self::machine_comparison_width(format, relation, operands),
-                W::Bits8 | W::Bits16
-            )
-            && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
-                self.applications.get(&node).copied()
-        {
-            let (left, right) = (self.root(left), self.root(right));
-            return if value {
-                left == right
-            } else {
-                matches!((self.narrow_constants.get(&left), self.narrow_constants.get(&right)), (Some(a), Some(b)) if a != b)
-            };
+        match signature {
+            Application::Condition(
+                ConditionKind::MachineEq(_)
+                | ConditionKind::Integer(IntegerComparisonOperator::Equal),
+                a,
+                b,
+            ) if value => a == b,
+            Application::Condition(
+                ConditionKind::Integer(IntegerComparisonOperator::NotEqual),
+                a,
+                b,
+            ) if !value => a == b,
+            Application::Condition(ConditionKind::MachineEq(W::Bits8 | W::Bits16), a, b) => {
+                matches!((self.narrow_constants.get(&a), self.narrow_constants.get(&b)), (Some(a), Some(b)) if a != b)
+            }
+            _ => false,
         }
-        false
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_overflow(

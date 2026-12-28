@@ -161,7 +161,7 @@ impl<'a> Proof<'a> {
             || !definition.fields().is_empty()
             || !body.children.is_empty()
             || body.matched.is_some()
-            || body.condition.is_some()
+            || body.has_conditional_body()
             || contains_nonprivate_resource
             || !body.witnesses.is_empty()
         {
