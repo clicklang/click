@@ -14758,6 +14758,67 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
     );
 }
 
+/// The work of the `loop` tactic over a loop that reads `carried`
+/// pointers and replaces one block on every pass, while it carries the blocks
+/// of those pointers and the function holds `kept` others.
+fn work_of_a_loop_that_replaces_a_block(carried: usize, kept: usize) -> usize {
+    let all = carried + kept;
+    let c = format!(
+        "int *mk(void);\nvoid drop(int *n);\nint f(int *d, int k, {}) {{ int u = 0; while (k > 0) {{ {} drop(d); d = mk(); k = k - 1; }} drop(d); return u; }}\n",
+        pointers(all, ", ", |i| format!("int *p{i}")),
+        pointers(carried, " ", |i| format!("u = p{i} == 0;")),
+    );
+    let owns = |to| pointers(to, "\n", |i| format!("    owns x{i}: blk(p{i});"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+extern int32* mk() {{ produces h: blk(result); }}
+extern void drop(int32* n) {{ consumes h: blk(n); }}
+int32 f(int32* d, int32 k, {}) {{
+{}
+    consumes w: blk(d);
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases k;
+        owns w: blk(d);
+{}
+        maintain by {{ {} step(drop, {{ h: w }}); let {{ h: made }} = step(mk, {{}}); step(); step(); }}
+    }}
+    step(drop, {{ h: w }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(all, ", ", |i| format!("int32* p{i}")),
+        owns(all),
+        owns(carried),
+        pointers(carried, " ", |_| "step();".to_owned()),
+    );
+    verified_work_of(&c, &source, |name| name == "loop")
+}
+
+/// A pass that replaces a block asks each pointer the body reads whether the
+/// loop still holds its block, by one lookup.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_loop_that_replaces_a_block_costs_what_it_carries_and_reads() {
+    let carried = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(size, 0));
+    let [first, second, third] = carried;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the loop carries: {carried:?}"
+    );
+    let kept = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(1, size));
+    let [first, second, third] = kept;
+    assert!(
+        third - second <= 3 * (second - first) + 64,
+        "the check grows with what the loop does not carry: {kept:?}"
+    );
+}
+
 /// The work of the step of `f` that gives `given` blocks to one call while it
 /// holds `kept` others, each block owned through a resource with a field. The
 /// resources own allocations if `allocated`.

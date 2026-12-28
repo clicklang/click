@@ -5455,6 +5455,14 @@ fn execute_verified_function_applications_with_suspension(
             .map(|pointer| pointer.object_base())
             .collect();
         memory = memory.with_returned_starts(returned);
+        if token_free(&transfer.callee_resources) {
+            memory = memory.with_blocks_made_by_a_call(blocks_held(
+                output_resources.facts(),
+                interface.composite_resource_definitions(),
+                &post_state,
+                &effective_assumptions,
+            ));
+        }
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
@@ -12251,7 +12259,10 @@ fn allocations_stated_apart(
 mod allocation_continuity_tests;
 
 mod given_up_folds;
-pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
+pub(in crate::kernel) use given_up_folds::{
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
+    blocks_of_given_up_folds, with_fold_facts,
+};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
