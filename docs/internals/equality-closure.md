@@ -301,6 +301,19 @@ all other arguments exactly, including the complete C state. This supplies
 pointer substitution only, without unfolding or state transport. Exact
 membership still controls admission and consulted premises.
 
+Coverage facts of an opaque pointer domain are also indexed by the class of its
+bounds and the place of the range (`terms/coverage_ranges.rs`). A pointer
+equality joins the bounds of its two sides, while the names of their bounds
+owners stay in separate address classes, and an address equality joins no
+bounds. A lookup reads this index only when the origin's own address class has
+no covering fact, and gets at most eight candidates: a range of constant length
+around the access, and the nearest ranges that start before it. Preparing a
+query registers its bounds and places. The lookup itself takes `&self` and
+registers nothing. Among several
+ranges of symbolic length it may pick one that does not cover
+(`mdtests/a_resource_is_restored_under_an_equal_pointer.md`,
+`mdtests/a_resource_is_not_restored_under_an_equal_address.md`).
+
 The same bucket mechanism indexes nominal callback witnesses by contract name.
 Call selection checks the declared contract's exact function signature, as
 before. Multiple witnesses of one contract retain their independent sources;
@@ -1279,7 +1292,10 @@ judgments still decide whether the selected occurrence supplies the access.
 
 Interval completeness is local to the registered affine address block class.
 The graph maintains whether non-affine offset equivalences reach that class
-through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. This metadata is persistent, follows
+through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. A literal
+offset is exact as written: `k == 0` joins `4 * k` to offset 0, and affects
+only the blocks with an address at `4 * k`
+(`mdtests/a_write_at_a_known_index_leaves_a_new_block_separate.md`). This metadata is persistent, follows
 late merges and block relabels, and applies to subsequently registered parents.
 Affected classes report unknown coverage; exact whole-cell evidence remains
 usable independently. Concrete loaded pointers use the interval contract after their retained

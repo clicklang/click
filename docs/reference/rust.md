@@ -2526,10 +2526,22 @@ a view. A caller cannot create it by folding facts about the value.
 An imported enum derives its resource from the fields of the active
 variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
 It owns nothing inside `None`. The slot's storage is separate from both.
-The current derivation supports one owning variant, which can hold
-multiple resources. Other variants can carry values such as a scalar
-error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
-use the same resources as the implicit transfers.
+Each variant can own zero, one or several resources. For example,
+`Result<Box<T>, Box<E>>(input)` owns `Box<T>(b)` in the `Ok(b)` arm
+and `Box<E>(e)` in the `Err(e)` arm. Even when `T` and `E` are the same
+type, exactly one box moves with the result.
+
+A function can pass the folded resource on without inspecting the value.
+To use its contents, establish the constructor, usually with `match input`,
+then write `unfold(Result<Box<T>, Box<E>>(input));` in the arm. Only that
+arm's fields are available. A nested enum remains folded until its own
+constructor is known. A `fold` consumes the selected payload, and Rust's
+drop visits just those fields. Explicit `owns`, `consumes` and `produces`
+use the same resources as the implicit transfers. The
+[owning variant proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-variants/slot.click)
+cover moving a payload to another variant, passing a folded result
+through a vector, and dropping a crate enum that holds either a
+`Vec<Option<Box<T>>>` or a `Box<E>`.
 
 A wrapper that calls `slot.take()` needs only two value postconditions.
 Click derives the storage and payload permissions from the mutable
@@ -2763,9 +2775,9 @@ name.
 A crate enum payload is that enum's own `spec enum`: `Result<u32, ParseError>`
 constructs `Result<u32, ParseError>::Err(ParseError::TooBig(x))`, a `match`
 arm `Result::Err(e)` binds `e` as a `ParseError`, and a Rust `match` on
-`Err(ParseError::Empty)` tests the error as it tests any enum local. So may an
-`Option`'s payload be a crate enum. Enums are imported from single-file units
-only ([coverage](coverage.md)).
+`Err(ParseError::Empty)` tests the error as it tests any enum local.
+An `Option` can also hold a crate enum. Single-file units use the local
+enum name. Crate units use its [qualified path](#enums-and-match).
 [`design/charon-trial/result-errors`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-errors/errors.click)
 verifies `check`, which returns either `ParseError` variant, `forwarded`,
 whose `?` returns whichever it met, `doubled`, `describe`, a nested
@@ -3357,11 +3369,12 @@ tuple value.
 
 ## Enums and `match`
 
-A non-generic enum declared in the selected file is the `spec enum` of the
-same name, and the import declares it for the sidecar: `Shape` below is
-`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields may be
-the supported integers or `bool`. A struct variant's fields are positional
-in the sidecar, in declaration order: `Shape::Rect { width, height }` is
+The import declares a corresponding `spec enum` for the sidecar.
+For example, `Shape` below is
+`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields
+can hold a supported integer, `bool`, a type parameter or a box of one.
+The sidecar reads a struct variant's fields in declaration order.
+For example, `Shape::Rect { width, height }` is
 `Shape::Rect(width, height)`. Contracts use the enum's constructors, equality
 and spec-level `match`:
 
@@ -3410,12 +3423,22 @@ Signed arithmetic in an arm contributes a definedness obligation guarded by
 that constructor, universally quantified over its payloads. Only a selected
 arm owes that obligation; checking reduces the term using the branch facts.
 
-Not yet supported: generic crate enums and options other than the
-[scalar options](#option-values) and the `Option<Box<R>>` above, enums declared in
-crate units, enum fields of other enum or struct types,
-enums in struct fields, and reducing a callee's `match` precondition over a call result
-whose constructor the caller knows only from the call's postcondition
-(`perimeter(square(side))`).
+A single-file unit can use a local enum at concrete arguments, such as
+`Either<Box<u32>, Box<u64>>`. To verify a function generic over the
+payload types, use a crate unit and the enum's crate path. For an enum
+`Either<A, B> { Left(A), Right(B) }` in crate `choices`, a signature can
+use `choices::Either<Box<T>, Box<E>>`, a constructor can use
+`choices::Either<Box<T>, Box<E>>::Left(b)`, and a proof pattern uses
+`choices::Either::Left(b)`. The type arguments determine the fields'
+[resources](#type-resources) at each instance. An arm can combine a scalar
+tag with several owners or have no fields at all.
+
+Crate enums with lifetime or const parameters or a custom `Drop` remain
+unsupported. Use a type parameter for a vector or nested enum payload.
+The importer does not accept a direct field of either type or a struct.
+Click also cannot yet reduce a callee's `match` precondition over a call
+result whose constructor the caller knows only from the call's
+postcondition (`perimeter(square(side))`).
 
 The [enum example](https://github.com/clicklang/click/tree/master/examples/rust-enums)
 covers construction, field reads, a requirement instantiated per arm,

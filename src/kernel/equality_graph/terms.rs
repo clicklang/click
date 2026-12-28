@@ -20,6 +20,8 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod coverage_ranges;
+pub(super) use coverage_ranges::CoverageQuery;
 mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
@@ -461,6 +463,7 @@ pub(super) struct TermClasses {
     /// Source propositions follow address and condition classes. Only the moved class is
     /// visited on union; queries select one key and never enumerate aliases.
     pointer_facts: PersistentMap<u64, PersistentMap<PointerFactKey, PointerFactBucket>>,
+    coverage_ranges: coverage_ranges::CoverageRanges,
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.
@@ -524,6 +527,9 @@ pub(super) struct TermClasses {
     // Completeness metadata for affine interval consumers, not equality facts.
     // Propagates once per affected class/application through indexed uses.
     non_affine_classes: PersistentSet<u64>,
+    // Literal byte offsets. Each is its own affine coordinate, whatever
+    // symbolic offset its class also holds.
+    literal_offsets: PersistentSet<u64>,
     affine_applications: PersistentMap<u64, PersistentSet<u64>>,
     // Only dependencies of an actual address receive an entry. An empty
     // entry remembers that these dependencies have already been linked.
@@ -532,6 +538,11 @@ pub(super) struct TermClasses {
     // existing class first learns a constant. Boolean observations do not.
     constant_uses: PersistentMap<u64, PersistentSet<u64>>,
     non_affine_address_blocks: PersistentSet<AddressBase>,
+    // The block each merged block was moved into, for a mark that arrives
+    // after the merge: `shift_addresses` leaves an address whose displacement
+    // it cannot spell in the old block. A block moves into one of no less
+    // weight, so these chains are short.
+    moved_blocks: PersistentMap<AddressBase, AddressBase>,
     address_blocks: PersistentMap<u64, AddressBase>,
     history: Option<Arc<MergeHistory>>,
     address_uses: PersistentMap<AddressBase, PersistentMap<u64, Arc<AddressOffset>>>,
@@ -1342,9 +1353,9 @@ impl TermClasses {
         kept: &AddressBase,
         delta: &AffineOffset,
     ) {
+        self.moved_blocks.insert(moved.clone(), kept.clone());
         if !self.affine_addresses_complete(moved) {
-            self.non_affine_address_blocks =
-                self.non_affine_address_blocks.with_value(kept.clone());
+            self.mark_non_affine_block(kept.clone());
         }
         let Some(uses) = self.address_uses.get(moved).cloned() else {
             return;
@@ -1394,6 +1405,20 @@ impl TermClasses {
         !self.non_affine_address_blocks.contains(block)
     }
 
+    /// Mark a block, and each block it has since moved into. A marked block's
+    /// successors are already marked.
+    fn mark_non_affine_block(&mut self, mut block: AddressBase) {
+        while !self.non_affine_address_blocks.contains(&block) {
+            crate::instrumentation::record_deterministic_work(1);
+            self.non_affine_address_blocks =
+                self.non_affine_address_blocks.with_value(block.clone());
+            let Some(kept) = self.moved_blocks.get(&block).cloned() else {
+                return;
+            };
+            block = kept;
+        }
+    }
+
     /// Install completeness edges backwards from an address on first use.
     /// Congruence tracks every application, but an alias of a scrutinee
     /// should not invalidate all its matches just to answer an address
@@ -1408,23 +1433,34 @@ impl TermClasses {
             }
             let application = *self.applications.get(&id).expect("registered application");
             for child in application.operands() {
-                let root = self.root(child);
-                if !self.watch_affine_operand(id, class, root, &mut pending) {
+                if !self.watch_affine_operand(id, class, child, &mut pending) {
                     break;
                 }
             }
         }
     }
 
-    /// Record one demanded edge. Registration already reads the root of
-    /// each operand. Only an older subtree needs a separate traversal.
+    /// Whether an application on this operand has a value its spelling's affine
+    /// coordinate does not describe. The operand is as written, not its class.
+    fn is_non_affine_operand(&self, operand: u64) -> bool {
+        self.non_affine_classes.contains(&self.root(operand))
+            && !self.literal_offsets.contains(&operand)
+    }
+
+    /// Record one demanded edge. Only an older subtree needs a separate
+    /// traversal. A literal offset needs no edge: `k == 0` puts `4 * k` in the
+    /// class of offset 0, which says nothing of another block's offset 0.
     fn watch_affine_operand(
         &mut self,
         id: u64,
         class: u64,
-        root: u64,
+        operand: u64,
         pending: &mut Vec<u64>,
     ) -> bool {
+        if self.literal_offsets.contains(&operand) {
+            return true;
+        }
+        let root = self.root(operand);
         if self.non_affine_classes.contains(&root) {
             self.mark_non_affine(class);
             return false;
@@ -1478,8 +1514,7 @@ impl TermClasses {
                 let application = *self.applications.get(id).expect("application");
                 if let Application::Address(block, _) = application {
                     let block = self.address_blocks.get(&block).expect("address block");
-                    self.non_affine_address_blocks =
-                        self.non_affine_address_blocks.with_value(block.clone());
+                    self.mark_non_affine_block(block.clone());
                 }
                 // Remove already-affected parents from the completeness-use
                 // index. A later fork must not revisit them just because one
@@ -1691,6 +1726,9 @@ impl TermClasses {
             }
             Node::PointerConstructor { wide } => {
                 self.constructor_heads.insert(id, 3 + usize::from(*wide));
+            }
+            Node::Constant(_) => {
+                self.literal_offsets = self.literal_offsets.with_value(id);
             }
             // Only a transparent field type tag can be stripped by
             // injectivity. An observation of an input may lose information.
@@ -2251,7 +2289,7 @@ impl TermClasses {
         for operand in application.operands() {
             let root = self.root(operand);
             if watch {
-                watch = self.watch_affine_operand(id, class, root, &mut dependencies);
+                watch = self.watch_affine_operand(id, class, operand, &mut dependencies);
             }
             if matches!(
                 application,
@@ -2632,14 +2670,14 @@ impl TermClasses {
                 self.retain_condition_truth(id, truth);
             }
         }
-        if signature
+        let written = *self.applications.get(&id).expect("registered application");
+        if written
             .operands()
-            .any(|operand| self.non_affine_classes.contains(&operand))
+            .any(|operand| self.is_non_affine_operand(operand))
         {
             if let Application::Address(block, _) = signature {
                 let block = self.address_blocks.get(&block).expect("address block");
-                self.non_affine_address_blocks =
-                    self.non_affine_address_blocks.with_value(block.clone());
+                self.mark_non_affine_block(block.clone());
             }
             self.mark_non_affine(id);
         }
@@ -2906,12 +2944,15 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
-            self.freed_places.merge(moved, kept);
+            if let Some(joined) = self.freed_places.merge(moved, kept) {
+                self.coverage_ranges.merge_places(joined);
+            }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);
             }
             self.merge_pointer_facts(moved, kept);
+            self.coverage_ranges.merge_classes(moved, kept);
             self.merge_constructor_matches(moved, kept);
             if let Some(constructor) = self.algebraic_constructors.get(&moved).cloned() {
                 crate::instrumentation::record_deterministic_work(1);
@@ -3420,6 +3461,73 @@ mod tests {
         graph.add_equality(&base, &alias);
         assert!(!graph.affine_addresses_complete(&alias.base));
         assert!(graph.affine_addresses_complete(&other.base));
+    }
+
+    /// `k == 0` puts `4 * k` in the class of offset 0. Every block has an
+    /// address there, and only one with an address at `4 * k` is affected.
+    #[test]
+    fn a_literal_offset_equal_to_a_symbolic_one_affects_only_blocks_that_use_it() {
+        for value in [0, 1] {
+            let index = crate::kernel::test_terms::int32_variable(895_100);
+            let scaled = crate::kernel::test_terms::scaled_int32_node(index.clone(), 4);
+            let array = Address::symbolic(Variable(895_101));
+            let block = Address::symbolic(Variable(895_102));
+            let late = Address::symbolic(Variable(895_103));
+            let mut graph = EqualityGraph::default();
+            for base in [&array, &block] {
+                graph.register_address(base);
+                graph.register_address(&base.offset_by_bytes(4));
+            }
+            graph.register_address(&array.with_offset(scaled.clone()));
+            graph.add_int32_equality(&index, &crate::kernel::test_terms::int32_literal(value));
+            assert!(!graph.affine_addresses_complete(&array.base));
+            assert!(graph.affine_addresses_complete(&block.base));
+            // Addresses registered later follow the same rule.
+            graph.register_address(&late.offset_by_bytes(4));
+            graph.register_address(&late);
+            assert!(graph.affine_addresses_complete(&late.base));
+            graph.register_address(&late.with_offset(scaled.clone()));
+            assert!(!graph.affine_addresses_complete(&late.base));
+        }
+    }
+
+    /// `p == a + 4 * k` and `k == 0`, learned in any order with `a` and `p`
+    /// registered before or after: `a` and `p` overlap at coordinates that
+    /// differ, so neither block may be reported complete.
+    #[test]
+    fn a_pointer_at_a_symbolic_offset_that_is_a_literal_stays_incomplete() {
+        let index = crate::kernel::test_terms::int32_variable(895_110);
+        let scaled = crate::kernel::test_terms::scaled_int32_node(index.clone(), 4);
+        for (a, p) in [(895_111, 895_112), (895_112, 895_111)] {
+            let array = Address::symbolic(Variable(a));
+            let pointer = Address::symbolic(Variable(p));
+            for order in 0..24 {
+                let mut steps = vec![0, 1, 2, 3];
+                let mut rest = order;
+                let mut graph = EqualityGraph::default();
+                while !steps.is_empty() {
+                    let step = steps.remove(rest % steps.len());
+                    rest /= steps.len() + 1;
+                    match step {
+                        0 => drop(graph.register_address(&array)),
+                        1 => drop(graph.register_address(&pointer)),
+                        2 => drop(graph.add_equality(&pointer, &array.with_offset(scaled.clone()))),
+                        _ => drop(graph.add_int32_equality(
+                            &index,
+                            &crate::kernel::test_terms::int32_literal(0),
+                        )),
+                    };
+                }
+                assert!(
+                    !graph.affine_addresses_complete(&array.base),
+                    "order {order}"
+                );
+                assert!(
+                    !graph.affine_addresses_complete(&pointer.base),
+                    "order {order}"
+                );
+            }
+        }
     }
 
     #[test]

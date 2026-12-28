@@ -937,7 +937,7 @@ fn checks_population_member_exchange(
         || !definition.resource_parameters.is_empty()
         || definition.matched.is_some()
         || !definition.witnesses.is_empty()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || definition.facts_claim_liveness
         || definition.contains.iter().any(|spec| {
             !matches!(
@@ -1304,12 +1304,7 @@ impl PreparedResourceOpening {
             return Ok(None);
         };
         let assumptions = before_facts.assumptions();
-        let (children, named) = if definition.contains().iter().any(|spec| {
-            matches!(
-                spec.term(),
-                crate::kernel::ResourceTerm::PopulationAuthority { .. }
-            )
-        }) {
+        let (children, named) = if definition.contains_direct_authority() {
             let children =
                 before.checked_authority_wrapper_body(selected, definition, assumptions)?;
             let named = before.naming_resource_cells(
@@ -1793,7 +1788,7 @@ impl CheckedResourceRewrite {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.facts.is_empty()
             || definition
@@ -2100,12 +2095,7 @@ impl CheckedResourceRewrite {
         if !matches!(selected.resource(), Resource::Instance(_)) {
             if let Resource::Composite { name, .. } = selected.resource()
                 && let Some(definition) = function.proof_composite_resource_definition(name)
-                && definition.contains().iter().any(|spec| {
-                    matches!(
-                        spec.term(),
-                        crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                    )
-                })
+                && definition.contains_direct_authority()
             {
                 return Self::check_authority_wrapper(
                     before_state,
@@ -2123,6 +2113,7 @@ impl CheckedResourceRewrite {
                 && !before_state.tracks_authority_member(selected)
                 && before_state.population_body_is_open(name, arguments)
                     == after_state.population_body_is_open(name, arguments)
+                && definition.payloads.is_none()
                 && !definition.contains().is_empty()
                 && definition.contains().iter().all(|spec| {
                     matches!(
@@ -2170,7 +2161,7 @@ impl CheckedResourceRewrite {
                     || !definition.resource_parameters.is_empty()
                     || definition.matched.is_some()
                     || !definition.witnesses.is_empty()
-                    || definition.condition.is_some()
+                    || definition.has_conditional_body()
                     || definition.facts_claim_liveness
                     || !definition.children.is_empty()
                     || definition
@@ -12253,12 +12244,7 @@ impl ExecutionProofCore {
             before_state.population_effects.creation.clone();
         if let Resource::Composite { name, .. } = selected.resource()
             && let Some(definition) = function.proof_composite_resource_definition(name)
-            && definition.contains().iter().any(|spec| {
-                matches!(
-                    spec.term(),
-                    crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                )
-            })
+            && definition.contains_direct_authority()
         {
             retained_after_state = retained_after_state.with_checked_current_control_wrapper(
                 selected,

@@ -2666,6 +2666,26 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
             parameter_type.to_kernel_type(),
         ));
     }
+    // A nested enum payload is a logical value in a match pattern. Its
+    // resource takes the same binder as a program value of that exact type.
+    if let SyntaxTerm::AlgebraicVariable {
+        algebraic_type,
+        binder_index,
+        ..
+    } = argument
+        && let InterfaceType::Parameter(carrier) = parameter_type
+        && crate::surface::AlgebraicTypeApplication::of_enum_interface_type(parameter_type).as_ref()
+            == Some(algebraic_type)
+    {
+        let variable = super::algebraic_binder_variable(*binder_index).map_err(ClickError::new)?;
+        let term = crate::kernel::AlgebraicTerm {
+            algebraic_type: carrier.algebraic_type(),
+            node: crate::kernel::AlgebraicTermNode::Variable(variable),
+        };
+        return Ok(ProgramExpression::value(ProgramValue::Parameter(Box::new(
+            term,
+        ))));
+    }
     if let SyntaxTerm::AlgebraicConstructor {
         algebraic_type,
         variant,
@@ -2684,12 +2704,31 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
                 "constructor does not match the resource's enum type",
             ));
         }
+        let ty = enum_type.algebraic_type();
+        let fields = ty
+            .variant(variant)
+            .ok_or_else(|| ClickError::new("unknown resource enum variant"))?;
+        if fields.fields.len() != arguments.len() {
+            return Err(ClickError::new(
+                "wrong number of fields in resource enum constructor",
+            ));
+        }
         return Ok(ProgramExpression::EnumConstruct {
             enum_type,
             variant: variant.clone(),
             fields: arguments
                 .iter()
-                .map(resource_argument_to_program_expression)
+                .zip(&fields.fields)
+                .map(|(argument, field)| {
+                    if let Some(nested) = ty.resolve_nested_type(field) {
+                        let carrier = crate::kernel::TypeParameterName::of(&nested);
+                        return resource_argument_to_typed_program_expression(
+                            argument,
+                            InterfaceType::Parameter(carrier),
+                        );
+                    }
+                    resource_argument_to_program_expression(argument)
+                })
                 .collect::<Result<_, _>>()?,
         });
     }

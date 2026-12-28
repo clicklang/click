@@ -2634,7 +2634,64 @@ impl PredicateUnfolding {
     }
 }
 
+impl ProgramResourceArms {
+    pub fn new(parameter: usize, ranges: BTreeMap<String, (usize, usize)>) -> Self {
+        Self {
+            parameter,
+            ranges: Arc::new(ranges),
+        }
+    }
+
+    /// An unknown constructor leaves the owner folded. An empty range
+    /// is distinct: it is evidence that this arm has no owned payload.
+    pub fn select(
+        &self,
+        arguments: &ResourceFieldValues,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<std::ops::Range<usize>> {
+        self.select_value(&arguments.program_value(self.parameter)?, assumptions)
+    }
+
+    fn select_value(
+        &self,
+        value: &ExecutionValue,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<std::ops::Range<usize>> {
+        crate::instrumentation::record_deterministic_work(1);
+        let operand = value.algebraic()?;
+        let known =
+            assumptions.known_stored_algebraic_constructor(AlgebraicOperand::Root(&operand))?;
+        let (start, end) = *self.ranges.get(known.constructor_variant()?)?;
+        Some(start..end)
+    }
+}
+
 impl CompositeResourceDefinition {
+    pub fn with_program_resource_arms(mut self, payloads: Option<ProgramResourceArms>) -> Self {
+        self.payloads = payloads;
+        self
+    }
+
+    pub fn has_conditional_body(&self) -> bool {
+        self.condition.is_some() || self.payloads.is_some()
+    }
+
+    /// The offset preserves the declaration's member numbers in transfer
+    /// paths, including when the selected arm starts after other payloads.
+    pub(in crate::kernel) fn selected_members(
+        &self,
+        state: &ExecutionState,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<(usize, &[ResourceSpec])> {
+        let Some(arms) = &self.payloads else {
+            return Some((0, &self.contains));
+        };
+        let name = self.parameters.get(arms.parameter)?.binding_name();
+        let value = state.locals().get(name.clone())?;
+        let range = arms.select_value(value, assumptions)?;
+        Some((range.start, self.contains.get(range)?))
+    }
+
     pub fn with_resource_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
         self.resource_parameters = parameters;
         self
@@ -2684,6 +2741,7 @@ impl CompositeResourceDefinition {
             resource_parameters: Vec::new(),
             instance_schema: None,
             matched: None,
+            payloads: None,
             name: name.into(),
             parameters,
             witnesses: Vec::new(),
@@ -2802,7 +2860,7 @@ impl CompositeResourceDefinition {
     /// spell its base (`memory_state::CallKeptRanges::range_holding`).
     pub(in crate::kernel) fn has_argument_direct_body(&self) -> bool {
         self.witnesses.is_empty()
-            && self.condition.is_none()
+            && !self.has_conditional_body()
             && self.matched.is_none()
             && self.instance_schema.is_none()
             && !self.recursive
@@ -2871,6 +2929,7 @@ impl CompositeResourceDefinition {
     /// pointer: no cell can be read through it otherwise.
     pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
         if self.matched.is_some()
+            || self.payloads.is_some()
             || self.instance_schema.is_some()
             || self.sealed
             || self.owns_population_authority()
@@ -2931,7 +2990,7 @@ impl CompositeResourceDefinition {
         };
         parameter.program_type() == argument_type
             && self.witnesses.is_empty()
-            && self.condition.is_none()
+            && !self.has_conditional_body()
             && self.matched.is_none()
             && self.instance_schema.is_none()
             && self.resource_parameters.is_empty()
@@ -3017,18 +3076,26 @@ impl CompositeResourceDefinition {
         self
     }
 
+    /// Direct authority wrappers have a fixed list of children. A program
+    /// resource match can hold only the selected variant's payload resources.
+    pub(in crate::kernel) fn contains_direct_authority(&self) -> bool {
+        self.payloads.is_none()
+            && self
+                .contains
+                .iter()
+                .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
+    }
+
     /// Whether the body, unmatched or in an arm, owns a population
     /// authority: the definition is an authority control.
     pub fn owns_population_authority(&self) -> bool {
-        self.contains
-            .iter()
-            .chain(
-                self.matched
-                    .iter()
-                    .flat_map(|body| body.arms.iter())
-                    .flat_map(|arm| arm.contains.iter()),
-            )
-            .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
+        self.contains_direct_authority()
+            || self
+                .matched
+                .iter()
+                .flat_map(|body| body.arms.iter())
+                .flat_map(|arm| arm.contains.iter())
+                .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
     }
 
     /// Marks a field-bearing abstract family, which no proof step folds,
@@ -6813,7 +6880,7 @@ impl PreparedCompositeResourceDefinitions {
         super::super::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
         let need_entry_cases = definitions.iter().any(|definition| {
             definition.is_recursive()
-                || definition.condition().is_some()
+                || definition.has_conditional_body()
                 || definition
                     .contains()
                     .iter()

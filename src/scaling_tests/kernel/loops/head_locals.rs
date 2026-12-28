@@ -68,7 +68,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
                 &mut ExecutionBudget::default(),
                 None,
                 None,
-                false,
+                LoopNewBlocks::default(),
             )
             .unwrap()
         });

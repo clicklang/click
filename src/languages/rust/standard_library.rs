@@ -471,6 +471,7 @@ mod tests {
             logical_source: String::new(),
             records: vec![],
             enums: vec![],
+            enum_templates: Default::default(),
             value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),

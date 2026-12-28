@@ -228,7 +228,7 @@ impl Parser {
         parameters: &[FunctionParameter],
         body: &CompositeResourceBody,
     ) {
-        if body.condition().is_some()
+        if body.has_conditional_body()
             || self
                 .declared_resource_child_slots
                 .get(family)

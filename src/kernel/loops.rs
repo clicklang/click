@@ -6086,6 +6086,7 @@ pub(super) fn prepare_loop_top_state(
             false => kept,
         },
     );
+    let has_a_new_block = entry_state.memory().has_a_new_block();
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -6094,9 +6095,12 @@ pub(super) fn prepare_loop_top_state(
         budget,
         loop_havoc_ranges.as_deref(),
         kept,
-        may_leave_a_block
-            || entry_state.memory().has_a_new_block()
-                && statement_may_store_a_new_block(body, entry_state, &escaped),
+        LoopNewBlocks {
+            unnamed: may_leave_a_block
+                || has_a_new_block && statement_may_store_a_new_block(body, entry_state, &escaped),
+            stored: may_leave_a_block
+                || has_a_new_block && statement_may_store_a_pointer(body, entry_state, &escaped),
+        },
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -9199,7 +9203,7 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
-    may_leave_a_block: bool,
+    new_blocks: LoopNewBlocks,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -9231,7 +9235,7 @@ pub(super) fn havoc_loop_modified_locals(
                 mutable_ranges,
                 state.borrow_ledger(),
                 kept_by_function,
-                may_leave_a_block,
+                new_blocks,
             )
     } else {
         state.memory().clone()
@@ -9468,6 +9472,70 @@ fn statement_may_store_a_new_block(
         _ => any_statement_child(statement, |child| {
             statement_may_store_a_new_block(child, entry_state, escaped)
         }),
+    }
+}
+
+/// Whether running `statement` can write any pointer but null to memory, whole
+/// or by bytes. A call may, whatever it is given.
+fn statement_may_store_a_pointer(
+    statement: &ProgramStatement,
+    entry_state: &ExecutionState,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let may_hold = |stored: Option<ProgramType>| {
+        stored.is_none_or(|ty| ty.is_pointer() || !matches!(ty.checked_byte_width(), Some(2 | 4)))
+    };
+    match statement {
+        ProgramStatement::Store { value, .. }
+        | ProgramStatement::TypedStore { value, .. }
+        | ProgramStatement::Assign {
+            expression: value, ..
+        }
+        | ProgramStatement::Declare {
+            initializer: Some(value),
+            ..
+        } if is_no_object_constant(value) => false,
+        ProgramStatement::Store { pointer, .. } => may_hold(
+            super::eval::program_expression_pointee_type(entry_state, pointer),
+        ),
+        ProgramStatement::TypedStore { value_type, .. } => may_hold(Some(*value_type)),
+        ProgramStatement::Assign { name, .. } => match entry_state.locals.binding(name) {
+            Some(LocalBinding::GlobalObject { program_type, .. }) => may_hold(Some(*program_type)),
+            Some(
+                LocalBinding::Object { program_type, .. }
+                | LocalBinding::UninitializedObject { program_type, .. },
+            ) => escaped.contains(name) && may_hold(Some(*program_type)),
+            _ => escaped.contains(name) || name.static_id().is_some(),
+        },
+        ProgramStatement::Update { target, .. } => match target {
+            // It keeps a pointer in its block.
+            ProgramExpression::Variable(_) => false,
+            ProgramExpression::TypedLoad { value_type, .. } => may_hold(Some(*value_type)),
+            ProgramExpression::Load(pointer) => may_hold(
+                super::eval::program_expression_pointee_type(entry_state, pointer),
+            ),
+            _ => true,
+        },
+        ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_store_a_pointer(child, entry_state, escaped)
+        }),
+    }
+}
+
+/// A constant that is no pointer to an object, as a null pointer constant is.
+fn is_no_object_constant(value: &ProgramExpression) -> bool {
+    match value {
+        ProgramExpression::Cast { expression, .. } => is_no_object_constant(expression),
+        ProgramExpression::Value(value) => value
+            .pointer()
+            .is_none_or(crate::kernel::primitives::Pointer::is_null),
+        _ => false,
     }
 }
 

@@ -7812,4 +7812,33 @@ theorem leaf_depth(left: Tree) {
             );
         }
     }
+
+    /// `defined(n->t + i)` holds the array member's coverage beside the
+    /// index's range, and that coverage raises as `defined(n->t)`.
+    #[test]
+    fn an_array_members_coverage_raises_as_defined() {
+        let records = round_trip_records(
+            "defined_of_an_array_member_is_written_by_the_member.md",
+            include_str!("../../../mdtests/defined_of_an_array_member_is_written_by_the_member.md"),
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+        for member in ["defined(n->t)", "defined(n->p)", "defined(n->s)"] {
+            assert!(
+                records.iter().any(|row| row[7].contains(member)),
+                "{member}: {records:#?}"
+            );
+        }
+    }
+
+    /// Opening a resource with a hidden pointer leaves its block's coverage
+    /// under a quantifier. That is kernel authority, so no view presents it.
+    #[test]
+    fn a_hidden_blocks_quantified_coverage_is_not_presented() {
+        let records = round_trip_records(
+            "a_count_of_hidden_blocks_returns_each_block.md",
+            include_str!("../../../mdtests/a_count_of_hidden_blocks_returns_each_block.md"),
+        );
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
 }
