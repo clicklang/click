@@ -534,6 +534,7 @@ local libc++ copy, which is not included.
 | 428 | 21 | REGRESSION from 9febb6bd8e: after a loop with a `break`, storage only one exit wrote counts as written at every exit; a function can hand back unwritten memory as written | `with_differing_exit_cells_written` (kernel/loops.rs) forgets cells by a real store, which marks them initialised after the join | yes, a430638ab4; UB compiled, no wrong value | open, lane 21 fixes (branch claude/soundness-21-exit-initialization) |
 | 429 | 7 | FALSE REFUSAL (not a hole): `push(p, n)` returning `list_at(result)` with `ensures result == n`: using the returned list is refused as a use of freed memory | the taken block at n is marked freed though the returned list may hold it (not confirmed) | yes, e4eaa9afcd; same with 380/381 | open, lane 29 with its follow-up; needs user yes |
 | 430 | 20 | a loop that frees its block and gets a new one each pass, held in a resource with a `field` (`owns w: blk(c)`): afterwards the first pointer isn't known to be freed (`p == 0` on it verifies; reads refused) | not traced | yes, also with a plain `free`; none of the fixes or trials closes it | open, lane 23 has the program (next to 388) |
+| 431 | 23 | REGRESSION from #8017: a `memcpy` longer than the bytes a call lost marks its other bytes written though the source bytes never were; a program that branches on unwritten memory verifies | `representation_copy_initialization` returns `Rewritten` before checking the rest of the copy | yes, a430638ab4; valgrind confirms | open, lane 23 fixes (claude/soundness-23-copy-longer-than-lost), standing approval if small and no loss |
 
 ## Large findings
 
@@ -4216,3 +4217,4 @@ generated in resource bodies. Speed not measured.
 - 11:57 (real, 12-28): 421 attacked by lane 20: nothing new introduced (confirm), leftovers match + loop-replaced block. Panic 'missing resource registration at memory input admission' -> lane 20 fixes (user's yes).
 - 12:00 (real, 12-28): 380+381+421 on master = ca28f209df (lane 26 branch), gate + recount waiting on a build; lane 3 has it. 421 also needs separate() when the caller holds a view of other memory (as fieldless already).
 - 12:10 (real, 12-28): 429's refusal CONFIRMED from #7994 (7ec27e61b2 vs parent); fix e451a23d1f stands; gate rerunning.
+- 12:13 (real, 12-28): row 431 from the audit of our merged fixes. #8068, #8029, #8035 otherwise clean (two older accepts of 388's kind; b->p after free(p) also accepted by the trial, lane 29 told).
