@@ -3985,3 +3985,4 @@ generated in resource bodies. Speed not measured.
 - 00:14 (real, 12-28): lend be6568ee06 gate 11,387; pr-lend.md fresh; open after #8111. #8119 site-preview job re-run once (network).
 - 00:25 (real, 12-28): #8113 MERGED (item 5). Eight in queue/testing; #8111 will conflict with #8115 (merge prepared in scratchpad/m8111, res.sh). #8116 one shard re-run once (network).
 - 00:25 (real, 12-28): 46/95 a61932e2cd: lane 20 0 of ~16,500 false; correct lost 98 -> 17, gained 647 vs master. Lane 20 -> attacks user's #8120 (Rust loans; in queue).
+- 00:29 (real, 12-28): #8115 MERGED (B). #8111 being merged with master in scratchpad/m8111 (keep both tests), push then auto-merge again.
