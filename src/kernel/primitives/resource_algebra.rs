@@ -4478,20 +4478,27 @@ impl ResourceContext {
         &self,
         required: &ResourceFact,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
-        let mut entries = self
-            .storage
-            .index
-            .exact
-            .get(required)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .filter(|entry| self.fact(**entry).is_own())
-            .copied();
-        let entry = entries.next()?;
-        if entries.next().is_some() {
+        let entry = self.unique_owned_entry_for_fact(required)?;
+        Some((self.occurrence(entry), self.fact(entry)))
+    }
+
+    /// Whether exactly one owned occurrence of a fact is held, for a caller
+    /// that needs neither its identity nor the retained fact.
+    pub(in crate::kernel) fn holds_unique_owned_fact(&self, required: &ResourceFact) -> bool {
+        self.unique_owned_entry_for_fact(required).is_some()
+    }
+
+    /// One lookup: every entry listed under a fact holds an equal fact, so
+    /// the key already says whether they are owned.
+    fn unique_owned_entry_for_fact(&self, required: &ResourceFact) -> Option<ResourceEntryId> {
+        if !required.is_own() {
             return None;
         }
-        Some((self.occurrence(entry), self.fact(entry)))
+        let entries = self.storage.index.exact.get(required)?;
+        if entries.len() != 1 {
+            return None;
+        }
+        entries.iter().next().copied()
     }
 
     /// A read-only lend of a borrowing head temporarily removes its published
