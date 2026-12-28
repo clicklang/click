@@ -1,0 +1,2 @@
+verifying "t.c"; resource pos(p: int32*) { owns *p; fact *p > 0; }
+int32 g(int32* p, int32 n, int32 m) { owns *p; requires 0 < n; ensures result == 0 or result == 1; } by { step(); step(); loop { owns *p; invariant 0 <= i; invariant i <= n; decreases n - i; maintain by { if i == 5 { step_until(function.exit); if m == 1 { } else { }  } else { if m == 1 { } else { } have 1 == 2 by { close(); } step(); step(); close(); } } } step_until(function.exit); close(); }

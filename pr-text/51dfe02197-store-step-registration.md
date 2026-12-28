@@ -5,7 +5,7 @@ nightly and has failed there since #8107, which requires a resource registration
 before a proof opens. The test now registers its resources, as its neighbours do.
 Test only.
 
-Tests: pending; the gate has not finished on this commit.
+The test passes when run by name. `scripts/check.sh` and Clippy pass on 51dfe02197. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
