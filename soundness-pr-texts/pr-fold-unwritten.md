@@ -30,6 +30,17 @@ it by ownership, so `consumes two(p); consumes uninitialized(p[n..m])` still
 opens with nothing known about `n`. For an object of unknown length, the clause
 that left it unwritten must still be held whole.
 
+## Known loss
+
+A few correct programs stop verifying. In an independent test, 13 of 1,368
+correct programs from one generator were lost, and none of 305 from another.
+All 13 have one shape: an unwritten range starts at a variable, the opened
+resource lies beside it, and only written bytes are read. An example is
+`requires i == 0; requires j == 2; requires k == 5; consumes
+uninitialized(p[i..j]); consumes p[j..k];` with a fold of `p[2..5]` and a read
+of `p[2]`. The refusal is a read of uninitialized storage. In 10 of them the
+start's value is known, as here.
+
 ## Tests
 
 - `mdtests/a_fold_does_not_write_a_byte_at_a_known_index.md`
