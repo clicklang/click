@@ -1,15 +1,7 @@
-# Decision: should `owns` in a resource body mean written bytes? (rows 46 and 95)
+# Decision: should `owns` in a resource body mean written bytes? (rows 46, 95 and 427)
 
-**The rule.** In a resource body, plain `owns` means the bytes have been written. Memory that may
-be unwritten must say `uninitialized(...)`, the word function contracts already use. `fold` refuses
-a body whose plain clause covers bytes not shown written.
-
-**Recommendation:** accept it, and land it as one change, after row 375.
-
-## What it stops
-
-Master proves that `f` returns 1. Compiled with clang 18 at -O1 it returns 0
-(`programs/min`). The proof folds `box(&x)` although nobody wrote `x`.
+**What goes wrong today.** Master proves that `f` returns 1. Compiled with clang 18 at -O1 it
+returns 0 (`programs/min`). The proof folds `box(&x)`, though nobody wrote `x`.
 
 ```c
 int get(int *p) { return *p; }
@@ -20,18 +12,104 @@ resource box(p: int32*) { owns *p; }
 int32 get(int32* p) { owns box(p); ensures result == old(*p); ensures *p == old(*p); }
 ```
 
-## What changes for someone writing proofs
+**The rule.** In a resource body, plain `owns` means the bytes have been written. Memory that may
+be unwritten must say `uninitialized(...)`, the word function contracts already use. `fold` refuses
+a body whose plain clause covers bytes not shown written.
 
-A body with spare capacity writes two clauses where it wrote one:
+**The edit it asks for**, here in `examples/runtime-int32-allocation`:
 
 ```
-owns owner->data[0..owner->len];
-owns uninitialized(owner->data[owner->len..owner->cap]);
+before:  owns data[0..count];
+after:   owns uninitialized(data[0..count]);
 ```
 
-A loop that fills an array needs one more invariant: the elements so far are `defined`.
+**Recommendation:** accept it.
 
-The library contract of `memset` changes, so that what it fills counts as written:
+## What changes for correct programs
+
+**Gains.** The new rule comes with better tracking of what was written, so correct programs verify
+that master refuses. In my two random sets master can read, of the correct programs in each:
+
+| Set | Master verifies | This change verifies |
+|---|---|---|
+| Two names for one buffer, with branches (1,500) | 369 | 1,144 |
+| Calls that take and give back pieces (645) | 72 | 627 |
+
+One program goes the other way. In lane 20's 4,000 programs, kept as correct,
+281 are gained and 4 correct ones lost. Such sets aim at this rule, so expect less in ordinary code.
+
+A set by lane 20 shows the other side: it folds at random, so it often folds bytes nobody wrote.
+There, 56 of the 175 correct programs that master verifies are refused. **None of the 56 is a true
+loss.** In each, a byte really is unwritten at the refused `fold`, for at least some inputs. Saying
+`uninitialized(...)` in the body repairs 41. The other 15 read a written byte back out of the
+resource (10) or fold and unfold in a loop (5), so they need more than that.
+
+**Losses.** Master accepts each of these and the new rule refuses it, unless the table says otherwise.
+
+| Program | Way round |
+|---|---|
+| **Folds a partly filled buffer**, where the body says `owns p->d[0..p->cap];`. Every such resource must change | In the body: `owns p->d[0..p->len]; owns uninitialized(p->d[p->len..p->cap]);`. See below |
+| Any other fold of a plain `owns` before all its bytes are written | Fold after the write, or say `uninitialized(...)` in the body |
+| Writes `p[i]`, then reads or folds `p[4]`, where only a fact says `i == 4`. The reverse works | Read or fold under the name that was written |
+| `memset(*h, ...)`, then a store through `p` and a read through `*h`, where a fact says `*h == p` | Use one of the two names throughout |
+| Copies with `memcpy` into memory held as `int[2]` or a struct, then folds a promise of written values. This includes a struct whose padding was written by hand. 1 of 4,000 | Say `uninitialized(...)` in the body, or name the range as bytes, `(o as (uint8*))[0..8]` |
+| Copies bytes that may be unwritten with `memmove`, writes them all, then folds the memory | Write them before the copy. Every written claim ends at such a copy |
+| Gets part of an array back from a call, then uses `y[i]`, where one fact says `y == p + k` | Use a name the array is held by. The array is whole again after the call, and master refuses this access to a whole array too |
+| Names one buffer both `p` and `q`, with `q == p`, and uses both around a call, a `memset` or a loop. 3 of 4,000 | Use one of the two names throughout |
+| Leaves one byte in the middle unwritten in one arm of an `if`, then lends the bytes around it to a call that may write them | Not looked for. One program in 1,500 |
+| Owns `p[2..6]` in a loop whose two calls write `p[2..4]`, then `p[4..6]`. One of 1,000 | Own `p[0..6]`, or swap the calls |
+| More than four separate written stretches of one array, across a branch or loop | Give the array separate clauses |
+| A call takes written memory and gives it back unwritten, then a loop owns the whole array | Leave the array out of the loop's `owns`. Master refuses these too |
+| `memset` that ends in the middle of an element, across a branch or loop | None. Master refuses these too |
+| `requires 0 <= k; consumes k of R(p);`, then a read of `p[0]` under `if (k > 0)` | `observe(k of R(p));` first |
+| Splits one array between two equal pointers inside an `if`, then reads it through the other pointer | Not looked for. Master refuses the same code without the `if` |
+| A loop with several calls at moving positions, one of them borrowing two pieces | Not looked for |
+| Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found, in six forms |
+
+**Partly filled buffers** are the everyday loss. The new body verifies with a push loop, growing the
+buffer, a call that fills more (given the array, a start and an end), and a hand-written C++ buffer.
+A filling call given `d + len` and `cap - len`, as `read` is, can't be proved with the simple proof I
+tried, on master either. Rust's `Vec` and `std::vector` are unaffected: Click's contracts for them
+hide the spare capacity. Of 11 checked-in files with a buffer and a length, one had to change,
+`owned-vector`. In the other 10 the caller hands over a buffer it has written in full.
+
+## Checked-in proofs it changes
+
+**39 checked-in files need `uninitialized(...)` added:**
+
+| Why the memory may be unwritten | Files |
+|---|---|
+| Tests about unwritten bytes: they fold them on purpose, to show that folding or unfolding does not write them | 17 mdtests |
+| Fresh heap memory, folded before it is written | 11 mdtests; `runtime-int32-allocation` (example); `shared_parent` (`design/`); one cJSON proof (`integrations/`) |
+| Storage of a C++ object before its constructor runs | 5 mdtests |
+| A buffer with spare room | `owned-vector` (example), `shared_log` (`design/`) |
+| An arena's free cells | `arena` (example) |
+
+The three examples change by +65 / -26 lines, the two `design/` proofs by +38 / -20, and the cJSON
+proof by one line. In the mdtests it is nearly always the one line above.
+
+**Do any contracts promise less?** Yes, where they promised too much. An allocator, `arena`'s new
+region and a vector's spare room no longer hand out unwritten memory as written. A caller that
+reads such memory without writing it is now refused. `arena_read` also asks that the cell it reads
+was written. Two contracts promise more: `vector_copy` and `arena_write` now say what they wrote.
+No `ensures` was removed.
+
+Eight more mdtests change without it. Four are still refused, with a new message. Four have proof
+steps added or removed, and one of those changes its C: it used `memset` to leave padding
+unwritten, and a call now does that. The old program is kept as a new test. All 41 mdtests together
+are +61 / -57 lines, and there are 219 new ones.
+
+No C under `examples/`, `design/` or `integrations/` changes. The largest kind of edit is a vector's spare room:
+
+```
+before:  owns owner->data[0..owner->cap];
+after:   owns owner->data[0..owner->len];
+         owns uninitialized(owner->data[owner->len..owner->cap]);
+```
+
+A loop that fills an array also needs one more invariant, that the elements so far are `defined`.
+
+**Library contracts.** One changes, `memset`:
 
 ```
 before:  owns uninitialized(destination[0..bytes]);
@@ -39,126 +117,99 @@ after:   consumes uninitialized(destination[0..bytes]);
          produces destination[0..bytes];
 ```
 
-`memcpy` keeps its contract. Its destination counts as written when it is named as bytes and
-the caller shows every source byte written.
-
-**Existing proofs.** No C program changes. 4 examples change, 3 under `examples/` (+65 / -26
-lines) and cJSON's allocator contract (+1 / -1); each edit is listed in `details.md`. So do 39
-mdtests (+55 / -53):
-
-| mdtests | Change |
-|---|---|
-| 29 | only `uninitialized(...)` put around a clause |
-| 3 | one clause split in two |
-| 4 | the proof |
-| 1 | the program: it used `memset` to leave padding unwritten, and now a call does that. The old program is kept as a new test that passes |
-| 2 | already expected a refusal, and now get it at `fold` |
-
-## Correct programs it refuses
-
-Master accepts these. I ran every way round given here.
-
-| Program | Way round |
-|---|---|
-| Folds a plain `owns` before writing the bytes | Fold after the write, or say `uninitialized(...)` in the body |
-| Writes `p[j]`, then folds over `p[1]`, where only a fact says `j == 1` | Three `have` lines after the write. None found when both indexes are variables and a call unwrote the element |
-| `memcpy` into memory held as `int[2]`, a struct or another typed range that is not a local, then a fold that promises written values | Say `uninitialized(...)` in the body, or name the range as bytes, `(o as (uint8*))[0..8]`, in the contract and the body |
-| Stores into memory a caller handed over, then `memset` or `memcpy` of the rest, then a fold over all of it (`o[0] = 1; memset(o + 1, 0, 7);`) | Constant length: fold the stored part into a small resource before the call and unfold it after. Any length: two clauses in the body, `owns *o; owns (o + 1)[0..n];`. A local array needs neither, nor does `memset` first and the stores after |
-| A few longer sequences whose last step Click has to search for. One in 71 random programs with loops | Not looked for. Master refuses close variants too |
-| Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found, in six forms |
-
-**Everyday C.** I wrote 96 small programs of ordinary shapes: out-parameters (`make(&d); use(&d); drop(&d);`),
-structs set field by field across helpers, `memset(&s, 0, sizeof s)` then field reads, `calloc`, array
-fills, and `read()` wrappers that return a length. The rule loses none: it accepts all 40 that master
-verifies, and 17 more. The other 39 verify on neither with the proofs I tried, so they show nothing.
-Among those, two whole shapes are untested: filling an array through a helper and then reading it,
-and reading one byte back after a `read()` wrapper.
-
-**How often.** I searched 409,000 lines of real C (aws-lc, zstd, mimalloc, ring) by pattern:
-
-- Stores, then a `memset` or copy to a later part of the same buffer: 50 calls, 40 of them
-  through a pointer. It is ordinary code, such as RSA padding. How many would need the way
-  round depends on their contracts, which I did not write.
-- The loop with no way round: none. One loop matched the pattern, but it copies only bytes
-  that were written.
-
-These use the new word, so master has no such programs or refuses them:
-
-- A function that borrows `uninitialized(p)`, folds and unfolds it, and never writes it.
-  Way round: `consumes` and `produces uninitialized(...)` in place of `owns`.
-- A filling loop whose index is not `int32`.
-- A body with an unwritten middle between two written parts.
-- After a filling loop: lending `p[1]` and then returning the whole range.
+`memcpy` keeps its contract. Its destination counts as written when it is named as bytes and the
+caller shows every source byte written.
 
 ## Size and cost
 
 | | Lines |
 |---|---|
-| Verifier source, without its test files | +4,256 / -393 |
-| Rust test files | +569 / -18 |
-| Examples, with cJSON | +66 / -27 |
+| Verifier source, without its test files (50 files) | +5,831 / -570 |
+| Rust test files (13 files) | +1,085 / -28 |
 | Documentation | +32 / -6 |
-| Contract of `memset` | +2 / -1 |
-| Existing mdtests | +55 / -53, in 39 files |
-| New mdtests | 152 tests, in 160 files with their C++ captures |
 
-`arena`'s proof needs one line more than the others: Click no longer finds in time that an
-element is `defined` when two rewrites are needed, so the proof names the address.
+| Work done, against master | |
+|---|---|
+| Checked-in proofs, all together | 0.8% more, over the 171 example and integration files that verify by themselves. Most: `owned-vector`, 19%, whose proof changed; then `arena`, 5% |
+| One step beside 128 unrelated resources | Mostly equal, up to 3% more. A call beside resources holding pointers 16% more; beside ones that say `uninitialized(...)`, less than half of master's |
+| Folding a resource that holds a pointer | 105 units more, a third, whatever else is held |
+| Finishing a proof that folds one of many cells | 43% more of a small step |
+| A loop beside 128 folded resources that say `uninitialized(...)` | 11% more |
+| Unfold and fold, for each unrelated `uninitialized(...)` clause | About 6 units more; 2 on master |
+| Unfold and fold beside a folded resource that says `uninitialized(...)` | A fixed 25,000 units, against 1,300. A small loop costs about 500,000 |
 
-**Speed**, measured by lane 19 on an earlier head, c70a1eee00, against master e3e13af0e9, in work done: the
-linux-rbtree proofs, all 26 of which pass, +0.21%; C++ +1.21%; Rust +0.38%; examples +0.90%.
-The largest are `owned-vector`, +25.6%, whose bodies now hold two clauses, and `arena`,
-+3.8%. Nothing comes near a limit.
+By the test lane 21 wrote, "no row grows faster than master", the rows for one step, finishing,
+the loop and unrelated clauses fail.
 
-**Growth.** I measured one store, branch join, loop, call, and unfold with fold, beside 2, 8, 32 and 128 unrelated
-resources, against master with lane 19's fix. Most grow at the same rate or slower. Two results are worse:
+## Three choices to know about
 
-- Unfold with fold costs about 11 units more for each unrelated `uninitialized(...)` clause over a parameter
-  (1,433 units beside 2, 2,819 beside 128; master 1,262 and 1,388). It asks a query that walks all such
-  clauses. Master already asks it on calls, at the same cost. The fix is to index that query by pointer.
-- A call lending plain memory, or an unfold with fold, costs a fixed 17,000 to 24,000 units more while an
-  unrelated folded resource says `uninitialized(...)`. It does not grow with their number.
+**A stricter rule was tried and measured.** It would let a clause claim written bytes only where one
+clause held all of them. On 1,200 random programs and the regression tests it caught nothing extra
+and refused 142 more correct programs out of 574. I left it out.
 
-## Can it be split?
+**A softer rule was tried too:** allow the fold, and refuse the call that passes the resource on.
 
-Not usefully. Everything without the check at `fold` is unsafe: I built that, and 14 mdtests
-that must be refused verify. The check alone is sound but refuses 17 correct mdtests and 3
-examples, with no word to repair them. A check for constant sizes alone refuses 12 mdtests
-and no example, and leaves a false proof with a length `n`.
+| | The rule | Softer, checked at calls only |
+|---|---|---|
+| Correct checked-in files refused until edited, of 22 | 22 | 6 |
+| Wrong programs accepted: new tests, of 122 | 0 | 18 (master: 24) |
+| Wrong programs accepted: older tests that master refuses | 0 | 14 |
+
+To be sound it would also have to check at every return, loop, unfold, borrow from the folded
+resource, and fold into another one. Of the 22 files it would then save 11, and each of those only
+folds a resource and unfolds it at once. Allocators, vectors and arenas return the resource, so they
+would need the same edit as now. A prototype with most of those checks still missed returns.
+
+**One duty is on the code, not on a check.** Inside the verifier, a clause that is taken apart and
+rebuilt must keep its `uninitialized`. Every place I found goes through one function that does, but
+nothing stops new code from skipping it.
 
 ## How far to trust it
 
-"No false proof found" has been wrong **twelve times** on this branch, seven of them on
-26 December, and more than once after I had announced a head. Five of those seven had one shape:
-after an `if`, a loop or a `with`, a clause still claimed what was true before its bytes were
-left unwritten. In the other two, `create`, and giving an element back to an iterated clause,
-made a resource without asking for written bytes as `fold` does.
+"No false proof found" has been wrong **seventeen times** on this branch. The last was on
+28 December, in code written that day for Rust and C++ values of unknown size, after the full suite
+and 6,690 false programs of mine had passed it: a loop made an object with one unwritten field count
+as written. It is fixed, and 952 new false programs aimed at it are refused. The sixteenth, a call's loss that
+did not reach a pointer named `p + j`, is in master too, and this change closes it (row 427). Each
+time, some lane had already found nothing, so a clean attack is weak evidence. `invariant.md` states the one rule for when a clause may claim written bytes, every place
+that makes or keeps the claim, and a test on each side of each place.
 
-So I wrote down the one rule for when a clause may claim it, every place that makes or keeps
-the claim, and a test on each side of each place: `invariant.md`. No single place enforces
-the rule. One could, at the read, but it would refuse correct programs that pass today.
+**Checked at 028ce2bd57**, which includes master 11bbb1953e. The full suite passes, 11,469 tests, and
+Clippy is clean. So do the 158 nightly tests I picked as closest to the change.
 
-Lanes 3, 20 and 26 each found no false proof in heads that had one. A clean attack is weak
-evidence here.
+| Who looked, at bb43eea77f unless noted | False programs | Accepted |
+|---|---|---|
+| Lane 26, random | part of 21,000 programs, false and correct together | 0 |
+| Lane 17 | about 10,400 | 0 |
+| Lane 20, random and near misses | 8,762 | 0 |
+| Lane 7 | 3,216 | 0 |
+| Lane 7, on 502182d6bb | 450 | 0 |
+| Lane 23, blind | 795 | 0 (master: 51) |
+| Lane 1, on 13e667f89e, which had that hole | 15 | 0 |
+| Lane 20, on 502182d6bb with its row 432 fix | 5,261 and 740 older ones | 0 |
+| Lane 21, by hand, C and C++, on 13e667f89e, which had that hole | part of 270 programs | 0 |
+| Mine, on 502182d6bb | 8,155 | 0 |
+| Mine, the same sets on 13e667f89e | 6,690 | 0 |
+| Mine, generic C++ objects and loops, on 028ce2bd57 | 952 | 0 (13e667f89e: at least 156) |
 
-**Checked at 4a6f937b47**, with lane 19's a36cf99360 and aef7dfb08a on top. It includes master d5098900f2 and
-lane 12's 78b56884ce.
+**A gap I found late.** I had not run the `design/` proofs. Lane 3 did, and three failed. One was a
+mistake of mine: a Rust `for` loop over a generic `Vec` was refused. It is fixed. I have since run
+all 189 on both versions: no other differs, but 28 fail on both when run alone, so they show nothing.
 
-- All 11,380 tests of the fast suite, all 104 Rust import tests, all 61 examples, Clippy, formatting, and
-  the 13 locked linux-rbtree proofs with their insertion and augmentation checks pass. Two lines in one
-  function and one in a test were restated for Clippy after that run, with the same meaning.
-- The 2,732 programs kept from the last count have the same verdicts as at e0cd0e8d5b: every one
-  that is truly false is refused, and 153 correct ones are refused, 144 of them without this branch too. 459 newer ones, most
-  about calls given an abstract resource: no false one verifies, and 9 correct ones are refused. Those 9
-  leave a loop by `break`; the 3 I tried are refused without this branch too.
-- Fact-stability audit: 0 failures. Raise-lower audit: 174 facts. Compared with a count made without this branch
-  on an older master, three mdtests have more (+2, +1) or fewer.
-- The 241 kernel scaling tests the gate skips: 8 fail, and the same 8 fail on master, with the same growth. The
-  work they count is 2% to 7% higher here.
-- Lanes 20 and 26 found no false proof in about 5,300 programs at e0cd0e8d5b. Nobody else has attacked
-  this commit yet.
-- cJSON (33 of 33) and json-c (16 of 16) verify, tested by lane 1 at this commit with aef7dfb08a.
-- Not run: the rest of the nightly suite, speed at this commit, and `click expand` on every proof.
+Random programs covered little of C++ or Rust. For Rust loops I have only small programs
+written by hand.
 
-More in `details.md`: the other holes, the measurements, and every checked-in proof that
-changes.
+**Still open**
+
+- **Order of landing:** lane 14's lock rule (rows 380 and 381) and row 425 first, then this, then
+  lane 20's row 432. This version holds none of the three. Row 425 closes a read through a resource
+  held zero times, which this change closes only in part.
+- Lane 29's freed-pointer rows also land before this. After they are in, I merge and test again.
+- The new rule adds one pass over the memory a loop holds, each time a loop starts. The work counter
+  does not see it. Loops on master already make two such passes.
+- Not run: the rest of the nightly suite, and `click expand` on every proof.
+
+**Can it be split?** Not usefully. Everything without the check at `fold` is unsafe. The check alone
+is sound, but refuses 17 correct mdtests and 3 examples, with no word to repair them.
+
+More in `details.md`, written for an older version: the other holes and the measurements.

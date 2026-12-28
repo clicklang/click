@@ -1,9 +1,10 @@
 # Working notes: resources that say which bytes are written
 
-Not for merging. The change is the single commit 4a6f937b47, on master d5098900f2 and
-lane 12's 78b56884ce. It is the second parent of `claude/soundness-13-folded-initialization`;
-never merge that branch's tip, whose history holds another pull request's commits. Lane 19's fix
-has to land first. The change waits for the user to accept the rule.
+Not for merging. The change ends at 028ce2bd57, on master 11bbb1953e. It is the second parent of
+the tip of `claude/soundness-13-folded-initialization`; never merge that tip itself, whose history
+holds another pull request's commits. The change waits for the user to accept the rule.
+
+`decision.md` and `invariant.md` describe 028ce2bd57. The other files here are older.
 
 - `decision.md`: the one page to decide from.
 - `invariant.md`: the rule for claiming written bytes, and every place that makes or keeps the
@@ -20,7 +21,7 @@ merge of c46056026d with both was made and passed.
 
 ## Merging with master
 
-4a6f937b47 contains master d5098900f2. The points below are from earlier merges.
+The points below are from earlier merges.
 
 - `rewrite_resource_instance_selecting_children_unspelled` in `functions.rs` merges
   without a conflict and is wrong. `opened_body_padding(state, ...)` must take `&next`,

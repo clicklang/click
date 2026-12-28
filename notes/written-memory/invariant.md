@@ -25,6 +25,7 @@ has made one trusts no clause.
 | Lock, thread join | the unlock or the worker's exit | `a_mutex_does_not_make_the_bytes_it_protects_written` | `a_local_a_worker_wrote_keeps_its_resource_facts` |
 | Loop entry | the state before the loop | `a_loop_clause_does_not_make_unwritten_bytes_written` | `a_loop_body_returns_a_byte_it_wrote_again` |
 | Loop head | the end of every pass | `a_loop_body_cannot_return_unwritten_bytes_to_its_head` | the same |
+| Loop over a value of unknown size (a Rust type parameter) | the state before the loop, then the end of every pass | the second half of `charon_a_generic_option_is_lent_again_after_a_callee_wrote_it` | its first half |
 | Filling loop | its `defined` invariant | `a_loop_that_skips_its_store_cannot_claim_the_element` | `a_filling_loop_claims_the_elements_it_wrote` |
 | Join, pieces put together | each arm, for the joined piece | `bytes_only_one_branch_arm_leaves_unwritten_are_unwritten_after_it` | `bytes_both_branch_arms_keep_written_are_written_after_it` |
 | Two written pieces that meet | both claims | `memsets_that_leave_a_byte_do_not_write_the_whole_range` | `memsets_that_meet_at_any_byte_write_the_whole_range` |
