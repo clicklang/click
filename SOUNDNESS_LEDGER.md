@@ -4063,3 +4063,4 @@ generated in resource bodies. Speed not measured.
 - 05:38 (real, 12-28): tree 9b2a88896c finished: lane 16's sets 0 of 642 C and 0 of 160 Rust false, 0 lost. Lane 7: times f193a69658 (ten proofs), then next tree.
 - 05:39 (real, 12-28): OPENED #8133 literal offset (da4f6cb5af), auto-merge.
 - 05:39 (real, 12-28): 867cc76af9 (419) and 817358a7ab (#8127 repair) CONFLICT in loops.rs (soundness guard): lane 19 merges keeping both guards after 817358a7ab, lane 3 confirms. Order: #8133, #8127 repair, 419; 388 after #8133.
+- 05:40 (real, 12-28): lane 26, 6,000 random: 0 correct lost by 380, stored, 381. False closed 691 / 2 / 155; newly accepted 0 / 38 / 1 (net 14 with all three: call frees one block, stores the other, freed one used; master refuses by losing the name). Stored block must land WITH 381. 525 of 533 remaining block false = row 421. 421 fix: first build wrong, corrected one compiling.
