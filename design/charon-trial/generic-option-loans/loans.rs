@@ -34,6 +34,29 @@ pub fn repeated<T: Copy>(x: T, n: u32) -> bool {
     peek(&o)
 }
 
+pub struct Pair<T> {
+    first: T,
+    second: T,
+}
+
+pub fn refill<T: Copy>(p: &mut Pair<T>, v: T) {
+    p.first = v;
+}
+
+pub fn settle<T: Copy>(p: &mut Pair<T>) {
+    p.second = p.first;
+}
+
+// `refill` borrows one field, so the loop runs beside a pair in two parts.
+pub fn paired<T: Copy>(p: &mut Pair<T>, v: T, n: u32) {
+    let mut i = n;
+    refill(p, v);
+    while i > 0 {
+        i -= 1;
+    }
+    settle(p);
+}
+
 pub fn at_u32(x: u32) -> bool {
     repeated(x, 2);
     constructed(x)
