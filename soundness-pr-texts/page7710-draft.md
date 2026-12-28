@@ -71,3 +71,21 @@ Today it says the loop "may write memory the function gained after it was entere
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
+
+## Recount (12-28, dfdb564544 against master a430638ab4, 1,500 random programs)
+
+| | Master | #7710 |
+|---|---|---|
+| False programs accepted, of 750 | 364 | 0 |
+| Correct programs accepted, of 750 | 607 | 579 |
+
+70 correct programs are lost and 42 gained (sorted by script, not checked by hand).
+
+| Why the correct program is refused | Programs | Way round |
+|---|---|---|
+| Arms of an `if` that open or fold a box meet before the comparison | 19 | Keep the box open across the `if` |
+| A loop lists the box, though it never replaces it | 19 | Keep the box open across the loop; or list only the memory the loop changes |
+| A call really replaced the other box being compared | 18 | Keep the first box open across the call |
+| A call took only another box | 14 | Keep this box open across the call |
+
+Size: source +2,069/-307 in 33 files; mdtests and examples +4,460/-8. These replace the older counts above.
