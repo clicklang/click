@@ -4246,3 +4246,4 @@ generated in resource bodies. Speed not measured.
 - 13:23 (real, 12-28): trial 9459801ea2 (lane 12): 0 of 1,704 false; 88 correct lost of 3,258 (a[k] vs a[1-k]; two pointers to locals). 433+434 fixed in 55222b5850 on ca28f209df (lane 12 local, ~110 lines), to be folded into 421 if it closes lane 21's loss.
 - 13:23 (real, 12-28): lane 23 rediscovered 46/95 with a complete program (no extern); runs its set on bb43eea77f.
 - 13:23 (real, 12-28): 3,000-set: all three refuse 644 of 665 false; lost 63 of 704 (all 421's; 24 real); 380+381 lose 0, gain 88. 381 alone loses 3: 380 first.
+- 13:25 (real, 12-28): 435 reproduced (lane 29), trial closes it; named in pr381.md.
