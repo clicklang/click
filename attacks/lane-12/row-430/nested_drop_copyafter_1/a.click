@@ -1,0 +1,31 @@
+verifying "nested_drop_copyafter_1.cpp";
+Node* make(int32 v) {
+    ensures result != 0;
+    ensures aligned(result, 8);
+    produces allocation(result, sizeof(Node));
+    produces *result;
+}
+void drop(Node* n) {
+    requires n != 0;
+    consumes allocation(n, sizeof(Node));
+    consumes *n;
+}
+int32 f(bool t) {
+    ensures true;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        invariant 0 <= i and i <= 3;
+        decreases 3 - i;
+        maintain by {
+            step_until(loop(1).entry);
+            loop {
+                invariant 0 <= i and i < 3;
+                invariant 0 <= j and j <= 2;
+                decreases 2 - j;
+            }
+        }
+    }
+    step_until(function.exit);
+    close();
+}
