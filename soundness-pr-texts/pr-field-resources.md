@@ -1,18 +1,12 @@
-# Record the blocks a call takes through a resource with a field
+# Notice when a call frees a block through a resource with a field
 
 ```text
 Design check
 - Part: the state update after a verified call (fast)
 - Why this part: whether a call freed a block decides which later pointer uses are defined, on every path
-- Fast: opens the instances the call was given or returned, found by family in the resource context, and each
-  definition by name; for a kept view, only the one owner that supplies it, once per freed block. The walk over
-  kept resources that may name the block is the existing one. Scaling test
-  `retiring_blocks_through_instances_costs_no_more_than_without_a_field`: 2 and 6 blocks given, 6 kept, each no
-  dearer than the same call without a field. That existing cost already grows faster than linearly: 629, 3,283
-  and 25,179 work units for 2, 8 and 32 blocks without a field. This change does not fix that growth
+- Fast: a kept view reads its one owner's body, once per freed block, and looks up one allocation in it. Scaling tests `a_call_freeing_beside_a_struct_owned_by_field_is_linear_in_its_blocks` (4, 8, 16 blocks) and `a_free_beside_folded_lists_is_linear_in_their_published_cells` (2, 4, 8 lists and fields). It also opens the instances the call was given or returned, found by family in the resource context, and each definition by name. The walk over kept resources that may name the block is the existing one. Scaling test `retiring_blocks_through_instances_costs_no_more_than_without_a_field`: 2 and 6 blocks given, 6 kept, each no dearer than the same call without a field. That existing cost already grows faster than linearly: 629, 3,283 and 25,179 work units for 2, 8 and 32 blocks without a field. An earlier build of this change measured 454, 2,284 and 16,654 with one. This change does not fix that growth.
 - Slow: no change
-- Fact-stable: no change to lowering of program terms. A condition in a resource body is read only to decide
-  whether the body can be opened; undecided leaves it folded
+- Fact-stable: no change to lowering of program terms. A condition in a resource body is read only to decide whether the body can be opened; undecided leaves it folded
 - Failure: the existing "use of a pointer into a freed allocation"
 ```
 
@@ -20,19 +14,22 @@ Design check
 
 A call that takes a block through a resource with a `field` was treated as freeing nothing, so the caller could go on using the old pointer. The same call through a resource without a field was handled correctly.
 
+Two refusals of correct programs are fixed with it: freeing a node beside a list whose first node a loop published as readable (row 433), and a call that frees a node beside a list that may be empty (row 434).
+
 ## The change
 
 - A call now opens the instances it takes and returns to see which blocks they own, including blocks owned through named children and through field-free resources inside them.
 - The block's creation record moves with the instance. Without it a correct program that allocates, folds and hands over a block would be refused.
 - A block inside a returned instance is not recorded as newly live, so a loop may still replace its block on each pass.
-- A view the caller keeps is accepted beside the freed block when the folded owner that supplies it owns exactly those bytes.
+- A view the caller keeps is accepted beside the freed block when the folded owner that supplies it owns those bytes, and either also holds the allocation they are in or the freed block was owned whole. The body is read in its chosen `match` arm too, for a call and for a plain `free`.
+- A kept resource that owns everything it names and views nothing, such as a list that may be empty, is accepted.
+- A call beside a held mutex no longer owes a separation from the mutex's storage when the freed block was owned whole: initializing a mutex gives up its storage.
 
 ## What still isn't covered
 
-- Resources with `match` stay folded until the change for conditional owners lands.
+- Loops that replace a block (row 430), and loops that forget a memory cell holds a freed pointer.
 - Definitions with witnesses, or with a condition the facts don't decide, stay folded.
-- A call that returns a different block (`result != x`) is not marked as freeing `x`, with or without a field. That is a separate change.
-- A contract that doesn't say whether the block came back.
+- A contract that doesn't say whether the block came back, or that may replace a block inside a resource the caller keeps.
 
 ## Correct programs this refuses
 
@@ -40,7 +37,7 @@ These use a resource with a field. A call that both views a cell and consumes a 
 
 ## Tested
 
-`scripts/check.sh` passed on this tree (11,426 tests, and the mdtests and examples). Nightly was not run. No existing proof or mdtest was edited.
+`scripts/check.sh` passed on this tree (11,432 tests, and the mdtests and examples), on master `a430638ab4` with the changes for rows 380 and 381. It went over its ten-minute budget on a machine that was also running other work. The nightly suite and Clippy were not run, except by name: `frozen_mutex_composition_verifies` and the two new scaling tests pass. No existing proof was edited.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
