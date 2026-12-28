@@ -2071,6 +2071,20 @@ The same mechanism works for symbolic one-cell subranges when current facts
 prove the subrange is covered, and for a range returned over a displaced
 pointer such as `x + i`, which rejoins its neighbours over `x`.
 
+A subrange lent only as a view rejoins too, once the borrow has ended. So
+calls in a row can each name a different element:
+
+<!-- verified-example: mdtests/calls_in_a_row_at_different_indices.md -->
+```click
+int32 views(int32 *a, int32 i, int32 j, int32 n) {
+    ...
+    owns a[0..n];
+}
+```
+
+After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
+`put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
+
 ## Element width
 
 Memory-resource ranges use the element width of the pointer expression.

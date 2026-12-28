@@ -189,7 +189,7 @@ pub(super) fn lower(
     // The locals the body borrows, `_5 = &mut o`.
     // The locals a borrow names: a borrow is a statement's value, or a call's
     // argument, `f(&mut x)`.
-    let borrowed: BTreeSet<&MirLocalId> = mir
+    let mut borrowed: BTreeSet<&MirLocalId> = mir
         .blocks
         .iter()
         .flat_map(|block| {
@@ -214,6 +214,14 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
+    borrowed.extend(
+        mir.blocks
+            .iter()
+            .filter_map(|block| match &block.terminator {
+                T::DropValue { local, action, .. } if action.borrows_place() => Some(local),
+                _ => None,
+            }),
+    );
     // The kernel gives an address-taken parameter a private stack slot.
     // A direct datatype uses that same slot, including its initial value.
     for parameter in &f.parameters {
@@ -1803,10 +1811,7 @@ fn destructor_name(
     let r = cx.records.get(record).ok_or("unknown drop type")?;
     let name = match &r.destructor {
         Some(Destructor::Explicit(name)) => name.clone(),
-        Some(Destructor::Implicit) => RustDestructor {
-            record: record.to_owned(),
-        }
-        .contract_name(),
+        Some(Destructor::Implicit) => RustDestructor::Glue(record.to_owned()).contract_name(),
         None => return Ok(None),
     };
     if !cx.functions.contains_key(name.as_str()) {
@@ -1850,7 +1855,11 @@ fn value_drop(
             );
             Ok(program_call(function, vec![cx.expr(place)?]))
         }
-        ValueDrop::Enum { name, variants } => {
+        ValueDrop::Enum {
+            name,
+            destructor,
+            variants,
+        } => {
             let mut otherwise = program_skip();
             for (variant, fields) in variants.iter().rev() {
                 if fields.iter().all(ValueDrop::is_nothing) {
@@ -1872,7 +1881,23 @@ fn value_drop(
                 };
                 otherwise = crate::kernel::program_if(test, body, otherwise);
             }
-            Ok(otherwise)
+            // Rust calls Drop::drop(&mut place) before discriminating
+            // the value. The method may have changed the active variant.
+            if let Some(method) = destructor {
+                if matches!(place, E::EnumField { .. }) {
+                    return Err(
+                        "a nested enum with a custom Drop method requires an addressable payload"
+                            .into(),
+                    );
+                }
+                let address = cx.address(place)?;
+                Ok(program_seq(
+                    program_call(method.clone(), vec![address]),
+                    otherwise,
+                ))
+            } else {
+                Ok(otherwise)
+            }
         }
         ValueDrop::Destructor { .. } => Err("a record destructor needs a place".into()),
     }
@@ -2045,6 +2070,7 @@ mod tests {
                 logical_source: "scale.rs".into(),
                 records: vec![record.clone()],
                 enums: vec![],
+                enum_templates: Default::default(),
                 value_layouts: vec![],
                 functions: vec![owned.clone()],
             };

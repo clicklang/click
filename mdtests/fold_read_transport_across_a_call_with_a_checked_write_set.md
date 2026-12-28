@@ -75,7 +75,10 @@ void caller(int32 *v, int32 i, int32 n) {
                 }
             }
         }
-        have viewable(v[0..i]) by { observe(v[0..i]); close(); }
+        have viewable(v[0..n]) by { observe(v[0..n]); close(); }
+        have viewable(v[0..i]) by {
+            apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..i])));
+        }
         have i <= 1073741823 by { close(); }
         apply(same_zeros(at(statement(0).entry, v), v, 0, i, i));
         close();

@@ -55,5 +55,5 @@ int32 example() {
 ```
 
 ```expect
-fail: missing resource fact `views q[0..1]`
+fail: read of uninitialized storage
 ```

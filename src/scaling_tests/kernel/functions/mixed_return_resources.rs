@@ -2177,6 +2177,97 @@ fn matched_return_constructor_hits_and_opaque_misses_do_not_walk_model_aliases()
     }
 }
 
+/// A transfer at the second arm must not classify or construct all the
+/// fields of the first one. Its member number is relative to the declaration.
+#[test]
+fn returning_an_enum_does_not_walk_another_arms_fields() {
+    use crate::kernel::program_expression::variable;
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ProgramResourceArms, TypeParameterName,
+    };
+    let mut baseline = None;
+    for count in [8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variants = [("Many", count), ("One", 1)];
+        let ty = AlgebraicType::with_imports(
+            "Choice".to_owned(),
+            vec![],
+            variants
+                .map(|(name, size)| AlgebraicVariantType {
+                    name: name.to_owned(),
+                    fields: vec![AlgebraicValueType::Program(ProgramType::Int32); size],
+                })
+                .into(),
+            [],
+        )
+        .unwrap();
+        let mut members = Vec::new();
+        let mut ranges = BTreeMap::new();
+        for (variant, size) in variants {
+            let start = members.len();
+            for index in 0..size {
+                members.push(
+                    ResourceSpec::declared(
+                        ResourceFamily::Token,
+                        ResourceAccessMode::Own,
+                        "item".into(),
+                        vec![ProgramExpression::EnumField {
+                            value: Box::new(variable("x")),
+                            variant: variant.to_string(),
+                            index,
+                        }],
+                        vec![ProgramType::Int32],
+                        ResourceTransferRole::Borrow,
+                        ResourceStateSource::Post,
+                    )
+                    .unwrap(),
+                );
+            }
+            ranges.insert(variant.into(), (start, members.len()));
+        }
+        let definition = CompositeResourceDefinition::new(
+            "choice",
+            vec![program_parameter(
+                "x",
+                ProgramType::Parameter(TypeParameterName::of(&ty)),
+            )],
+            None,
+            false,
+            members,
+            vec![],
+        )
+        .with_program_resource_arms(Some(ProgramResourceArms::new(0, ranges)));
+        let value = ProgramValue::Parameter(Box::new(AlgebraicTerm {
+            algebraic_type: ty,
+            node: AlgebraicTermNode::Constructor {
+                variant: "One".into(),
+                fields: vec![AlgebraicValue::Program(roots::int32_literal_value(7))],
+            },
+        }));
+        let facts = PureFactContext::new();
+        let outputs = EvaluatedReturnResources::new(&facts)
+            .admit(
+                ResourceFact::own_composite("choice".into(), vec![value]),
+                ReturnOwnershipOrigin::EntryBorrow,
+                &facts,
+            )
+            .unwrap();
+        let state = ExecutionState::new();
+        let (bodies, work) = crate::instrumentation::measure_deterministic_work(|| {
+            ConstructedReturnBodies::construct(&outputs, &[definition], &state, &facts)
+        });
+        let body = bodies.get(outputs.occurrences[0].source).unwrap();
+        assert_eq!(body.transfers.len(), 1);
+        assert!(work > 0);
+        assert_eq!(
+            work,
+            *baseline.get_or_insert(work),
+            "{count} inactive fields"
+        );
+    }
+}
+
 #[test]
 fn multiple_returned_witnesses_and_nested_children_scale_with_the_selected_body() {
     use super::existential_return_tests::{existential_definition, existential_outputs};

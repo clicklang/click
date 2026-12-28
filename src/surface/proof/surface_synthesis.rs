@@ -7494,15 +7494,24 @@ fn raise_opaque_bounds_claim(
         .shared_element_index_from_base_with_width(&owner.pointer, 1)?
         .operand_view()
         .word32_constant()?;
-    let member = owner
+    let (name, field) = owner
         .layout
         .fields_from_byte_offset(offset)
         .take_while(|(_, field)| field.offset().bytes() == Some(offset))
-        .find(|(_, field)| field.byte_width() == width && field.array_shape().is_none())
-        .map(|(_, field)| match field.struct_name() {
-            Some(name) => ProgramType::struct_type(name),
-            None => field.interface_type().to_kernel_type(),
-        })?;
+        .find(|(_, field)| field.byte_width() == width)?;
+    let ty = field.interface_type().to_kernel_type();
+    // `defined(p->a)` of an array member: the array's own place.
+    if ty.array_element_type().is_some() {
+        let (_, mut place) = scalar_array_member_place(&owner.base, name, field, offset.into());
+        if let SyntaxTerm::Field { field_type, .. } = &mut place
+            && field.struct_name().is_some()
+        {
+            // The parser records no value type for an array of structs.
+            *field_type = None;
+        }
+        return Some(place);
+    }
+    let member = field.struct_name().map_or(ty, ProgramType::struct_type);
     synthesize_member_address_in(start, width, member.ptr(), || [owner])
 }
 
