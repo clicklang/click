@@ -20,7 +20,7 @@ src/kernel/functions.rs	legacy-caller	::function_return_resources_definitionally
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	expand_all_composite_resource_facts_at_state	1
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	expand_composite_resource_fact_with_children	1
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	try_compose_with_fact	2
-src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	try_compose_with_facts_delaying_normalization	2
+src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	try_compose_with_facts_delaying_normalization	1
 src/kernel/functions.rs	legacy-caller	::prepare_verified_function_call	expand_all_composite_resource_facts_at_state	1
 src/kernel/functions.rs	legacy-caller	::resource_clause_supply_with_fact	expand_composite_resource_fact_with_children	1
 src/kernel/functions.rs	legacy-caller	::rewrite_resource_instance_selecting_children_unspelled	try_compose_into_valid_context_delaying_normalization	3
@@ -30,7 +30,7 @@ src/kernel/functions/composite_expansion.rs	legacy-caller	::expand_composite_res
 src/kernel/functions/contract_refinement.rs	legacy-caller	::framed_resource_transition_refines	try_compose_with_facts_delaying_normalization	1
 src/kernel/functions/named_contract_refinement.rs	legacy-caller	::state_with_refinement_instances	try_compose_into_valid_context_delaying_normalization	1
 src/kernel/borrows.rs	legacy-caller	::lend_owned_view_to_suspended_worker	try_compose_with_fact_with_occurrence	1
-src/kernel/borrows.rs	legacy-caller	::plan_stable_view_transfer_with_protocol_effect	try_compose_with_fact_with_occurrence	2
+src/kernel/borrows.rs	legacy-caller	::plan_stable_view_transfer_with_guard_inputs	try_compose_with_fact_with_occurrence	2
 src/kernel/borrows.rs	legacy-caller	StableViewTransferPlan::lend_local_views_with_worker_shares	try_compose_with_fact_with_occurrence	1
 src/kernel/loops.rs	legacy-caller	::with_owner_read_authority_rederived	expand_composite_resource_fact_with_children	1
 src/kernel/mutexes.rs	legacy-caller	::bind_assumed_inputs	try_compose_with_facts_delaying_normalization	1
@@ -38,7 +38,6 @@ src/kernel/mutexes.rs	legacy-caller	MutexContext::acquire_with_use	try_compose_w
 src/kernel/mutexes.rs	legacy-caller	MutexContext::destroy_selected	try_compose_with_facts_delaying_normalization	2
 src/kernel/mutexes/assumed_protocol.rs	legacy-caller	AssumedMutexProtocol::acquire_with_payload	try_compose_with_facts_delaying_normalization	2
 src/kernel/mutexes/direct_loop_guard.rs	legacy-caller	::prepare_direct_loop_guard	try_compose_into_valid_context_delaying_normalization	1
-src/kernel/mutexes/helper_contracts.rs	legacy-caller	::apply_call_effect	try_compose_with_facts_delaying_normalization	2
 src/kernel/primitives/memory_state.rs	legacy-caller	ExecutionState::checked_population_authority_exchange	try_compose_with_fact	1
 src/kernel/primitives/memory_state.rs	legacy-caller	ExecutionState::checked_population_member_exchange	try_compose_with_fact	1
 src/kernel/primitives/resource_algebra.rs	legacy-caller	ResourceContext::is_valid	validity_error	1

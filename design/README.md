@@ -23,6 +23,7 @@ and superseded proposals in Git.
 | [Proof boundary classification](proof-boundary-classification.md) | Historical | Caller inventory at a fixed revision |
 | [Kernel types](kernel-types.md) | Accepted | Canonical type constructors, formation rules and incremental migration |
 | [Kernel terms](kernel-terms.md) | Implemented | Typed term identity, substitutive equality, scoped congruence and observation boundaries |
+| [Equality graph writes](equality-graph-writes.md) | Accepted | Premise admission, address registration and read-only footprint lookup |
 | [Kernel term operations](kernel-term-operations.md) | Implemented | Typed operand order, scopes, checked reconstruction, fact keys and congruence |
 | [Kernel pure functions](kernel-pure-functions.md) | Proposed | Representation of logical functions |
 | [Typed Surface](typed-surface.md) | Proposed | Stages between parsing and kernel terms |

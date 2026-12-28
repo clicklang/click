@@ -943,11 +943,16 @@ pub(in crate::kernel) struct PointerClassMerge {
     pub(in crate::kernel) moved_from_kept: AffineOffset,
 }
 
-/// Class handles for one range in one graph. Registration of other
-/// entries can change their roots before the payloads are filed.
+/// A registered address term, local to this graph and its descendants.
+/// Two terms can belong to the same class. Only compare their current
+/// classes, after registering all the inputs to the operation.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) struct RegisteredAddress(u64);
+
+/// Registration of other entries can change the roots before filing.
 pub(in crate::kernel) struct RangeClasses {
-    pub(in crate::kernel) base: Option<u64>,
-    pub(in crate::kernel) start: Option<u64>,
+    pub(in crate::kernel) base: RegisteredAddress,
+    pub(in crate::kernel) start: RegisteredAddress,
     pub(in crate::kernel) footprint: Option<u64>,
 }
 
@@ -1348,23 +1353,21 @@ impl EqualityGraph {
         if !alignment.is_power_of_two() {
             return;
         }
-        self.address_class(pointer);
+        let address = self.register_address(pointer);
         let mut state = self.state.lock().expect("equality graph");
-        let id = state.register_pointer_address(pointer);
-        state.terms.retain_alignment(id, alignment, pointer);
+        state.terms.retain_alignment(address.0, alignment, pointer);
     }
 
     pub(in crate::kernel) fn alignment_witness(&self, pointer: &Address) -> Option<(u64, Address)> {
-        self.address_class(pointer)?;
-        let mut state = self.state.lock().expect("equality graph");
-        let id = state.register_pointer_address(pointer);
-        state.terms.alignment_witness(id)
+        let address = self.register_address(pointer);
+        let state = self.state.lock().expect("equality graph");
+        state.terms.alignment_witness(address.0)
     }
 
     /// Typed address applications share the graph's offset closure. This is
     /// trusted index registration, not an additional premise or a new pointer
     /// representation. Only registered addresses are propagated by merges.
-    pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> Option<u64> {
+    pub(in crate::kernel) fn register_address(&self, pointer: &Address) -> RegisteredAddress {
         #[cfg(test)]
         ADDRESS_CLASS_REGISTRATIONS.with(|count| count.set(count.get() + 1));
         let mut state = self.state.lock().expect("equality graph");
@@ -1376,19 +1379,24 @@ impl EqualityGraph {
         // Keep one stable raw application for this explicit address. Its
         // checked affine projection joins the same class; later coordinate
         // changes must not strand a resource payload on an older projection.
-        let id = state.register_pointer_address(pointer);
-        Some(state.terms.class_root(id))
+        RegisteredAddress(state.register_pointer_address(pointer))
     }
 
-    /// Address lookup for one retained order-bound operand. Candidate discovery
+    /// Resolve in the current snapshot without registering terms or closing
+    /// definitions. In particular, an address handle survives a later merge.
+    pub(in crate::kernel) fn address_class(&self, address: RegisteredAddress) -> u64 {
+        self.address_class_root(address.0)
+    }
+
+    /// Register one retained order-bound operand. Candidate discovery
     /// does not manufacture a native pointer or any ownership evidence.
-    pub(in crate::kernel) fn indexed_address_class(
+    pub(in crate::kernel) fn register_indexed_address(
         &self,
         base: &Address,
         index: crate::kernel::MachineOperandView<'_>,
         successor: bool,
         width: u32,
-    ) -> Option<u64> {
+    ) -> RegisteredAddress {
         use crate::kernel::{KernelTerm, MachineOperandView as V};
         let format = MachineIntegerType::Int32;
         let root = if successor {
@@ -1405,17 +1413,19 @@ impl EqualityGraph {
         state.register_blocks([base.base.clone()]);
         state.register_pointer_address(base);
         let (representative, delta) = state.find(&base.base);
-        Some(
-            state
-                .terms
-                .index_address_query(base, &root, width, representative, &delta),
-        )
+        RegisteredAddress(state.terms.index_address_query(
+            base,
+            &root,
+            width,
+            representative,
+            &delta,
+        ))
     }
 
     /// An explicit additive address already registered in this address's
     /// checked class. It selects a base, never bounds or access authority.
     pub(in crate::kernel) fn additive_address(&self, pointer: &Address) -> Option<Address> {
-        self.additive_address_for_class(pointer, self.address_class(pointer)?)
+        self.additive_address_for_term(pointer, self.register_address(pointer))
     }
 
     #[cfg(test)]
@@ -1427,13 +1437,13 @@ impl EqualityGraph {
             .node_count()
     }
 
-    pub(in crate::kernel) fn additive_address_for_class(
+    pub(in crate::kernel) fn additive_address_for_term(
         &self,
         pointer: &Address,
-        id: u64,
+        term: RegisteredAddress,
     ) -> Option<Address> {
         let mut state = self.state.lock().expect("equality graph");
-        state.terms.additive_address(id).or_else(|| {
+        state.terms.additive_address(term.0).or_else(|| {
             state
                 .terms
                 .additive_offset(&pointer.offset, false)
@@ -1444,7 +1454,7 @@ impl EqualityGraph {
     /// The same checked address in a retained wide-index coordinate, when
     /// the supplying range carries wide bounds. This adds no bound or authority.
     fn wide_additive_address(&self, pointer: &Address) -> Option<Address> {
-        let id = self.address_class(pointer)?;
+        let id = self.register_address(pointer).0;
         let mut state = self.state.lock().expect("equality graph");
         state
             .terms
@@ -1467,48 +1477,48 @@ impl EqualityGraph {
     /// A typed pair of byte endpoints used only to select retained resource
     /// occurrences. Congruence follows late endpoint equalities. Equal
     /// footprints do not establish authority, bounds, or initialization.
-    pub(in crate::kernel) fn footprint_class(
+    pub(in crate::kernel) fn register_footprint(
+        &self,
+        start: RegisteredAddress,
+        end: RegisteredAddress,
+    ) -> u64 {
+        let mut state = self.state.lock().expect("equality graph");
+        let start = state.terms.class_root(start.0);
+        let end = state.terms.class_root(end.0);
+        state.terms.footprint(start, end)
+    }
+
+    pub(in crate::kernel) fn register_range_footprint(
         &self,
         range: &crate::kernel::MemoryRange,
-    ) -> Option<u64> {
-        let start = self.address_class(&range.start_pointer())?;
-        self.footprint_from_start(range, start)
+    ) -> u64 {
+        let start = self.register_address(&range.start_pointer());
+        let end = self.register_address(&range.end_pointer());
+        self.register_footprint(start, end)
     }
 
     /// Register each range endpoint once in this graph. A written zero
     /// starts at the base. A symbolic footprint uses the same start as
     /// the point index, even if registering its end merges classes.
-    pub(in crate::kernel) fn range_classes(
+    pub(in crate::kernel) fn register_range(
         &self,
         range: &crate::kernel::MemoryRange,
     ) -> RangeClasses {
-        let base = self.address_class(range.base());
+        let base = self.register_address(range.base());
         let start = if range.starts_at_base() {
             base
         } else {
-            self.address_class(&range.start_pointer())
+            self.register_address(&range.start_pointer())
         };
-        let footprint = if range.has_symbolic_bounds() {
-            start.and_then(|id| self.footprint_from_start(range, id))
-        } else {
-            None
-        };
+        let footprint = range.has_symbolic_bounds().then(|| {
+            let end = self.register_address(&range.end_pointer());
+            self.register_footprint(start, end)
+        });
         RangeClasses {
             base,
             start,
             footprint,
         }
-    }
-
-    fn footprint_from_start(&self, range: &crate::kernel::MemoryRange, start: u64) -> Option<u64> {
-        let end = self.address_class(&range.end_pointer())?;
-        Some(
-            self.state
-                .lock()
-                .expect("equality graph")
-                .terms
-                .footprint(start, end),
-        )
     }
 
     pub(in crate::kernel) fn address_class_root(&self, id: u64) -> u64 {
@@ -1583,15 +1593,13 @@ impl EqualityGraph {
         pointer: &Address,
         freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
     ) -> (Vec<Address>, bool) {
-        let Some(class) = self.address_class(pointer) else {
-            return (Vec::new(), true);
-        };
-        let additive = self.additive_address(pointer);
+        let address = self.register_address(pointer);
+        let additive = self.additive_address_for_term(pointer, address);
         self.file_freed(freed);
         let mut state = self.state.lock().expect("equality graph");
         let mut spellings: Vec<_> = state
             .terms
-            .freed_address(class)
+            .freed_address(address.0)
             .cloned()
             .into_iter()
             .collect();
@@ -1642,10 +1650,9 @@ impl EqualityGraph {
         if EqualityGraphState::is_storage_block(&pointer.base) {
             return pointer.clone();
         }
-        self.address_class(pointer);
+        let address = self.register_address(pointer);
         let mut state = self.state.lock().expect("equality graph");
-        let address = state.register_pointer_address(pointer);
-        if let Some(mut storage) = state.terms.storage_address(address) {
+        if let Some(mut storage) = state.terms.storage_address(address.0) {
             if let Some(offset) =
                 AffineOffset::of(&storage.offset).and_then(|offset| offset.to_offset_term())
             {
@@ -2566,10 +2573,11 @@ impl EqualityGraph {
         let root = pointer.object_base();
         let computed = (root != *pointer).then_some(&root);
         for pointer in std::iter::once(pointer).chain(computed) {
-            if let Some(class) = self.address_class(pointer) {
-                let mut state = self.state.lock().expect("equality graph");
-                state.terms.record_stated_pointer(class, pointer.clone());
-            }
+            let address = self.register_address(pointer);
+            let mut state = self.state.lock().expect("equality graph");
+            state
+                .terms
+                .record_stated_pointer(address.0, pointer.clone());
         }
     }
 
@@ -2594,12 +2602,13 @@ impl EqualityGraph {
     /// `root`, or `root` itself. A keyed lookup: `record_stated_pointer` files
     /// the root of every address it files.
     pub(in crate::kernel) fn states_equality_from_root(&self, root: &Address) -> bool {
-        self.has_stated_pointers()
-            && self.address_class(root).is_some_and(|class| {
-                let state = self.state.lock().expect("equality graph");
-                let stated = state.terms.stated_endpoints_of_class(class);
-                stated.pointers.contains(root)
-            })
+        if !self.has_stated_pointers() {
+            return false;
+        }
+        let class = self.address_class(self.register_address(root));
+        let state = self.state.lock().expect("equality graph");
+        let stated = state.terms.stated_endpoints_of_class(class);
+        stated.pointers.contains(root)
     }
 
     /// The endpoints of stated pointer equalities in an address class.

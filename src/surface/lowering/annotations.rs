@@ -2085,7 +2085,7 @@ fn annotate_function(
     {
         function = function.with_construction_parameter(index, layout.clone());
     }
-    let mut function = function
+    let function = function
         .with_global_variables(parsed_kernel_function.global_variables().to_vec())
         .with_global_arrays(parsed_kernel_function.global_arrays().to_vec())
         .with_global_aggregates(parsed_kernel_function.global_aggregates().to_vec())
@@ -2113,14 +2113,9 @@ fn annotate_function(
             contract_mutable,
             contract_claims,
             opaque_contract_supported,
-        )
-        .with_dependent_transfers(
-            &function_block.dependent_transfers,
-            crate::surface::parser::transfers::transfer_runtime(
-                &function_block.dependent_transfers,
-            )?,
-        )
-        .map_err(ClickError::new)?
+        );
+    let mut function = function_block
+        .apply_dependent_transfers(function)?
         .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor
