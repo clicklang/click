@@ -961,11 +961,13 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. Generic code drops a `T` by the abstract drop, whose contract states no
-effect on memory. An argument that invokes a crate's `Drop` method is
-refused, including a type that reaches it through fields or nested type
-arguments. The restriction also covers a struct with separately verified
-box-field cleanup. A type parameter can own memory, so a
+calling generic code. Generic code drops a `T` by the abstract drop, whose
+contract states no effect on memory. Click refuses to instantiate such a
+parameter with a type that invokes a crate's `Drop` method, including
+through fields or nested type arguments. The restriction also covers a
+struct with separately verified box-field cleanup. Some containers have
+[explicit rules for dropping owned elements](#dropping-owned-elements).
+A type parameter can own memory, so a
 generic contract cannot say that every value is unchanged, `ensures forall
 (v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
 writes through another parameter. `at(point, v)` of a quantified value is
@@ -2994,7 +2996,9 @@ the payload's allocations and contents. The caller must recover the
 owner to read through it. `pop_match` uses a nested pattern in place of
 the two unwraps. `owners` pops one of two boxes and drops the other
 with the vector. `double_vec` shows that the payload of the popped
-option can itself be a vector.
+option can itself be a vector. For a vector whose elements implement
+`Drop`, [`recover`](#dropping-owned-elements) shows how a pop transfers
+the obligation to clean up the returned element.
 
 `move_one` transfers an element between two borrowed vectors in one
 statement, `into.push(from.pop().unwrap())`. The proof uses separation
@@ -3469,10 +3473,8 @@ check a store through a boxed field and rule out a panicking variant.
 An unchanged discriminant requires a guarantee from the method.
 
 Crate enums with lifetime or const parameters and recursive variant
-definitions remain unsupported. A custom destructor needs an addressable
-receiver. Click refuses to call one on a projected variant field or to hide
-one in an abstract type argument. A record with its own `Drop` method
-cannot be embedded by value.
+definitions remain unsupported. A record with its own `Drop` method cannot
+be embedded by value.
 Click also cannot yet reduce a callee's `match` precondition over a call
 result whose constructor the caller knows only from the call's
 postcondition (`perimeter(square(side))`).
@@ -3480,6 +3482,42 @@ postcondition (`perimeter(square(side))`).
 The [enum example](https://github.com/clicklang/click/tree/master/examples/rust-enums)
 covers construction, field reads, a requirement instantiated per arm,
 `matches!`, `if let` with a written proof `match`, and an integer `match`.
+
+### Dropping owned elements
+
+The [composable destructor proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click)
+use `Cleanup<T>` with two boxed variants and a `Pending` variant whose
+destructor panics. In addition to the Rust `Drop` method, prove
+`fn drop_glue(self)` in `impl<T> Destruct for composable_drop::Cleanup<T>`.
+This Click method consumes the value and its type resource. Click
+generates its body from the same cleanup steps as for a local. It calls
+`Drop::drop` with a mutable borrow, then drops the fields of the resulting
+value. In this example both methods require that the value is not
+`Pending`.
+
+In `optional`, scope exit drops an `Option<Cleanup<T>>`. The `Some` arm
+passes the payload and its resource to `drop_glue`. The `None` arm has
+no payload to clean up. The same rule applies to a field of a crate
+enum, as in `parcel`.
+
+For `Vec<Cleanup<U>>`, the [vector drop contract](library/index.md#vect-methods)
+requires the consuming method's preconditions at every live index.
+In `batch`, prove
+`forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<U>::Pending }`.
+In `singleton`, the proof establishes that condition after a push.
+In `recover`, a pop transfers the value and its resource to the returned
+option. Even `Pending` can move out this way. The vector is empty at
+scope exit.
+
+A vector element with custom cleanup must itself be a crate enum
+implementing `Drop`. Its consuming method can have zero or more
+`requires` clauses. Each must be `true`, `false` or a comparison of
+`self` by `==` or `!=` with a fully qualified fieldless variant of its
+type. If the type resource is empty, add `ensures true;` to give the
+method a body-safety claim. The vector supplies only the element's
+type resource. Click refuses cleanup that requires additional resources,
+an abstract generic drop that would hide the method, or an `unwrap_or`
+that could discard an argument requiring custom cleanup.
 
 ## Borrow and proof boundary
 

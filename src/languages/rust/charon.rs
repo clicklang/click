@@ -32,6 +32,7 @@ mod split_slices;
 mod split_slices_tests;
 mod str_methods;
 mod temporaries;
+mod value_glue;
 pub(super) use temporaries::{
     children as expression_children, moved_drop_operands, scalar_expression_operands,
     statement_expressions, terminator_expressions,
@@ -848,21 +849,28 @@ impl Adapter<'_> {
         Ok(name)
     }
 
-    /// The library's `Box` function `method`, `Box::new` or `Box::drop`, or
-    /// the abstract drop `mem::drop`, at the type `pointee`: its instance
-    /// `Box::new<R>`, declared so the import calls it under the library's
-    /// contract.
-    pub(super) fn box_library_function(&self, method: &str, pointee: &Type) -> String {
-        let function = super::standard_library::box_function(method, &boxed_type_name(pointee));
-        let boxed = Type::Box {
-            pointee: Box::new(pointee.clone()),
+    /// Declare one instance of an ownership operation supplied by the
+    /// library. Its contract is specialized by the ordinary generic pass.
+    pub(super) fn owner_library_function(&self, method: &str, argument: &Type) -> String {
+        use super::standard_library::{BOX_DROP, BOX_NEW, MEM_DROP, VEC_DROP};
+        let function = super::standard_library::owner_function(method, &boxed_type_name(argument));
+        let boxed = || Type::Box {
+            pointee: Box::new(argument.clone()),
         };
-        let (parameters, return_type) = if method == super::standard_library::BOX_NEW {
-            (vec![("x", pointee.clone())], boxed)
-        } else if method == super::standard_library::MEM_DROP {
-            (vec![("x", pointee.clone())], Type::Unit)
-        } else {
-            (vec![("b", boxed)], Type::Unit)
+        let (parameters, return_type) = match method {
+            BOX_NEW => (vec![("x", argument.clone())], boxed()),
+            BOX_DROP => (vec![("b", boxed())], Type::Unit),
+            MEM_DROP => (vec![("x", argument.clone())], Type::Unit),
+            VEC_DROP => (
+                vec![(
+                    "v",
+                    Type::Vec {
+                        element: Box::new(argument.clone()),
+                    },
+                )],
+                Type::Unit,
+            ),
+            _ => unreachable!("unknown owner method"),
         };
         self.core_methods
             .borrow_mut()
@@ -1099,6 +1107,8 @@ struct Adapter<'a> {
     record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
     /// Each generic enum instance, after its dependencies.
     enum_instances: std::cell::RefCell<EnumInstances>,
+    /// Checked by-value glue and the instantiations actually used by owners.
+    value_glue: std::cell::RefCell<BTreeMap<String, out::Function>>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
@@ -1390,10 +1400,10 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
                 self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
             }
-            // A library sequence has a single program value. Its element
-            // is an ordinary type argument, including its drop restrictions.
+            // A sequence may own an element with checked consuming glue.
+            // Other elements obey the ordinary abstract drop restrictions.
             a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
-                let element = self.type_argument(element)?;
+                let element = self.collection_element(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
                     && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
@@ -1818,8 +1828,11 @@ impl Adapter<'_> {
             Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
                 out::ValueDrop::Nothing
             }
+            Type::Vec { element } if let Some(action) = self.collection_drop(ty, element)? => {
+                action
+            }
             Type::Parameter { .. } | Type::Vec { .. } => {
-                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+                self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
             Type::Box { pointee } => {
@@ -1831,7 +1844,7 @@ impl Adapter<'_> {
                     .types
                     .first()
                     .ok_or_else(|| unsupported("box without a pointee"))?;
-                self.box_library_function(super::standard_library::BOX_DROP, pointee);
+                self.owner_library_function(super::standard_library::BOX_DROP, pointee);
                 out::ValueDrop::Box {
                     record: boxed_type_name(pointee),
                     contents: Box::new(self.value_drop(inner)?),
@@ -1859,7 +1872,7 @@ impl Adapter<'_> {
                 }
             }
             Type::Record { .. } if self.drops_abstractly(ty)? => {
-                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+                self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
             Type::Record { name } => {
@@ -3149,7 +3162,7 @@ impl BodyAdapter<'_, '_> {
         let local = self.local(local)?;
         let function = self
             .adapter
-            .box_library_function(super::standard_library::MEM_DROP, &value_type);
+            .owner_library_function(super::standard_library::MEM_DROP, &value_type);
         Ok(T::Call {
             function: function.into(),
             arguments: vec![E::Local {
@@ -3272,7 +3285,7 @@ impl BodyAdapter<'_, '_> {
                 let value_type = self.adapter.ty(&place.ty)?;
                 let function = self
                     .adapter
-                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                    .owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 T::Call {
                     function: function.into(),
                     arguments: vec![self.operand(&a::Operand::Move(place.clone()))?],
@@ -3409,7 +3422,7 @@ impl BodyAdapter<'_, '_> {
                         return Err(unsupported("`Box` drop operand"));
                     };
                     self.adapter
-                        .box_library_function(super::standard_library::BOX_DROP, &pointee);
+                        .owner_library_function(super::standard_library::BOX_DROP, &pointee);
                     return Ok(T::DropValue {
                         local: self.local(*local)?,
                         action: out::ValueDrop::Box {
@@ -3442,7 +3455,7 @@ impl BodyAdapter<'_, '_> {
                     // The library's `Box::new<T>`, whose contract is the box.
                     let function = self
                         .adapter
-                        .box_library_function(super::standard_library::BOX_NEW, &pointee);
+                        .owner_library_function(super::standard_library::BOX_NEW, &pointee);
                     // A struct moves into the box from its local; a scalar is
                     // a value, `Box::new(0u32)`.
                     let (argument, owned_arguments) = match (&pointee, operand) {
@@ -3978,6 +3991,7 @@ pub(super) fn decode_with_interfaces(
         generic_records: BTreeMap::new(),
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
+        value_glue: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
         instance_layouts: &instance_layouts,
         instance_offsets: instance_offsets.as_ref(),
@@ -5061,6 +5075,7 @@ pub(super) fn decode_with_interfaces(
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
     }
+    functions.extend(adapter.value_glue.take().into_values());
     for (name, function) in adapter.core_methods.take() {
         // A native integer slice has no opaque range interface. Its
         // conversion is only accepted as part of a checked Vec receiver.
