@@ -62,5 +62,5 @@ int32 read_counter(struct counter *counter) {
 ```
 
 ```expect
-fail: unsupported mutex helper contract: requires one named preserved mutex_use and one produced or consumed guard
+fail: a mutex_guard transfer requires a preserved mutex_use for the same mutex
 ```
