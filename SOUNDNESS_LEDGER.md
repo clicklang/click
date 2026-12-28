@@ -4146,3 +4146,4 @@ generated in resource bodies. Speed not measured.
 - 09:00 (real, 12-28): 424 = 1551071eab (lane 27, local, on 422; gate+Clippy ok; +82 net lines; 15 -> 0, 0 of 1,110 lost). Needs user's yes to push claude/soundness-27-row-424 (added to D); lane 20 attacks 422+424 together.
 - 09:01 (real, 12-28): lock rule: 24 ms/read is a debug build, constant work, no scan; page update saved; hold for gate + lane 21.
 - 09:14 (real, 12-28): OPENED #8143 (nested-case-expansion), auto-merge.
+- 09:22 (real, 12-28): 425 = eb96e7da88 (2 commits, 34+/7- source lines; viewed wrappers fixed; gate+audit running; lanes 20, 21 attack; PR text updated, AUDIT PENDING).
