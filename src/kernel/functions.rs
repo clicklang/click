@@ -5780,25 +5780,40 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
-        let given_up = blocks_of_given_up_folds(
+        // TRIAL ONLY (row 437), never merged: ask for a block shown held.
+        let shown_only = std::env::var_os("TRIAL437").is_some();
+        let given_up = blocks_of_folds(
             transfer
                 .consumed_inputs
                 .iter()
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact),
+            shown_only,
             interface.composite_resource_definitions(),
             &entry_state,
             &effective_assumptions,
         );
         if !given_up.is_empty() {
-            let unowned = blocks_left_unowned(
-                given_up,
-                output_resources.facts(),
-                caller_state.resources(),
-                interface.composite_resource_definitions(),
-                &post_state,
-                &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
-            );
+            let after =
+                assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+            let unowned = if shown_only {
+                blocks_not_shown_held(
+                    given_up,
+                    output_resources.facts(),
+                    interface.composite_resource_definitions(),
+                    &post_state,
+                    &after,
+                )
+            } else {
+                blocks_left_unowned(
+                    given_up,
+                    output_resources.facts(),
+                    caller_state.resources(),
+                    interface.composite_resource_definitions(),
+                    &post_state,
+                    &after,
+                )
+            };
             post_state.note_possibly_freed(unowned);
         }
         // The applicable interfaces share the result and post-call point,
@@ -12559,7 +12574,7 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, blocks_of_given_up_folds,
+    blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
