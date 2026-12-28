@@ -21,9 +21,10 @@ int f(struct box *b, int *r) {
         empty = m == 0;
         i = i + 1;
     }
-    int same = (x == r) + (b->p == r);
+    int same = x == r;
+    same = b->p == r;
     free(m);
-    return same + empty;
+    return same;
 }
 ```
 
