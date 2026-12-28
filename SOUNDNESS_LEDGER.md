@@ -4429,3 +4429,4 @@ generated in resource bodies. Speed not measured.
 - 21:45 (real, 12-28): 440 READY b68d8612fd (on 028ce2bd57; 11,469; 87 more correct of 450; 124 src-ish lines; fact audit running): NEXT LIST after 46/95. Lane 7 then attacks user's #8164.
 - 21:48 (real, 12-28): 430x423 join reviewed ok (lane 23, by reading). 445 trial cdb27bf9da had a hole (pointer read only after the loop): closed locally, scan replaced; 400 random counting.
 - 21:50 (real, 12-28): MERGED #8149 (item 19). OPENED #8167 = item 24 (438, c254a13c42), auto-merge.
+- 21:52 (real, 12-28): MERGED #8153, #8154 (items 11, 23). Check-in re-armed for ~23:07.
