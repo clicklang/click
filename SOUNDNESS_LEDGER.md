@@ -4248,3 +4248,4 @@ generated in resource bodies. Speed not measured.
 - 13:23 (real, 12-28): 3,000-set: all three refuse 644 of 665 false; lost 63 of 704 (all 421's; 24 real); 380+381 lose 0, gain 88. 381 alone loses 3: 380 first.
 - 13:25 (real, 12-28): 435 reproduced (lane 29), trial closes it; named in pr381.md.
 - 13:25 (real, 12-28): 381 variants: != forms closed; dead-either-way forms -> lane 29's follow-up; kill/field forms = 407: lane 21 measures a check at the callee's exit.
+- 13:27 (real, 12-28): 55222b5850 doesn't bring back the struct program; lane 26 writes one combined 421 (with 433/434 and owned-in-parts blocks); lane 12 attacks it then; risk: the unowned part of the freed block must stay refused.
