@@ -1320,6 +1320,8 @@ are not provable without one
 (`mdtests/a_specification_quotient_needs_no_divisor_premise.md`,
 `mdtests/a_quotient_by_zero_is_not_zero.md`,
 `mdtests/a_quotient_by_a_divisor_that_may_be_zero_is_not_bounded.md`).
+The same rule applies to [quotients and remainders in resource arguments](https://github.com/clicklang/click/blob/master/mdtests/quotients_in_resource_arguments.md),
+including an argument of a resource held inside another resource.
 Signed `MIN / -1` and `MIN % -1` overflow their format, so a signed quotient
 still owes `a != MIN or b != -1`, as signed `+`, `-` and `*` owe their range
 (`mdtests/a_signed_specification_quotient_still_owes_its_overflow_exclusion.md`).
@@ -3388,6 +3390,12 @@ resource list(node: struct node*) {
     }
 }
 ```
+
+A body reads only the names its declaration binds: its parameters, fields and
+witnesses, a match arm's constructor bindings, a clause's own binder, and
+program functions by address, as in `Contract(&f)`. Any other name, including
+a C global or a variable of the function that folds the resource, is refused
+at the declaration as an unknown name; pass its value as a parameter instead.
 
 A body may also bind an existential pointer with `let name: type where
 proposition;`. The witness is in scope for every later clause, and the `where`

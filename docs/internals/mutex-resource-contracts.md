@@ -280,7 +280,7 @@ The right can be folded into a resource, preserved and unfolded
 (`mdtests/completion_package.md`). While hidden, even a previously
 bound name cannot authorize collection (`mdtests/completion_folded_join.md`).
 The suspended worker still counts at loop boundaries and function exit.
-The [runtime restrictions](../../src/languages/c/modeled_pthread_spec.md)
+The [runtime restrictions](https://github.com/clicklang/click/blob/master/src/languages/c/modeled_pthread_spec.md)
 include a direct verified terminating worker, null attributes, a null join
 result slot and a unique joining parent. Only creation guards a new
 completion on its status. A launch summary has no additional resource

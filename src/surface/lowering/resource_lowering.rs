@@ -348,6 +348,7 @@ fn input_arguments(
 }
 
 pub(in crate::surface) fn initial_call_state(
+    registration: &mut crate::kernel::SurfaceEntryRoot,
     requires: &[Requirement],
     parameters: &[crate::languages::interface::ImportedParameter],
     globals: &crate::languages::interface::GlobalDeclarations,
@@ -392,7 +393,8 @@ pub(in crate::surface) fn initial_call_state(
     // Everything setup adds after them (the input objects and loadable
     // cells) holds the entry point's own reads of its cells, which its
     // recorded memory must not hold: such a read would resolve to itself.
-    let mut state = crate::kernel::initialize_program_function_globals(&initial, function)
+    let mut state = registration
+        .initialize_globals(&initial, function)
         .record_function_entry_memory();
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
@@ -2692,6 +2694,21 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
     resource_argument_to_program_expression(argument)
 }
 
+/// A quotient in a resource argument has the total specification semantics
+/// of an ensures clause, even under another operation. Sending it through
+/// the C evaluator would impose a spurious nonzero-divisor obligation.
+pub(in crate::surface) fn resource_argument_has_division(argument: &SyntaxTerm) -> bool {
+    use crate::surface::validation::AnalysisInput;
+    fn has(input: AnalysisInput<'_>) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(
+            input,
+            AnalysisInput::Term(SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..))
+        ) || input.any_child(has)
+    }
+    has(AnalysisInput::Term(argument))
+}
+
 pub(in crate::surface) fn resource_argument_source(
     argument: &SyntaxTerm,
 ) -> (&SyntaxTerm, crate::kernel::ResourceStateSource) {
@@ -3954,7 +3971,9 @@ pub(in crate::surface) fn array_refs_for_values(
 
 /// The parameter names explicitly read by a resource clause. Iterated clauses
 /// retain their existing environment construction until their binders are handled.
-fn resource_clause_referenced_names(resource: &ResourceClause) -> Option<BTreeSet<String>> {
+pub(in crate::surface) fn resource_clause_referenced_names(
+    resource: &ResourceClause,
+) -> Option<BTreeSet<String>> {
     match resource {
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => Some(
             super::source_layout::contract_segment_referenced_names(segment),

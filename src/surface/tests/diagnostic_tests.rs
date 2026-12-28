@@ -837,6 +837,26 @@ fn thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority() 
 }
 
 #[test]
+fn an_unproved_resource_argument_condition_is_a_contract_error() {
+    let (source, sources) =
+        super::expansion_tests::mdtest_sources("mdtests/quotients_in_resource_arguments.md");
+    let sources = crate::source::source_refs(&sources);
+    for premise in [
+        "requires defined(span);",
+        "requires a != -2147483648 or b != -1;",
+    ] {
+        let missing = source.replace(premise, "");
+        let error = verify_c_sources(&missing, &sources).expect_err(premise);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            VerificationOutcome::ContractError,
+            "{premise}: {error:?}"
+        );
+        assert!(error.message().contains("band"), "{error}");
+    }
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn an_unbound_completion_argument_is_a_contract_type_error() {
     let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";

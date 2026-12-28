@@ -4,6 +4,11 @@ mod cargo;
 mod charon;
 mod crate_inputs;
 mod import;
+mod loans;
+pub use loans::{
+    LoanBacking, LoanCalculation, LoanExpiry, LoanInput, LoanOperator, LoanPath, LoanResult,
+    ReturnedLoan,
+};
 pub(crate) mod lowering;
 pub mod names;
 mod profile;
@@ -30,32 +35,14 @@ pub struct EnumInstance {
 
 pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 
-/// The value of an argument to the operation opening a returned loan.
-/// Both the contract and the expiry call use this same substitution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoanInput {
-    Parameter(usize),
-    Usize(u64),
-}
-
-/// Where the implicit resources of a Rust loan result come from.
-#[derive(Clone, Debug)]
-pub struct LoanInterface {
-    pub second: Option<Box<LoanInterface>>,
-    pub operation: String,
-    pub inputs: Vec<LoanInput>,
-    /// The original call is the only effect on the entire forwarding path.
-    pub transparent: bool,
-}
-
 /// The exact Rust instances in scope, keyed by their importer names.
 /// A primitive has a carrier but no public constructor declaration.
 #[derive(Clone, Debug, Default)]
 pub struct ValueTypes {
     pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
     pub enums: EnumInstances,
-    /// Definition to the library operation whose loan it returns.
-    pub returned_loans: std::collections::BTreeMap<String, LoanInterface>,
+    /// Shared with the parser after lowering the definitions and their callers.
+    pub returned_loans: std::sync::Arc<std::collections::BTreeMap<String, LoanResult>>,
     /// Companion instances reached only through a generic function.
     loan_companions: std::collections::BTreeSet<String>,
 }

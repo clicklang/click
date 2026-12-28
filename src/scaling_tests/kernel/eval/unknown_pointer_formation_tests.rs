@@ -42,8 +42,9 @@ fn pointer_formation_uses_selected_bounds_beside_unrelated_ranges_and_facts() {
     for size in [4u64, 8, 16, 32] {
         let _session = crate::kernel::VerificationSession::enter();
         let p = pointer(931_000);
-        let mut resources = ResourceContext::new().unchecked_with_fact(view(&p, 0, 3));
         let mut facts = PureFactContext::new();
+        let mut resources =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view(&p, 0, 3));
         for i in 0..size {
             let other = pointer(932_000 + i);
             resources = resources.unchecked_with_fact(view(&other, 0, 3));

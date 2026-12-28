@@ -570,8 +570,11 @@ pub(super) fn mixed_scalar_contract(duplicate: bool, overlap: bool) -> ProgramFu
 }
 
 pub(super) fn mixed_scalar_state() -> ExecutionState {
+    mixed_scalar_state_in(ResourceContext::new())
+}
+
+pub(super) fn mixed_scalar_state_in(mut resources: ResourceContext) -> ExecutionState {
     let mut state = ExecutionState::new().with_population_creation_tracking();
-    let mut resources = ResourceContext::new();
     for (index, name) in ["p", "q", "r"].into_iter().enumerate() {
         let pointer = Address::symbolic(Variable(8_880_000 + index as u64));
         let memory = state.memory().clone().with_block(pointer.base.clone(), 8);
@@ -1606,7 +1609,9 @@ fn flat_body_admission_keeps_selected_alias_diagnostics_and_branch_isolation() {
         FlatBodyAdmission::Admitted
     ));
     let overlapping = owner(alias, 2, 3);
-    let branch = parent.clone().unchecked_with_fact(overlapping.clone());
+    let branch = parent
+        .fork_with_equalities(&facts)
+        .unchecked_with_fact(overlapping.clone());
     branch.admit_memory_input(&facts);
     let FlatBodyAdmission::Conflict { piece, held } =
         branch.admit_returned_frontier(body.boundary(), &facts)
