@@ -4299,7 +4299,7 @@ fn has_live_mutex(state: &ExecutionState) -> bool {
         .opaque_mutex_acquisitions
         .as_ref()
         .is_some_and(|held| held.has_local_hold(state.borrow_participant))
-        && !super::super::mutexes::helper_contracts::permits_return(state)
+        && !super::super::mutexes::guard_transfers::permits_return(state)
         || (!state.preserves_mutex_protocols
             && state
                 .mutex_ledger

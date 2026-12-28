@@ -198,7 +198,7 @@ impl CThreadRuntime {
         match self {
             Self::None => None,
             Self::ModeledPthread => Some(
-                "modeled-pthread v14: pthread create/join, shared mutex calls, and one-shot atomic publication obey the trusted Click specification including library/c/pthread.interface.click; proofs assume a C library that implements it",
+                "modeled-pthread v15: pthread create/join, shared mutex calls, and one-shot atomic publication obey the trusted Click specification including library/c/pthread.interface.click; proofs assume a C library that implements it",
             ),
         }
     }

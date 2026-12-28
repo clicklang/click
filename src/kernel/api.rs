@@ -4750,11 +4750,17 @@ pub fn execution_state_with_borrowed_contract_inputs(
     }
     // Bind names only after primitive inputs have generative initialization
     // and acquisition identities. A name cannot manufacture its authority.
+    let transfers = &function.contract_interface().resource_transfer_rule.guards;
+    if let Some(reason) = transfers.refusal {
+        return Err(RuntimeError::InvalidContractResource(reason.into()));
+    }
     let mut protocols = function
         .resource_requires()
         .iter()
-        .filter(|spec| {
+        .enumerate()
+        .filter(|(index, spec)| {
             spec.family() == super::ResourceFamily::Completion
+                || transfers.by_use.contains_key(index)
                 || (spec.family() != super::ResourceFamily::Memory
                     && spec.authority_binding().is_some())
         })
@@ -4765,7 +4771,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
         let mut budget = ExecutionBudget::beside_live_state();
-        for spec in protocols {
+        for (index, spec) in protocols {
             let fact = super::functions::evaluate_function_resource_spec_with_entry(
                 &entry,
                 &entry,
@@ -4785,62 +4791,24 @@ pub fn execution_state_with_borrowed_contract_inputs(
                     .get_or_insert_with(super::threads::ThreadLedger::new)
                     .require_collection(handle)?;
             }
+            if let Some(transfer) = transfers.by_use.get(&index) {
+                super::mutexes::guard_transfers::root_use(
+                    &mut rooted,
+                    &fact,
+                    transfer.consumed.is_some(),
+                    transfer.produced.is_some(),
+                )
+                .map_err(|error| match fact.resource() {
+                    Resource::MutexUse(usage) => error.into_runtime_error(&usage.mutex),
+                    _ => RuntimeError::InvalidContractResource("expected mutex_use".into()),
+                })?;
+            }
             if let Some((identity, _)) = spec.authority_binding() {
                 rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
                     BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
                 })?;
             }
         }
-    }
-    if let Some(contract) =
-        crate::kernel::mutexes::helper_contracts::classify(function.contract_interface())
-            .map_err(|reason| RuntimeError::InvalidContractResource(reason.into()))?
-    {
-        let entry =
-            program_function_entry_state(&rooted, function, arguments).ok_or_else(|| {
-                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
-            })?;
-        let mut budget = ExecutionBudget::beside_live_state();
-        let mut evaluate = |spec: &ResourceSpec| {
-            super::functions::evaluate_function_resource_spec_with_entry(
-                &entry,
-                &entry,
-                spec,
-                assumptions,
-                &mut budget,
-            )
-            .map_err(|limit| {
-                ContractEntryRefusal::from_limit("could not evaluate an authority input", limit)
-                    .into_runtime_error()
-            })?
-        };
-        let access = evaluate(&contract.access)?;
-        let (guard, payload) =
-            if contract.effect == crate::kernel::mutexes::helper_contracts::HelperEffect::Release {
-                let guard = evaluate(&contract.guard)?;
-                let payload = contract
-                    .payload
-                    .as_ref()
-                    .map(&mut evaluate)
-                    .transpose()?
-                    .map(|fact| {
-                        let Resource::Instance(instance) = fact.resource() else {
-                            unreachable!("named protected state")
-                        };
-                        instance.clone()
-                    });
-                (Some(guard), payload)
-            } else {
-                (None, None)
-            };
-        rooted = crate::kernel::mutexes::helper_contracts::install_entry(
-            rooted,
-            &contract,
-            &access,
-            guard.as_ref(),
-            payload,
-        )
-        .map_err(|_| BorrowRefusal::InvalidEvidence.diagnostic(BorrowRefusalOperation::Entry))?;
     }
     rooted
         .resources()
