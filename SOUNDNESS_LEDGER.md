@@ -4169,3 +4169,4 @@ generated in resource bodies. Speed not measured.
 - 10:09 (real, 12-28): store-step test 51dfe02197 (lane 12, pr-store-step-test.md) READY = item G, asked; useful before 13:00 UTC. 426 = 67570002fe, gate running.
 - 10:11 (real, 12-28): 425 eb96e7da88: lane 20 CLEAN too (11,520 false: 0; 17 of 2,155 correct lost). ALL CHECKS DONE; only the USER's yes missing. Merge tree w-425 df43caab57 (on 998-e4ea; re-merge master a430638ab4 before opening).
 - 10:21 (real, 12-28): lock rule = 29ee273e93 (wrap fixed; ranges ending in an unsigned sum must state it doesn't wrap); gate running; lanes 17, 21 rerun.
+- 10:21 (real, 12-28): lane 17: 425 follow-ups promising (most of loss A may go; authorized observe reads without authority = design question for the USER); ~9,850 false contracts vs the previous lock rule: none.
