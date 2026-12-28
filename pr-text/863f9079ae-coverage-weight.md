@@ -26,7 +26,7 @@ This only restored a lost proof. Looking up initialized bytes still depends on w
 
 Regression: `coverage_facts_do_not_change_the_name_a_pointer_class_is_represented_by`.
 
-`scripts/check.sh` and Clippy pass on 863f9079ae. The failing proof verifies, and all 199 `.click` files under `examples/` give the same result as before #8139. The rest of the nightly suite was not run.
+`scripts/check.sh` and Clippy pass on 863f9079ae. The failing proof verifies, and all 199 `.click` files under `examples/` give the same result as before #8139. So do another 1,630 files, including every nightly mdtest and `design/`. The nightly Rust tests, including expansion, were not run on this commit.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
